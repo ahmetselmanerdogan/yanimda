@@ -3,6 +3,27 @@
     "channel": "watch",
     "text": "Yardım çağrılıyor. Operatörümüz birazdan arayacak."
   },
+  "W-SOS-SENT": {
+    "channel": "watch",
+    "text": "Yardım isteğiniz ulaştı. Sizi arayacağız."
+  },
+  "W-SOS-NOLINK": {
+    "channel": "watch",
+    "text": "Bağlantı yok. Telefonunuzdan 112'yi arayın."
+  },
+  "W-SOS-CALLING": {
+    "channel": "watch",
+    "text": "Merkez aranıyor.",
+    "action": "Vazgeç"
+  },
+  "W-PROMPT-HELP": {
+    "channel": "watch",
+    "text": "Yardım çağır"
+  },
+  "W-LOCKED": {
+    "channel": "watch",
+    "text": "Korumayı başlatmak için kilidi açın."
+  },
   "W-FALL-1": {
     "channel": "watch",
     "text": "Düşme algılandı. İyi misiniz? İyiyseniz dokunun.",
@@ -187,6 +208,15 @@
     "text": "Hazırsınız. Yanımda sizi koruyor.",
     "action": "Başla"
   },
+  "P-LOC-FAMILY": {
+    "channel": "phone",
+    "text": "Konumunuzu aileniz görebiliyor.",
+    "action": "Kapat"
+  },
+  "P-LOC-FAMILY-OFF": {
+    "channel": "phone",
+    "text": "Konumunuzu aileniz göremiyor."
+  },
   "P-SOS-HOLD": {
     "channel": "phone",
     "text": "Yardım için 3 saniye basılı tutun.",
@@ -203,6 +233,23 @@
   "P-SOS-QUEUED": {
     "channel": "phone",
     "text": "İnternet yok. Yardım isteğiniz saklandı, bağlanınca hemen gönderilecek."
+  },
+  "P-SOS-FAILED": {
+    "channel": "phone",
+    "text": "Yardım isteğiniz ulaşmadı. Merkezi ya da 112'yi arayın."
+  },
+  "P-SOS-CALLING": {
+    "channel": "phone",
+    "text": "Yardım isteğiniz ulaşmadı. Merkez {sec} saniye içinde aranacak.",
+    "action": "Vazgeç"
+  },
+  "P-CALL-CENTER": {
+    "channel": "phone",
+    "text": "Merkezi ara"
+  },
+  "P-CALL-112": {
+    "channel": "phone",
+    "text": "112'yi ara"
   },
   "P-INACT-1": {
     "channel": "phone",
@@ -251,6 +298,30 @@
     "text": "Merhaba. Yanımda, yardım gerektiğinde sizi operatörümüze bağlar. Birlikte kuralım.",
     "action": "Başla"
   },
+  "P-CONSENT-TITLE": {
+    "channel": "phone",
+    "text": "Bilgilendirme ve onay"
+  },
+  "P-CONSENT-BODY": {
+    "channel": "phone",
+    "text": "[YER TUTUCU] Aydınlatma metni hukuk onayı bekliyor."
+  },
+  "P-CONSENT-LOCATION": {
+    "channel": "phone",
+    "text": "Konum bilgimin acil durumda kullanılmasını kabul ediyorum."
+  },
+  "P-CONSENT-HEALTH": {
+    "channel": "phone",
+    "text": "Sağlık bilgimin acil durumda kullanılmasını kabul ediyorum."
+  },
+  "P-CONSENT-ACCEPT": {
+    "channel": "phone",
+    "text": "Kabul ediyorum"
+  },
+  "P-CONSENT-READ": {
+    "channel": "phone",
+    "text": "Sesli oku"
+  },
   "P-PERM-LOC-BG": {
     "channel": "phone",
     "text": "Son adım: açılan ekranda \"Her zaman izin ver\" seçeneğine dokunun.",
@@ -260,6 +331,26 @@
     "channel": "phone",
     "text": "Yanımda'nın her zaman çalışabilmesi için pil kısıtlamasını kaldırın.",
     "action": "Kaldır"
+  },
+  "P-PERM-OEM-XIAOMI": {
+    "channel": "phone",
+    "text": "Bu telefon uygulamayı arka planda kapatabilir. Ayarlar'da Yanımda için pil kısıtlamasını kaldırın ve otomatik başlatmaya izin verin.",
+    "action": "Ayarları aç"
+  },
+  "P-PERM-OEM-HUAWEI": {
+    "channel": "phone",
+    "text": "Bu telefon uygulamayı arka planda kapatabilir. Ayarlar'da Yanımda için pil kısıtlamasını kaldırın ve otomatik başlatmaya izin verin.",
+    "action": "Ayarları aç"
+  },
+  "P-PERM-OEM-OPPO": {
+    "channel": "phone",
+    "text": "Bu telefon uygulamayı arka planda kapatabilir. Ayarlar'da Yanımda için pil kısıtlamasını kaldırın ve otomatik başlatmaya izin verin.",
+    "action": "Ayarları aç"
+  },
+  "P-PERM-OEM-SAMSUNG": {
+    "channel": "phone",
+    "text": "Bu telefon uygulamayı arka planda kapatabilir. Ayarlar'da Yanımda için pil kısıtlamasını kaldırın ve otomatik başlatmaya izin verin.",
+    "action": "Ayarları aç"
   },
   "P-PERM-CALLS": {
     "channel": "phone",
