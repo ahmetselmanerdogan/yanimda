@@ -1,6 +1,15 @@
-import { type ArgumentsHost, BadRequestException, ConflictException } from '@nestjs/common';
+import {
+  type ArgumentsHost,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 
+import { fail } from '../src/common/catalog-error';
 import { isTransient, ProblemFilter } from '../src/common/problem.filter';
 
 /** RFC 7807; altyapı yokken 503 + Retry-After (T-016: Postgres kapalı → 503, cihaz yeniden dener). */
@@ -45,7 +54,7 @@ describe('ProblemFilter', () => {
   it('beklenmeyen hata → 500, iç mesaj (PII olabilir) dışarı sızmaz', () => {
     const r = run(new Error('Failed query: ... params: konum 41.01'));
     expect(r.status).toBe(500);
-    expect(r.body!.detail).toBe('Internal error');
+    expect(r.body!.detail).toBe("Bir sorun oldu. Biraz sonra yeniden deneyin. Acil durumda 112'yi arayın.");
     expect(r.body).toMatchObject({ code: 'A-ERR-INTERNAL' });
   });
 
@@ -62,6 +71,32 @@ describe('ProblemFilter', () => {
     // Katalog biçiminde olmayan "code" dışarı verilmez.
     expect(run(new BadRequestException({ message: 'x', code: 'select * from' })).body).not.toHaveProperty('code');
     expect(run(new ConflictException('düz')).body).not.toHaveProperty('code');
+  });
+
+  it('T-106: detail her zaman Türkçe; çatının İngilizce iletisi ve istek yolu dışarı çıkmaz, code eklenmez', () => {
+    for (const [e, text] of [
+      [new NotFoundException(), 'Aradığınız kayıt bulunamadı'],
+      [new NotFoundException('Cannot GET /v1/protected-persons/0190/x'), 'Aradığınız kayıt bulunamadı'],
+      [new UnauthorizedException(), 'Giriş gerekli'],
+      [new ForbiddenException(), 'Yetki yok'],
+      [new ForbiddenException('Forbidden resource'), 'Yetki yok'], // Nest guard varsayılanı
+      [new HttpException('ThrottlerException: Too Many Requests', 429), 'Çok fazla istek, daha sonra yeniden deneyin'],
+      [new BadRequestException(), 'İstek işlenemedi. Bilgileri kontrol edip yeniden deneyin.'],
+      [new HttpException({}, 502), "Bir sorun oldu. Biraz sonra yeniden deneyin. Acil durumda 112'yi arayın."],
+    ] as const) {
+      const body = run(e).body!;
+      expect(body.detail).toBe(text);
+      expect(body).not.toHaveProperty('code');
+    }
+  });
+
+  it('T-106: ileti verilmemiş katalog kodu kendi metniyle, değişkenli hata doldurulmuş metinle döner', () => {
+    expect(run(new BadRequestException({ code: 'A-ERR-FORBIDDEN' })).body).toMatchObject({
+      code: 'A-ERR-FORBIDDEN',
+      detail: 'Yetki yok',
+    });
+    const r = run(fail(BadRequestException, 'A-ERR-FIELD-RANGE', { field: 'days', min: 1, max: 31 })).body!;
+    expect(r.detail).toBe('days 1–31 arası tam sayı olmalı');
   });
 
   it('D-01: sinyal partisi ret listesi (rejected) yalnız doğrulanmış biçimde geçer', () => {

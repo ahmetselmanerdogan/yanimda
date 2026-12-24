@@ -4773,6 +4773,14 @@
     "channel": "api",
     "text": "Yetki yok"
   },
+  "A-ERR-NOT-FOUND": {
+    "channel": "api",
+    "text": "Aradığınız kayıt bulunamadı"
+  },
+  "A-ERR-REQUEST-INVALID": {
+    "channel": "api",
+    "text": "İstek işlenemedi. Bilgileri kontrol edip yeniden deneyin."
+  },
   "A-ERR-ADMIN-REQUIRED": {
     "channel": "api",
     "text": "Yönetici yetkisi gerekli"
