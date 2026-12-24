@@ -5027,6 +5027,10 @@
     "channel": "console",
     "text": "Operatör sorusu mesaj kataloğunda (watch) yok: {code}"
   },
+  "O-ERR-RULES-HEARTBEAT": {
+    "channel": "console",
+    "text": "Cihaz canlılık süresi (sıklık + bekletme {sum} sn) çevrimdışı eşiğine sığmıyor; en çok {max} sn olabilir"
+  },
   "O-ERR-WORK-ORDER-NOT-FOUND": {
     "channel": "console",
     "text": "İş emri yok"

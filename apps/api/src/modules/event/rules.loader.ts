@@ -65,6 +65,8 @@ export interface LadderParams {
   awayFromHomeM: number;
   /** T-089 (S7.1): operatörün "Soru gönder" komutu — olay türünün cihaz sorusu yoksa bu metin ve süre. */
   operatorPrompt: { windowSec: number; tts: string };
+  /** T-103: SOS bu sürede (sn) sunucu onayı almazsa cihaz merkezi sesli arar (cihaz yapılandırması `emergency.afterSec`). */
+  deviceFallbackCallSec: number;
 }
 /** docs/07 S3.3–S3.7 (T-088) sinyal birleştirme. */
 export interface FusionParams {
@@ -77,6 +79,12 @@ export interface FusionParams {
 /** T-085 (S3.2): cihaz bu kadar dk görülmezse çevrimdışı (sınıfa göre). */
 export interface CoverageParams {
   onlineMin: { A: number; B: number };
+  /** T-103: cihazın canlılık (HEARTBEAT) sıklığı ve en çok bekletme süresi (sn); cihaz yapılandırmasıyla gider. */
+  heartbeat?: HeartbeatParams;
+}
+export interface HeartbeatParams {
+  everySec: number;
+  maxHoldSec: number;
 }
 /** T-086 (S4.2, S4.6): pil eşikleri (%) ve planlı şarj kontrol saati (kişinin saat diliminde, HH:MM). */
 export interface BatteryParams {
@@ -232,6 +240,7 @@ export const DEFAULT_LADDER: LadderParams = {
   unclaimedVoiceContact: { enabled: false, afterSec: 180, phrase: 'V-NO-OPERATOR' },
   awayFromHomeM: 200,
   operatorPrompt: { windowSec: 60, tts: 'W-OP-PROMPT' },
+  deviceFallbackCallSec: 20,
 };
 export const DEFAULT_FUSION: FusionParams = {
   corroborateSec: 90,
@@ -245,7 +254,8 @@ export const fusionOf = (pack: RulePack): FusionParams => ({ ...DEFAULT_FUSION, 
 /** T-087: olayın 112 son sınırı (sn); türün sınırı yoksa null. */
 export const call112DeadlineSecOf = (pack: RulePack, type: EventType): number | null =>
   pack.call112DeadlineSec?.[type] ?? null;
-export const DEFAULT_COVERAGE: CoverageParams = { onlineMin: { A: 15, B: 30 } };
+export const DEFAULT_HEARTBEAT: HeartbeatParams = { everySec: 300, maxHoldSec: 300 };
+export const DEFAULT_COVERAGE: CoverageParams = { onlineMin: { A: 15, B: 30 }, heartbeat: DEFAULT_HEARTBEAT };
 export const DEFAULT_BATTERY: BatteryParams = {
   warnPct: 20,
   planPct: 30,
@@ -287,6 +297,21 @@ export const chargeLearnOf = (pack: RulePack): ChargeLearnParams => ({
 });
 export const chronicGapOf = (pack: RulePack): ChronicGapParams => ({ ...DEFAULT_CHRONIC_GAP, ...pack.chronicGap });
 export const coverageOf = (pack: RulePack): CoverageParams => pack.coverage ?? DEFAULT_COVERAGE;
+export const heartbeatOf = (pack: RulePack): HeartbeatParams => coverageOf(pack).heartbeat ?? DEFAULT_HEARTBEAT;
+
+/** Canlılık ile çevrimdışı eşiği arasındaki en az pay (sn): ağ gecikmesi, yeniden deneme, geciken uyanma. */
+export const HEARTBEAT_MARGIN_SEC = 300;
+/**
+ * T-103 canlılık sözleşmesi: sağlıklı A sınıfı cihaz hiçbir zaman çevrimdışı sayılmamalı — çevrimdışı saat P1
+ * merdiveninde atlanır. En geç canlılık (everySec + maxHoldSec) çevrimdışı eşiğinden (onlineMin.A) en az 5 dk kısa
+ * olmalı. Uymuyorsa sığmayan toplam ve izin verilen en çok; uyuyorsa null.
+ */
+export function heartbeatProblem(pack: RulePack): { sum: number; max: number } | null {
+  const h = heartbeatOf(pack);
+  const sum = h.everySec + h.maxHoldSec;
+  const max = coverageOf(pack).onlineMin.A * 60 - HEARTBEAT_MARGIN_SEC;
+  return sum <= max ? null : { sum, max };
+}
 export const batteryOf = (pack: RulePack): BatteryParams => pack.battery ?? DEFAULT_BATTERY;
 export const chargingOf = (pack: RulePack): ChargingParams => pack.charging ?? DEFAULT_CHARGING;
 export const coverageNoneOf = (pack: RulePack): CoverageNoneParams => ({
@@ -375,9 +400,15 @@ export const RULES = Symbol('RULES');
 
 export const staticRules = (pack: RulePack): RulesProvider => ({ current: () => pack });
 
-/** Doğrulamasız ham okuma (testler/araçlar). Uygulama RulesService üzerinden doğrulanmış paketi kullanır. */
+/**
+ * Ham okuma (testler/araçlar): yalnız canlılık sözleşmesi denetlenir (uymayan paket yüklenmez). Uygulama
+ * RulesService üzerinden şema ve katalog denetiminden geçmiş paketi kullanır (aynı canlılık denetimi orada da var).
+ */
 export function loadRulePack(country = process.env.COUNTRY_CODE ?? 'TR'): RulePack {
   const p = join(__dirname, `../../../../../packages/rules/${country.toLowerCase()}.yaml`);
-  return YAML.parse(readFileSync(p, 'utf8')) as RulePack;
+  const pack = YAML.parse(readFileSync(p, 'utf8')) as RulePack;
+  const bad = heartbeatProblem(pack);
+  if (bad) throw new Error(`Kural paketi: canlılık ${bad.sum} sn çevrimdışı eşiğine sığmıyor (en çok ${bad.max} sn)`);
+  return pack;
 }
 export const ruleFor = (pack: RulePack, type: EventType) => pack.rules.find((r) => r.type === type);

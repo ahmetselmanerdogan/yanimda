@@ -71,6 +71,12 @@
             "tts": { "type": "string", "pattern": "^W-[A-Z0-9-]+$" }
           },
           "additionalProperties": false
+        },
+        "deviceFallbackCallSec": {
+          "description": "T-103: SOS bu sürede (sn) sunucu onayı almazsa cihaz merkezi sesli arar",
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 120
         }
       },
       "additionalProperties": false
@@ -98,6 +104,16 @@
           "properties": {
             "A": { "type": "integer", "minimum": 1, "maximum": 240 },
             "B": { "type": "integer", "minimum": 1, "maximum": 240 }
+          },
+          "additionalProperties": false
+        },
+        "heartbeat": {
+          "description": "T-103: cihazın canlılık sıklığı ve en çok bekletme süresi (sn); toplamı onlineMin.A × 60 − 300'ü aşamaz (rules.loader)",
+          "type": "object",
+          "required": ["everySec", "maxHoldSec"],
+          "properties": {
+            "everySec": { "type": "integer", "minimum": 60, "maximum": 3600 },
+            "maxHoldSec": { "type": "integer", "minimum": 0, "maximum": 3600 }
           },
           "additionalProperties": false
         }

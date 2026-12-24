@@ -2280,6 +2280,11 @@ paths:
                     lastTestAt,
                     messages,
                     subscription,
+                    emergency,
+                    heartbeat,
+                    collect,
+                    locationSharing,
+                    flags,
                   ]
                 properties:
                   deviceId: { type: string }
@@ -2339,13 +2344,58 @@ paths:
                       callerIds:
                         type: array
                         items: { type: string }
-                        description: E.164, tekil; OPERATOR_CALLER_IDS ∪ giden arama numarası ∪ masa hattı
+                        description: E.164, tekil; OPERATOR_CALLER_IDS ∪ giden arama numarası ∪ masa hattı ∪ merkez numaraları
                   familyContact:
                     type: [object, 'null']
                     description: Telefon ana ekranı aile kısayolu (ilk yakın); saate gönderilmez
                     properties:
                       displayName: { type: [string, 'null'] }
                       phone: { type: string }
+                  emergency:
+                    type: object
+                    description: |
+                      T-103 sesli yedek yol. SOS `afterSec` içinde sunucu onayı (202) almazsa cihaz merkezi arar:
+                      `serviceNumber`, açılmazsa `backupNumber` (E.164; tanımsızsa null). `publicNumber` (112) kişinin
+                      kendisi arasın diye gösterilir; cihaz ve sistem 112'yi kendiliğinden aramaz. İstemci bu bloğu
+                      kalıcı saklar (sunucu yokken de aranabilsin); alan yoksa numaralar null, afterSec 20.
+                    required: [serviceNumber, backupNumber, publicNumber, afterSec]
+                    properties:
+                      serviceNumber: { type: [string, 'null'], example: '+908501112233' }
+                      backupNumber: { type: [string, 'null'] }
+                      publicNumber: { type: string, example: '112' }
+                      afterSec: { type: integer, minimum: 10, maximum: 120, example: 20 }
+                  heartbeat:
+                    type: object
+                    description: |
+                      T-103 canlılık: HEARTBEAT her `everySec` sn'de üretilir, en çok `maxHoldSec` bekletilir (varsayılan
+                      300 / 300). Sözleşme: A sınıfı cihaz en geç everySec + maxHoldSec (10 dk) içinde bir sinyal
+                      gönderir; sunucu 15 dk'da çevrimdışı sayar.
+                    required: [everySec, maxHoldSec]
+                    properties:
+                      everySec: { type: integer, minimum: 60 }
+                      maxHoldSec: { type: integer, minimum: 0 }
+                  collect:
+                    type: object
+                    description: |
+                      T-103: false olan veri toplanmaz ve gönderilmez (abonelik koruması kapalıyken üçü de false). SOS, FALL,
+                      CANCEL, OK ve HEARTBEAT her durumda gönderilir.
+                    required: [location, health, passive]
+                    properties:
+                      location: { type: boolean }
+                      health: { type: boolean }
+                      passive: { type: boolean }
+                  locationSharing:
+                    type: object
+                    description: T-103 aile son konumu şu an görebiliyor mu (kapatma `PATCH /devices/{id}/location-sharing`)
+                    required: [familyCanSee]
+                    properties:
+                      familyCanSee: { type: boolean }
+                  flags:
+                    type: object
+                    description: T-103 kişinin cihaz davranışını değiştiren özellikleri
+                    required: [hearingImpaired]
+                    properties:
+                      hearingImpaired: { type: boolean, description: İşitme / konuşma güçlüğü (profil) }
         '304': { description: Değişmedi (If-None-Match eşleşti) }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }

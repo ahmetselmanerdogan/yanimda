@@ -26,7 +26,18 @@ import { contact, device, invite, protectedPerson, signal, vendorLink } from '..
 import { subscriptionProtection } from '../billing/subscription-protection';
 import { inactivityThreshold } from '../event/decide';
 import { ProtectionService } from '../event/protection.service';
-import { chargingOf, loadRulePack, ruleFor, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
+import {
+  chargingOf,
+  heartbeatOf,
+  type HeartbeatParams,
+  ladderOf,
+  loadRulePack,
+  numbersOf,
+  ruleFor,
+  RULES,
+  type RulesProvider,
+  staticRules,
+} from '../event/rules.loader';
 import { REDIS } from '../signal/idempotency.store';
 import { normalizePhone } from '../telephony/numbers';
 import { assertDeviceLimits, classOf, DeviceLimitError, notifyDeviceLimit } from './device-limits';
@@ -102,24 +113,46 @@ export interface DeviceConfig {
   /**
    * Operatörün arayan numaraları (T-054: telefon bu numaradan gelen aramayı hoparlöre alır, rehbere "Yanımda"
    * olarak ekler) ve ana ekranda gösterilen ad (P-HOME-OK `{operator}`). Ortam: OPERATOR_CALLER_IDS (virgüllü) ∪
-   * TWILIO_FROM_NUMBER ∪ CPAAS_AGENT_NUMBER (E.164, tekil), OPERATOR_DISPLAY_NAME.
+   * TWILIO_FROM_NUMBER ∪ CPAAS_AGENT_NUMBER ∪ merkez numaraları (E.164, tekil), OPERATOR_DISPLAY_NAME.
    */
   operator: { name: string | null; callerIds: string[] };
   /** Telefon ana ekranı aile kısayolu: ilk sıradaki yakın (B-04). Yalnız telefonlara. */
   familyContact: { displayName: string | null; phone: string } | null;
+  /**
+   * T-103 sesli yedek yol: SOS `afterSec` içinde sunucu onayı almazsa cihaz merkezi arar (serviceNumber, açılmazsa
+   * backupNumber; tanımsızsa null). publicNumber (112) yalnız kişinin kendisi çevirsin diye gösterilir.
+   */
+  emergency: {
+    serviceNumber: string | null;
+    backupNumber: string | null;
+    publicNumber: string;
+    afterSec: number;
+  };
+  /** T-103 canlılık: HEARTBEAT sıklığı ve en çok bekletme süresi (sn). */
+  heartbeat: HeartbeatParams;
+  /** T-103: abonelik koruması kapalıyken pasif veri toplanmaz; SOS, düşme ve HEARTBEAT her zaman gönderilir. */
+  collect: { location: boolean; health: boolean; passive: boolean };
+  /** T-103: aile son konumu şu an görebiliyor mu (aile ayarı ve yaşlının kendi kararı). */
+  locationSharing: { familyCanSee: boolean };
+  flags: { hearingImpaired: boolean };
 }
 
 /**
  * Operatör arayan numaraları ve adı (ortamdan; .env.example). Telefon, operatör aramasını arayan numarasından tanır:
- * CPaaS giden aramada TWILIO_FROM_NUMBER'ı gösterir, masa hattı CPAAS_AGENT_NUMBER'dır. Liste OPERATOR_CALLER_IDS
- * (virgüllü) ∪ TWILIO_FROM_NUMBER ∪ CPAAS_AGENT_NUMBER, E.164'e çevrilmiş ve tekil; geçersizler atılır.
+ * CPaaS giden aramada TWILIO_FROM_NUMBER'ı gösterir, masa hattı CPAAS_AGENT_NUMBER'dır; merkez kişiyi ana veya yedek
+ * numarasından (CPAAS_INBOUND_NUMBER / CPAAS_BACKUP_NUMBER) geri arayabilir. Hepsi OPERATOR_CALLER_IDS (virgüllü) ile
+ * birleşir: E.164'e çevrilmiş ve tekil; geçersizler atılır.
  */
 export function operatorInfo(env: NodeJS.ProcessEnv = process.env): DeviceConfig['operator'] {
   const callerIds = [
     ...new Set(
-      [...listedCallerIds(env), normalizePhone(env.TWILIO_FROM_NUMBER), normalizePhone(env.CPAAS_AGENT_NUMBER)].filter(
-        (n): n is string => !!n,
-      ),
+      [
+        ...listedCallerIds(env),
+        normalizePhone(env.TWILIO_FROM_NUMBER),
+        normalizePhone(env.CPAAS_AGENT_NUMBER),
+        normalizePhone(env.CPAAS_INBOUND_NUMBER),
+        normalizePhone(env.CPAAS_BACKUP_NUMBER),
+      ].filter((n): n is string => !!n),
     ),
   ];
   return { name: env.OPERATOR_DISPLAY_NAME?.trim() || null, callerIds };
@@ -462,6 +495,18 @@ export class EnrollmentService {
     return c ? { displayName: c.displayName ?? null, phone: c.phone } : null;
   }
 
+  private async personFlags(protectedPersonId: string): Promise<{ familyCanSee: boolean; hearingImpaired: boolean }> {
+    const [r] = await this.db
+      .select({
+        sharing: protectedPerson.locationSharing,
+        optout: protectedPerson.elderLocationOptout,
+        hearing: protectedPerson.hearingSpeechImpaired,
+      })
+      .from(protectedPerson)
+      .where(eq(protectedPerson.id, protectedPersonId));
+    return { familyCanSee: !!r && r.sharing && !r.optout, hearingImpaired: r?.hearing ?? false };
+  }
+
   private async lastTestAt(deviceId: string): Promise<string | null> {
     const [r] = await this.db
       .select({ at: sql<Date | string | null>`max(${signal.time})` })
@@ -478,8 +523,12 @@ export class EnrollmentService {
     const prefix = PHONE_KINDS.includes(p.kind) ? 'P-' : 'W-';
     const settings = await this.protection.settingsOf(p.protectedPersonId);
     const sub = await subscriptionProtection(this.db, p.protectedPersonId, now);
+    const person = await this.personFlags(p.protectedPersonId);
     const messages: DeviceConfig['messages'] = {};
+    const hideDev = process.env.NODE_ENV === 'production';
     for (const [code, m] of Object.entries(catalogs.tr ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+      // Yalnız geliştirme ekranlarının metni (katalogda `dev: true`) üretimde cihaza gitmez.
+      if (hideDev && (m as { dev?: boolean }).dev === true) continue;
       if (code.startsWith(prefix)) messages[code] = m.action ? { text: m.text, action: m.action } : { text: m.text };
     }
     const body: DeviceConfig = {
@@ -501,6 +550,16 @@ export class EnrollmentService {
       operator: operatorInfo(),
       familyContact: PHONE_KINDS.includes(p.kind) ? await this.firstContact(p.protectedPersonId) : null,
       subscription: { ...sub, messageCode: subscriptionMessage(sub.status, prefix) },
+      emergency: {
+        serviceNumber: normalizePhone(process.env.CPAAS_INBOUND_NUMBER),
+        backupNumber: normalizePhone(process.env.CPAAS_BACKUP_NUMBER),
+        publicNumber: numbersOf(pack).emergency,
+        afterSec: ladderOf(pack).deviceFallbackCallSec,
+      },
+      heartbeat: heartbeatOf(pack),
+      collect: { location: sub.protectionActive, health: sub.protectionActive, passive: sub.protectionActive },
+      locationSharing: { familyCanSee: person.familyCanSee },
+      flags: { hearingImpaired: person.hearingImpaired },
     };
     const etag = `"${createHash('sha256').update(JSON.stringify(body)).digest('base64url').slice(0, 22)}"`;
     return { etag, body };

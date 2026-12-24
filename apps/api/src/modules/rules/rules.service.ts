@@ -11,7 +11,7 @@ import YAML from 'yaml';
 import { fail } from '../../common/catalog-error';
 import { DB, type Db } from '../../db/client';
 import { procedureTemplate } from '../../db/schema';
-import type { RulePack, RulesProvider } from '../event/rules.loader';
+import { heartbeatProblem, type RulePack, type RulesProvider } from '../event/rules.loader';
 
 export const RULES_DIR = join(__dirname, '../../../../../packages/rules');
 export const RULES_OPTIONS = Symbol('RULES_OPTIONS');
@@ -154,6 +154,8 @@ export class RulesService implements RulesProvider {
     const opPrompt = pack.ladder?.operatorPrompt?.tts;
     if (opPrompt && catalogs.tr[opPrompt]?.channel !== 'watch')
       throw fail(BadRequestException, 'O-ERR-RULES-PROMPT-MISSING', { code: opPrompt });
+    const beat = heartbeatProblem(pack); // T-103: sağlıklı saat çevrimdışı sayılmasın
+    if (beat) throw fail(BadRequestException, 'O-ERR-RULES-HEARTBEAT', beat);
     return pack;
   }
 }

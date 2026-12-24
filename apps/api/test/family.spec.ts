@@ -141,6 +141,8 @@ describe('koruma durumu ve konum (C-08)', () => {
       payload: { location: { lat: 41.01, lng: 28.97, accuracyM: 20 } },
       idempotencyKey: `loc:${p}`,
     });
+    expect(await protection.locationOf(p)).toBeNull(); // 0041 (T-103): yeni kişide paylaşım varsayılan kapalı
+    await profile.update(ALICE, p, { locationSharing: true });
     expect((await protection.locationOf(p))!).toMatchObject({ lat: 41.01, lng: 28.97 });
     // Bulgu 14: daha yeni ama konumu null sinyal son bilinen konumu gizlemez.
     await h.db.insert(signal).values({
