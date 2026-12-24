@@ -132,6 +132,8 @@ const WELFARE_UPGRADABLE = new Set<EventType>([
 ]);
 /** Erken iptalden sonra saatin cevapsız FALL'u bu süre içinde yeni olay açmaz (alreadyCancelledFall). */
 const CANCELLED_FALL_WINDOW_MS = 5 * 60_000;
+/** Operatör sorusuna cevapta cihaz ile sunucu saati arasında kabul edilen fark. */
+const ANSWER_CLOCK_SLACK_MS = 2 * 60_000;
 /** Gerçek alarm türleri: alarm olmayan açık olaya gelirse olayı yükseltir (attachToOpen). */
 const ALARM_TYPES = new Set<EventType>(['SOS', 'FALL', 'INACTIVITY']);
 /** Operatör kararını vermiş, yalnız kapatılmayı bekleyen durumlar: yeni gerçek alarm bunlara eklenmez, yeni olay açar. */
@@ -761,6 +763,8 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
   private async recordPromptAnswer(s: Signal) {
     const at = new Date(s.receivedAt ?? s.occurredAt).toISOString();
     const forEvent = typeof s.payload?.eventId === 'string' ? s.payload.eventId : '';
+    // Tamponda kalmış eski "iyiyim", operatörün az önce sorduğu soruya cevap sayılmaz (saat farkı payı 2 dk).
+    const pressedAt = new Date(Date.parse(s.occurredAt) + ANSWER_CLOCK_SLACK_MS).toISOString();
     const answer = s.kind === 'SOS' ? 'HELP' : 'OK';
     await this.withOpenEvent(s.protectedPersonId, async (u) => {
       const r = (await u.tx.execute(sql`
@@ -770,6 +774,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
           WHERE event_id = ${u.ev.id}::uuid AND answer IS NULL
             AND sent_at <= ${at}::timestamptz AND until >= ${at}::timestamptz
             AND (device_id = ${s.deviceId} OR ${forEvent} = ${u.ev.id})
+            AND (sent_at <= ${pressedAt}::timestamptz OR ${forEvent} = ${u.ev.id})
           ORDER BY (device_id = ${s.deviceId}) DESC, sent_at DESC
           LIMIT 1)
         RETURNING device_id`)) as unknown as { rows: { device_id: string }[] };
@@ -1176,10 +1181,14 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         role: s.source?.role,
         screen: s.payload?.screen,
       });
+      // Cevap hangi düşmeye ait: saat iptalinde ilk FALL'un anahtarını (`sourceSignalId`) taşır. Tamponda kalmış eski
+      // bir düşmenin iptali, yeni düşmenin sorusu açıkken ulaşırsa yeni olayı kapatmamalı.
+      const forSignal = typeof s.payload?.sourceSignalId === 'string' ? s.payload.sourceSignalId : undefined;
       const reason =
-        forEvent !== undefined && forEvent !== u.ev.id
+        (forEvent !== undefined && forEvent !== u.ev.id) ||
+        (forEvent === undefined && forSignal !== undefined && !u.ev.sourceSignalIds.includes(forSignal))
           ? 'OTHER_EVENT'
-          : askedAt && Date.parse(answeredAt) < Date.parse(askedAt)
+          : (askedAt && Date.parse(answeredAt) < Date.parse(askedAt)) || (await this.answerOlderThanAlarm(u, s))
             ? 'BEFORE_PROMPT'
             : u.ev.devicePromptUntil && Date.parse(answeredAt) > Date.parse(u.ev.devicePromptUntil)
               ? 'AFTER_PROMPT'
@@ -1218,6 +1227,20 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         await this.timers.schedule(u.ev.id, 'follow-up', f.crossCancelFollowUpMin * 60_000); // commit'ten önce
       }
     });
+  }
+
+  /**
+   * Aynı cihazın cevabı, o cihazın bu olaydaki alarmından önce mi verilmiş (iki an da aynı cihaz saatiyle ölçülür;
+   * saat farkı etkilemez). Tamponda kalıp geç ulaşan eski "iyiyim" yeni alarmı kapatmasın.
+   */
+  private async answerOlderThanAlarm(u: Uow, s: Signal): Promise<boolean> {
+    const r = (await u.tx.execute(sql`
+      SELECT min(time) > ${new Date(s.occurredAt).toISOString()}::timestamptz AS older FROM signal.signal
+      WHERE device_id = ${s.deviceId} AND idempotency_key IN (${sql.join(
+        u.ev.sourceSignalIds.map((k) => sql`${k}`),
+        sql`, `,
+      )})`)) as unknown as { rows: { older: boolean | null }[] };
+    return r.rows[0]?.older === true;
   }
 
   /** Saat takıldı (ON_BODY) veya şarja takıldı (CHARGE_START, T-086): bekleyen / kuyruktaki WATCH_OFF kapanır. */

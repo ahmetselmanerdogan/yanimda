@@ -9,9 +9,9 @@ export const REDIS = Symbol('REDIS');
  * D-01 idempotency: Redis `SET idem:<key> NX EX`.
  *
  * Kayıp sıfır için iki aşamalı: önce kısa ömürlü "pending" (60 sn) alınır, veritabanı commit'inden sonra
- * 24 saatlik "done" yazılır; yazım başarısızsa anahtar silinir. Süreç commit öncesi ölürse "pending" 60 sn'de
- * düşer ve cihazın yeniden denemesi geçer. Redis erişilemezse `unavailable` döner: sinyal yine yazılır,
- * tekrarı veritabanının tekil indeksi (idempotency_key, time) yakalar.
+ * 24 saatlik "done" yazılır; yazım başarısızsa anahtar silinir. `pending` dönerse (aynı sinyal
+ * yazılıyor veya süreç commit öncesi öldü) ve Redis erişilemezse (`unavailable`) sinyal yine yazılır; tekrarı
+ * veritabanının tekil indeksi (idempotency_key, time) yakalar.
  */
 export type ClaimResult = 'claimed' | 'duplicate' | 'pending' | 'unavailable';
 

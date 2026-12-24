@@ -38,6 +38,9 @@ function summary(rs: RejectedSignal[]): string {
   return [...m].map(([k, n]) => `${k}=${n}`).join(', ');
 }
 
+/** Cihaz saatinin sunucudan en çok bu kadar ileri olmasına izin verilir; fazlası alım anına çekilir. */
+export const CLOCK_AHEAD_MAX_MS = 60_000;
+
 /**
  * D-01 Sinyal alımı (T-010): şema doğrulama → Redis idempotency → TEK transaction:
  * signal.signal + event.outbox (signal.received) + cihaz durumu. Teslimat OutboxWorker'dadır.
@@ -109,21 +112,32 @@ export class SignalService {
     let accepted = 0;
     let duplicates = 0;
     for (const raw of prepared) {
-      const s: Signal = { ...raw, receivedAt: new Date().toISOString() };
+      const now = new Date();
+      // Cihazın saati ileri: olay anı alım anına çekilir (yoksa cihaz günlerce "çevrimiçi" görünür ve saat düzelince
+      // gelen gerçek durum — çıkarıldı, pil bitti — eski sanılıp yok sayılır). Tür ve sıra değişmez.
+      const ahead = Date.parse(raw.occurredAt) - now.getTime() > CLOCK_AHEAD_MAX_MS;
+      const s: Signal = {
+        ...raw,
+        ...(ahead ? { occurredAt: now.toISOString() } : {}),
+        receivedAt: now.toISOString(),
+      };
+      if (ahead) this.log.warn(`Cihaz saati ileri: olay anı alım anına çekildi (kind=${s.kind})`);
       const claim = await this.idem.claim(s.idempotencyKey);
       if (claim === 'duplicate') {
         duplicates++;
         continue;
       }
-      if (claim === 'pending') {
-        // Aynı sinyal şu an başka bir istekte yazılıyor; sonucu belli değil → cihaz yeniden denesin.
-        if (accepted) this.outbox.notifyCommitted();
-        throw fail(ServiceUnavailableException, 'P-ERR-SIGNAL-PENDING');
-      }
+      // `pending`: aynı sinyali yazan başka bir istek sürüyor veya API o sırada öldü. Bekletilmez (SOS, anahtar 60 sn
+      // sonra düşene kadar reddedilirdi): yazılır, tekrarı veritabanı yakalar — tekil indeks süren isteğin commit'ini
+      // bekler; o geri alınırsa bu istek yazar.
+      const byKey = ahead || claim !== 'claimed';
 
       let inserted: boolean;
       try {
-        inserted = await this.db.transaction((tx) => this.persist(tx, s, claim === 'unavailable'));
+        inserted = await this.db.transaction((tx) =>
+          // Çekilen olay anı her yeniden denemede değişir: tekrar (anahtar, zaman) indeksine değil anahtara göre aranır.
+          this.persist(tx, s, byKey),
+        );
       } catch (e) {
         await this.idem.release(s.idempotencyKey);
         this.log.error(`Sinyal yazılamadı (kind=${s.kind}): ${safeError(e)}`);

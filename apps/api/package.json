@@ -15,6 +15,7 @@
     "db:field-keys": "tsx src/db/cli.ts field-keys",
     "db:reencrypt": "tsx src/db/cli.ts reencrypt",
     "test:e2e": "vitest run -c vitest.e2e.config.ts",
+    "test:matrix": "vitest run -c vitest.e2e.config.ts test/e2e/matrix.e2e.ts",
     "stack:local": "tsx test/e2e/stack-cli.ts"
   },
   "dependencies": {

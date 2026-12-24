@@ -79,6 +79,23 @@ describe('EventService + Timers (bellek içi)', () => {
     expect(audits.every((a) => a.entity_id === closed!.id && a.data.reason === 'ALREADY_CANCELLED')).toBe(true);
   });
 
+  it('T-100: tamponda kalmış eski düşmenin iptali yeni düşme olayını kapatmaz', async () => {
+    const fall = sig('FALL');
+    await deliver(fall);
+    await deliver(sig('CANCEL', { payload: { sourceSignalId: 'eski-dusme-anahtari' } })); // başka düşmenin iptali
+    const before = new Date(Date.parse(fall.occurredAt) - 60_000).toISOString();
+    await deliver(sig('OK', { occurredAt: before })); // kaynaksız ama alarmdan önce basılmış
+    const [ev] = await events.all();
+    expect(ev!.state).toBe('DEVICE_PROMPT');
+    const audits = await h.rows<{ data: { reason: string } }>(
+      "SELECT data FROM audit.log WHERE action = 'event.answer_ignored' AND entity_id = $1 ORDER BY id",
+      [ev!.id],
+    );
+    expect(audits.map((a) => a.data.reason)).toEqual(['OTHER_EVENT', 'BEFORE_PROMPT']);
+    await deliver(sig('CANCEL', { payload: { sourceSignalId: fall.idempotencyKey } })); // kendi iptali geçerli
+    expect((await events.get(ev!.id)).state).toBe('CLOSED');
+  });
+
   it('iptalle ilgisiz FALL yeni olay açar: yeni düşme, başka kaynak, 5 dk sonrası', async () => {
     const fall = sig('FALL');
     await deliver(fall);
