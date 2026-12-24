@@ -17,10 +17,12 @@ import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db } from '../../db/client';
 import { device } from '../../db/schema';
+import { ProtectionService } from '../event/protection.service';
 import { loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { REDIS } from '../signal/idempotency.store';
 import type { SignalRejectReason } from '../signal/signal-reject';
 import { BRIDGED_MODELS } from './adapters/ble-bridged.adapter';
+import { setupRequirementOf, type StoredHealth } from './device-health';
 import { assertDeviceLimits, classOf, DeviceLimitError, notifyDeviceLimit } from './device-limits';
 import { type DevicePrincipal, EnrollmentService, type TokenResponse } from './enrollment.service';
 
@@ -74,6 +76,8 @@ export class CompanionService {
     @Inject(OutboxBus) private readonly outbox: Pick<OutboxBus, 'publish'>,
     @Inject(EnrollmentService) private readonly enrollment: Pick<EnrollmentService, 'issueToken'>,
     @Optional() @Inject(RULES) rules?: RulesProvider,
+    /** T-103: saat kaydında kapsama satırı hemen güncellenir. */
+    @Optional() @Inject(ProtectionService) private readonly protection?: Pick<ProtectionService, 'coverage'>,
   ) {
     this.rules = rules ?? staticRules(loadRulePack());
   }
@@ -114,6 +118,7 @@ export class CompanionService {
         if (!row) {
           await assertDeviceLimits(tx, p.protectedPersonId, cls, id);
           await tx.insert(device).values({ id, ...fields, enrolledAt: now });
+          await this.protection?.coverage.syncDevices(tx, p.protectedPersonId, { add: id }, now);
           return true;
         }
         if (row.personId !== p.protectedPersonId || row.kind !== 'WEAROS_WATCH')
@@ -239,20 +244,38 @@ export class CompanionService {
     await this.outbox.publish(TOPICS.notifyRequested, env);
   }
 
-  /** Aile ekranı: kişinin etkin cihazlarının son kurulum durumu (bildirmemiş cihaz listede yok). */
+  /**
+   * Aile ekranı: kişinin etkin cihazlarının son kurulum durumu (bildirmemiş cihaz listede yok). T-103: kurulumdan sonra
+   * geri alınan izinler canlılık sinyaliyle gelir (`health.missingPerms`) ve eksiklere eklenir.
+   */
   async setupStates(protectedPersonId: string): Promise<SetupStateView[]> {
     const rows = await this.db
-      .select({ id: device.id })
+      .select({ id: device.id, kind: device.kind, health: device.health, healthAt: device.healthAt })
       .from(device)
       .where(and(eq(device.protectedPersonId, protectedPersonId), isNull(device.revokedAt)));
     const out: SetupStateView[] = [];
     for (const r of rows) {
+      let view: SetupStateView | null = null;
       try {
         const v = await this.redis.get(setupKey(r.id));
-        if (v) out.push(JSON.parse(v) as SetupStateView);
+        if (v) view = JSON.parse(v) as SetupStateView;
       } catch (e) {
         this.log.warn(`Kurulum durumu okunamadı: ${safeError(e)}`);
       }
+      const reported = ((r.health as StoredHealth | null)?.missingPerms ?? [])
+        .map(setupRequirementOf)
+        .filter((m): m is string => m !== null);
+      if (view) out.push({ ...view, missing: [...new Set([...view.missing, ...reported])].sort() });
+      else if (reported.length)
+        out.push({
+          deviceId: r.id,
+          kind: r.kind,
+          step: 'DONE',
+          completed: true,
+          missing: [...new Set(reported)].sort(),
+          watchPaired: null,
+          updatedAt: r.healthAt!.toISOString(),
+        });
     }
     return out.sort((a, b) => a.deviceId.localeCompare(b.deviceId));
   }

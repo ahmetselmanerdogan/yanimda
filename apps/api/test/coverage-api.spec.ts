@@ -136,6 +136,8 @@ describe('GET devices / coverage', () => {
         voiceOrderManual: false,
         voiceNumberLast2: null,
         bridged: true,
+        health: null, // T-103: eski saat hiç bildirmedi
+        fallConfirmed: true,
       },
       expect.objectContaining({
         id: PHONE,

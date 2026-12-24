@@ -68,6 +68,31 @@ export interface SignalSource {
   batteryLifeH?: number | null;
   /** T-085 OEM: kayıttaki bağlantı yolu (ev ünitesi üzerinden gelen kolye, hattı düşen ev ünitesiyle birlikte düşer). */
   connectionPath?: ConnectionPath;
+  /** T-103: düşme algılama aile onayı bekliyor (Galaxy Watch); kapsamada düşme yeteneği sayılmaz. */
+  fallUnverified?: boolean;
+}
+
+/** T-103: saatin düşme algılama kaydının sonucu (HEARTBEAT `payload.health.fall`). */
+export type DeviceHealthFall = 'registered' | 'unsupported' | 'no-permission' | 'failed';
+/**
+ * T-103 cihaz sağlığı: HEARTBEAT `payload.health` (isteğe bağlı). Saat hepsini, telefon `missingPerms` ve `freeMb`
+ * gönderir; alan hiç gelmemişse sunucu davranışı değişmez.
+ */
+export interface DeviceHealth {
+  fall?: DeviceHealthFall;
+  missingPerms: string[];
+  screenLock?: boolean;
+  ttsTr?: boolean;
+  freeMb?: number;
+}
+/** Cihaz kartındaki sağlık özeti; bildirilmeyen alan null. */
+export interface DeviceHealthSummary {
+  fall: DeviceHealthFall | null;
+  missingPerms: string[];
+  screenLock: boolean | null;
+  ttsTr: boolean | null;
+  freeMb: number | null;
+  at: string | null;
 }
 
 /** Cihazın sunucuya ulaştığı yol (S1.6; device.device.connection_path). */
@@ -197,6 +222,12 @@ export interface DeviceSummary {
    * etkindir. Kaldırılmış WEAROS_WATCH aile tarafından yeniden eklenebilir (POST /devices/{id}/restore).
    */
   removedAt?: string | null;
+  /** T-103: son bildirilen cihaz sağlığı; hiç bildirmemiş (eski) cihazda null. */
+  health?: DeviceHealthSummary | null;
+  /** T-103: düşme algılama aile onayı aldı ya da onay gerekmiyor. false: Galaxy Watch, onay bekliyor. */
+  fallConfirmed?: boolean;
+  /** T-103: yeni cihazla değiştirilmiş cihazın geri alınabileceği son an (yoksa null; yalnız kaldırılmış cihazda). */
+  restorableUntil?: string | null;
 }
 
 /** GET /protected-persons/{id}/coverage */

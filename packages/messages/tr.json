@@ -560,6 +560,26 @@
     "channel": "family",
     "text": "{name} telefonunda bir izin eksik. Koruma tam çalışmayabilir; uygulamadan bakabilirsiniz."
   },
+  "F-PERM-WATCH": {
+    "channel": "family",
+    "text": "{name}: saatte bir izin eksik. Koruma tam çalışmayabilir; uygulamadan bakabilirsiniz."
+  },
+  "F-FALL-OFF": {
+    "channel": "family",
+    "text": "{name}: saatte düşme algılama çalışmıyor. Saati ve izinleri kontrol edin."
+  },
+  "F-WATCH-LOCK": {
+    "channel": "family",
+    "text": "{name}: saatte ekran kilidi var. Saat yeniden açılınca kilit açılmadan koruma başlamaz."
+  },
+  "F-TTS-MISSING": {
+    "channel": "family",
+    "text": "{name}: saatte Türkçe ses yok. Sesli uyarılar ton ve titreşimle verilir."
+  },
+  "F-STORAGE-LOW": {
+    "channel": "family",
+    "text": "{name}: cihazın boş alanı azaldı. Yer açın; yardım isteği saklanamayabilir."
+  },
   "O-NEW-SOS": {
     "channel": "console",
     "text": "Yeni SOS: {name}, {age}, {district}",

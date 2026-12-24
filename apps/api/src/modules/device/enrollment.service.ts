@@ -179,6 +179,17 @@ export function operatorCallerIdWarning(env: NodeJS.ProcessEnv = process.env): s
   return `OPERATOR_CALLER_IDS ${listed.size} numara içeriyor; giden arama numaralarından ${missing} tanesi listede yok (telefon yapılandırmasına eklenir)`;
 }
 
+/** Yeniden eşleşen / geri eklenen cihaz: iptal izleri ve önceki kurulumun bildirdikleri silinir. */
+export const FRESH_PAIRING = {
+  revokedAt: null,
+  replacedBy: null,
+  pushProvider: null,
+  pushToken: null,
+  pushSandbox: null,
+  health: null,
+  healthAt: null,
+} as const;
+
 const hashCode = (code: string) => createHash('sha256').update(`yanimda-invite:${code}`).digest('hex');
 const str = (v: unknown, max: number) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : undefined);
 
@@ -200,7 +211,7 @@ export class EnrollmentService {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(REDIS) private readonly redis: Pick<Redis, 'incr' | 'expire' | 'get'>,
-    @Inject(ProtectionService) private readonly protection: Pick<ProtectionService, 'settingsOf'>,
+    @Inject(ProtectionService) private readonly protection: Pick<ProtectionService, 'settingsOf' | 'coverage'>,
     @Optional() @Inject(RULES) rules?: RulesProvider,
     @Optional() @Inject('DEVICE_TOKEN_SECRET') secret?: string | DeviceTokenKeyring,
     /** T-085: sınır aşımında aileye F-DEVICE-LIMIT. */
@@ -306,11 +317,14 @@ export class EnrollmentService {
         // iptalden önce verilmiş token'lar geçersiz kalır (authenticate: iat >= enrolledAt).
         await tx
           .update(device)
-          .set({ ...fields, revokedAt: null, pushProvider: null, pushToken: null, pushSandbox: null })
+          .set({ ...fields, ...FRESH_PAIRING })
           .where(eq(device.id, req.deviceId));
       } else {
         await tx.insert(device).values({ id: req.deviceId, ...fields });
       }
+      // T-103 (cihaz-1): kapsama satırı ilk sinyali beklemez — eşleştirilip hiç açılmayan cihaz da "kapsama yok"
+      // hatırlatmasını, aile bildirimini ve operatör olayını başlatır.
+      await this.protection.coverage.syncDevices(tx, inv.protectedPersonId, { add: req.deviceId }, now);
       return { created: true, personId: inv.protectedPersonId };
     });
   }

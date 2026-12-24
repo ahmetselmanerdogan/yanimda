@@ -32,6 +32,7 @@ import {
   type RingRequest,
   UnsupportedSignalError,
 } from './device.types';
+import { fallUnverified } from './device-health';
 import { relayBridgeOf } from './device-push';
 import { PUSH, type PushOutcome, type PushPort, RecordingPush } from './push.port';
 
@@ -90,6 +91,8 @@ export class DeviceService {
         tier: sql<string | null>`coalesce(${device.tier}, ${deviceModel.tier})`,
         capabilities: deviceModel.capabilities,
         batteryLifeH: deviceModel.batteryLifeH,
+        model: device.model,
+        fallConfirmedAt: device.fallConfirmedAt,
       })
       .from(device)
       .leftJoin(deviceModel, sql`${deviceModel.id} = coalesce(${device.modelId}, ${device.kind})`)
@@ -105,6 +108,7 @@ export class DeviceService {
           tier: (r.tier as DeviceTier | null) ?? null,
           caps: r.capabilities ? capsOf(r.capabilities as CatalogCapabilities) : null,
           batteryLifeH: r.batteryLifeH ?? null,
+          fallUnverified: fallUnverified(r.kind, r.model, r.fallConfirmedAt),
         },
       ]),
     );
@@ -222,6 +226,8 @@ export interface DeviceProfile {
   tier: DeviceTier | null;
   caps: CoverageCapabilities | null;
   batteryLifeH: number | null;
+  /** T-103: Galaxy Watch, düşme algılama aile onayı bekliyor. */
+  fallUnverified: boolean;
 }
 
 /** Sunucunun sinyale eklediği cihaz profili: kayıt/katalog, yoksa adaptörün varsayılanları (kayıtsız simülatör). */
@@ -240,5 +246,6 @@ function sourceOf(adapter: DeviceAdapter, p?: DeviceProfile): SignalSource {
     },
     batteryLifeH: p?.batteryLifeH ?? null,
     ...(p?.connectionPath ? { connectionPath: p.connectionPath } : {}),
+    ...(p?.fallUnverified ? { fallUnverified: true } : {}),
   };
 }

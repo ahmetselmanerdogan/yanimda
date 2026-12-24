@@ -14,7 +14,7 @@ import {
   type SupervisorCoverage,
   TOPICS,
 } from '@yanimda/contracts';
-import { and, asc, eq, gte, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, gte, isNull, lt, type SQL, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { fail } from '../../common/catalog-error';
@@ -29,6 +29,15 @@ import {
   device,
   protectionState,
 } from '../../db/schema';
+import {
+  fallUnverified,
+  healthAlerts,
+  healthSummary,
+  mergeHealth,
+  newMissingPerms,
+  parseHealth,
+  type StoredHealth,
+} from '../device/device-health';
 import { type ChargeMark, learnChargingWindow } from './charge-learning';
 import {
   applySignal,
@@ -50,6 +59,7 @@ import {
   localDate,
   onHold,
   planCheck,
+  stateAtOf,
   stepLadders,
   toProtectionState,
   voiceOrderOf,
@@ -169,18 +179,98 @@ export class CoverageService {
 
   // ---- Yazma ----
 
-  /** Sinyalin olgularını işler ve kapsamayı sinyal anına (en yeni bilinen an) göre değerlendirir. */
+  /**
+   * Sinyalin olgularını işler ve kapsamayı sinyal anına (en yeni bilinen olay anı) göre değerlendirir. Canlılık alım
+   * anından (receivedAt): saati geri kalmış ama çalışan cihaz çevrimdışı sayılmaz (T-103).
+   */
   async applySignal(s: Signal): Promise<CoverageUpdate> {
     const at = new Date(s.occurredAt);
+    const seen = s.receivedAt ? new Date(s.receivedAt) : at;
     const ctx = await this.contextOf(s.protectedPersonId);
-    return this.db.transaction((tx) =>
-      this.evaluate(
+    return this.db.transaction(async (tx) => {
+      // Cihaz satırı kapsama satırından ÖNCE kilitlenir (kayıt ve kaldırma ile aynı sıra: kilitlenme yok).
+      if (s.kind === 'HEARTBEAT') await this.recordHealth(tx, s, at, ctx.sleep.timezone);
+      return this.evaluate(
         tx,
         s.protectedPersonId,
         ctx,
-        (f) => applySignal(f, s, at),
+        (f) => applySignal(f, s, at, seen),
         (f) => latest(f, at),
-      ),
+      );
+    });
+  }
+
+  /**
+   * T-103 cihaz sağlığı: HEARTBEAT `payload.health` cihaz satırına yazılır (yalnız daha yeni olay anı) ve durum kötüye
+   * döndüyse aileye bir kez bildirilir — aynı transaction'da outbox, geçiş satır kilidi altında bulunur. Alan yoksa
+   * (eski istemci) veya cihaz kayıtlı değilse hiçbir şey yapmaz.
+   */
+  private async recordHealth(tx: Tx, s: Signal, at: Date, timezone: string): Promise<void> {
+    const next = parseHealth(s.payload?.health);
+    if (!next || !UUID.test(s.deviceId) || !UUID.test(s.protectedPersonId)) return;
+    const [row] = await tx
+      .select({ health: device.health, healthAt: device.healthAt, category: device.category, kind: device.kind })
+      .from(device)
+      .where(
+        and(
+          eq(device.id, s.deviceId),
+          eq(device.protectedPersonId, s.protectedPersonId),
+          isNull(device.revokedAt),
+          isNull(device.retiredAt),
+        ),
+      )
+      .for('update');
+    if (!row || (row.healthAt && row.healthAt >= at)) return;
+    const prev = (row.health as StoredHealth | null) ?? null;
+    const merged = mergeHealth(prev, next);
+    await tx.update(device).set({ health: merged, healthAt: at }).where(eq(device.id, s.deviceId));
+    const category = (row.category ?? (row.kind.endsWith('PHONE') ? 'PHONE' : 'WATCH')) as DeviceCategory;
+    const day = localDate(at, timezone);
+    const send = (code: string, dedupeKey: string) => {
+      const req: NotifyRequest = { code, audience: 'FAMILY', protectedPersonId: s.protectedPersonId, dedupeKey };
+      return this.outbox.publish(
+        TOPICS.notifyRequested,
+        this.envelope(TOPICS.notifyRequested, s.protectedPersonId, at, req),
+        tx,
+      );
+    };
+    const alerts = healthAlerts(prev, merged, category);
+    for (const code of alerts) await send(code, `device-health:${s.deviceId}:${day}:${code}`);
+    // Kurulum durumundaki F-PERM ile aynı anahtar biçimi: aynı gün aynı eksik kümesi bir kez bildirilir. F-PERM
+    // "telefonunda" der; saat için F-PERM-WATCH. Aynı anda "düşme algılama çalışmıyor" gittiyse ikinci bildirim yok
+    // (o metin de izinleri söyler).
+    const missing = newMissingPerms(prev, merged);
+    if (missing.length && !alerts.includes('F-FALL-OFF'))
+      await send(
+        category === 'WATCH' ? 'F-PERM-WATCH' : 'F-PERM',
+        `setup-perm:${s.deviceId}:${at.toISOString().slice(0, 10)}:${missing.join(',')}`,
+      );
+  }
+
+  /**
+   * Kayıt / devralma / geri alma (T-103), çağıranın transaction'ında: yeni cihaz olgulara girer (hiç sinyal göndermemiş
+   * olsa da), çıkanlar silinir ve kapsama hemen hesaplanır. Kişinin kapsama satırı böylece kayıt anında açılır:
+   * eşleştirilip hiç açılmayan cihaz için de "kapsama yok" hatırlatması, aile bildirimi ve operatör olayı işler.
+   */
+  async syncDevices(
+    tx: Tx,
+    protectedPersonId: string,
+    change: { add?: string; remove?: string[] },
+    now = new Date(),
+  ): Promise<CoverageUpdate> {
+    const ctx = await this.contextOf(protectedPersonId, tx);
+    const [row] = change.add ? await deviceRows(tx, sql`d.id = ${change.add}::uuid`) : [];
+    return this.evaluate(
+      tx,
+      protectedPersonId,
+      ctx,
+      (f) => {
+        const devices = { ...f.devices };
+        for (const id of change.remove ?? []) delete devices[id];
+        if (row) devices[row.id] = rowFact(row, devices[row.id]);
+        return { ...f, devices };
+      },
+      () => now,
     );
   }
 
@@ -645,17 +735,18 @@ export class CoverageService {
 
   // ---- İç ----
 
-  private async contextOf(protectedPersonId: string, plan?: PlanWindow, weak?: ReadonlySet<string>) {
-    const sleep = await this.settings.settingsOf(protectedPersonId);
-    return { sleep, plan: plan ?? (await this.planOf(protectedPersonId)), weak: weak ?? (await this.weakKinds()) };
+  /** Açık transaction içinden çağrılırken `tx` verilmeli (ayrı bağlantı beklenmez). */
+  private async contextOf(protectedPersonId: string, tx: Pick<Db, 'select' | 'execute'> = this.db) {
+    const sleep = await this.settings.settingsOf(protectedPersonId, tx);
+    return { sleep, plan: await this.planOf(protectedPersonId, tx), weak: await this.weakKinds(tx) };
   }
 
   /**
    * T-085 OEM (S2.7): gecikmesi bozulan ortaklar (device.partner_status; ortak kodu = cihaz türü). Ortak sağlığını
    * PartnerHealthService yazar; kapsama yalnız "zayıf" nedenini ekler, seviyeyi değiştirmez.
    */
-  async weakKinds(): Promise<ReadonlySet<string>> {
-    const r = (await this.db.execute(
+  async weakKinds(tx: Pick<Db, 'execute'> = this.db): Promise<ReadonlySet<string>> {
+    const r = (await tx.execute(
       sql`SELECT partner FROM device.partner_status WHERE degraded_since IS NOT NULL`,
     )) as unknown as { rows: { partner: string }[] };
     return new Set(r.rows.map((x) => x.partner));
@@ -902,16 +993,10 @@ export async function deviceSummaries(
   if (!known) [state] = await q.select().from(coverageState).where(eq(coverageState.protectedPersonId, personId));
   const facts = known?.facts ?? factsOf(state);
   const rows = UUID.test(personId)
-    ? ((
-        (await q.execute(sql`
-          SELECT d.id::text AS id, d.kind, coalesce(d.category, m.category) AS category,
-                 coalesce(d.tier, m.tier) AS tier, d.body_location, d.nickname, d.voice_order, d.last_seen_at,
-                 d.battery_pct, d.charging, d.charging_since, d.on_wrist, d.connectivity, m.capabilities,
-                 m.battery_life_h, right(d.voice_number, 2) AS voice_last2, d.connection_path
-          FROM ${device} d LEFT JOIN device.device_model m ON m.id = coalesce(d.model_id, d.kind)
-          WHERE d.protected_person_id = ${personId}::uuid AND d.revoked_at IS NULL AND d.retired_at IS NULL
-          ORDER BY d.created_at, d.id`)) as unknown as { rows: DeviceRow[] }
-      ).rows ?? [])
+    ? await deviceRows(
+        q,
+        sql`d.protected_person_id = ${personId}::uuid AND d.revoked_at IS NULL AND d.retired_at IS NULL`,
+      )
     : [];
   const merged: Facts = { devices: { ...facts.devices }, bridgeSeenAt: facts.bridgeSeenAt };
   const meta = new Map<string, DeviceRow>();
@@ -952,6 +1037,8 @@ export async function deviceSummaries(
         voiceOrderManual: false as boolean,
         voiceNumberLast2: r?.voice_last2 ?? null,
         bridged: f.category !== 'PHONE' && f.bridged,
+        health: healthSummary(r?.health, r?.health_at ?? null),
+        fallConfirmed: !f.fallUnverified,
       } satisfies DeviceSummary,
     };
   });
@@ -995,6 +1082,24 @@ interface DeviceRow {
   /** Cihaza özel numaranın son iki hanesi (numaranın kendisi okunmaz). */
   voice_last2: string | null;
   connection_path?: string | null;
+  model: string | null;
+  health: StoredHealth | null;
+  health_at: Date | string | null;
+  fall_confirmed_at: Date | string | null;
+}
+
+/** Cihaz kaydı + katalog (sesli arama numarasının yalnız son iki hanesi). `where`: `d` = device.device. */
+async function deviceRows(q: Pick<Db, 'execute'>, where: SQL): Promise<DeviceRow[]> {
+  const r = (await q.execute(sql`
+    SELECT d.id::text AS id, d.kind, coalesce(d.category, m.category) AS category,
+           coalesce(d.tier, m.tier) AS tier, d.body_location, d.nickname, d.voice_order, d.last_seen_at,
+           d.battery_pct, d.charging, d.charging_since, d.on_wrist, d.connectivity, m.capabilities,
+           m.battery_life_h, right(d.voice_number, 2) AS voice_last2, d.connection_path, d.model,
+           d.health, d.health_at, d.fall_confirmed_at
+    FROM ${device} d LEFT JOIN device.device_model m ON m.id = coalesce(d.model_id, d.kind)
+    WHERE ${where}
+    ORDER BY d.created_at, d.id`)) as unknown as { rows: DeviceRow[] };
+  return r.rows ?? [];
 }
 
 const planWindowOf = (p: typeof chargingPlan.$inferSelect): PlanWindow => ({
@@ -1063,8 +1168,13 @@ function rowFact(r: DeviceRow, fact?: DeviceFact): DeviceFact {
         location: !!c.location?.available,
       }
     : DEFAULT_CAPS[category];
-  const seenAt = iso(r.last_seen_at);
-  const useFact = !!fact?.seenAt && (!seenAt || fact.seenAt >= seenAt);
+  // Kayıttaki last_seen_at olay anıdır: durum (takılı, şarj, pil) sırası olay anlarıyla, canlılık en yeni görülmeyle.
+  const rowAt = iso(r.last_seen_at);
+  const factAt = fact ? stateAtOf(fact) : null;
+  const useFact = !!factAt && (!rowAt || factAt >= rowAt);
+  const seen = fact?.seenAt && (!rowAt || fact.seenAt > rowAt) ? fact.seenAt : rowAt;
+  // Düşme kaydı: olgu (sinyal sırasında) ile satır aynı bildirimden gelir; satır yeniden eşleşmede de doğrudur.
+  const fall = r.health?.fall ?? fact?.fallState;
   return {
     id: r.id,
     kind: r.kind,
@@ -1072,7 +1182,8 @@ function rowFact(r: DeviceRow, fact?: DeviceFact): DeviceFact {
     tier: (r.tier ?? DEFAULT_TIER[category]) as DeviceTier,
     caps,
     batteryLifeH: r.battery_life_h,
-    seenAt: useFact ? fact!.seenAt : seenAt,
+    seenAt: seen,
+    stateAt: useFact ? factAt : rowAt,
     onBody: useFact ? fact!.onBody : r.on_wrist,
     charging: useFact ? fact!.charging : r.charging,
     chargingSince: useFact ? fact!.chargingSince : iso(r.charging_since),
@@ -1083,14 +1194,18 @@ function rowFact(r: DeviceRow, fact?: DeviceFact): DeviceFact {
     ...(fact?.lineDown !== undefined ? { lineDown: fact.lineDown } : {}),
     ...(fact?.powerLoss !== undefined ? { powerLoss: fact.powerLoss } : {}),
     ...(fact?.viaHomeUnit || r.connection_path === 'HOME_UNIT' ? { viaHomeUnit: true } : {}),
+    ...(fall ? { fallState: fall } : {}),
+    ...(fallUnverified(r.kind, r.model, r.fall_confirmed_at) ? { fallUnverified: true } : {}),
   };
 }
 
-/** Değerlendirme anı: en yeni görülme (sinyal anı dahil). */
+/** Değerlendirme anı: bilinen en yeni olay anı (sinyal anı dahil). Canlılık (seenAt) alım anıdır, buraya girmez. */
 function latest(f: Facts, at: Date): Date {
   let t = at.getTime();
-  for (const d of Object.values(f.devices)) if (d.seenAt) t = Math.max(t, Date.parse(d.seenAt));
-  if (f.bridgeSeenAt) t = Math.max(t, Date.parse(f.bridgeSeenAt));
+  for (const d of Object.values(f.devices)) {
+    const s = stateAtOf(d);
+    if (s) t = Math.max(t, Date.parse(s));
+  }
   return new Date(t);
 }
 

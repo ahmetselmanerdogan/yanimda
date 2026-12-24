@@ -1877,7 +1877,7 @@ paths:
         köprüsü. Bağlantı: ONLINE (< kural paketi coverage.onlineMin.A, 15 dk), NO_CONNECTION (<6 saat), LOST.
         Operasyon rolleri (OPERATOR, SUPERVISOR, ADMIN) her kişiyi; aile (consumers FAMILY, T-061) yalnız kendi kişisini
         görür (başkasınınki 404) ve ek olarak `location` alır (konum paylaşımı açıksa son 24 saatteki son konum).
-        Kişiden henüz sinyal gelmediyse 404.
+        Cihaz eşleştirilince (ilk sinyali beklemeden) UNPROTECTED ile başlar; kişinin hiç cihazı olmadıysa 404.
       operationId: getProtectionStatus
       security: [{ operatorToken: [] }, { userToken: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
@@ -2465,7 +2465,8 @@ paths:
       summary: Kurulum sihirbazı ilerlemesi (aile uygulamasına). B-02, T-042
       description: |
         Son durum saklanır (aile `GET /protected-persons/{id}/setup-state`). `completed=true` ve `missing` boş değilse
-        aileye F-PERM bildirimi (aynı gün aynı eksik kümesi için bir kez).
+        aileye F-PERM bildirimi (aynı gün aynı eksik kümesi için bir kez). Kurulumdan sonra geri alınan izinler
+        HEARTBEAT `payload.health.missingPerms` ile gelir ve aynı listeye eklenir (T-103).
       operationId: putSetupState
       security: [{ deviceToken: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
@@ -3755,6 +3756,32 @@ components:
           format: date-time
           description: |
             Yalnız `includeRemoved=true` listesinde: kaldırılma zamanı, etkin cihazda null. Alan yoksa cihaz etkindir.
+        health:
+          description: |
+            T-103 cihazın son bildirdiği sağlık (HEARTBEAT `payload.health`); hiç bildirmemiş (eski) cihazda null.
+            Bildirilmeyen alan null ("doğrulanmadı").
+          oneOf: [{ $ref: '#/components/schemas/DeviceHealthSummary' }, { type: 'null' }]
+        fallConfirmed:
+          type: boolean
+          description: |
+            T-103 düşme algılama aile onayı aldı ya da bu cihazda onay gerekmiyor. false: Galaxy Watch, aile saatte
+            açtığını onaylamadı (`POST /protected-persons/{id}/devices/{deviceId}/fall-confirm`) — kapsamada düşme sayılmaz.
+        restorableUntil:
+          type: [string, 'null']
+          format: date-time
+          description: T-103 yalnız kaldırılmış cihazda — yeni cihazla değiştirildiyse geri alınabileceği son an
+    DeviceHealthSummary:
+      type: object
+      required: [fall, missingPerms, screenLock, ttsTr, freeMb, at]
+      properties:
+        fall:
+          description: Düşme algılama kaydı; registered dışındaki değerde kapsamada düşme sayılmaz
+          enum: [registered, unsupported, no-permission, failed, null]
+        missingPerms: { type: array, items: { type: string } }
+        screenLock: { type: [boolean, 'null'] }
+        ttsTr: { type: [boolean, 'null'] }
+        freeMb: { type: [integer, 'null'], minimum: 0 }
+        at: { type: [string, 'null'], format: date-time }
     CoverageView:
       type: object
       required: [level, since, reasons, capabilities, devices]

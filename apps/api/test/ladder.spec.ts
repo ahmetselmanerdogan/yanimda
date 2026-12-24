@@ -226,6 +226,7 @@ describe('S5.2 / S5.4 süre tablosu (kural paketi)', () => {
     expect(ladderOf(pack)).toEqual({
       autoAnswerSec: 10,
       unclaimedSupervisorSec: 90,
+      deviceFallbackCallSec: 20, // T-103 sesli yedek yol
       unclaimedVoiceContact: { enabled: false, afterSec: 180, phrase: 'V-NO-OPERATOR' },
       awayFromHomeM: 200,
       operatorPrompt: { windowSec: 60, tts: 'W-OP-PROMPT' }, // T-089 operatörün "Soru gönder" komutu
