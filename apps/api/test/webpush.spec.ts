@@ -31,7 +31,7 @@ afterAll(async () => {
 const keys = { p256dh: 'p', auth: 'a' };
 const alert: SupervisorAlert = {
   code: 'O-DISPATCH-NO-ARRIVAL',
-  eventId: 'e1',
+  eventId: '0190a0b0-0000-7000-8000-0000000000e1',
   eventType: 'SOS',
   at: new Date().toISOString(),
 };
@@ -43,8 +43,24 @@ describe('web push', () => {
     expect(await push.onAlert(alert)).toBe(1);
     expect(sent.map((s) => s.endpoint)).toEqual(['https://push.example/s1']);
     const p = JSON.parse(sent[0]!.payload) as { body: string; urgent: boolean; url: string };
-    expect(p).toMatchObject({ urgent: true, url: '/supervisor' });
+    expect(p).toMatchObject({ urgent: true, url: `/konsol?event=${alert.eventId}` });
     expect(p.body).toContain('SOS');
+  });
+
+  it('T-104: güvenlik ağı uyarıları acil; olaysız ya da ortak uyarısı amir panosunu açar', async () => {
+    await push.register('sup-1', ['SUPERVISOR'], { endpoint: 'https://push.example/s1', keys });
+    const last = () => JSON.parse(sent.at(-1)!.payload) as { urgent: boolean; url: string; body: string };
+    for (const code of ['O-P1-UNCLAIMED', 'O-112-DEADLINE', 'O-FIRST-CALL-LATE', 'O-EMERGENCY-NO-112']) {
+      await push.onAlert({ ...alert, code });
+      expect(last()).toMatchObject({ urgent: true, url: `/konsol?event=${alert.eventId}` });
+      expect(last().body).not.toContain('{');
+    }
+    await push.onAlert({ ...alert, code: 'O-NO-OPERATOR', eventId: null, eventType: 'SYSTEM' });
+    expect(last()).toMatchObject({ urgent: true, url: '/supervisor', body: 'Müsait operatör yok.' });
+    await push.onAlert({ ...alert, code: 'O-OEM-LATENCY', eventId: 'partner:acme', eventType: 'PARTNER' });
+    expect(last()).toMatchObject({ urgent: false, url: '/supervisor' });
+    await push.onAlert({ ...alert, code: 'O-WELLNESS-MISSED' });
+    expect(last().url).toBe('/yonetim');
   });
 
   it('410 dönen abonelik silinir; geçersiz endpoint 400; bırakma', async () => {
