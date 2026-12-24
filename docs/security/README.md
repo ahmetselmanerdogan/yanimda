@@ -12,6 +12,7 @@ Güncel durum: **%92,6 (187/202), hedef (%90) repodaki kanıtla karşılandı; d
 | [tehdit-modeli.md](tehdit-modeli.md) | STRIDE tehdit modeli, güven sınırı diyagramı (1.1.4), bileşen güvenlik analizi (1.1.5), izleme |
 | [sdlc.md](sdlc.md) | Uygulanan güvenli SDLC: aşama başına etkinlik ve kanıt dosyası, CI kapıları, inceleme, bağımlılık, sürüm imzası (1.1.1) |
 | [saklama.md](saklama.md) | Veri sınıfı başına saklama süresi ve mekanizma, temizlik işi, kişisel veri dışa aktarma kararı, KVKK başvuru süreci (8.3.2, 8.3.8) |
+| [aktarim-envanteri.md](aktarim-envanteri.md) | Hangi alan hangi dış servise gider (FCM, APNs, Twilio, Google, iyzico, Stripe), aktarım kuralları, açık hukuk kararları |
 | [hesap-kurtarma.md](hesap-kurtarma.md) | Parola ve OTP kaybında kurtarma: operations (yönetici destekli, dört göz), consumers (self-servis), kimlik doğrulama adımları (2.5.6, 2.5.7) |
 | [dns-envanteri.md](dns-envanteri.md) | DNS envanteri, sökme sırası, aylık alt alan adı devralma denetimi (10.3.3) |
 | [risk-kabulleri.md](risk-kabulleri.md) | Risk kabulü kaydı: bellekte silme (8.3.6), consumers oturum süreleri (3.3.2), `sessionStorage` token (8.2.2) — hepsi sahip onayı bekliyor |

@@ -474,10 +474,6 @@
     "channel": "family",
     "text": "Yakınınız"
   },
-  "F-ADDRESS-UNKNOWN": {
-    "channel": "family",
-    "text": "konum bilinmiyor"
-  },
   "F-TEST-QUEUED": {
     "channel": "family",
     "text": "Test: {name} için test çağrısı operatörümüze ulaştı."

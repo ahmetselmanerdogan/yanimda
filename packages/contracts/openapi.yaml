@@ -1068,8 +1068,8 @@ paths:
       summary: Test çağrısı — TEST olayı (P4, 112'siz, kurulum metni). C-05, T-063
       description: |
         Aile (kendi kişisi) veya yönetici. `Idempotency-Key` aynı isteği aynı olaya bağlar. Açık olay varsa 409; son
-        10 dakikada test yapıldıysa 429. Aileye yalnız test bildirimleri gider (F-TEST-QUEUED, F-TEST-DONE); test
-        olayı metriklere girmez.
+        10 dakikada test yapıldıysa 429. Aileye yalnız test bildirimleri gider (F-TEST-QUEUED; kapanınca
+        F-TEST-DONE, sonuçsuzsa F-TEST-FAILED); test olayı metriklere girmez.
       operationId: requestTestSos
       security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
       parameters:
@@ -1215,8 +1215,8 @@ paths:
     post:
       summary: Bildirim gösterildi (teslim onayı). D-08, T-053
       description: |
-        Push veri alanındaki `notificationId` ile. Bilgi bildirimlerinde 10 sn içinde onay gelmezse ilk yakına SMS
-        gönderilir; onay bunu iptal eder. Başka hesabın bildirimi 404.
+        Push veri alanındaki `notificationId` ile. Bilgi bildirimlerinde 10 sn içinde onay gelmezse ilk yakına (rehber
+        boşsa ya da ödeme / üyelik bildirimiyse hesap sahibine) SMS gönderilir; onay bunu iptal eder. Başka hesabın bildirimi 404.
       operationId: ackNotification
       security: [{ userToken: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
@@ -3431,7 +3431,7 @@ components:
       properties:
         day: { type: string, format: date, description: Kişinin yerel günü }
         steps: { type: [integer, 'null'] }
-        hrMin: { type: [integer, 'null'] }
+        hrMin: { type: [integer, 'null'], description: Nabız alanları değer kuralları kapalıyken hep null (T-106) }
         hrAvg: { type: [integer, 'null'] }
         hrMax: { type: [integer, 'null'] }
         wristMinutes: { type: integer }

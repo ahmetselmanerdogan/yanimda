@@ -230,7 +230,7 @@ API durumsuz Bearer token kullanır (çerez yok); konsol `oidc-client-ts` PKCE.
 | 7.3.1 | Log enjeksiyonu önlenir | ✅ | Log'a yalnız doğrulanmış kimlik/tür değerleri girer. |
 | 7.3.3 | Log'lar değiştirilemez | ✅ | Loki/Grafana dışa kapalı, `audit.log` yalnız eklenebilir (tetikleyici). Kanıt: `altyapi-kanit.md`. |
 | 7.3.4 | Saat eşitleme | ✅ | chrony + bulut NTP + UTC (`user_data.sh.tftpl`), `ClockNotSynchronised` / `ClockSkew` uyarıları (`infra/monitoring/alerts.yml`). |
-| 7.4.1 | Beklenmeyen hatada genel mesaj | ✅ | `problem.filter.ts:35-38` ("Internal error"); `test/problem-filter.spec.ts`. |
+| 7.4.1 | Beklenmeyen hatada genel mesaj | ✅ | `problem.filter.ts` (A-ERR-INTERNAL katalog metni; çatının iletisi ve istek yolu dışarı çıkmaz); `test/problem-filter.spec.ts`. |
 | 7.4.2 | Tutarlı hata yönetimi | ✅ | Global `ProblemFilter` (`api/main.ts:12`), RFC 7807. |
 | 7.4.3 | Son çare işleyici | ✅ | `@Catch()` tümü. |
 

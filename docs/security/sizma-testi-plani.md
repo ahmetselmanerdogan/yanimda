@@ -20,7 +20,7 @@ Ortam: **staging** (üretimle aynı imaj ve yapılandırma, sentetik veri). Alan
 | WebSocket | `wss://api.staging.yanimda.app/v1/ws/queue` | Kimliksiz bağlantıdan veri alma, süresi dolmuş/yanlış realm token'ı, token yenilemede kimlik değiştirme, büyük/bozuk mesaj, bağlantı tüketme |
 | Operatör konsolu | `https://console.staging.yanimda.app` | XSS (olay notu, kişi adı, adres alanları), CSP/başlıklar (G-5), oturum ve çıkış, token saklama, eğitim modu ayrımı |
 | Keycloak | `https://auth.staging.yanimda.app` (`operations`, `consumers`) | OTP atlatma, kaba kuvvet ve hesap kilitleme, yönlendirme URI'leri (G-20), parola politikası (G-9), kullanıcı sayımı, yönetici konsolunun dışarıdan erişimi |
-| CPaaS webhook'ları | `/v1/webhooks/cpaas/{kind}`, `/v1/webhooks/notify/sms` | İmza atlatma (URL/parametre kanonikleştirme, `CPAAS_WEBHOOK_BASE` uyumsuzluğu), tekrar oynatma (G-17), TwiML enjeksiyonu |
+| CPaaS webhook'ları | `/v1/webhooks/cpaas/{kind}`, `/v1/webhooks/notify/{sms,voice,voice-repeat}` | İmza atlatma (URL/parametre kanonikleştirme, `CPAAS_WEBHOOK_BASE` uyumsuzluğu), tekrar oynatma (G-17), TwiML enjeksiyonu |
 | Aile uygulaması (Flutter) | iOS + Android staging derlemesi | MASVS: depolama, ağ (sertifika sabitleme, `sertifika-sabitleme.md`), kimlik doğrulama (AppAuth/PKCE), başka ailenin kişisine erişim, bildirim içeriğinde PII |
 | Eşlikçi telefon uygulamaları | iOS (`yanimda-ios`), Android (`yanimda-android`) | Cihaz token'ının saklanması (Keychain/Keystore), sabitleme, root/jailbreak uyarısı, SOS çevrimdışı kuyruk, yerel log'da PII |
 | Wear OS saat | `yanimda-wear` staging derlemesi | Token saklama, telefon–saat iletişimi, sabitleme, ADB/debug yüzeyi |
