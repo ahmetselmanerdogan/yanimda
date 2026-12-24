@@ -77,7 +77,7 @@ Konsolda 112 adımı:
    "Okundu" işaretlenir.
 4. "Sabit hattan aradım" (A) adımı arandı olarak işaretler (CPaaS araması açılmaz).
 5. Sonuç **elle** girilir (1 ulaşıldı, 2 cevap yok, 3 meşgul, 4 yanlış numara); 112'nin söyledikleri nota yazılır.
-   Ulaşıldı → olay "112 yönlendirildi".
+   Ulaşıldı → olay "112 arandı".
 
 Doğrudan 112'ye aktarma (Ctrl+1, gerekçe zorunlu) aynı adıma götürür.
 
