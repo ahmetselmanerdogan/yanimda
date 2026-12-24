@@ -20,7 +20,8 @@ const firstMatch = (text: string, terms: string[] = []) => terms.find((t) => tex
  * D-12 ön eleme cevabı (Twilio Gather: `Digits`, `SpeechResult`, `Confidence`):
  *  - tuş: kabul tuşu (1) → OK, başka tuş → UNCLEAR
  *  - konuşma: yardım terimi (hayır, yardım, değil …) → HELP (güvenden bağımsız, önce bakılır); kabul terimi
- *    (evet, iyiyim) ve güven ≥ minConfidence → OK; diğer → UNCLEAR. Eşleşme kelime başında ("nevet" değil).
+ *    (iyiyim) ve güven ≥ minConfidence → OK; diğer → UNCLEAR. Eşleşme kelime başında. "Evet" kabul değildir:
+ *    çoğu kişi telefonu "Evet, buyurun" diye açar. Güven değeri gelmediyse konuşma kabul sayılmaz.
  *  - hiçbiri → NO_ANSWER
  * Şüphede operatör: OK yalnız açık kabulde.
  */
@@ -38,7 +39,7 @@ export function classifyScreening(p: Record<string, string>, cfg: ScreeningConfi
   const help = firstMatch(text, cfg.helpIf);
   if (help) return { status: 'HELP', input: 'SPEECH', matched: help, confidence };
   const ok = firstMatch(text, cfg.acceptIf);
-  if (ok && (confidence === null || confidence >= (cfg.minConfidence ?? 0)))
+  if (ok && confidence !== null && confidence >= (cfg.minConfidence ?? 0))
     return { status: 'OK', input: 'SPEECH', matched: ok, confidence };
   return { status: 'UNCLEAR', input: 'SPEECH', matched: null, confidence };
 }

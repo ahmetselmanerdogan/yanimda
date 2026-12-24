@@ -130,7 +130,12 @@ describe('Kabul: FakeProvider ile 3 senaryo', () => {
     expect(ok.actorKind).toBe('SYSTEM');
     expect(ok.note).toBe('sesli ön eleme: iyiyim (SPEECH)');
     expect(ev.transitions.find((x) => x.to === 'CLOSED')!.actorKind).toBe('SYSTEM');
-    expect(await rowOf(id)).toMatchObject({ status: 'OK', input: 'SPEECH', matched: 'evet', call_status: 'completed' });
+    expect(await rowOf(id)).toMatchObject({
+      status: 'OK',
+      input: 'SPEECH',
+      matched: 'iyiyim',
+      call_status: 'completed',
+    });
     expect(timers.pendingIds()).toEqual([]);
     // yanlış alarm sayacına (kullanıcı iptali) yazılmaz: kişi sesle "iyiyim" dedi, olay OK teyitli
     const fa = await h.rows("SELECT 1 FROM event.outbox WHERE topic = 'event.false_alarm'");
@@ -163,6 +168,7 @@ describe('Diğer sonuçlar', () => {
     ['8', 'NO_ANSWER', null, 'OPERATOR_QUEUE'],
     ['7', 'HELP', 'SPEECH', 'OPERATOR_QUEUE'],
     ['4', 'UNCLEAR', 'SPEECH', 'OPERATOR_QUEUE'],
+    ['3', 'UNCLEAR', 'SPEECH', 'OPERATOR_QUEUE'], // "Evet, buyurun": telefonu açma sözü, kabul değil
     ['1', 'NO_ANSWER', null, 'OPERATOR_QUEUE'],
     ['9', 'FAILED', null, 'OPERATOR_QUEUE'],
   ])('son hane %s → %s (%s) → %s', async (last, status, input, state) => {
@@ -440,22 +446,43 @@ describe('Öğrenme modu ve operatör örneklemesi (ilk ay)', () => {
 
 describe('classifyScreening (saf)', () => {
   const cfg: ScreeningConfig = {
-    acceptIf: ['evet', 'iyiyim'],
-    helpIf: ['hayır', 'yardım', 'imdat', 'değil', 'kötü'],
+    // Tablo gerçek kural paketinin sözleriyle koşar.
+    acceptIf: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.acceptIf,
+    helpIf: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.helpIf!,
     acceptDigits: ['1'],
-    minConfidence: 0.5,
+    minConfidence: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.minConfidence!,
   };
+  it('kural paketi: yalnız "iyiyim" kabul, güven 0,6; iki ön eleme aynı sözleri kullanır', () => {
+    expect(cfg).toMatchObject({ acceptIf: ['iyiyim'], minConfidence: 0.6 });
+    const vital = rule(BASE.rules, 'HEART_ANOMALY').autoVoiceScreening!;
+    expect(vital).toMatchObject({ acceptIf: cfg.acceptIf, helpIf: cfg.helpIf, minConfidence: 0.6, speech: true });
+  });
   it.each([
     [{ Digits: '1' }, 'OK', 'DTMF', '1'],
     [{ Digits: '2' }, 'UNCLEAR', 'DTMF', null],
-    [{ SpeechResult: 'EVET.', Confidence: '0.9' }, 'OK', 'SPEECH', 'evet'],
+    [{ SpeechResult: 'EVET.', Confidence: '0.9' }, 'UNCLEAR', 'SPEECH', null],
+    [{ SpeechResult: 'Evet, buyurun', Confidence: '0.95' }, 'UNCLEAR', 'SPEECH', null],
+    [{ SpeechResult: 'Alo, efendim', Confidence: '0.95' }, 'UNCLEAR', 'SPEECH', null],
+    [{ SpeechResult: 'İYİYİM', Confidence: '0.6' }, 'OK', 'SPEECH', 'iyiyim'],
+    [{ SpeechResult: 'iyiyim', Confidence: '0.59' }, 'UNCLEAR', 'SPEECH', null],
+    // E1: yardım sözü her zaman kabulden önce.
+    [{ SpeechResult: 'evet düştüm', Confidence: '0.9' }, 'HELP', 'SPEECH', 'düştüm'],
+    [{ SpeechResult: 'iyiyim ama düşdüm', Confidence: '0.9' }, 'HELP', 'SPEECH', 'düşdüm'],
+    [{ SpeechResult: 'Ambulans çağırın', Confidence: '0.4' }, 'HELP', 'SPEECH', 'ambulans'],
+    [{ SpeechResult: 'iyiyim göğsümde ağrı var', Confidence: '0.9' }, 'HELP', 'SPEECH', 'ağrı'],
+    [{ SpeechResult: 'ağrım var', Confidence: '0.9' }, 'HELP', 'SPEECH', 'ağrı'],
+    [{ SpeechResult: 'yerden kalkamıyorum', Confidence: '0.9' }, 'HELP', 'SPEECH', 'kalkamıyorum'],
+    [{ SpeechResult: 'nefes alamıyorum', Confidence: '0.9' }, 'HELP', 'SPEECH', 'nefes'],
+    [{ SpeechResult: 'çok fenayım', Confidence: '0.9' }, 'HELP', 'SPEECH', 'fena'],
+    [{ SpeechResult: 'hastayım', Confidence: '0.9' }, 'HELP', 'SPEECH', 'hasta'],
+    [{ SpeechResult: 'kan var', Confidence: '0.9' }, 'HELP', 'SPEECH', 'kan'],
     [{ SpeechResult: 'İyiyim kızım', Confidence: '0.8' }, 'OK', 'SPEECH', 'iyiyim'],
     [{ SpeechResult: 'iyi değilim', Confidence: '0.9' }, 'HELP', 'SPEECH', 'değil'],
     [{ SpeechResult: 'evet ama yardım lazım', Confidence: '0.9' }, 'HELP', 'SPEECH', 'yardım'],
     [{ SpeechResult: 'Hayır', Confidence: '0.2' }, 'HELP', 'SPEECH', 'hayır'],
     [{ SpeechResult: 'evet', Confidence: '0.3' }, 'UNCLEAR', 'SPEECH', null],
-    [{ SpeechResult: 'evet' }, 'OK', 'SPEECH', 'evet'],
-    [{ SpeechResult: 'nevet' }, 'UNCLEAR', 'SPEECH', null],
+    [{ SpeechResult: 'iyiyim' }, 'UNCLEAR', 'SPEECH', null], // güven değeri yok: kabul edilmez
+    [{ SpeechResult: 'niyiyim', Confidence: '0.9' }, 'UNCLEAR', 'SPEECH', null],
     [{ SpeechResult: '' }, 'NO_ANSWER', null, null],
     [{}, 'NO_ANSWER', null, null],
   ])('%j → %s', (p, status, input, matched) => {
@@ -486,21 +513,48 @@ describe('Webhook ucu ve Twilio', () => {
     expect((await events.get(id)).state).toBe('CLOSED');
   });
 
-  it('TwiML: DTMF + konuşma (tr-TR), soru bir kez tekrarlanır, boş sonuçta da action çağrılır', () => {
+  it('TwiML iki aşama: soru okunurken yalnız tuş, sonra konuşma + tuş; bir kez baştan, boşta da action çağrılır', () => {
     const x = screenTwiml({
       ask: t('V-SCREEN-ASK'),
+      listen: t('V-SCREEN-LISTEN'),
       gatherUrl: 'https://api.test/v1/webhooks/screening/gather?s=1&x=2',
-      hints: ['evet', 'iyiyim'],
+      hints: ['iyiyim', 'yardım'],
       digits: 1,
     });
+    const g = x.match(/<Gather [^>]*>.*?<\/Gather>/g)!;
+    expect(g.map((y) => /input="([^"]+)"/.exec(y)![1])).toEqual(['dtmf', 'dtmf speech', 'dtmf', 'dtmf speech']);
+    // Soru, konuşma dinlenirken okunmaz: "iyiyim deyin" kendi sesimizden kabul sayılmasın.
+    for (const y of g.filter((z) => z.includes('speech'))) {
+      expect(y).not.toContain('iyiyim deyin');
+      expect(y).toContain('Sizi dinliyorum.');
+      expect(y).toContain('hints="iyiyim, yardım"');
+      expect(y).toContain('language="tr-TR"');
+    }
+    expect(g[0]).toContain('iyiyim deyin');
+    expect(x.match(/actionOnEmptyResult="true"/g)).toHaveLength(1);
+    expect(g[3]).toContain('actionOnEmptyResult="true"');
+    expect(g.every((y) => y.includes('numDigits="1"') && y.includes('s=1&amp;x=2'))).toBe(true);
+    expect(x).toContain('1&apos;e basın');
+  });
+
+  it('speech: false → yalnız tuş dinlenir, soru "iyiyim deyin" demez', async () => {
+    const x = screenTwiml({
+      ask: 'soru',
+      gatherUrl: 'https://api.test/g',
+      hints: ['iyiyim'],
+      digits: 1,
+      speech: false,
+    });
     expect(x.match(/<Gather /g)).toHaveLength(2);
-    expect(x).toContain('input="dtmf speech"');
-    expect(x).toContain('language="tr-TR"');
-    expect(x).toContain('numDigits="1"');
-    expect(x).toContain('hints="evet, iyiyim"');
+    expect(x).not.toContain('speech');
+    expect(x).not.toContain('hints');
     expect(x).toContain('actionOnEmptyResult="true"');
-    expect(x).toContain('s=1&amp;x=2');
-    expect(x).toContain('&apos;evet&apos;');
+
+    setup(packWith((r) => (rule(r, 'INACTIVITY').autoVoiceScreening!.speech = false)));
+    const id = await inactivityUnanswered('2');
+    await settle();
+    expect(fake.screens).toEqual([{ to: phone('2'), text: t('V-SCREEN-ASK-KEYS') }]);
+    expect(await rowOf(id)).toMatchObject({ status: 'OK', input: 'DTMF', matched: '1' });
   });
 
   it('TwilioProvider.screenCall: arama TwiML ile, durum geri çağrısı, numara gövdede yalnız To', async () => {

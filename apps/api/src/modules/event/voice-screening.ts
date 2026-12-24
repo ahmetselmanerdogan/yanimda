@@ -11,7 +11,7 @@ export type ScreeningStatus = 'OK' | 'HELP' | 'UNCLEAR' | 'NO_ANSWER' | 'FAILED'
 export interface ScreeningResult {
   status: ScreeningStatus;
   input?: 'DTMF' | 'SPEECH' | null;
-  /** Eşleşen katalog terimi (ör. "evet"); ham konuşma dökümü tutulmaz. */
+  /** Eşleşen katalog terimi (ör. "iyiyim"); ham konuşma dökümü tutulmaz. */
   matched?: string | null;
   confidence?: number | null;
   /** Ör. TIMEOUT, CALL_<durum>. */

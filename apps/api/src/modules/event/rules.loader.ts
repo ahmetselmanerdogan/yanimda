@@ -31,6 +31,8 @@ export interface AutoVoiceScreening {
   helpIf?: string[];
   acceptDigits?: string[];
   minConfidence?: number;
+  /** false: konuşma tanıma kapalı, yalnız tuş (`<phrase>-KEYS` metni). Varsayılan true. */
+  speech?: boolean;
   timeoutSec?: number;
   /** Öğrenme modunda (ilk ay) OK sonuçlarının operatöre CALLBACK olarak düşen oranı. */
   operatorSampleRate?: number;

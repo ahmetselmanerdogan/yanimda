@@ -57,6 +57,10 @@ export interface ScreenRequest {
   hints: string[];
   /** Beklenen tuş sayısı. */
   digits: number;
+  /** false: konuşma dinlenmez (ses tanıma sağlayıcısına gitmez), yalnız tuş. */
+  speech?: boolean;
+  /** Konuşma dinlenmeye başlarken okunan kısa söz ("Sizi dinliyorum."). */
+  listen?: string;
   ringTimeoutSec: number;
   urls: { gather: string; status: string };
 }
@@ -146,17 +150,30 @@ export function conferenceTwiml(room: string, o: { endOnExit: boolean; recording
 export const EMPTY_TWIML = '<?xml version="1.0" encoding="UTF-8"?><Response/>';
 
 /**
- * T-072 ön eleme TwiML'i: soru `<Gather input="dtmf speech" language="tr-TR">` içinde okunur; cevap yoksa bir kez
- * tekrarlanır, ikinci de boşsa `actionOnEmptyResult` ile action yine çağrılır (cevapsız). Konuşma tanıma Twilio'nun
- * (Google) tr-TR modeli; ipuçları kabul/yardım terimleri.
+ * T-072 / T-106 ön eleme TwiML'i, iki aşama: soru okunurken yalnız tuş dinlenir (`input="dtmf"`), soru bitince
+ * konuşma + tuş. Soru "iyiyim deyin" dediği için aynı aşamada dinlense hoparlörden dönen kendi sesi kabul sayılabilirdi.
+ * İkinci aşama kısa bir sözle başlar (`listen`): soru biter bitmez konuşan kişi yeniden söyleyeceğini anlar. Cevap
+ * yoksa bir kez baştan; ikinci de boşsa `actionOnEmptyResult` ile action yine çağrılır (cevapsız). `speech: false` →
+ * tek aşama, yalnız tuş. Konuşma tanıma Twilio'nun tr-TR modeli; ipuçları kabul/yardım terimleri.
  */
-export function screenTwiml(o: { ask: string; gatherUrl: string; hints: string[]; digits: number }): string {
-  const say = `<Say language="tr-TR" voice="Polly.Filiz">${xml(o.ask)}</Say>`;
-  const gather = (last: boolean) =>
-    `<Gather input="dtmf speech" language="tr-TR" numDigits="${o.digits}" timeout="6" speechTimeout="auto"` +
-    ` hints="${xml(o.hints.join(', '))}" action="${xml(o.gatherUrl)}" method="POST"` +
-    `${last ? ' actionOnEmptyResult="true"' : ''}>${say}</Gather>`;
-  return `<?xml version="1.0" encoding="UTF-8"?><Response>${gather(false)}${gather(true)}</Response>`;
+export function screenTwiml(o: {
+  ask: string;
+  gatherUrl: string;
+  hints: string[];
+  digits: number;
+  speech?: boolean;
+  listen?: string;
+}): string {
+  const say = (s?: string) => (s ? `<Say language="tr-TR" voice="Polly.Filiz">${xml(s)}</Say>` : '');
+  const common = `numDigits="${o.digits}" action="${xml(o.gatherUrl)}" method="POST"`;
+  const empty = (last: boolean) => (last ? ' actionOnEmptyResult="true"' : '');
+  const ask = (timeout: number, last: boolean) =>
+    `<Gather input="dtmf" ${common} timeout="${timeout}"${empty(last)}>${say(o.ask)}</Gather>`;
+  const listen = (last: boolean) =>
+    `<Gather input="dtmf speech" language="tr-TR" ${common} timeout="6" speechTimeout="auto"` +
+    ` hints="${xml(o.hints.join(', '))}"${empty(last)}>${say(o.listen)}</Gather>`;
+  const round = (last: boolean) => (o.speech === false ? ask(6, last) : ask(1, false) + listen(last));
+  return `<?xml version="1.0" encoding="UTF-8"?><Response>${round(false)}${round(true)}</Response>`;
 }
 
 /** Ön eleme sonucunda okunup kapatılan TwiML. */

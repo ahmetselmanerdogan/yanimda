@@ -31,7 +31,8 @@ const httpTransport: FakeTransport = async (url, params, signature) => {
  * bacağını açar (`party` webhook'ları), `hold` kaydedilir.
  *
  * Ön eleme (T-072) `screenCall`: son hane 0/1/9 yukarıdaki gibi; açılan aramada 8 sessiz kalır, 7 "yardım edin",
- * 6 anlaşılmaz konuşma, 5 tuş 1, 4 düşük güvenli "evet", diğerleri "evet iyiyim" der.
+ * 6 anlaşılmaz konuşma, 5 tuş 1, 4 düşük güvenli "iyiyim", 3 "Evet, buyurun" (telefonu açma sözü), diğerleri
+ * "Evet iyiyim" der. Konuşma kapalıysa (`speech: false`) diğerleri 1'e basar.
  */
 export class FakeProvider implements CpaasProvider {
   readonly name = 'fake';
@@ -184,11 +185,17 @@ export class FakeProvider implements CpaasProvider {
         '7': { SpeechResult: 'Yardım edin.', Confidence: '0.91' },
         '6': { SpeechResult: 'şey ne dediniz', Confidence: '0.80' },
         '5': { Digits: '1' },
-        '4': { SpeechResult: 'evet', Confidence: '0.30' },
+        '4': { SpeechResult: 'iyiyim', Confidence: '0.30' },
+        '3': { SpeechResult: 'Evet, buyurun.', Confidence: '0.93' },
       };
       steps.push(st('in-progress'), [
         r.urls.gather,
-        { CallSid: sid, ...(reply[last!] ?? { SpeechResult: 'Evet iyiyim.', Confidence: '0.92' }) },
+        {
+          CallSid: sid,
+          ...(r.speech === false && last !== '8'
+            ? { Digits: last === '7' ? '2' : '1' }
+            : (reply[last!] ?? { SpeechResult: 'Evet iyiyim.', Confidence: '0.92' })),
+        },
       ]);
       steps.push([r.urls.status, { CallSid: sid, CallStatus: 'completed', CallDuration: '9' }]);
     }

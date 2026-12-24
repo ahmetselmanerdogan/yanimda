@@ -1835,6 +1835,10 @@
     "channel": "voice",
     "text": "Yanımda acil yardım servisinden arıyoruz. İyiyseniz 1'e basın. Yardım gerekiyorsa 2'ye basın."
   },
+  "V-SCREEN-LISTEN": {
+    "channel": "voice",
+    "text": "Sizi dinliyorum."
+  },
   "V-SCREEN-OK": {
     "channel": "voice",
     "text": "Teşekkürler, hoşça kalın."
@@ -1850,6 +1854,10 @@
   "V-VITAL-ASK": {
     "channel": "voice",
     "text": "Yanımda acil yardım servisinden arıyoruz. İyiyseniz 1'e basın ya da iyiyim deyin. Yardım gerekiyorsa yardım deyin."
+  },
+  "V-VITAL-ASK-KEYS": {
+    "channel": "voice",
+    "text": "Yanımda acil yardım servisinden arıyoruz. İyiyseniz 1'e basın. Yardım gerekiyorsa 2'ye basın."
   },
   "V-NO-OPERATOR": {
     "channel": "voice",

@@ -174,14 +174,34 @@ rules:
     # Uyku penceresi cihaza yapılandırmayla gider (GET /devices/{id}/config → sleepWindow); sunucuda gece bastırma
     # istenirse suppressIn: [NIGHT].
     devicePrompt: { enabled: true, windowSec: 120, silent: true, tts: W-INACT-1 }
-    # D-12 (T-072): soru cevapsızsa operatörden önce kişiye sesli arama; "evet/iyiyim/1" → OK, diğer → kuyruk.
+    # D-12 (T-072): soru cevapsızsa operatörden önce kişiye sesli arama; "iyiyim" ya da 1 → OK, diğer → kuyruk.
+    # T-106: "evet" kabul değildir (telefonu "Evet, buyurun" diye açan kişi iyi olduğunu söylemiş sayılmaz). Yardım
+    # sözleri kabulden önce bakılır. speech: false → konuşma tanıma sağlayıcıya gitmez, yalnız tuş.
     autoVoiceScreening: &screening
       enabled: true
       phrase: V-SCREEN-ASK
-      acceptIf: [evet, iyiyim]
-      helpIf: [hayır, yardım, imdat, değil, kötü]
+      acceptIf: [iyiyim]
+      helpIf:
+        - hayır
+        - yardım
+        - imdat
+        - değil
+        - kötü
+        - düştüm
+        - düşdüm
+        - düştü
+        - kalkamıyorum
+        - kalkamadım
+        - ambulans
+        - ağrı
+        - ağrım
+        - nefes
+        - fena
+        - hasta
+        - kan
       acceptDigits: ['1']
-      minConfidence: 0.5
+      minConfidence: 0.6
+      speech: true
       timeoutSec: 120
       operatorSampleRate: 0.2
     learningMode: { extraSilentAsks: 1 }
@@ -231,15 +251,33 @@ rules:
   # 1. yakın. Ulaşılamaz ve 10 dk hareket yoksa P2 hareketsizlik merdivenine geçer (vitals.unreachableMin).
   - type: HEART_ANOMALY
     priority: 3
-    # T-092 (S6.4, S8.5, v9): P3 değer olayında önce kişiye sesli ön eleme (V-VITAL-ASK); "evet/iyiyim/1" → OK kapanır
+    # T-092 (S6.4, S8.5, v9): P3 değer olayında önce kişiye sesli ön eleme (V-VITAL-ASK); "iyiyim" ya da 1 → OK kapanır
     # (24 sa sessizlik, %20 kötüleşme deler), diğer / cevapsız → operatör. P2 kombinasyonları ön elemeyi atlar.
     autoVoiceScreening: &vitalScreening
       enabled: true
       phrase: V-VITAL-ASK
-      acceptIf: [evet, iyiyim]
-      helpIf: [hayır, yardım, imdat, değil, kötü]
+      acceptIf: [iyiyim]
+      helpIf:
+        - hayır
+        - yardım
+        - imdat
+        - değil
+        - kötü
+        - düştüm
+        - düşdüm
+        - düştü
+        - kalkamıyorum
+        - kalkamadım
+        - ambulans
+        - ağrı
+        - ağrım
+        - nefes
+        - fena
+        - hasta
+        - kan
       acceptDigits: ['1']
-      minConfidence: 0.5
+      minConfidence: 0.6
+      speech: true
       timeoutSec: 120
       operatorSampleRate: 0.2
     chain: [CALL_WATCH, CALL_PHONE, CALL_CONTACT:1]

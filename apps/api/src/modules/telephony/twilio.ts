@@ -125,7 +125,7 @@ export class TwilioProvider implements CpaasProvider {
     const p = new URLSearchParams({
       To: r.to,
       From: this.cfg.from,
-      Twiml: screenTwiml({ ask: r.ask, gatherUrl: r.urls.gather, hints: r.hints, digits: r.digits }),
+      Twiml: screenTwiml({ ...r, gatherUrl: r.urls.gather }),
       StatusCallback: r.urls.status,
       Timeout: String(r.ringTimeoutSec),
     });
