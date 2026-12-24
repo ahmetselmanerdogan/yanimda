@@ -238,7 +238,7 @@ export class RetentionService implements OnApplicationBootstrap, OnModuleDestroy
           tx,
           sql`DELETE FROM notify.notification WHERE id IN (
                 SELECT n.id FROM notify.notification n
-                WHERE n.created_at < ${t}::timestamptz AND n.status IN ('sent', 'delivered', 'failed')
+                WHERE n.created_at < ${t}::timestamptz AND n.status IN ('sent', 'delivered', 'failed', 'skipped')
                   AND NOT EXISTS (SELECT 1 FROM notify.notification c WHERE c.fallback_of = n.id)
                 LIMIT ${BATCH})
               RETURNING 1`,

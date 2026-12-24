@@ -6,6 +6,7 @@ import {
   cpaasSignature,
   type DialRequest,
   type ScreenRequest,
+  type TtsOptions,
   verifySignature,
 } from './cpaas';
 
@@ -207,10 +208,26 @@ export class FakeProvider implements CpaasProvider {
     return { providerCallId: sid };
   }
 
+  /** Sesli bildirimler; `ttsOptions` aynı sırada. Durum webhook'u istenirse son hane kuralıyla gelir. */
   readonly tts: { to: string; text: string }[] = [];
-  async ttsCall(to: string, text: string) {
+  readonly ttsOptions: TtsOptions[] = [];
+  ttsSettled: Promise<void> = Promise.resolve();
+
+  async ttsCall(to: string, text: string, opts: TtsOptions = {}) {
     this.tts.push({ to, text });
-    return { providerCallId: `CAfake${randomUUID()}` };
+    this.ttsOptions.push(opts);
+    const sid = `CAfake${randomUUID()}`;
+    const { statusUrl } = opts;
+    if (statusUrl) {
+      const end = { '0': 'no-answer', '1': 'busy', '9': 'failed' }[to.at(-1)!];
+      this.ttsSettled = (async () => {
+        for (const CallStatus of end ? [end] : ['in-progress', 'completed']) {
+          await new Promise((res) => setTimeout(res, this.step));
+          await this.send(statusUrl, { CallSid: sid, CallStatus });
+        }
+      })();
+    }
+    return { providerCallId: sid };
   }
 
   verify(url: string, params: Record<string, string>, signature: string | undefined) {

@@ -715,6 +715,10 @@
     "channel": "console",
     "text": "Bağlantı yok, yeniden deneniyor. Yeni olayları göremeyebilirsiniz; amire haber verin."
   },
+  "O-NOTE-FAMILY-UNREACHABLE": {
+    "channel": "console",
+    "text": "Aileye ulaşılacak kanal yok."
+  },
   "O-UI-QUEUE": {
     "channel": "console",
     "text": "Kuyruk ({n})"

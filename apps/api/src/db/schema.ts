@@ -446,6 +446,8 @@ export const event = eventSchema.table('event', {
   cancelledByDeviceId:
     text('cancelled_by_device_id') /** 0037 (T-092, S6.4): P2 değer kombinasyonu aynı öncelikte kuyruğun başına. */,
   headOfQueue: boolean('head_of_queue').notNull().default(false),
+  /** 0046 (T-106): acil bildirim için hiçbir aile kanalına ulaşılamadığı ilk an. */
+  familyUnreachableAt: timestamptz('family_unreachable_at'),
 });
 
 export const transition = eventSchema.table('transition', {

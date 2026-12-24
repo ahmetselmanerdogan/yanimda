@@ -181,7 +181,7 @@ describe('gece işi ve F-DAILY', () => {
     expect((await daily.sweep(at('2026-11-09T17:30:00Z'))).notices).toBe(0);
     await notify.settled();
     await notify.drain(at('2026-11-09T17:31:00Z')); // plan simüle saatte: o anda vadesi gelir
-    expect(fcmSent.map((m) => m.body)).toEqual(['Bugün iyi: 3.100 adım, saat 1,5 saat takılı.']);
+    expect(fcmSent.map((m) => m.body)).toEqual(['Bugün: 3.100 adım, saat 1,5 saat takılı kaldı.']);
   });
 
   it('bildirim kapalıysa, gece penceresinde veya kötü günde gönderilmez', async () => {
@@ -280,7 +280,7 @@ describe('test çağrısı (T-063)', () => {
     ]);
     expect(fcmSent.map((m) => m.body)).toEqual([
       'Test: Fatma K. için test çağrısı operatörümüze ulaştı.',
-      'Test tamamlandı. Fatma K. için koruma çalışıyor.',
+      'Fatma K. için test tamamlandı. Sonucu uygulamada görebilirsiniz.',
     ]);
   });
 });

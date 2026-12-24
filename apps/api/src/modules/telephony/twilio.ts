@@ -5,6 +5,8 @@ import {
   type DialRequest,
   type ScreenRequest,
   screenTwiml,
+  type TtsOptions,
+  ttsTwiml,
   verifySignature,
   xml,
 } from './cpaas';
@@ -107,15 +109,14 @@ export class TwilioProvider implements CpaasProvider {
     return { providerId: j.sid };
   }
 
-  async ttsCall(to: string, text: string) {
-    const twiml = `<Response><Say language="tr-TR" voice="Polly.Filiz">${xml(text)}</Say></Response>`;
-    const j = (await this.req(
-      'POST',
-      '/Calls.json',
-      this.byoc(new URLSearchParams({ To: to, From: this.cfg.from, Twiml: twiml }), to),
-    )) as {
-      sid: string;
-    };
+  /** Çalma 45 sn: cevapsız sonucu, bildirimin 60 sn'lik yedek süresinden (policy.ts voiceFallbackSec) önce gelir. */
+  async ttsCall(to: string, text: string, opts: TtsOptions = {}) {
+    const p = new URLSearchParams({ To: to, From: this.cfg.from, Twiml: ttsTwiml(text, opts.repeat), Timeout: '45' });
+    if (opts.statusUrl) {
+      p.set('StatusCallback', opts.statusUrl);
+      for (const e of ['answered', 'completed']) p.append('StatusCallbackEvent', e);
+    }
+    const j = (await this.req('POST', '/Calls.json', this.byoc(p, to))) as { sid: string };
     return { providerCallId: j.sid };
   }
 

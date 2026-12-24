@@ -1244,6 +1244,52 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '200': { description: TwiML, content: { text/xml: { schema: { type: string } } } }
         '403': { $ref: '#/components/responses/Problem' }
+  /webhooks/notify/voice:
+    post:
+      summary: Sesli bildirim aramasının durumu (Twilio StatusCallback). T-106
+      description: |
+        İmzalı (X-Twilio-Signature, CPAAS_WEBHOOK_BASE + yol); bozuksa 403. Açıldıysa bildirim teslim sayılır;
+        cevapsız, meşgul ya da hatalıysa üstlenilmeyen acil durumda sıradaki yakın hemen aranır. Durum geri gitmez.
+      operationId: notifyVoiceStatusWebhook
+      security: []
+      parameters: [{ name: 'n', in: query, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                CallSid: { type: string }
+                CallStatus: { enum: [in-progress, completed, no-answer, busy, failed, canceled] }
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200': { description: TwiML, content: { text/xml: { schema: { type: string } } } }
+        '403': { $ref: '#/components/responses/Problem' }
+  /webhooks/notify/voice-repeat:
+    post:
+      summary: Sesli bildirimde "Tekrar dinlemek için 1'e basın." cevabı (Twilio Gather). T-106
+      description: |
+        İmzalı (X-Twilio-Signature); bozuksa 403. `Digits=1` metni yeniden okuyan TwiML'i, başka tuş boş TwiML'i
+        (arama biter) döner. En çok 2 tekrar.
+      operationId: notifyVoiceRepeatWebhook
+      security: []
+      parameters:
+        - { name: 'n', in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: r, in: query, required: true, schema: { type: integer, minimum: 1, maximum: 2 } }
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                CallSid: { type: string }
+                Digits: { type: string }
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200': { description: TwiML, content: { text/xml: { schema: { type: string } } } }
+        '403': { $ref: '#/components/responses/Problem' }
   /supervisor/dashboard:
     get:
       summary: Amir panosu — kuyruk, operatörler, SLA ihlalleri, olay dağılımı, yanlış alarm. E-09, E-11, T-025, T-074

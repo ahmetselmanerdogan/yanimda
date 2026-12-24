@@ -711,7 +711,11 @@ describe('S5.2 T+0 ve S5.3 üstlenilmeyen P1 (LadderService)', () => {
     expect(reqs).toEqual([
       expect.objectContaining({ code: 'V-NO-OPERATOR', audience: 'FAMILY', eventId: id, protectedPersonId: PERSON }),
     ]);
-    expect(deliveryFor('V-NO-OPERATOR')).toMatchObject({ voiceOnly: true, urgency: 'URGENT' });
+    expect(deliveryFor('V-NO-OPERATOR')).toMatchObject({
+      parallelSmsVoice: true,
+      voiceFallbackSec: 60,
+      urgency: 'URGENT',
+    });
     expect(t('V-NO-OPERATOR', 'tr', { name: 'Ayşe' })).toContain("112'yi arayın");
   });
 });

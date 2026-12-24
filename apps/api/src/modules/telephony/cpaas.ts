@@ -61,6 +61,18 @@ export interface ScreenRequest {
   urls: { gather: string; status: string };
 }
 
+/** Sesli bildirim araması seçenekleri (T-106). */
+export interface TtsOptions {
+  /** Arama durumu webhook'u (completed / no-answer / busy / failed). */
+  statusUrl?: string;
+  /** Metinden sonra okunan istem; 1'e basılırsa `url` yeni TwiML döner (metin yeniden okunur). */
+  repeat?: TtsRepeat;
+}
+export interface TtsRepeat {
+  prompt: string;
+  url: string;
+}
+
 export interface CpaasProvider {
   readonly name: string;
   call(r: DialRequest): Promise<{ providerCallId: string }>;
@@ -69,8 +81,8 @@ export interface CpaasProvider {
   deleteRecording(recordingId: string): Promise<void>;
   /** statusCallback: teslim raporu webhook'u (T-053). */
   sendSms(to: string, body: string, statusCallback?: string): Promise<{ providerId: string }>;
-  /** Metni okuyup kapatan arama (D-08 sesli bildirim). */
-  ttsCall(to: string, text: string): Promise<{ providerCallId: string }>;
+  /** Metni okuyup kapatan arama (D-08 sesli bildirim); istenirse durum webhook'u ve "1'e basın" tekrarı. */
+  ttsCall(to: string, text: string, opts?: TtsOptions): Promise<{ providerCallId: string }>;
   /** T-072: soru sorup DTMF/konuşma bekleyen arama (otomatik sesli ön eleme). */
   screenCall(r: ScreenRequest): Promise<{ providerCallId: string }>;
   /** T-051: konferansa taşı, yakın ekle, beklet. `add` yeni bacağın kimliğini döner. */
@@ -101,6 +113,16 @@ export function verifySignature(
 
 const XML: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 export const xml = (s: string) => s.replace(/[&<>"']/g, (c) => XML[c]!);
+
+/** Sesli bildirim: metin, istenirse ardından tek tuşluk tekrar istemi (okurken de basılabilir). */
+export function ttsTwiml(text: string, repeat?: TtsRepeat): string {
+  if (!repeat) return sayTwiml(text);
+  const say = (s: string) => `<Say language="tr-TR" voice="Polly.Filiz">${xml(s)}</Say>`;
+  return (
+    `<?xml version="1.0" encoding="UTF-8"?><Response><Gather input="dtmf" numDigits="1" timeout="5"` +
+    ` action="${xml(repeat.url)}" method="POST">${say(text)}${say(repeat.prompt)}</Gather></Response>`
+  );
+}
 
 /** Aranan tarafa okunacak anons (TwiML). */
 export const sayTwiml = (text: string) =>
