@@ -408,6 +408,32 @@
     "text": "{name} {hospital} hastanesine ulaştı.",
     "action": "Olayı aç"
   },
+  "F-112-EN-ROUTE": {
+    "channel": "family",
+    "text": "112 ekibi yola çıktı.",
+    "action": "Olayı aç"
+  },
+  "F-112-CANCELED": {
+    "channel": "family",
+    "text": "112 kaydı kapatıldı. Operatörümüz durumu size bildirecek.",
+    "action": "Olayı aç"
+  },
+  "F-SUM-OK": {
+    "channel": "family",
+    "text": "Kendisiyle görüştük, iyi olduğunu söyledi."
+  },
+  "F-SUM-112": {
+    "channel": "family",
+    "text": "112 ekibi yönlendirildi."
+  },
+  "F-SUM-FALSE": {
+    "channel": "family",
+    "text": "Yanlış alarm olduğunu doğruladık."
+  },
+  "F-SUM-UNREACHABLE": {
+    "channel": "family",
+    "text": "Kendisine ulaşamadık; yakınlarına haber verdik."
+  },
   "F-WELLNESS-MISSED": {
     "channel": "family",
     "text": "Bugünkü \"yanınızdayız\" aramamızda {name} ile iki denemede görüşemedik. Lütfen siz de arayın; endişe varsa uygulamadan bize ulaşın.",
@@ -538,6 +564,150 @@
     "channel": "console",
     "text": "Yanımda acil yardım servisinden arıyorum. Olay: {type}. Kişi: {name}, {age} yaşında. Adres: {address}. Hastalıklar: {conditions}. İlaçlar: {medications}. Alerjiler: {allergies}. Kapı notu: {doorNote}."
   },
+  "O-112-OPEN": {
+    "channel": "console",
+    "text": "Yanımda acil yardım servisinden arıyorum. {city} ilindeki bir kişi için arıyorum, olay yerinde değilim."
+  },
+  "O-112-OPEN-NO-CITY": {
+    "channel": "console",
+    "text": "Yanımda acil yardım servisinden arıyorum. Olay yerinde değilim."
+  },
+  "O-112-AWAY": {
+    "channel": "console",
+    "text": "Kişi evinde değil. Son konumu: {coords}, yaklaşık {accuracy} metre, {min} dakika önce."
+  },
+  "O-112-HOME-REGISTERED": {
+    "channel": "console",
+    "text": "Kayıtlı ev adresi: {address}."
+  },
+  "O-112-ADDRESS": {
+    "channel": "console",
+    "text": "Adres: {address}."
+  },
+  "O-112-LAST-LOCATION": {
+    "channel": "console",
+    "text": "Bilinen son konumu: {coords}, {min} dakika önce."
+  },
+  "O-112-LAST-LOCATION-ACC": {
+    "channel": "console",
+    "text": "Bilinen son konumu: {coords}, yaklaşık {accuracy} metre, {min} dakika önce."
+  },
+  "O-112-HOME-LOCATION": {
+    "channel": "console",
+    "text": "Kayıtlı ev konumu: {coords}."
+  },
+  "O-112-HOLD-TRAVEL": {
+    "channel": "console",
+    "text": "Kişi seyahatte olabilir."
+  },
+  "O-112-HOLD-HOSPITAL": {
+    "channel": "console",
+    "text": "Kişi hastanede olabilir."
+  },
+  "O-112-PERSON": {
+    "channel": "console",
+    "text": "Kişi: {name}, {age} yaşında."
+  },
+  "O-112-PERSON-NO-AGE": {
+    "channel": "console",
+    "text": "Kişi: {name}."
+  },
+  "O-112-WHAT-SOS": {
+    "channel": "console",
+    "text": "Yardım düğmesine bastı, kendisine ulaşamadık."
+  },
+  "O-112-WHAT-FALL": {
+    "channel": "console",
+    "text": "Saati düşme algıladı, kendisine ulaşamadık."
+  },
+  "O-112-WHAT-INACTIVITY": {
+    "channel": "console",
+    "text": "Uzun süredir hareketsiz, kendisine ulaşamadık."
+  },
+  "O-112-WHAT-WELFARE": {
+    "channel": "console",
+    "text": "Uzun süredir cihazlarından haber alamıyoruz, kendisine ulaşamadık."
+  },
+  "O-112-WHAT-VITALS": {
+    "channel": "console",
+    "text": "Cihazı alışılmadık bir ölçüm bildirdi, kendisine ulaşamadık."
+  },
+  "O-112-WHAT-OTHER": {
+    "channel": "console",
+    "text": "Kendisine ulaşamadık."
+  },
+  "O-112-WHAT-CONFIRMED": {
+    "channel": "console",
+    "text": "Kendisiyle görüştük, acil yardım istiyor."
+  },
+  "O-112-WHAT-CONTACT": {
+    "channel": "console",
+    "text": "Yakınıyla görüştük, acil yardım istiyor."
+  },
+  "O-112-CONSCIOUS-YES": {
+    "channel": "console",
+    "text": "Bilinci açık."
+  },
+  "O-112-CONSCIOUS-NO": {
+    "channel": "console",
+    "text": "Bilinci kapalı."
+  },
+  "O-112-BREATHING-YES": {
+    "channel": "console",
+    "text": "Rahat nefes alıyor."
+  },
+  "O-112-BREATHING-NO": {
+    "channel": "console",
+    "text": "Rahat nefes alamıyor."
+  },
+  "O-112-BLEEDING": {
+    "channel": "console",
+    "text": "Kanaması ya da şiddetli ağrısı var."
+  },
+  "O-112-FELL": {
+    "channel": "console",
+    "text": "Düşmüş."
+  },
+  "O-112-CONDITIONS": {
+    "channel": "console",
+    "text": "Hastalıkları: {conditions}."
+  },
+  "O-112-MEDICATIONS": {
+    "channel": "console",
+    "text": "Kullandığı ilaçlar: {medications}."
+  },
+  "O-112-ALLERGIES": {
+    "channel": "console",
+    "text": "Alerjileri: {allergies}."
+  },
+  "O-112-DOOR": {
+    "channel": "console",
+    "text": "Kapı notu: {doorNote}."
+  },
+  "O-SCRIPT-TRIAGE-1": {
+    "channel": "console",
+    "text": "Beni duyuyor musunuz?"
+  },
+  "O-SCRIPT-TRIAGE-2": {
+    "channel": "console",
+    "text": "Rahat nefes alabiliyor musunuz?"
+  },
+  "O-SCRIPT-TRIAGE-3": {
+    "channel": "console",
+    "text": "Kanamanız ya da şiddetli ağrınız var mı?"
+  },
+  "O-SCRIPT-TRIAGE-4": {
+    "channel": "console",
+    "text": "Düştünüz mü?"
+  },
+  "O-SCRIPT-ARRIVE": {
+    "channel": "console",
+    "text": "Yanına varınca bizi {serviceNumber} numarasından arayın, kapıyı açık bırakın."
+  },
+  "O-SCRIPT-SILENT": {
+    "channel": "console",
+    "text": "Hat açık ama ses yok. {name}, beni duyuyorsanız bir ses verin ya da ekrana dokunun."
+  },
   "O-SCRIPT-112-FOLLOWUP": {
     "channel": "console",
     "text": "Yanımda acil yardım servisinden arıyorum. {case} numaralı ihbarımızın durumunu öğrenmek istiyoruz: {name} için {min} dakika önce ekip istemiştik. Ekip yola çıktı mı, tahmini varış ne zaman?"
@@ -590,6 +760,10 @@
     "channel": "console",
     "text": "Anahtar sahibi kayıtlı değil"
   },
+  "O-SKIP-OUT-OF-HOURS": {
+    "channel": "console",
+    "text": "Anahtar sahibi şu an ulaşılabilir saat dışında."
+  },
   "O-ASSESS-OK": {
     "channel": "console",
     "text": "Kişi iyi"
@@ -597,6 +771,10 @@
   "O-ASSESS-EMERGENCY": {
     "channel": "console",
     "text": "Acil durum"
+  },
+  "O-STEP-OK-NOT-WITH": {
+    "channel": "console",
+    "text": "Yakını iyi dedi ama kişinin yanında değil. İyi sayılmadı, sıradaki adıma geçin."
   },
   "O-LOCK-LOST": {
     "channel": "console",
@@ -611,6 +789,10 @@
   "O-DISPATCH-NO-ARRIVAL": {
     "channel": "console",
     "text": "112 ekibi henüz ulaşmadı ({type}). 112'yi arayıp durumu sorun ve aşamayı girin."
+  },
+  "O-DISPATCH-REMIND": {
+    "channel": "console",
+    "text": "Önce yakını ya da anahtar sahibini arayıp durumu sorun; ulaşamazsanız 112'ye sorun."
   },
   "O-DISPATCH-OPEN": {
     "channel": "console",
@@ -632,6 +814,26 @@
   "O-DISPATCH-NOT-OWNER": {
     "channel": "console",
     "text": "Bu 112 sürecini yalnız olayı yürüten operatör ya da amir güncelleyebilir."
+  },
+  "O-112-REASON-UNREACHABLE": {
+    "channel": "console",
+    "text": "Kişiye ulaşılamadı"
+  },
+  "O-112-REASON-EMERGENCY_CONFIRMED": {
+    "channel": "console",
+    "text": "Acil durum doğrulandı"
+  },
+  "O-112-REASON-CONTACT_REQUESTED": {
+    "channel": "console",
+    "text": "Yakını 112 istedi"
+  },
+  "O-NOTE-ON-MY-WAY": {
+    "channel": "console",
+    "text": "{name} yolda"
+  },
+  "O-NOTE-FAMILY-MEMBER": {
+    "channel": "console",
+    "text": "Aile üyesi"
   },
   "O-CLOSE-NO-112": {
     "channel": "console",
@@ -3689,9 +3891,17 @@
     "channel": "console",
     "text": "Merhaba, ben Yanımda'dan {operator}. {name} ile mi görüşüyorum? Bir süredir saatinizden sinyal alamıyoruz. İyi misiniz? Saatinizi takıp telefonunuzu yanınızda tutabilir misiniz?"
   },
+  "O-SCRIPT-COVERAGE-CONTACT": {
+    "channel": "console",
+    "text": "Yanımda'dan arıyorum. {name} adına kayıtlı saat ve telefona ulaşamıyoruz. Kendisiyle görüşebilir misiniz?"
+  },
   "O-SCRIPT-WELFARE": {
     "channel": "console",
     "text": "Merhaba, ben Yanımda'dan {operator}. {name} için arıyorum: bir süredir hiçbir cihazından sinyal alamıyoruz ve kendisine ulaşamadık. Siz en son ne zaman görüştünüz? Yanına gidip bakabilecek biri var mı, kaç dakikada varabilir?"
+  },
+  "O-SCRIPT-WELFARE-CONTACT": {
+    "channel": "console",
+    "text": "Yanımda'dan arıyorum. {name} uzun süredir cihazlarını kullanmıyor. Kendisinden haberiniz var mı?"
   },
   "O-UI-DEVICES": {
     "channel": "console",
@@ -3960,6 +4170,10 @@
   "O-SCRIPT-VITALS": {
     "channel": "console",
     "text": "Merhaba, ben Yanımda'dan {operator}. {name} ile mi görüşüyorum? Cihazınız alışılmadık bir okuma gösterdi, sizi kontrol etmek için arıyorum. Nasılsınız? Başınız dönüyor mu, nefes almakta zorlanıyor musunuz, göğsünüzde ağrı var mı?"
+  },
+  "O-SCRIPT-VITALS-CONTACT": {
+    "channel": "console",
+    "text": "Yanımda'dan arıyorum. {name} için bir ölçüm uyarısı aldık ve kendisine ulaşamadık. Kendisiyle görüşebilir misiniz?"
   },
   "O-UI-VITALS": {
     "channel": "console",
@@ -4875,6 +5089,22 @@
     "channel": "console",
     "text": "Bu durumda adım işlenemez"
   },
+  "O-ERR-STEP-NOT-SKIPPED": {
+    "channel": "console",
+    "text": "Yalnız atlanmış adım geri açılır."
+  },
+  "O-ERR-STEP-112-FIRST": {
+    "channel": "console",
+    "text": "Önce 112 adımını tamamlayın."
+  },
+  "O-ERR-TRIAGE-INVALID": {
+    "channel": "console",
+    "text": "Soru cevabı evet, hayır ya da bilinmiyor olmalı."
+  },
+  "O-ERR-SUMMARY-MISMATCH": {
+    "channel": "console",
+    "text": "Aileye bırakılan özet kapanış sonucuyla uyuşmuyor."
+  },
   "O-ERR-SILENT-DEVICE-ONLY": {
     "channel": "console",
     "text": "Sessiz sonuç yalnız cihaz aramasında"
@@ -4946,6 +5176,14 @@
   "O-ERR-CALL-ENDED": {
     "channel": "console",
     "text": "Görüşme sürmüyor"
+  },
+  "O-ERR-CALL-IN-PROGRESS": {
+    "channel": "console",
+    "text": "Önce süren aramayı bitirin."
+  },
+  "O-ERR-NUMBER-NOT-SET": {
+    "channel": "console",
+    "text": "Bu adım için kayıtlı numara yok."
   },
   "O-ERR-CONFERENCE-FAILED": {
     "channel": "console",
@@ -5130,6 +5368,14 @@
   "F-ERR-EVENT-NOT-CLOSED": {
     "channel": "family",
     "text": "Olay henüz kapanmadı"
+  },
+  "F-ERR-EVENT-CLOSED": {
+    "channel": "family",
+    "text": "Bu olay kapandı."
+  },
+  "F-ERR-ELDER-NUMBER-NOT-SET": {
+    "channel": "family",
+    "text": "Kayıtlı telefon numarası yok."
   },
   "F-ERR-EVENT-EMERGENCY": {
     "channel": "family",
