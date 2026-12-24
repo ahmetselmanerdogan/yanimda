@@ -645,6 +645,17 @@ export const operator = identitySchema.table('operator', {
   statusAt: timestamptz('status_at').notNull().defaultNow(),
   statusBy: text('status_by'),
   lastSeenAt: timestamptz('last_seen_at'),
+  /** 0040: amirin nöbet numarası (FieldCipher, AAD `oncall:<subject>`); log'a ve denetime yazılmaz. */
+  oncallPhone: text('oncall_phone'),
+  /** 0040: durum nedeni (MEAL | TRAINING | TECH | ASSIGN_MISSED). */
+  statusReason: text('status_reason'),
+});
+
+/** 0040: kimlik sunucusu kapalıyken soğuk başlangıç için son başarılı JWKS (açık anahtarlar). */
+export const jwksCache = identitySchema.table('jwks_cache', {
+  issuer: text('issuer').primaryKey(),
+  jwks: jsonb('jwks').notNull(),
+  fetchedAt: timestamptz('fetched_at').notNull(),
 });
 
 /** T-074 amir bayrakları (ör. `overflow`: yedek merkeze taşma; v2.0'da gerçek yönlendirme). */
@@ -733,12 +744,28 @@ export const supervisorAlert = eventSchema.table('supervisor_alert', {
   id: uuid('id').primaryKey(),
   dedupeKey: text('dedupe_key').notNull().unique(),
   code: text('code').notNull(),
-  eventId: text('event_id').notNull(),
+  /** 0040: olayı olmayan uyarıda (O-NO-OPERATOR) boş. */
+  eventId: text('event_id'),
   eventType: text('event_type').notNull(),
   operatorId: text('operator_id'),
   at: timestamptz('at').notNull(),
   ackedAt: timestamptz('acked_at'),
   ackedBy: text('acked_by'),
+  /** 0040: "Gördüm" kapatmaz; koşul bitince sistem `resolvedAt` yazar. */
+  persistent: boolean('persistent').notNull().default(false),
+  resolvedAt: timestamptz('resolved_at'),
+});
+
+/** 0040: nöbetçi araması (olay + kod başına bir); numara burada tutulmaz. */
+export const oncallCall = eventSchema.table('oncall_call', {
+  dedupeKey: text('dedupe_key').primaryKey(),
+  code: text('code').notNull(),
+  eventId: uuid('event_id'),
+  createdAt: timestamptz('created_at').notNull(),
+  nextAt: timestamptz('next_at').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  status: text('status').notNull().default('PENDING'),
+  decidedAt: timestamptz('decided_at'),
 });
 
 /** 0024: personel web push aboneliği (amir uyarıları). */
