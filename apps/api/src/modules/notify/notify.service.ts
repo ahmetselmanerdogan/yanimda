@@ -262,7 +262,8 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       await this.db
         .update(notification)
         .set({ status: 'sent', sentAt: now, providerId: o.providerId ?? null, leaseUntil: null, error: null })
-        .where(eq(notification.id, row.id));
+        // Sağlayıcının teslim raporu bu yazımdan önce geldiyse sonucu ezilmez.
+        .where(and(eq(notification.id, row.id), eq(notification.status, 'sending')));
       return;
     }
     if (o.kind === 'skipped') {
@@ -354,6 +355,11 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async nextToCall(row: Row): Promise<Recipient | null> {
+    // Olay bu arada kapandıysa "henüz görüşemedi" artık doğru değil: yeni kimse aranmaz.
+    const [ev] = row.eventId
+      ? await this.db.select({ state: event.state }).from(event).where(eq(event.id, row.eventId))
+      : [];
+    if (ev?.state === 'CLOSED') return null;
     const called = await this.db
       .select({ id: notification.recipientId })
       .from(notification)

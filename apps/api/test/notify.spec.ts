@@ -362,6 +362,30 @@ describe('T-106 üstlenilmeyen acil durum (F-NO-OPERATOR)', () => {
     expect(cpaas.tts).toHaveLength(4);
   });
 
+  it('olay kapandıysa sıradaki yakın aranmaz; erken gelen teslim raporu ezilmez', async () => {
+    await addEvent();
+    const t0 = new Date();
+    await notify.plan({ ...req('F-NO-OPERATOR'), eventId: EV }, t0);
+    await notify.settled();
+    await h.pg.exec(`UPDATE event.event SET state = 'CLOSED', closed_at = now() WHERE id = '${EV}'`);
+    await notify.drain(new Date(t0.getTime() + 61_000));
+    expect(cpaas.tts).toHaveLength(1);
+    expect(await unreachable()).toBeNull(); // SMS ve push gitti
+
+    // Rapor, sağlayıcı çağrısı dönmeden gelir.
+    cpaas.ttsCall = async () => {
+      const [v] = await h.rows<{ id: string }>(
+        "SELECT id FROM notify.notification WHERE dedupe_key = 'erken' AND channel = 'VOICE'",
+      );
+      await notify.voiceStatus(v!.id, { CallStatus: 'in-progress' });
+      return { providerCallId: 'CA1' };
+    };
+    await notify.plan(req('F-NO-OPERATOR', 'FAMILY', 'erken'));
+    await notify.settled();
+    const [r] = await h.rows("SELECT status FROM notify.notification WHERE dedupe_key = 'erken' AND channel = 'VOICE'");
+    expect(r).toEqual({ status: 'delivered' });
+  });
+
   it('meşgul / cevapsız sonucu gelince sıradaki yakın süre beklemeden aranır (durum webhook’u)', async () => {
     await h.pg.exec("UPDATE profile.contact SET phone_e164 = '+905550000021' WHERE id::text LIKE '%c1'");
     withOwner(undefined, { CPAAS_WEBHOOK_BASE: 'https://api.test/' });
