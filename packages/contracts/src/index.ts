@@ -683,15 +683,45 @@ export interface DataExportProfile {
   /** Yalnız var/yok ve rıza zamanı; içerik dışa aktarılmaz (MEDICAL_CONTENT). */
   medical: { present: boolean; consentAt: string | null; updatedAt: string | null };
   createdAt: string;
+  // T-107
+  setup: {
+    address: boolean;
+    contacts: boolean;
+    device: boolean;
+    test: boolean;
+    complete: boolean;
+    consentRenewal: boolean;
+  };
+  subscription: {
+    effectiveStatus: 'TRIAL' | 'ACTIVE' | 'PAYMENT_PENDING' | 'CANCELING' | 'SUSPENDED' | 'CANCELED' | 'NONE';
+    protectionActive: boolean;
+    until: string | null;
+    payUrl: string | null;
+  };
+  role: 'OWNER' | 'MEMBER';
+  fullName: string | null;
+  medicalUpdatedAt: string | null;
 }
 
 export interface DataExportPerson {
   profile: DataExportProfile;
   /** GET /protected-persons/{id}/members ile aynı (başka üyenin kimliği yok). */
-  members: { id: string; role: 'OWNER' | 'MEMBER'; relation: string | null; createdAt: string; isMe: boolean }[];
+  members: {
+    id: string;
+    role: 'OWNER' | 'MEMBER';
+    relation: string | null;
+    displayName: string | null;
+    createdAt: string;
+    isMe: boolean;
+  }[];
   /** GET /protected-persons/{id}/contacts ile aynı (numaranın son 2 hanesi). */
   contacts: {
     id: string;
+    /** T-107: false ise kişi listeden çıktı, aranmaz. */
+    active: boolean;
+    name: string | null;
+    relation: string | null;
+    phoneMasked: string;
     role: 'ELDER' | 'WATCH' | 'CONTACT' | 'NEIGHBOR';
     priority: number;
     displayName: string | null;
@@ -750,6 +780,15 @@ export interface DataExportPerson {
     kvkk: { noticeVersion: string | null; explicitConsentAt: string | null }[];
     /** Tıbbi özet rızası (özet silinince rıza kaydı da kalkar). */
     medicalConsentAt: string | null;
+    /** T-107 rıza kayıtları: hesabın kendi onayları ve kişinin cihazında verdiği izinler (başka üyeninki yok). */
+    records: {
+      subjectKind: string;
+      purpose: string;
+      textVersion: string;
+      accepted: boolean;
+      channel: string;
+      at: string;
+    }[];
     /** Üretici bulutu bağlantıları: aktarım dayanağı ve bölge (hesap kimliği yok). */
     vendorLinks: {
       partner: string;

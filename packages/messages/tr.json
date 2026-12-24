@@ -434,6 +434,65 @@
     "text": "Ödeme alınamadı. Koruma 7 gün daha devam eder.",
     "action": "Ödeme"
   },
+  "F-SUB-TRIAL-7D": {
+    "channel": "family",
+    "text": "Deneme süreniz 7 gün sonra bitiyor. Korumanın sürmesi için ödeme adımını tamamlayın.",
+    "action": "Ödeme"
+  },
+  "F-SUB-TRIAL-1D": {
+    "channel": "family",
+    "text": "Deneme süreniz yarın bitiyor. Korumanın sürmesi için ödeme adımını tamamlayın.",
+    "action": "Ödeme"
+  },
+  "F-SUB-TRIAL-ENDED": {
+    "channel": "family",
+    "text": "Deneme süreniz sona erdi. Koruma {days} gün daha sürer; devam için ödeme adımını tamamlayın.",
+    "action": "Ödeme"
+  },
+  "F-SUB-PROVIDER-ENDED": {
+    "channel": "family",
+    "text": "Aboneliğiniz ödeme kuruluşu tarafından sonlandırıldı. Koruma {days} gün daha sürer; devam için ödeme adımını tamamlayın.",
+    "action": "Ödeme"
+  },
+  "F-SUB-RENEW-SOON": {
+    "channel": "family",
+    "text": "Yıllık aboneliğiniz {date} günü {amount} ile yenilenecek. İstemezseniz hesabınızdan iptal edin.",
+    "action": "Hesabım"
+  },
+  "F-CANCEL-CONFIRM": {
+    "channel": "family",
+    "text": "Aboneliğiniz iptal edildi. Koruma {date} gününe kadar sürer."
+  },
+  "F-CANCEL-MEMBERS": {
+    "channel": "family",
+    "text": "{name} için koruma {date} günü sona erecek."
+  },
+  "F-CANCEL-UNDONE": {
+    "channel": "family",
+    "text": "İptal geri alındı. Abonelik ve koruma sürüyor."
+  },
+  "F-SETUP-INCOMPLETE": {
+    "channel": "family",
+    "text": "Kurulum bitmedi: {missing} eksik. Tamamlanana kadar {name} tam korunmuyor.",
+    "action": "Kurulum"
+  },
+  "F-SETUP-MISSING-ADDRESS": {
+    "channel": "family",
+    "text": "adres"
+  },
+  "F-SETUP-MISSING-CONTACTS": {
+    "channel": "family",
+    "text": "aranacak kişi"
+  },
+  "F-SETUP-MISSING-DEVICE": {
+    "channel": "family",
+    "text": "saat"
+  },
+  "F-CONTACT-OPTOUT": {
+    "channel": "family",
+    "text": "{contact}, {name} için aranacak kişiler listesinden çıktı. Yeni bir kişi ekleyin.",
+    "action": "Aranacak kişiler"
+  },
   "F-FOLLOWUP": {
     "channel": "family",
     "text": "Dünkü olayla ilgili operatörümüz {name}'ı aradı: iyi.",
@@ -2095,6 +2154,10 @@
     "channel": "sms",
     "text": "Yanımda doğrulama kodunuz: {code}. Kodu kimseyle paylaşmayın."
   },
+  "S-CONTACT-ADDED": {
+    "channel": "sms",
+    "text": "Yanımda acil yardım servisi: {owner}, sizi {name} için acil durumda aranacak kişi olarak ekledi. Bilgi ve çıkış: {link}"
+  },
   "F-WEB-TITLE": {
     "channel": "family",
     "text": "Yanımda'ya abone olun"
@@ -2199,6 +2262,38 @@
     "channel": "family",
     "text": "Adı (örn. Ayşe Teyze)"
   },
+  "F-WEB-ELDER-FULL-NAME": {
+    "channel": "family",
+    "text": "Adı soyadı (112'ye bildirilir)"
+  },
+  "F-WEB-ADDRESS": {
+    "channel": "family",
+    "text": "Yaşadığı adres"
+  },
+  "F-WEB-ADDRESS-HINT": {
+    "channel": "family",
+    "text": "Acil durumda yardım bu adrese yönlendirilir."
+  },
+  "F-WEB-ADDRESS-CITY": {
+    "channel": "family",
+    "text": "İl"
+  },
+  "F-WEB-ADDRESS-DISTRICT": {
+    "channel": "family",
+    "text": "İlçe"
+  },
+  "F-WEB-ADDRESS-LINE": {
+    "channel": "family",
+    "text": "Açık adres (mahalle, sokak, kapı ve daire no)"
+  },
+  "F-WEB-LIMITS-TITLE": {
+    "channel": "family",
+    "text": "Bilmeniz gerekenler"
+  },
+  "F-WEB-LIMITS": {
+    "channel": "family",
+    "text": "Saat her düşmeyi algılamayabilir. Hareketsizlik uyarısı yaklaşık bir saat sürebilir; gece uyku saatinde sorulmaz. Yanımda 112'nin yerini tutmaz. Uyumlu saat ayrıca alınır."
+  },
   "F-WEB-KVKK-NOTICE": {
     "channel": "family",
     "text": "KVKK aydınlatma metni"
@@ -2227,6 +2322,30 @@
     "channel": "family",
     "text": "[YER TUTUCU] Sağlık verisi (tıbbi özet) ve konum verisinin yalnız acil durumda operatör ve 112 ile paylaşılmasına ilişkin açık rıza metni burada yer alacak."
   },
+  "F-WEB-PRECONTRACT": {
+    "channel": "family",
+    "text": "Ön bilgilendirme formu"
+  },
+  "F-WEB-PRECONTRACT-ACCEPT": {
+    "channel": "family",
+    "text": "Ön bilgilendirme formunu okudum."
+  },
+  "F-WEB-PRECONTRACT-BODY": {
+    "channel": "family",
+    "text": "[YER TUTUCU] Metin hukuk onayı bekliyor."
+  },
+  "F-WEB-CONTRACT": {
+    "channel": "family",
+    "text": "Mesafeli hizmet sözleşmesi"
+  },
+  "F-WEB-CONTRACT-ACCEPT": {
+    "channel": "family",
+    "text": "Mesafeli hizmet sözleşmesini kabul ediyorum."
+  },
+  "F-WEB-CONTRACT-BODY": {
+    "channel": "family",
+    "text": "[YER TUTUCU] Metin hukuk onayı bekliyor."
+  },
   "F-WEB-CREATE-ACCOUNT": {
     "channel": "family",
     "text": "Hesabı oluştur"
@@ -2251,6 +2370,26 @@
     "channel": "family",
     "text": "Telefon doğrulandı."
   },
+  "F-WEB-PHONE-LATER": {
+    "channel": "family",
+    "text": "Şu an kod gönderemiyoruz. Hesabınızı açtık; telefonu hesap sayfasından doğrulayabilirsiniz."
+  },
+  "F-WEB-PHONE-VERIFY-TITLE": {
+    "channel": "family",
+    "text": "Telefonu doğrula"
+  },
+  "F-WEB-PHONE-VERIFY-HINT": {
+    "channel": "family",
+    "text": "Ödemeden önce telefonunuzu doğrulayın. Kod, kayıttaki numaranıza SMS ile gelir."
+  },
+  "F-WEB-PHONE-SEND": {
+    "channel": "family",
+    "text": "Kod gönder"
+  },
+  "F-WEB-PHONE-SENT": {
+    "channel": "family",
+    "text": "Kod gönderildi."
+  },
   "F-WEB-DEV-CODE": {
     "channel": "family",
     "text": "Geliştirme kodu: {code}"
@@ -2274,6 +2413,10 @@
   "F-WEB-PAY": {
     "channel": "family",
     "text": "Ödemeye geç"
+  },
+  "F-WEB-PAY-CONFIRM": {
+    "channel": "family",
+    "text": "Ödeme yükümlülüğüyle sipariş ver"
   },
   "F-WEB-PAY-LATER": {
     "channel": "family",
@@ -2339,6 +2482,42 @@
     "channel": "family",
     "text": "Çıkış"
   },
+  "F-WEB-SUPPORT": {
+    "channel": "family",
+    "text": "Destek"
+  },
+  "F-WEB-SERVICE-NUMBER": {
+    "channel": "family",
+    "text": "Yanımda'nın sizi aradığı numara: {phone}"
+  },
+  "F-WEB-SELLER": {
+    "channel": "family",
+    "text": "Satıcı"
+  },
+  "F-WEB-SELLER-MERSIS": {
+    "channel": "family",
+    "text": "MERSİS no: {mersis}"
+  },
+  "F-WEB-KVKK-CONTACT": {
+    "channel": "family",
+    "text": "KVKK başvurusu: {contact}"
+  },
+  "F-WEB-OPTOUT-TITLE": {
+    "channel": "family",
+    "text": "Aranacak kişiler listesinden çık"
+  },
+  "F-WEB-OPTOUT-HINT": {
+    "channel": "family",
+    "text": "Bir yakınınız sizi acil durumda aranacak kişi olarak ekledi. Çıkarsanız sizi aramayız ve hesap sahibine haber veririz."
+  },
+  "F-WEB-OPTOUT": {
+    "channel": "family",
+    "text": "Beni çıkar"
+  },
+  "F-WEB-OPTOUT-DONE": {
+    "channel": "family",
+    "text": "Listeden çıktınız. Sizi aramayacağız."
+  },
   "F-WEB-STATUS-TRIAL": {
     "channel": "family",
     "text": "Deneme"
@@ -2346,6 +2525,10 @@
   "F-WEB-STATUS-ACTIVE": {
     "channel": "family",
     "text": "Etkin"
+  },
+  "F-WEB-STATUS-CANCELING": {
+    "channel": "family",
+    "text": "İptal edildi — koruma {date} tarihine kadar sürer"
   },
   "F-WEB-STATUS-PAYMENT_PENDING": {
     "channel": "family",
@@ -2370,6 +2553,74 @@
   "F-WEB-CANCELED": {
     "channel": "family",
     "text": "Aboneliğiniz iptal edildi. Koruma kapandı."
+  },
+  "F-WEB-CANCEL-CONFIRM-PAID": {
+    "channel": "family",
+    "text": "İptal edilsin mi? Koruma {date} tarihine kadar sürer; yeni ücret alınmaz."
+  },
+  "F-WEB-CANCELED-PAID": {
+    "channel": "family",
+    "text": "Aboneliğiniz iptal edildi. Koruma {date} tarihine kadar sürer."
+  },
+  "F-WEB-CANCEL-UNDO": {
+    "channel": "family",
+    "text": "İptali geri al"
+  },
+  "F-WEB-RESTART": {
+    "channel": "family",
+    "text": "Aboneliği yeniden başlat"
+  },
+  "F-WEB-RESTART-HINT": {
+    "channel": "family",
+    "text": "Kişi, adres ve aranacak kişiler korunur. Koruma ödeme tamamlanınca açılır."
+  },
+  "F-WEB-PLAN-AMOUNT": {
+    "channel": "family",
+    "text": "Paket: {plan}, {amount}"
+  },
+  "F-WEB-TRIAL-END": {
+    "channel": "family",
+    "text": "Deneme bitişi: {date}"
+  },
+  "F-WEB-NEXT-CHARGE": {
+    "channel": "family",
+    "text": "Sonraki ödeme: {date}, {amount}"
+  },
+  "F-WEB-CLOSE": {
+    "channel": "family",
+    "text": "Hesabı kapat"
+  },
+  "F-WEB-CLOSE-HINT": {
+    "channel": "family",
+    "text": "Koruma kapanır, saat bağlantısı kesilir ve kişisel bilgiler 30 gün sonra silinir."
+  },
+  "F-WEB-CLOSE-REASON": {
+    "channel": "family",
+    "text": "Kapatma nedeni"
+  },
+  "F-WEB-CLOSE-DECEASED": {
+    "channel": "family",
+    "text": "Yakınımı kaybettim"
+  },
+  "F-WEB-CLOSE-CARE_HOME": {
+    "channel": "family",
+    "text": "Bakım evine yerleşti"
+  },
+  "F-WEB-CLOSE-OTHER": {
+    "channel": "family",
+    "text": "Diğer"
+  },
+  "F-WEB-CLOSE-CONFIRM": {
+    "channel": "family",
+    "text": "Hesap kapatılsın mı?"
+  },
+  "F-WEB-CLOSED": {
+    "channel": "family",
+    "text": "Hesap kapatıldı. Kişisel bilgiler {date} tarihinde silinecek."
+  },
+  "F-WEB-CLOSE-PENDING": {
+    "channel": "family",
+    "text": "Hesap, süren acil durum kapanınca kapatılacak."
   },
   "F-WEB-COMPLETE-PAYMENT": {
     "channel": "family",
@@ -2459,6 +2710,26 @@
     "channel": "family",
     "text": "Üyelikten ayrılmak istiyor musunuz? Artık bu kişinin olaylarını görmez, bildirim almazsınız."
   },
+  "F-WEB-MEMBERS-TRANSFER": {
+    "channel": "family",
+    "text": "Hesap sahibi yap"
+  },
+  "F-WEB-MEMBERS-TRANSFER-LABEL": {
+    "channel": "family",
+    "text": "{who} hesap sahibi olsun"
+  },
+  "F-WEB-MEMBERS-TRANSFER-CONFIRM": {
+    "channel": "family",
+    "text": "Hesap sahipliği devredilsin mi? Ödeme ve güvenlik ayarlarını artık bu kişi yönetir."
+  },
+  "F-WEB-MEMBERS-TRANSFERRED": {
+    "channel": "family",
+    "text": "Hesap sahipliği devredildi."
+  },
+  "F-WEB-REAUTH": {
+    "channel": "family",
+    "text": "Yeniden giriş yap"
+  },
   "F-WEB-MEMBERS-REMOVED": {
     "channel": "family",
     "text": "Üyelik kaldırıldı."
@@ -2490,6 +2761,22 @@
   "F-WEB-MEMBERS-ACCEPT-HINT": {
     "channel": "family",
     "text": "Hesap sahibinin size ilettiği 10 karakterlik kod (örn. 7KQ2M-9XD4R)."
+  },
+  "F-WEB-MEMBERS-NAME": {
+    "channel": "family",
+    "text": "Adınız soyadınız"
+  },
+  "F-WEB-MEMBERS-NO-ACCOUNT": {
+    "channel": "family",
+    "text": "Hesabım yok"
+  },
+  "F-WEB-MEMBERS-SIGNUP": {
+    "channel": "family",
+    "text": "Hesap aç ve katıl"
+  },
+  "F-WEB-MEMBERS-SIGNED-UP": {
+    "channel": "family",
+    "text": "Hesabınız açıldı ve aileye katıldınız. E-postanızdaki bağlantıyla parolanızı belirleyip giriş yapın."
   },
   "F-WEB-MEMBERS-ACCEPT": {
     "channel": "family",
@@ -5167,6 +5454,14 @@
     "channel": "family",
     "text": "address.lat/lng geçersiz"
   },
+  "F-ERR-PROVINCE-OFF": {
+    "channel": "family",
+    "text": "Bu ilde henüz hizmet veremiyoruz."
+  },
+  "F-ERR-PERSON-LIMIT": {
+    "channel": "family",
+    "text": "Bir hesapla en çok {max} kişi korunabilir."
+  },
   "F-ERR-CONTACT-ROLE": {
     "channel": "family",
     "text": "#{i}: rol geçersiz"
@@ -5210,6 +5505,34 @@
   "F-ERR-CONTACT-PRIORITY-DUP": {
     "channel": "family",
     "text": "Aynı rolde aynı öncelik iki kez"
+  },
+  "F-ERR-CONTACTS-EMPTY": {
+    "channel": "family",
+    "text": "Aranacak kişi listesi boş bırakılamaz. En az bir kişi ekleyin."
+  },
+  "F-ERR-CONTACT-NOT-FOUND": {
+    "channel": "family",
+    "text": "Aranacak kişi bulunamadı."
+  },
+  "F-ERR-CONTACT-EXISTS": {
+    "channel": "family",
+    "text": "Bu numara listede zaten var."
+  },
+  "F-ERR-CONTACT-OPTED-OUT": {
+    "channel": "family",
+    "text": "Bu kişi listeden çıkmak istedi. Yeniden eklemek için önce onayını alın, eski kaydı silin."
+  },
+  "F-ERR-CONTACT-ORDER": {
+    "channel": "family",
+    "text": "Sıralama, aranacak kişilerin tamamını birer kez içermeli."
+  },
+  "F-ERR-OPTOUT-INVALID": {
+    "channel": "family",
+    "text": "Bağlantı geçersiz. SMS'teki bağlantıyı eksiksiz açın."
+  },
+  "F-ERR-OPTOUT-USED": {
+    "channel": "family",
+    "text": "Bu bağlantı daha önce kullanıldı. Artık aranacak kişiler listesinde değilsiniz."
   },
   "F-ERR-SLEEP-WINDOW-REQUIRED": {
     "channel": "family",
@@ -5263,6 +5586,22 @@
     "channel": "family",
     "text": "Açık rıza gerekli"
   },
+  "F-ERR-CONTRACT-CONSENT": {
+    "channel": "family",
+    "text": "Ödemeden önce ön bilgilendirme formunu ve sözleşmeyi onaylayın."
+  },
+  "F-ERR-REAUTH": {
+    "channel": "family",
+    "text": "Güvenlik için yeniden giriş yapıp tekrar deneyin."
+  },
+  "F-ERR-ACCOUNT-CLOSED": {
+    "channel": "family",
+    "text": "Bu hesap kapatıldı."
+  },
+  "F-UI-CONDOLENCE": {
+    "channel": "family",
+    "text": "Başınız sağ olsun. Hesap kapatıldı; sizden başka bir işlem beklemiyoruz."
+  },
   "F-ERR-PAYMENT-COUNTRY-OFF": {
     "channel": "family",
     "text": "Ödeme bu ülkede kapalı"
@@ -5307,6 +5646,14 @@
     "channel": "family",
     "text": "Açık abonelik yok"
   },
+  "F-ERR-SUB-NOT-CANCELING": {
+    "channel": "family",
+    "text": "Geri alınacak bir iptal yok."
+  },
+  "F-ERR-CANCEL-UNDO-OFF": {
+    "channel": "family",
+    "text": "Bu iptal geri alınamıyor. Koruma bitince aboneliği yeniden başlatabilirsiniz."
+  },
   "F-ERR-SUB-OWNER-ONLY": {
     "channel": "family",
     "text": "Aboneliği yalnız hesap sahibi yönetir"
@@ -5337,7 +5684,7 @@
   },
   "F-ERR-SIGNUP-OFF": {
     "channel": "family",
-    "text": "Kayıt geçici olarak kapalı"
+    "text": "Kayıt şu an kapalı. Yakında açılacak."
   },
   "P-ERR-DEVICE-EXISTS": {
     "channel": "phone",
