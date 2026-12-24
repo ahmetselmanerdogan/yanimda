@@ -77,11 +77,11 @@ describe('112 süreci', () => {
     expect(await dispatch.open(id, OP)).toBe(false); // outbox tekrarı
   });
 
-  it('aşamalar ileri gider; atlanan aşamalar zaman alır; aileye ekip ulaştı + hastane; geri alınamaz', async () => {
+  it('aşamalar ileri gider; atlanan isteğe bağlı aşamaya zaman uydurulmaz; aileye ekip ulaştı + hastane; geri alınamaz', async () => {
     const id = await dispatched();
     await dispatch.update(id, op, { status: 'ACCEPTED', caseRef: '112-778', etaMin: 12, source: 'EMS' });
     const onScene = await dispatch.update(id, op, { status: 'ON_SCENE', note: 'ekip kapıda' });
-    expect(onScene.stages).toHaveProperty('EN_ROUTE');
+    expect(onScene.stages).not.toHaveProperty('EN_ROUTE'); // T-105
     expect(onScene).toMatchObject({ status: 'ON_SCENE', caseRef: '112-778', etaMin: 12 });
     expect(onScene.arrivalMin).not.toBeNull();
     expect(await status(dispatch.update(id, op, { status: 'EN_ROUTE' }))).toBe(409);
@@ -106,7 +106,7 @@ describe('112 süreci', () => {
     const id = await dispatched();
     await timers.fire(id, 'dispatch-check');
     let alerts = (await outbox('supervisor.alert')).map((p) => p.code);
-    expect(alerts).toContain('O-DISPATCH-NO-ARRIVAL');
+    expect(alerts).toContain('O-DISPATCH-REMIND');
     expect(timers.pendingIds()).toContain(`${id}.dispatch-check`);
     expect((await dispatch.get(id))!.checks).toBe(1);
     await dispatch.update(id, op, { status: 'ON_SCENE' });
@@ -197,7 +197,7 @@ describe('112 süreci', () => {
     expect(timers.pendingIds()).toContain(`${id}.dispatch-check`);
   });
 
-  it('ekip yolda + tahmini varış: süre dolmadan uyarı yok; en çok 3 uyarı, sonra tek ESCALATE ve durur', async () => {
+  it('ekip yolda + tahmini varış: süre dolmadan uyarı yok; en çok 2 uyarı (T-105), sonra tek ESCALATE ve durur', async () => {
     const id = await dispatched();
     const t0 = new Date();
     await dispatch.update(id, op, { status: 'EN_ROUTE', etaMin: 25 }, t0);
@@ -206,9 +206,8 @@ describe('112 süreci', () => {
     for (let i = 0; i < 6; i++)
       await dispatch.check({ eventId: id, kind: 'dispatch-check' }, new Date(t0.getTime() + (31 + i * 5) * 60_000));
     expect((await outbox('supervisor.alert')).map((p) => p.code)).toEqual([
-      'O-DISPATCH-NO-ARRIVAL',
-      'O-DISPATCH-NO-ARRIVAL',
-      'O-DISPATCH-NO-ARRIVAL',
+      'O-DISPATCH-REMIND',
+      'O-DISPATCH-REMIND',
       'O-DISPATCH-ESCALATE',
     ]);
   });
@@ -225,6 +224,65 @@ describe('112 süreci', () => {
     await h.pg.query('DELETE FROM event.dispatch WHERE event_id = $1', [id]);
     expect(await dispatch.open(id, OP)).toBe(false);
     expect(await dispatch.get(id)).toBeNull();
+  });
+
+  it('T-105: yola çıktı ve iptal aileye gider (hastane adı gerekmez); doğrudan hastane "olay yerinde" zamanını doldurur', async () => {
+    const id = await dispatched();
+    await dispatch.update(id, op, { status: 'EN_ROUTE' });
+    let codes = (await outbox('notify.requested')).map((p) => p.code);
+    expect(codes).toContain('F-112-EN-ROUTE');
+    const v = await dispatch.update(id, op, { status: 'AT_HOSPITAL' });
+    expect(Object.keys(v.stages).sort()).toEqual(['AT_HOSPITAL', 'EN_ROUTE', 'NOTIFIED', 'ON_SCENE']);
+    await dispatch.update(id, op, { status: 'CANCELLED' });
+    codes = (await outbox('notify.requested')).map((p) => p.code);
+    expect(codes).toContain('F-112-CANCELED');
+    expect(codes).not.toContain('F-112-HOSPITAL'); // hastane adı girilmedi
+  });
+
+  it('T-105: aranma nedeni — operatörün kodu, acil teyit ya da ulaşılamama', async () => {
+    expect(await dispatch.get(await dispatched())).toMatchObject({ reason: 'UNREACHABLE', spokenPlace: null });
+    const open = async (person: string, act: (id: string) => Promise<unknown>) => {
+      await bus.deliver<Signal>('signal.received', {
+        payload: sig('SOS', { protectedPersonId: person }),
+      } as unknown as KafkaEnvelope<Signal>);
+      const id = (await events.all()).find((e) => e.protectedPersonId === person)!.id;
+      await chain.claim(id, OP);
+      await act(id);
+      await chain.stepResult(id, (await chain.get(id)).chain!.current!, OP, { result: 'REACHED' });
+      await h.worker().drain();
+      return (await dispatch.get(id))!.reason;
+    };
+    expect(await open('pp-r1', (id) => chain.escalate112(id, OP, { reason: 'CONTACT_REQUESTED' }))).toBe(
+      'CONTACT_REQUESTED',
+    );
+    expect(
+      await open('pp-r2', (id) => chain.stepResult(id, 1, OP, { result: 'REACHED', assessment: 'EMERGENCY' })),
+    ).toBe('EMERGENCY_CONFIRMED');
+  });
+
+  it("T-105: 112'ye söylenen yer — evden uzaktaysa konum, konum kabaysa ev adresi; denetimde yer yok", async () => {
+    const at = async (pid: string, location: object) => {
+      await h.pg.query(
+        `INSERT INTO profile.protected_person (id, display_name, address_line, city, lat, lng)
+         VALUES ($1, 'Ayşe', 'Çınar Sk. 4', 'Konya', 41.0, 29.0)`,
+        [pid],
+      );
+      await bus.deliver<Signal>('signal.received', {
+        payload: sig('SOS', { protectedPersonId: pid, location }),
+      } as unknown as KafkaEnvelope<Signal>);
+      const id = (await events.all()).find((e) => e.protectedPersonId === pid)!.id;
+      await chain.claim(id, OP);
+      await chain.escalate112(id, OP, { reason: 'UNREACHABLE' });
+      await chain.stepResult(id, (await chain.get(id)).chain!.current!, OP, { result: 'REACHED' });
+      await h.worker().drain();
+      return { id, place: (await dispatch.get(id))!.spokenPlace };
+    };
+    const away = await at('01960000-0000-7000-8000-0000000000d2', { lat: 41.05, lng: 29, accuracyM: 20 });
+    expect(away.place).toBe('41.05000, 29.00000');
+    const coarse = await at('01960000-0000-7000-8000-0000000000d3', { lat: 41.05, lng: 29, accuracyM: 500 });
+    expect(coarse.place).toBe('Çınar Sk. 4, Konya');
+    const audit = await h.rows('SELECT data FROM audit.log WHERE entity_id = ANY($1)', [[away.id, coarse.id]]);
+    expect(JSON.stringify(audit)).not.toMatch(/Çınar|41\.05/);
   });
 
   it('112 takip araması işaretlenir, sayılır ve denetlenir; geçersiz followUp 400', async () => {
