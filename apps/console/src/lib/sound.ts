@@ -12,7 +12,8 @@ const PATTERNS: Partial<Record<EventType, number[]>> = {
   INACTIVITY: [660, 660],
 };
 
-export function alertSound(type: EventType, priority: number) {
+/** `volume`: 1 normal; görüşme sürerken kısık (operatör 112 ile konuşuyor olabilir). */
+export function alertSound(type: EventType, priority: number, volume = 1) {
   try {
     ctx ??= new AudioContext();
     const tones = PATTERNS[type] ?? (priority <= 2 ? [740, 740] : [523]);
@@ -22,7 +23,7 @@ export function alertSound(type: EventType, priority: number) {
       const at = ctx!.currentTime + i * 0.22;
       o.frequency.value = f;
       g.gain.setValueAtTime(0.0001, at);
-      g.gain.exponentialRampToValueAtTime(0.25, at + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.25 * volume, at + 0.02);
       g.gain.exponentialRampToValueAtTime(0.0001, at + 0.18);
       o.connect(g).connect(ctx!.destination);
       o.start(at);

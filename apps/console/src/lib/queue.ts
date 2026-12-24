@@ -4,7 +4,8 @@ import type { QueueItem } from './api';
 export interface QueueState {
   items: QueueItem[];
   /**
-   * Son upsert'te ses + üst bar uyarısı gerektiren olay: ilk kez görülen bekleyen olay, önceliği yükselen olay veya
+   * Son güncellemede ses + üst bar uyarısı gerektiren olay: ilk kez görülen veya kuyruğa geri dönen
+   * bekleyen olay, önceliği yükselen olay veya
    * yeni alarm gelen olay (denetim bulgu 9).
    */
   arrived?: QueueItem;
@@ -24,14 +25,34 @@ export const order = (a: QueueItem, b: QueueItem) =>
   a.createdAt.localeCompare(b.createdAt) ||
   a.eventId.localeCompare(b.eventId);
 
+const isWaiting = (i: { state: string }) => i.state === 'OPERATOR_QUEUE';
+
+/**
+ * T-101 tekrar çalan alarm: üstlenilmemiş en acil P1/P2 olay (test değil) veya bana teklif edilmiş, kabulümü bekleyen
+ * olay. Biri üstlenene kadar susmaz; yoksa null.
+ */
+export function ringing(items: QueueItem[], me: string, now: number): QueueItem | null {
+  return (
+    items.find((i) => !i.isTest && i.priority <= 2 && (isWaiting(i) || (i.lockedBy === me && isOffered(i, now)))) ??
+    null
+  );
+}
+
 export function queueReducer(s: QueueState, a: QueueAction): QueueState {
   switch (a.type) {
-    case 'snapshot':
-      return { items: [...a.items].sort(order) };
+    case 'snapshot': {
+      // Bağlantı kopukken veya canlı yayın düşmüşken gelen olay da seslidir (en acili).
+      const items = [...a.items].sort(order);
+      const arrived = items.find((i) => {
+        const prev = s.items.find((p) => p.eventId === i.eventId);
+        return isWaiting(i) && (!prev || !isWaiting(prev) || i.priority < prev.priority);
+      });
+      return { items, ...(arrived ? { arrived } : {}) };
+    }
     case 'upsert': {
       const prev = s.items.find((i) => i.eventId === a.item.eventId);
       const items = [...s.items.filter((i) => i.eventId !== a.item.eventId), a.item].sort(order);
-      const fresh = !prev && a.item.state === 'OPERATOR_QUEUE';
+      const fresh = isWaiting(a.item) && (!prev || !isWaiting(prev)); // yeni veya kuyruğa geri dönmüş
       const raised = !!prev && a.item.priority < prev.priority;
       const arrived = fresh || raised || a.alarm ? a.item : undefined;
       return { items, arrived, ...(a.alarm && arrived ? { alarm: a.alarm } : {}) };

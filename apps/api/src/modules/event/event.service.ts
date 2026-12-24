@@ -167,8 +167,12 @@ export const DEFAULT_FOLLOW_UP_HOURS = 24;
 export const TEST_COOLDOWN_MS = 10 * 60_000;
 export const MAX_FOLLOW_UP_HOURS = 168;
 const CLOSE_OUTCOMES = new Set(['OK', 'EMERGENCY', 'FALSE_ALARM', 'TEST', 'UNREACHABLE']);
-/** D-04 operatör kilidi süresi (varsayılan 300 sn); her operatör isteği uzatır. */
-export const operatorLockMs = () => Number(process.env.OPERATOR_LOCK_SEC ?? 300) * 1000;
+/**
+ * D-04 operatör kilidi süresi; her operatör isteği ve konsolun kalp atışı (15 sn) uzatır. P1/P2'de kısa (90 sn):
+ * bilgisayarı çöken operatörün SOS'u, 112 son sınırından (180 sn) önce kuyruğa dönmeli (T-101). Diğerleri 300 sn.
+ */
+export const operatorLockMs = (priority: number) =>
+  Number(priority <= 2 ? (process.env.OPERATOR_LOCK_URGENT_SEC ?? 90) : (process.env.OPERATOR_LOCK_SEC ?? 300)) * 1000;
 
 /** EventService.operate içinde zincir modülüne verilen işlem bağlamı (aynı transaction). */
 export interface OperatorCtx {
@@ -1312,7 +1316,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       } else if (u.ev.operatorId !== operatorId || !OPERATOR_STATES.has(u.ev.state)) {
         throw fail(ConflictException, 'O-ERR-NOT-YOURS');
       }
-      u.ev.lockUntil = new Date(now.getTime() + operatorLockMs()).toISOString();
+      u.ev.lockUntil = new Date(now.getTime() + operatorLockMs(u.ev.priority)).toISOString();
       u.dirty = true;
       // Otomatik atama: operatör olayı açtı (üstlen / kalp atışı / adım) → teklif kabul edildi.
       if (opts.accept !== false && (await this.repo.acceptAssignment(u.tx, u.ev.id, operatorId, now)))
@@ -1345,7 +1349,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     const r = await this.withEvent(id, async (u) => {
       if (u.ev.state !== 'OPERATOR_QUEUE' || !(await guard(u.tx))) return false;
       u.ev.operatorId = operatorId;
-      u.ev.lockUntil = new Date(now.getTime() + operatorLockMs()).toISOString();
+      u.ev.lockUntil = new Date(now.getTime() + operatorLockMs(u.ev.priority)).toISOString();
       u.dirty = true;
       this.transition(u, 'OPERATOR_ASSIGNED', 'SYSTEM', undefined, 'otomatik atama');
       await this.repo.insertAudit(u.tx, {

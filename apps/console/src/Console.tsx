@@ -25,12 +25,16 @@ import { promptPending, welfareReasonCode } from './lib/devices';
 import { t } from './lib/i18n';
 import { commandFor, isEditing, type Mode } from './lib/keys';
 import { isDeviceStep } from './lib/ladder';
-import { canTakeOver, keepSelection, newOffer, offerFor, queueReducer } from './lib/queue';
+import { canTakeOver, keepSelection, newOffer, offerFor, queueReducer, ringing } from './lib/queue';
 import { type PhoneSnapshot, startSoftphone } from './lib/softphone';
 import { alertSound } from './lib/sound';
 import { type Pane, useViewport } from './lib/viewport';
 
-const HEARTBEAT_MS = 60_000;
+/** Kilit P1/P2'de 90 sn; arka plandaki sekme zamanlayıcıyı dakikada bire indirse de yetişir. */
+const HEARTBEAT_MS = 15_000;
+/** Üstlenilmemiş P1/P2 alarmının tekrar aralığı; görüşme sürerken daha seyrek. */
+const RING_MS = 6_000;
+const RING_TALKING_MS = 30_000;
 const OPEN_STATES = ['OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH'];
 
 /** T-023 operatör konsolu: düzen 04 "Operatör konsolu" (üst bar, kuyruk, olay kartı, kişi paneli, telefon barı). */
@@ -87,8 +91,6 @@ export function Console({
   const ev = detail && detail.event.id === selected ? detail.event : null;
   const chain = detail && detail.event.id === selected ? detail.chain : null;
   const mine = !!ev && ev.operatorId === me && OPEN_STATES.includes(ev.state);
-  // Otomatik atama kabul bekliyor: kalp atışı kabul sayılır, operatör kendisi kabul edene kadar gönderilmez.
-  const offerPending = !!item && offerFor(item, me, Date.now());
   const current = chain?.steps.find((s) => s.n === chain.current) ?? null;
   const [dispatchScript, setDispatchScript] = useState<DispatchScript | null>(null);
   const need112 = mine && current?.kind === 'CALL_112' ? selected : null;
@@ -141,6 +143,29 @@ export function Console({
         : t('O-UI-NEW-EVENT', { type: t(`O-TYPE-${type}`) }),
     );
   }, [queue.arrived, queue.alarm]);
+
+  const [phoneState, setPhoneState] = useState<PhoneSnapshot>({
+    device: 'starting',
+    connected: false,
+    incoming: null,
+    inbound: false,
+  });
+  const talking = phoneState.connected;
+
+  // T-101: sahipsiz P1/P2 (veya bana bekleyen teklif) üstlenilene kadar alarm tekrar eder. Görüşme sürerken seyrek ve
+  // kısık: operatör 112 ile konuşuyor olabilir.
+  const ring = ringing(queue.items, me, now);
+  const ringKey = ring ? `${ring.eventId}:${ring.priority}` : null;
+  const ringRef = useRef(ring);
+  ringRef.current = ring;
+  useEffect(() => {
+    if (!ringKey) return;
+    const id = setInterval(
+      () => ringRef.current && alertSound(ringRef.current.type, ringRef.current.priority, talking ? 0.25 : 1),
+      talking ? RING_TALKING_MS : RING_MS,
+    );
+    return () => clearInterval(id);
+  }, [ringKey, talking]);
 
   useEffect(() => {
     if (!flash) return;
@@ -209,19 +234,20 @@ export function Console({
     return () => clearInterval(id);
   }, [awaitingAnswer, selected, load]);
 
+  // Kilit yalnız ekranda seçili olaya bağlı olmasın: operatör başka olaya bakarken yürüttüğü SOS kuyruğa düşmesin.
+  const heldKey = queue.items
+    .filter((i) => i.lockedBy === me && OPEN_STATES.includes(i.state) && !offerFor(i, me, now))
+    .map((i) => i.eventId)
+    .sort()
+    .join(',');
   useEffect(() => {
-    if (!mine || !selected || offerPending) return;
-    const id = setInterval(() => void api.heartbeat(selected).catch(() => undefined), HEARTBEAT_MS);
+    if (!heldKey) return;
+    const beat = () => heldKey.split(',').forEach((id) => void api.heartbeat(id).catch(() => undefined));
+    const id = setInterval(beat, HEARTBEAT_MS);
     return () => clearInterval(id);
-  }, [mine, selected, api, offerPending]);
+  }, [heldKey, api]);
 
   // ---- T-051 yazılım telefonu: girişte başlar (mikrofon izni), oturum boyunca yaşar ----
-  const [phoneState, setPhoneState] = useState<PhoneSnapshot>({
-    device: 'starting',
-    connected: false,
-    incoming: null,
-    inbound: false,
-  });
   const phoneRef = useRef<ReturnType<typeof startSoftphone> | null>(null);
   useEffect(() => {
     const phone = startSoftphone({ token: () => api.telephonyToken(), training });

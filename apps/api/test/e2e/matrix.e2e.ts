@@ -34,6 +34,7 @@ describe.skipIf(!hasRedisServer())('Senaryo matrisi', () => {
       timeScale: 0.1,
       env: {
         OPERATOR_LOCK_SEC: '6',
+        OPERATOR_LOCK_URGENT_SEC: '6',
         RATE_LIMIT: 'off',
         ...(process.env.MATRIX_ENV ? JSON.parse(process.env.MATRIX_ENV) : {}),
       },

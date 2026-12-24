@@ -42,7 +42,12 @@ export type QueueMessage =
    * İnceleme bulgusu 8: tüm personele kuyrukta bekleyen gelen SOS araması sayısı (bağlanınca ve değişince;
    * SUPERVISOR_PUSH_MS aralıkla denetlenir). Kişi adı / numara yok.
    */
-  | { type: 'inbound'; queued: number; oldestQueuedSec: number | null };
+  | { type: 'inbound'; queued: number; oldestQueuedSec: number | null }
+  /**
+   * T-101: `SUPERVISOR_PUSH_MS` aralıkla kuyruk veritabanıyla eşitlenir; liste değiştiyse `snapshot`, değişmediyse
+   * `tick`. Konsol 20 sn hiçbir mesaj almazsa bağlantıyı kopmuş sayar (donmuş ekran "Canlı" görünmesin).
+   */
+  | { type: 'tick'; at: string };
 
 /** Örnekler arası yayın: değişen olay kimliği veya amir uyarısı. */
 type Fanout = { eventId: string; alarm?: string } | { alert: SupervisorAlert };
@@ -128,8 +133,9 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     this.ping = setInterval(() => this.heartbeat(), PING_MS);
     this.ping.unref();
     const every = Number(this.env.SUPERVISOR_PUSH_MS ?? 5_000);
-    if (this.supervisor && every > 0) {
+    if (every > 0) {
       this.push = setInterval(() => {
+        void this.syncQueue();
         void this.pushDashboard();
         void this.pushInbound();
       }, every);
@@ -200,6 +206,31 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     await this.markSeen(c);
     if (isSupervisor(c)) await this.pushDashboard(c);
     await this.pushInbound(c);
+  }
+
+  private lastQueue = '';
+  private syncing = false;
+
+  /**
+   * T-101: canlı yayın Redis pub/sub'a bağlı ve outbox işçisi ayrı kapta çalışır; Redis kesilirse yeni SOS hiçbir
+   * ekrana düşmezdi. Bu yüzden her örnek kuyruğu aralıkla veritabanından okur. Hata fırlatmaz (veritabanı da yoksa
+   * mesaj gitmez, konsol bunu bağlantı kaybı olarak gösterir).
+   */
+  private async syncQueue() {
+    if (this.syncing || ![...this.clients].some((c) => c.user)) return;
+    this.syncing = true;
+    try {
+      const { items, total } = await this.events.queuePage({ limit: SNAPSHOT_LIMIT, offset: 0 });
+      const key = JSON.stringify(items);
+      this.broadcast(
+        key === this.lastQueue ? { type: 'tick', at: new Date().toISOString() } : { type: 'snapshot', items, total },
+      );
+      this.lastQueue = key;
+    } catch (e) {
+      this.log.warn(`Kuyruk eşitlemesi başarısız: ${safeError(e)}`);
+    } finally {
+      this.syncing = false;
+    }
   }
 
   private lastInbound = '';

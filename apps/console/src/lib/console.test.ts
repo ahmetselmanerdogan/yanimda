@@ -9,7 +9,7 @@ import { ApiError, type EventRecord, type QueueItem } from './api';
 import { t } from './i18n';
 import { commandFor, type KeyInput } from './keys';
 import { deadline112LeftSec, isDeviceStep, resultCode, systemReason } from './ladder';
-import { canTakeOver, keepSelection, newOffer, offerFor, queueReducer, stateLabel } from './queue';
+import { canTakeOver, keepSelection, newOffer, offerFor, queueReducer, ringing, stateLabel } from './queue';
 import { clock, slaOf } from './sla';
 import { viewportOf } from './viewport';
 
@@ -56,6 +56,30 @@ describe('canlı kuyruk', () => {
     s = queueReducer(s, { type: 'upsert', item: { ...b, state: 'CONTACT_CHAIN', lockedBy: 'op' }, alarm: 'FALL' });
     expect(s.arrived?.eventId).toBe('b');
     expect(s.alarm).toBe('FALL');
+  });
+  it('T-101: kopukken gelen olay (snapshot) ve kuyruğa geri dönen olay da "arrived"; değişmeyen liste sessiz', () => {
+    let s = queueReducer({ items: [] }, { type: 'snapshot', items: [a] });
+    expect(s.arrived?.eventId).toBe('a');
+    s = queueReducer(s, { type: 'snapshot', items: [a, b, c] });
+    expect(s.arrived?.eventId).toBe('c'); // en acil yeni olay
+    s = queueReducer(s, { type: 'snapshot', items: [a, b, c] });
+    expect(s.arrived).toBeUndefined();
+    const taken = { ...b, state: 'OPERATOR_ASSIGNED', lockedBy: 'op' } as QueueItem;
+    s = queueReducer(s, { type: 'upsert', item: taken });
+    expect(s.arrived).toBeUndefined();
+    s = queueReducer(s, { type: 'upsert', item: b }); // kilit düştü, kuyruğa döndü
+    expect(s.arrived?.eventId).toBe('b');
+  });
+  it('T-101 ringing: sahipsiz P1/P2 üstlenilene kadar; P3, test ve başkasının olayı çalmaz; bana teklif çalar', () => {
+    const now = Date.parse('2026-11-09T10:06:00Z');
+    const held = { ...c, state: 'CONTACT_CHAIN', lockedBy: 'op' } as QueueItem;
+    expect(ringing([held, b, a], 'me', now)?.eventId).toBe('b');
+    expect(ringing([held], 'me', now)).toBeNull();
+    expect(ringing([{ ...a, priority: 3 }], 'me', now)).toBeNull();
+    expect(ringing([{ ...b, isTest: true }], 'me', now)).toBeNull();
+    const offer = { ...b, state: 'OPERATOR_ASSIGNED', lockedBy: 'me', offerUntil: '2026-11-09T10:06:10Z' } as QueueItem;
+    expect(ringing([offer], 'me', now)?.eventId).toBe('b');
+    expect(ringing([offer], 'diger', now)).toBeNull();
   });
   it('seçim korunur; seçili düşerse aynı sıradaki olaya geçer', () => {
     expect(keepSelection([c, b, a], [c, b, a], 'b')).toBe('b');

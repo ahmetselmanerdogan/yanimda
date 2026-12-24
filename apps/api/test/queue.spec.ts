@@ -5,7 +5,7 @@ import type { KafkaEnvelope, Signal } from '@yanimda/contracts';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 
-import { bus } from '../src/common/bus';
+import { bus, LocalBus } from '../src/common/bus';
 import { InMemoryTimers } from '../src/common/timers/memory-timers';
 import { ChainService } from '../src/modules/chain/chain.service';
 import { loadProcedures } from '../src/modules/chain/procedures';
@@ -161,6 +161,31 @@ describe('WebSocket /v1/ws/queue', () => {
     };
     return { ws, msgs, next, closed, opened };
   }
+
+  it('T-101: canlı yayın düşse de (Redis kesik, ayrı işçi) yeni SOS eşitlemeyle ekrana gelir; değişmezse tick', async () => {
+    const synced = new QueueGateway(
+      events,
+      new OidcVerifier(oidcConfigFromEnv(idp.env)),
+      undefined,
+      undefined,
+      undefined,
+      { SUPERVISOR_PUSH_MS: '50' },
+    );
+    await gw.close();
+    synced.attach(server, new LocalBus()); // olay yayınları bu örneğe ulaşmaz
+    try {
+      const c = client(idp.token({ sub: 'op-1', roles: ['OPERATOR'] }));
+      await c.next((m) => m.type === 'snapshot');
+      await c.next((m) => m.type === 'tick');
+      await deliver(sig('SOS', { protectedPersonId: 'pp-sync' }));
+      const id = await idOf('pp-sync');
+      const has = (m: QueueMessage) =>
+        m.type === 'snapshot' && (m.items as { eventId: string }[]).some((i) => i.eventId === id);
+      expect(await c.next(has)).toBeTruthy();
+    } finally {
+      await synced.close();
+    }
+  });
 
   it('auth → ready + snapshot; yeni olay 1 sn içinde upsert; kapanınca remove', async () => {
     await deliver(sig('SOS', { protectedPersonId: 'pp-old' }));

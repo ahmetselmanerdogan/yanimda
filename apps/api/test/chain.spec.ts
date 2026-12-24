@@ -309,14 +309,14 @@ describe('operatör kilidi (D-04)', () => {
     await chain.claim(id, OP, t0);
     const lock = async () =>
       (await h.rows<{ lock_until: Date }>('SELECT lock_until FROM event.event WHERE id = $1', [id]))[0]!.lock_until;
-    expect((await lock()).getTime()).toBe(t0.getTime() + 300_000);
+    expect((await lock()).getTime()).toBe(t0.getTime() + 90_000);
 
-    const t1 = new Date(t0.getTime() + 200_000);
+    const t1 = new Date(t0.getTime() + 60_000);
     await chain.stepResult(id, 1, OP, { result: 'NO_ANSWER' }, t1);
-    expect((await lock()).getTime()).toBe(t1.getTime() + 300_000);
+    expect((await lock()).getTime()).toBe(t1.getTime() + 90_000);
 
-    expect(await events.releaseExpiredLocks(new Date(t1.getTime() + 299_000))).toBe(0);
-    expect(await events.releaseExpiredLocks(new Date(t1.getTime() + 301_000))).toBe(1);
+    expect(await events.releaseExpiredLocks(new Date(t1.getTime() + 89_000))).toBe(0);
+    expect(await events.releaseExpiredLocks(new Date(t1.getTime() + 91_000))).toBe(1);
     const ev = await events.get(id);
     expect(ev).toMatchObject({ state: 'OPERATOR_QUEUE', operatorId: undefined, lockUntil: undefined });
     expect((await states(id)).slice(-2)).toEqual(['CONTACT_CHAIN', 'OPERATOR_QUEUE']);
@@ -332,9 +332,9 @@ describe('operatör kilidi (D-04)', () => {
 
     // eski operatör artık işleyemez; başka operatör üstlenir ve zincir kaldığı yerden sürer
     expect(await status(chain.stepResult(id, 2, OP, { result: 'NO_ANSWER' }))).toBe(409);
-    const r = await chain.claim(id, OP2, new Date(t1.getTime() + 301_000));
+    const r = await chain.claim(id, OP2, new Date(t1.getTime() + 91_000));
     expect(r.chain!.current).toBe(2);
-    expect(await events.releaseExpiredLocks(new Date(t1.getTime() + 302_000))).toBe(0); // yeni kilit taze
+    expect(await events.releaseExpiredLocks(new Date(t1.getTime() + 92_000))).toBe(0); // yeni kilit taze
   });
 
   it('teyit edilmiş olay kilit dolunca operatörde kalır, yalnız amir uyarısı (bir kez)', async () => {
@@ -360,7 +360,7 @@ describe('operatör kilidi (D-04)', () => {
     await events.releaseExpiredLocks(later);
     const taken = await chain.claim(id, OP2, later);
     expect(taken.event).toMatchObject({ state: 'CONFIRMED_EMERGENCY', operatorId: OP2 });
-    expect(new Date(taken.event.lockUntil!).getTime()).toBe(later.getTime() + 300_000);
+    expect(new Date(taken.event.lockUntil!).getTime()).toBe(later.getTime() + 90_000);
     expect(await status(chain.stepResult(id, N112, OP, { result: 'REACHED' }, later))).toBe(409);
     expect(await status(chain.stepResult(id, N112, OP2, { result: 'REACHED' }, later))).toBe('ok');
     const audit = await h.rows<{ actor_id: string; data: unknown }>(

@@ -321,7 +321,9 @@ paths:
         yenilenince tekrar). Sunucu `ready`, `snapshot` (tam liste), ardından `upsert {item}`, `remove {eventId}`,
         `alert {alert}` (amir uyarısı) gönderir. Amire (SUPERVISOR) ayrıca bağlanınca ve `SUPERVISOR_PUSH_MS` (5 sn)
         aralıkla `dashboard {dashboard}` (GET /supervisor/dashboard ile aynı gövde; T-074). Tüm personele bağlanınca
-        ve değişince `inbound {queued, oldestQueuedSec}` (kuyrukta bekleyen gelen SOS araması; ad/numara yok). Kapanış kodları: 4400 bozuk mesaj, 4401 kimlik yok/geçersiz/süresi
+        ve değişince `inbound {queued, oldestQueuedSec}` (kuyrukta bekleyen gelen SOS araması; ad/numara yok). Aynı
+        aralıkla kuyruk veritabanıyla eşitlenir: değiştiyse yeni `snapshot`, değişmediyse `tick {at}` (T-101; Redis
+        kesintisinde de ekran güncel kalır, 20 sn mesaj gelmezse konsol bağlantıyı kopmuş sayar). Kapanış kodları: 4400 bozuk mesaj, 4401 kimlik yok/geçersiz/süresi
         doldu, 4403 rol yetmiyor. Yeniden bağlanınca tam liste gelir.
       operationId: getQueue
       security: [{ operatorToken: [] }]
