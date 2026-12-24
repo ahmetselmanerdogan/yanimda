@@ -1549,6 +1549,49 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/devices/{deviceId}/restore:
+    post:
+      summary: Yeni cihazla değiştirilen cihazı geri al (24 saat, yalnız hesap sahibi). T-103
+      description: |
+        Eşleştirme koduyla gelen yeni cihaz sınır doluyken aynı kategorideki eskisinin yerine geçer (`POST /devices/enroll`,
+        F-DEVICE-REPLACED). Bu uç 24 saat içinde eskisini geri açar — elindeki token ve push kaydı yeniden geçerli — ve
+        yerine geçen etkin cihazı emekli eder. Gövde yok. Yalnız OWNER (MEMBER 403 `F-MEMBER-OWNER-ONLY`; operasyon,
+        yönetici, cihaz 403). Süresi geçmiş ya da ailenin kaldırdığı cihaz 409 `F-ERR-DEVICE-RESTORE-EXPIRED`; açık P1 / P2
+        olay varken 409 `F-ERR-DEVICE-OPEN-EVENT`; sınır doluysa 409 `F-DEVICE-LIMIT`. Zaten etkin cihaz: 200, değişiklik
+        yok. Uygun cihazlar `GET /protected-persons/{id}/devices?includeRemoved=true` → `restorableUntil`.
+      operationId: restoreReplacedDevice
+      security: [{ userToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/PersonId'
+        - { name: deviceId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Cihaz kartı
+          content: { application/json: { schema: { $ref: '#/components/schemas/DeviceSummary' } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/devices/{deviceId}/fall-confirm:
+    post:
+      summary: Galaxy Watch düşme algılama onayı — "saatte açtım" (yalnız hesap sahibi). T-103
+      description: |
+        Galaxy Watch'ta düşme algılama varsayılan kapalıdır ve Wear OS kaydı (`health.fall=registered`) Samsung'un kendi
+        ayarını göstermez: onaya kadar `fallConfirmed=false` ve kapsamada düşme yeteneği sayılmaz (seviye BASIC). Onay
+        sonrası kapsama hemen yeniden hesaplanır. Saatten gelen düşme sinyali onaydan bağımsız her zaman işlenir. Gövde
+        yok; yeniden çağrı değişiklik yapmaz. Yeniden eşleştirme onayı siler.
+      operationId: confirmDeviceFall
+      security: [{ userToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/PersonId'
+        - { name: deviceId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Cihaz kartı
+          content: { application/json: { schema: { $ref: '#/components/schemas/DeviceSummary' } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /protected-persons/{id}/charging-plan:
     get:
       summary: Şarj penceresi. T-086 (S4.3)
@@ -1613,11 +1656,12 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
   /devices/{id}/restore:
     post:
-      summary: Kaldırılmış saati yeniden ekle (yalnız aile). T-085 (S1.9)
+      summary: Kaldırılmış saati yeniden ekle (yalnız hesap sahibi). T-085 (S1.9)
       description: |
         Aile / yönetici tarafından kaldırılmış saat (DELETE /devices/{id}) yalnız aile yeniden ekleyince döner; telefonun
         `POST /devices/{telefon}/companions` çağrısı kaldırılmış saati diriltmez (409 `P-ERR-WATCH-REMOVED`). Gövde
-        yok. Yalnız kişiyi gören aile (OWNER / MEMBER); operasyon, yönetici ve cihaz token'ı 403 (`A-ERR-FORBIDDEN`),
+        yok. Yalnız hesap sahibi (OWNER; T-103: MEMBER 403 `F-MEMBER-OWNER-ONLY`); operasyon, yönetici ve cihaz token'ı
+        403 (`A-ERR-FORBIDDEN`),
         erişimi olmayan veya bilinmeyen cihaz 404 (`F-ERR-DEVICE-NOT-FOUND`). Yalnız `WEAROS_WATCH`; diğer kaldırılmış
         cihaz 409 `F-ERR-DEVICE-RESTORE-WATCH-ONLY`. Kişi başına cihaz sınırları (S1.7) aşılırsa 409 `F-DEVICE-LIMIT`.
         Kaldırma işareti temizlenir, `enrolledAt` yenilenir (kaldırmadan önce verilmiş token'lar 401 kalır), push token
@@ -2213,11 +2257,14 @@ paths:
     post:
       summary: Cihaz kaydı (davet kodu → cihaz token'ı). T-041
       description: |
-        T-085 (S1.7): kişi başına en çok 6 etkin cihaz, 3 A sınıfı giyilebilir ve 1 yaşlı telefonu; aşılırsa 409,
-        `code` F-DEVICE-LIMIT (davet kodu tüketilmez) ve aileye F-DEVICE-LIMIT bildirimi.
+        T-085 (S1.7): kişi başına en çok 6 etkin cihaz, 3 A sınıfı giyilebilir ve 1 yaşlı telefonu. T-103: sınır doluysa
+        yeni cihaz aynı kategorideki eskisinin yerine geçer (telefon telefonun; 4. saat en uzun süredir görülmeyenin):
+        eskisi emekli olur, aileye F-DEVICE-REPLACED, 24 saat içinde `POST
+        /protected-persons/{id}/devices/{deviceId}/restore`. Aynı kategoriden yer açılamıyorsa ya da ailenin kaldırdığı bir
+        cihaz geri dönüyorsa 409, `code` F-DEVICE-LIMIT (davet kodu tüketilmez) ve aileye F-DEVICE-LIMIT bildirimi.
         deviceId istemcide üretilir (UUID, küçük harf) ve sinyallerde aynen kullanılır. Yanıt yolda kaybolursa aynı
         cihaz aynı kodla kodun süresi içinde yeniden dener ve 200 ile yeni token alır. Yanlış/süresi dolmuş/başka
-        cihazın kullandığı kod 400; kayıtlı deviceId 409; aynı IP'den 15 dk'da 10 hatalı kod 429.
+        cihazın kullandığı kod 400; kayıtlı deviceId 409; aynı IP'den 15 dk'da 10, tüm IP'lerden 100 hatalı kod 429.
         İstemci iki 409'u `code` ile ayırır: F-DEVICE-LIMIT → yaşlıya P-PAIR-LIMIT (yeni deviceId ile denemez);
         kodsuz 409 → yeni deviceId ile bir kez daha.
       operationId: enrollDevice
@@ -2565,7 +2612,9 @@ paths:
       summary: Cihazı kaldır — kayıp / çalıntı / değişim (token iptal → 401). T-041, T-085 (S1.9, S9.4)
       description: |
         Token anında geçersiz olur, cihaz emekli işaretlenir (geçmiş silinmez, cihaz sınırlarına sayılmaz) ve kapsama
-        hemen yeniden hesaplanır. Aile (OWNER / MEMBER), SUPERVISOR, ADMIN veya `x-admin-token`; OPERATOR 403.
+        hemen yeniden hesaplanır. Aile yalnız hesap sahibi (OWNER; MEMBER 403 `F-MEMBER-OWNER-ONLY`), SUPERVISOR, ADMIN
+        veya `x-admin-token`; OPERATOR 403. T-103: açık P1 / P2 olay varken 409 `F-ERR-DEVICE-OPEN-EVENT` (deneme olayı
+        sayılmaz); kaldırınca tüm üyelere F-DEVICE-REMOVED.
       operationId: revokeDevice
       security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
       parameters:
@@ -2574,6 +2623,34 @@ paths:
         '204': { description: Kaldırıldı }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /devices/{id}/location-sharing:
+    patch:
+      summary: Yaşlının konum kararı — aile konumumu görsün / görmesin (cihaz token'ı). T-103
+      description: |
+        Kişinin kendi telefonundan. `enabled=false`: aile görünümünde konum kapanır ve aileye F-LOC-OFF (günde en çok bir
+        kez). `enabled=true` yalnız bu engeli kaldırır; ailenin `locationSharing` ayarı kapalıysa konum yine görünmez.
+        Aile görünümü = `locationSharing` VE yaşlının izni. Olay anında operatörün gördüğü konum bundan bağımsızdır.
+        Geçerli değer `GET /devices/{id}/config` → `locationSharing.familyCanSee`.
+      operationId: patchLocationSharing
+      security: [{ deviceToken: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '204': { description: Kaydedildi }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /admin/rules/reload:
     post:
       summary: Kural paketini sıcak yükle (yönetici). D-02, T-012
@@ -3472,7 +3549,10 @@ components:
         doorAccessNote: { type: [string, 'null'], maxLength: 500, description: Şifreli saklanır }
         dailySummary: { type: boolean, description: Akşam F-DAILY bildirimi (C-07; varsayılan açık) }
         locationSharing:
-          { type: boolean, description: 'Aile uygulaması son konumu görür (T-061, C-09; varsayılan açık)' }
+          {
+            type: boolean,
+            description: 'Aile uygulaması son konumu görür (T-061, C-09; T-103: yeni kişide varsayılan kapalı; yaşlı telefonundan ayrıca kapatabilir)',
+          }
         hearingSpeechImpaired:
           type: boolean
           description: T-087 (docs/07 S5.9) işitme/konuşma güçlüğü — otomatik cevap ulaşılamadı sayılır, yakınlara erken geçilir

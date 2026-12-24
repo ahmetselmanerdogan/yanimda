@@ -3535,6 +3535,23 @@
     "channel": "family",
     "text": "Cihaz eklenemedi: kişi başına en çok 6 cihaz, 3 alarm cihazı ve 1 telefon olabilir. Önce eski cihazı kaldırın."
   },
+  "F-DEVICE-REPLACED": {
+    "channel": "family",
+    "text": "{name} için yeni cihaz bağlandı, eskisi kaldırıldı. Siz yapmadıysanız 24 saat içinde geri alın.",
+    "action": "Geri al"
+  },
+  "F-DEVICE-REMOVED": {
+    "channel": "family",
+    "text": "{actor}, {name} için bir cihazı kaldırdı."
+  },
+  "F-ACTOR-CENTER": {
+    "channel": "family",
+    "text": "Yanımda merkezi"
+  },
+  "F-LOC-OFF": {
+    "channel": "family",
+    "text": "{name} konum paylaşımını kapattı."
+  },
   "F-BAT-PLAN": {
     "channel": "family",
     "text": "{name}'ın saat pili akşama yetmeyebilir (%{pct}). Şarj etmesini hatırlatabilir misiniz?"
@@ -5221,6 +5238,14 @@
   "F-ERR-DEVICE-RESTORE-WATCH-ONLY": {
     "channel": "family",
     "text": "Yalnız saat yeniden eklenebilir. Diğer cihazları yeniden kurun."
+  },
+  "F-ERR-DEVICE-RESTORE-EXPIRED": {
+    "channel": "family",
+    "text": "Bu cihaz artık geri alınamaz. Yeni eşleştirme koduyla yeniden bağlayın."
+  },
+  "F-ERR-DEVICE-OPEN-EVENT": {
+    "channel": "family",
+    "text": "Açık bir acil durum varken cihaz kaldırılamaz. Durum kapanınca yeniden deneyin."
   },
   "F-ERR-EVENT-NOT-FOUND": {
     "channel": "family",

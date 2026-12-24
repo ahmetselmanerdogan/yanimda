@@ -38,6 +38,7 @@ import {
   parseHealth,
   type StoredHealth,
 } from '../device/device-health';
+import { RESTORE_WINDOW_MS } from '../device/device-lifecycle';
 import { type ChargeMark, learnChargingWindow } from './charge-learning';
 import {
   applySignal,
@@ -441,11 +442,11 @@ export class CoverageService {
    * GET /protected-persons/{id}/devices?includeRemoved=true: kaldırılmış cihazlar (en yeni kaldırılan önce, en çok 20).
    * Son durum bayat sayılır: çevrimdışı, pil / şarj / sıra yok; son görülme ve takma ad korunur.
    */
-  async removedDevices(protectedPersonId: string): Promise<DeviceSummary[]> {
+  async removedDevices(protectedPersonId: string, now = new Date()): Promise<DeviceSummary[]> {
     await this.assertKnown(protectedPersonId);
     const r = (await this.db.execute(sql`
       SELECT d.id::text AS id, d.kind, coalesce(d.category, m.category) AS category,
-             coalesce(d.tier, m.tier) AS tier, d.body_location, d.nickname, d.last_seen_at, d.revoked_at
+             coalesce(d.tier, m.tier) AS tier, d.body_location, d.nickname, d.last_seen_at, d.revoked_at, d.replaced_by
       FROM ${device} d LEFT JOIN device.device_model m ON m.id = coalesce(d.model_id, d.kind)
       WHERE d.protected_person_id = ${protectedPersonId}::uuid AND d.revoked_at IS NOT NULL
       ORDER BY d.revoked_at DESC, d.id LIMIT 20`)) as unknown as {
@@ -458,6 +459,7 @@ export class CoverageService {
         nickname: string | null;
         last_seen_at: Date | string | null;
         revoked_at: Date | string;
+        replaced_by: string | null;
       }[];
     };
     return r.rows.map((x) => {
@@ -480,6 +482,7 @@ export class CoverageService {
         voiceOrderManual: false,
         voiceNumberLast2: null,
         removedAt: iso(x.revoked_at),
+        restorableUntil: restorableUntil(x.kind, x.revoked_at, x.replaced_by, now),
       };
     });
   }
@@ -1088,6 +1091,13 @@ interface DeviceRow {
   fall_confirmed_at: Date | string | null;
 }
 
+/** T-103: yeni cihazla değiştirilmiş (aile kaldırmamış) saat / telefonun geri alınabileceği son an; yoksa null. */
+function restorableUntil(kind: string, revokedAt: Date | string, replacedBy: string | null, now: Date): string | null {
+  if (!replacedBy || !(kind === 'WEAROS_WATCH' || kind.endsWith('PHONE'))) return null;
+  const until = new Date(new Date(revokedAt).getTime() + RESTORE_WINDOW_MS);
+  return until > now ? until.toISOString() : null;
+}
+
 /** Cihaz kaydı + katalog (sesli arama numarasının yalnız son iki hanesi). `where`: `d` = device.device. */
 async function deviceRows(q: Pick<Db, 'execute'>, where: SQL): Promise<DeviceRow[]> {
   const r = (await q.execute(sql`
@@ -1217,27 +1227,49 @@ function overlaps(ws: string, we: string, ss: string, se: string): boolean {
 }
 
 /** Aktif cihaz sayıları (S1.7 sınırları): kayıt modülü kullanır. */
-export async function activeDeviceCounts(
+export interface ActiveDevice {
+  id: string;
+  category: DeviceCategory;
+  tier: DeviceTier;
+  lastSeenAt: Date | null;
+}
+
+export async function activeDevices(
   tx: Pick<Db, 'select'>,
   protectedPersonId: string,
   excludeDeviceId?: string,
-): Promise<{ total: number; phones: number; alarmWearables: number }> {
+): Promise<ActiveDevice[]> {
   const rows = await tx
-    .select({ id: device.id, kind: device.kind, category: device.category, tier: device.tier })
+    .select({
+      id: device.id,
+      kind: device.kind,
+      category: device.category,
+      tier: device.tier,
+      lastSeenAt: device.lastSeenAt,
+    })
     .from(device)
     .where(and(eq(device.protectedPersonId, protectedPersonId), isNull(device.revokedAt), isNull(device.retiredAt)));
-  let total = 0;
+  return rows
+    .filter((r) => r.id !== excludeDeviceId)
+    .map((r) => {
+      const category = (r.category ?? (r.kind.endsWith('PHONE') ? 'PHONE' : 'WATCH')) as DeviceCategory;
+      return {
+        id: r.id,
+        category,
+        tier: (r.tier ?? DEFAULT_TIER[category]) as DeviceTier,
+        lastSeenAt: r.lastSeenAt,
+      };
+    });
+}
+
+export function countDevices(rows: Pick<ActiveDevice, 'category' | 'tier'>[]) {
   let phones = 0;
   let alarmWearables = 0;
   for (const r of rows) {
-    if (r.id === excludeDeviceId) continue;
-    total++;
-    const category = (r.category ?? (r.kind.endsWith('PHONE') ? 'PHONE' : 'WATCH')) as DeviceCategory;
-    const tier = (r.tier ?? DEFAULT_TIER[category]) as DeviceTier;
-    if (category === 'PHONE') phones++;
-    else if (tier === 'A' && isWearable({ category })) alarmWearables++;
+    if (r.category === 'PHONE') phones++;
+    else if (r.tier === 'A' && isWearable(r)) alarmWearables++;
   }
-  return { total, phones, alarmWearables };
+  return { total: rows.length, phones, alarmWearables };
 }
 
 /** Filo raporları için kişi satırı (kapsama durumu + ayarlar). Ad yalnız amir panosuna gider; yönetim ölçüleri adsız. */

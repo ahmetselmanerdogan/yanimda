@@ -24,7 +24,7 @@ import { REDIS } from '../signal/idempotency.store';
 import type { SignalRejectReason } from '../signal/signal-reject';
 import { BRIDGED_MODELS } from './adapters/ble-bridged.adapter';
 import { setupRequirementOf, type StoredHealth } from './device-health';
-import { assertDeviceLimits, classOf, DeviceLimitError, notifyDeviceLimit } from './device-limits';
+import { assertDeviceLimits, classOf, DeviceLimitError, lockPerson, notifyDeviceLimit } from './device-limits';
 import { type DevicePrincipal, EnrollmentService, type TokenResponse } from './enrollment.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -108,6 +108,7 @@ export class CompanionService {
 
     const created = await this.db
       .transaction(async (tx) => {
+        await lockPerson(tx, p.protectedPersonId); // kilit sırası: kişi → cihaz → kapsama
         const [row] = await tx
           .select({ personId: device.protectedPersonId, kind: device.kind, revokedAt: device.revokedAt })
           .from(device)

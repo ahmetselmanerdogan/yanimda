@@ -22,8 +22,8 @@ import { fail } from '../../common/catalog-error';
 import { MemoryWindow } from '../../common/memory-window';
 import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
-import { DB, type Db } from '../../db/client';
-import { contact, device, invite, protectedPerson, signal, vendorLink } from '../../db/schema';
+import { DB, type Db, type Tx } from '../../db/client';
+import { auditLog, contact, device, invite, protectedPerson, signal } from '../../db/schema';
 import { subscriptionProtection } from '../billing/subscription-protection';
 import { inactivityThreshold } from '../event/decide';
 import { ProtectionService } from '../event/protection.service';
@@ -41,7 +41,8 @@ import {
 } from '../event/rules.loader';
 import { REDIS } from '../signal/idempotency.store';
 import { normalizePhone } from '../telephony/numbers';
-import { assertDeviceLimits, classOf, DeviceLimitError, notifyDeviceLimit } from './device-limits';
+import { bridgedOf, notifyFamily, retireDevices } from './device-lifecycle';
+import { assertDeviceLimits, classOf, DeviceLimitError, devicesToReplace, notifyDeviceLimit } from './device-limits';
 import {
   DEVICE_TOKEN_REFRESH_BEFORE_SEC,
   type DeviceTokenKeyring,
@@ -198,6 +199,8 @@ export const FRESH_PAIRING = {
   pushSandbox: null,
   health: null,
   healthAt: null,
+  fallConfirmedAt: null,
+  fallConfirmedBy: null,
 } as const;
 
 const hashCode = (code: string) => createHash('sha256').update(`yanimda-invite:${code}`).digest('hex');
@@ -296,7 +299,7 @@ export class EnrollmentService {
         .for('update');
       if (!inv) return { error: 'code' as const };
       const [existing] = await tx
-        .select({ personId: device.protectedPersonId, revokedAt: device.revokedAt })
+        .select({ personId: device.protectedPersonId, revokedAt: device.revokedAt, replacedBy: device.replacedBy })
         .from(device)
         .where(eq(device.id, req.deviceId));
 
@@ -308,7 +311,12 @@ export class EnrollmentService {
       }
       if (existing && !existing.revokedAt) return { error: 'exists' as const };
       const cls = await classOf(tx, req.kind);
-      await assertDeviceLimits(tx, inv.protectedPersonId, cls, req.deviceId);
+      // cihaz-13 (T-103): aile koduyla gelen yeni cihaz, sınır doluysa aynı kategorideki eskisinin yerine geçer (bozulan
+      // telefonunu değiştiren aile kilitlenmez). Ailenin kaldırdığı cihaz bu yolla başkasını düşüremez.
+      const removedByFamily = !!existing && !existing.replacedBy;
+      let replaced: string[] = [];
+      if (removedByFamily) await assertDeviceLimits(tx, inv.protectedPersonId, cls, req.deviceId);
+      else replaced = await devicesToReplace(tx, inv.protectedPersonId, cls, req.deviceId);
 
       await tx.update(invite).set({ usedAt: now, usedByDeviceId: req.deviceId }).where(eq(invite.id, inv.id));
       const fields = {
@@ -335,9 +343,40 @@ export class EnrollmentService {
       }
       // T-103 (cihaz-1): kapsama satırı ilk sinyali beklemez — eşleştirilip hiç açılmayan cihaz da "kapsama yok"
       // hatırlatmasını, aile bildirimini ve operatör olayını başlatır.
-      await this.protection.coverage.syncDevices(tx, inv.protectedPersonId, { add: req.deviceId }, now);
+      const retired = replaced.length
+        ? await this.takeOver(tx, inv.protectedPersonId, req.deviceId, replaced, now)
+        : [];
+      await this.protection.coverage.syncDevices(
+        tx,
+        inv.protectedPersonId,
+        { add: req.deviceId, remove: retired },
+        now,
+      );
       return { created: true, personId: inv.protectedPersonId };
     });
+  }
+
+  /** Devralma: eski cihaz(lar) ve onlara bağlı BLE cihazlar emekli; denetim ve aileye F-DEVICE-REPLACED (24 sa geri al). */
+  private async takeOver(tx: Tx, personId: string, newId: string, ids: string[], now: Date): Promise<string[]> {
+    const retired = await retireDevices(tx, [...ids, ...(await bridgedOf(tx, ids))], now, newId);
+    await tx.insert(auditLog).values(
+      retired.map((id) => ({
+        actorKind: 'USER',
+        actorId: newId,
+        action: 'device.replaced',
+        entityType: 'device',
+        entityId: id,
+        data: { by: newId },
+      })),
+    );
+    if (this.outbox)
+      await notifyFamily(
+        this.outbox,
+        tx,
+        { code: 'F-DEVICE-REPLACED', protectedPersonId: personId, dedupeKey: `device-replaced:${ids[0]}:${newId}` },
+        now,
+      );
+    return retired;
   }
 
   private parse(body: unknown): EnrollRequest & { kind: EnrollableKind } {
@@ -481,17 +520,7 @@ export class EnrollmentService {
    */
   async revoke(deviceId: string, now = new Date()): Promise<{ protectedPersonId: string }> {
     if (!UUID.test(deviceId)) throw fail(NotFoundException, 'F-ERR-DEVICE-NOT-FOUND');
-    const rows = await this.db
-      .update(device)
-      .set({ revokedAt: now, retiredAt: now, pushToken: null })
-      .where(and(eq(device.id, deviceId), isNull(device.revokedAt)))
-      .returning({ id: device.id, personId: device.protectedPersonId });
-    // T-085 OEM (S9.4): ortak cihazının üretici bağlantısı ve bulut belirteci de anında geçersiz.
-    await this.db
-      .update(vendorLink)
-      .set({ status: 'REVOKED', revokedAt: now, tokenEnc: null })
-      .where(and(eq(vendorLink.deviceId, deviceId), eq(vendorLink.status, 'ACTIVE')));
-    if (rows[0]) return { protectedPersonId: rows[0].personId };
+    await this.db.transaction((tx) => retireDevices(tx, [deviceId], now, null));
     const [exists] = await this.db
       .select({ id: device.id, personId: device.protectedPersonId })
       .from(device)
