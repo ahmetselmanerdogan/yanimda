@@ -6,7 +6,7 @@ import { v7 as uuidv7 } from 'uuid';
 
 import type { OutboxBus } from '../../common/outbox';
 import type { Db, Tx } from '../../db/client';
-import { deviceModel } from '../../db/schema';
+import { deviceModel, protectedPerson } from '../../db/schema';
 import { DEFAULT_TIER, isWearable } from '../event/coverage';
 import { activeDeviceCounts } from '../event/coverage.service';
 
@@ -41,13 +41,22 @@ export class DeviceLimitError extends ConflictException {
   }
 }
 
-/** Yeni cihaz eklenince sınır aşılıyor mu (transaction içinde çağrılır; `deviceId` yeniden kayıtta hariç tutulur). */
+/**
+ * Yeni cihaz eklenince sınır aşılıyor mu (transaction içinde çağrılır; `deviceId` yeniden kayıtta hariç tutulur).
+ * Kişi satırı kilitlenir (S-C-082): aynı anda gelen iki kayıt birbirini görmeden sınırı aşamaz. NO KEY UPDATE: kişiye
+ * başvuran satır eklemeleri (sinyal, olay) beklemez.
+ */
 export async function assertDeviceLimits(
   tx: Pick<Tx, 'select'>,
   protectedPersonId: string,
   cls: DeviceClass,
   deviceId: string,
 ): Promise<void> {
+  await tx
+    .select({ id: protectedPerson.id })
+    .from(protectedPerson)
+    .where(eq(protectedPerson.id, protectedPersonId))
+    .for('no key update');
   const c = await activeDeviceCounts(tx, protectedPersonId, deviceId);
   const over =
     c.total + 1 > DEVICE_LIMITS.total ||

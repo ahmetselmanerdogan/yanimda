@@ -14,9 +14,10 @@ import { v7 as uuidv7 } from 'uuid';
 
 import { fail } from '../../common/catalog-error';
 import { OutboxBus } from '../../common/outbox';
+import { ALARM_KINDS } from '../../common/rate-limit';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db } from '../../db/client';
-import { device } from '../../db/schema';
+import { auditLog, device } from '../../db/schema';
 import { ProtectionService } from '../event/protection.service';
 import { loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { REDIS } from '../signal/idempotency.store';
@@ -163,8 +164,10 @@ export class CompanionService {
     const denied = new Map<number, SignalRejectReason>();
     if (!p || !Array.isArray(batch)) return denied;
     const bridged = new Map<number, string>();
-    (batch as ({ deviceId?: unknown; protectedPersonId?: unknown } | null)[]).forEach((s, i) => {
+    (batch as ({ deviceId?: unknown; protectedPersonId?: unknown; kind?: unknown } | null)[]).forEach((s, i) => {
       if (s?.protectedPersonId !== p.protectedPersonId) denied.set(i, 'PERSON_MISMATCH');
+      // T-103 (S-C-089): süresi dolmuş token yalnız alarm taşır (telefonun köprülediği saatin alarmı dahil).
+      else if (p.tokenExpired && !ALARM_KINDS.has(String(s.kind))) denied.set(i, 'TOKEN_EXPIRED');
       else if (s.deviceId === p.deviceId) return;
       else if (
         !PHONE_KINDS.includes(p.kind) ||
@@ -194,6 +197,28 @@ export class CompanionService {
     const active = new Set(rows.map((r) => r.id));
     for (const [i, id] of bridged) if (!active.has(id)) denied.set(i, 'DEVICE_NOT_BRIDGED');
     return denied;
+  }
+
+  /**
+   * T-103 (S-C-089): süresi dolmuş token'la alınan alarm partisi denetime yazılır (yalnız türler; konum, kişi yok).
+   * Sinyal bu noktada yazılmıştır: denetim hatası yanıtı düşürmez.
+   */
+  async auditExpiredToken(p: DevicePrincipal, batch: unknown): Promise<void> {
+    const kinds = (Array.isArray(batch) ? batch : [])
+      .map((s) => String((s as { kind?: unknown } | null)?.kind))
+      .filter((k) => ALARM_KINDS.has(k));
+    try {
+      await this.db.insert(auditLog).values({
+        actorKind: 'USER',
+        actorId: p.deviceId,
+        action: 'signal.expired_token',
+        entityType: 'device',
+        entityId: p.deviceId,
+        data: { kinds: [...new Set(kinds)].sort() },
+      });
+    } catch (e) {
+      this.log.warn(`Süresi dolmuş token denetimi yazılamadı: ${safeError(e)}`);
+    }
   }
 
   // MARK: Kurulum durumu

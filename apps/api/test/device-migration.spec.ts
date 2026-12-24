@@ -51,7 +51,8 @@ describe('0041 device_health', () => {
     ]);
     // Geriye doldurulan satır motorun okuduğu biçimde: tarama "kapsama yok" zamanlayıcısını başlatır.
     const protection = new ProtectionService(h.db, h.outbox);
-    const now = new Date();
+    // Yarın 12:00 (İstanbul): koşu saatinden bağımsız, gece penceresi dışında.
+    const now = new Date(`${new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)}T09:00:00Z`);
     await protection.sweep(now);
     const kinds: string[] = [];
     for (let m = 5; m <= 240; m += 5)

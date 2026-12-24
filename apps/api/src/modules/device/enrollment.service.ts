@@ -19,6 +19,7 @@ import type { Redis } from 'ioredis';
 import { v4 as uuidv4 } from 'uuid';
 
 import { fail } from '../../common/catalog-error';
+import { MemoryWindow } from '../../common/memory-window';
 import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db } from '../../db/client';
@@ -53,7 +54,14 @@ import { simulatorKnownPersonsOnly } from './simulator-mode';
 export const INVITE_TTL_MS = 15 * 60_000;
 /** Aynı IP'den 15 dk içinde en fazla bu kadar hatalı kod (6 hane = 10⁶ olasılık; kaba kuvveti durdurur). */
 export const ENROLL_MAX_FAILURES = 10;
+/**
+ * T-103 (S-C-076) IP'den bağımsız toplam: çok IP'den dağıtılmış denemeyi de durdurur. Kod 15 dk yaşar; 100 deneme / 15
+ * dk, aynı anda 20 geçerli kod varken pencere başına ≈ %0,2 tutturma olasılığıdır. IP sınırı (10) önce dolduğu için
+ * tek kaynak bu sınırı dolduramaz.
+ */
+export const ENROLL_MAX_FAILURES_TOTAL = 100;
 const ENROLL_FAIL_WINDOW_SEC = 15 * 60;
+const FAIL_TOTAL = 'total'; // IP olamaz: anahtarlar çakışmaz
 
 /** Kayıt olabilen türler. SIMULATOR kayıt olmaz (kayıtsız cihaz zaten simülatöre düşer, üretimde kapalı). */
 export const ENROLLABLE_KINDS = ['WEAROS_WATCH', 'ANDROID_PHONE', 'IOS_PHONE'] as const;
@@ -67,6 +75,8 @@ export interface DevicePrincipal {
   deviceId: string;
   protectedPersonId: string;
   kind: string;
+  /** T-103: token'ın süresi dolmuş, ek süre içinde — yalnız alarm sinyali ve token yenileme. */
+  tokenExpired?: true;
 }
 
 export interface EnrollRequest {
@@ -207,6 +217,7 @@ export class EnrollmentService {
   private readonly log = new Logger('Enrollment');
   private readonly rules: RulesProvider;
   private readonly secret: string | DeviceTokenKeyring;
+  private readonly failures = new MemoryWindow();
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -348,19 +359,28 @@ export class EnrollmentService {
   }
 
   private async checkRate(ip: string) {
-    let n = 0;
+    // Redis yoksa kayıt kapanmaz ama sınırsız da kalmaz: bu sürecin kendi sayacı geçerli (T-103, S-C-077).
+    let own = this.failures.count(ip);
+    let total = this.failures.count(FAIL_TOTAL);
     try {
-      n = Number((await this.redis.get(`enroll:fail:${ip}`)) ?? 0);
+      own = Math.max(own, Number((await this.redis.get(`enroll:fail:${ip}`)) ?? 0));
+      total = Math.max(total, Number((await this.redis.get(`enroll:fail:${FAIL_TOTAL}`)) ?? 0));
     } catch (e) {
-      this.log.warn(`Kayıt hız sınırı okunamadı: ${safeError(e)}`); // Redis yoksa kayıt kapanmasın
+      this.log.warn(`Kayıt hız sınırı okunamadı: ${safeError(e)}`);
     }
-    if (n >= ENROLL_MAX_FAILURES) throw fail(HttpStatus.TOO_MANY_REQUESTS, 'P-ERR-TOO-MANY-ATTEMPTS');
+    if (own >= ENROLL_MAX_FAILURES || total >= ENROLL_MAX_FAILURES_TOTAL) {
+      if (own < ENROLL_MAX_FAILURES) this.log.warn('Eşleştirme kodu: genel yanlış deneme sınırı doldu'); // IP log'da yok
+      throw fail(HttpStatus.TOO_MANY_REQUESTS, 'P-ERR-TOO-MANY-ATTEMPTS');
+    }
   }
 
   private async recordFailure(ip: string) {
+    for (const id of [ip, FAIL_TOTAL]) this.failures.hit(id, ENROLL_FAIL_WINDOW_SEC);
     try {
-      const k = `enroll:fail:${ip}`;
-      if ((await this.redis.incr(k)) === 1) await this.redis.expire(k, ENROLL_FAIL_WINDOW_SEC);
+      for (const id of [ip, FAIL_TOTAL]) {
+        const k = `enroll:fail:${id}`;
+        if ((await this.redis.incr(k)) === 1) await this.redis.expire(k, ENROLL_FAIL_WINDOW_SEC);
+      }
     } catch (e) {
       this.log.warn(`Kayıt hız sınırı yazılamadı: ${safeError(e)}`);
     }
@@ -384,10 +404,13 @@ export class EnrollmentService {
 
   // MARK: Doğrulama, yenileme, iptal
 
-  /** Authorization başlığının değeri ("Bearer …"). Geçersiz/iptal/süresi dolmuş → 401. */
-  async authenticate(authorization: string, now = new Date()): Promise<DevicePrincipal> {
+  /**
+   * Authorization başlığının değeri ("Bearer …"). Geçersiz/iptal/süresi dolmuş → 401. `graceSec` verilirse süresi en
+   * çok o kadar önce dolmuş token da geçer ve sonuç `tokenExpired` taşır; iptal ve yeniden eşleşme yine 401.
+   */
+  async authenticate(authorization: string, now = new Date(), graceSec = 0): Promise<DevicePrincipal> {
     const m = /^Bearer\s+(\S+)$/i.exec(authorization);
-    const claims = m ? verifyDeviceToken(m[1]!, this.secret, now) : null;
+    const claims = m ? verifyDeviceToken(m[1]!, this.secret, now, graceSec) : null;
     if (!claims) throw fail(UnauthorizedException, 'P-ERR-TOKEN-INVALID');
     const [row] = await this.db
       .select({
@@ -402,7 +425,12 @@ export class EnrollmentService {
     // Yeniden eşleşmeden önce verilmiş token (iptal edilmiş eşleşmeden kalma) geçersiz.
     if (row.enrolledAt && claims.iat < Math.floor(row.enrolledAt.getTime() / 1000))
       throw fail(UnauthorizedException, 'P-ERR-TOKEN-INVALID');
-    return { deviceId: claims.sub, protectedPersonId: claims.pp, kind: row.kind };
+    return {
+      deviceId: claims.sub,
+      protectedPersonId: claims.pp,
+      kind: row.kind,
+      ...(claims.exp <= Math.floor(now.getTime() / 1000) ? { tokenExpired: true as const } : {}),
+    };
   }
 
   /**

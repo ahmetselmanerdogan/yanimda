@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Inject, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, HttpCode, Inject, Post, Req, Res, UseGuards } from '@nestjs/common';
 
 import { alarmBatch, RateLimit } from '../../common/rate-limit';
 import { CompanionService } from '../device/companion.service';
@@ -16,7 +16,8 @@ export class SignalController {
   // tsx/esbuild emitDecoratorMetadata desteklemez: açık Inject
   constructor(
     @Inject(SignalService) private readonly signals: SignalService,
-    @Inject(CompanionService) private readonly companion: Pick<CompanionService, 'authorizeBatch'>,
+    @Inject(CompanionService)
+    private readonly companion: Pick<CompanionService, 'authorizeBatch' | 'auditExpiredToken'>,
   ) {}
 
   /** POST /v1/signals — D-01. T-041: cihaz token'ı (SignalAuthGuard; token'sız yalnız simülatör açıkken). */
@@ -30,8 +31,16 @@ export class SignalController {
   })
   @HttpCode(202)
   @UseGuards(SignalAuthGuard)
-  async post(@Body() body: unknown[], @Req() req: DeviceRequest) {
+  async post(
+    @Body() body: unknown[],
+    @Req() req: DeviceRequest,
+    @Res({ passthrough: true }) res?: { setHeader(name: string, value: string): void },
+  ) {
+    // T-103: süresi dolmuş token'la gelen alarm yazılır; cihaz bu başlıkla token'ını yeniler (POST /devices/{id}/token).
+    if (req.device?.tokenExpired) res?.setHeader('X-Device-Token', 'refresh-required');
     const denied = await this.companion.authorizeBatch(req.device, body); // kendi sinyali veya köprülenen saat
-    return this.signals.accept(body, denied);
+    const result = await this.signals.accept(body, denied);
+    if (req.device?.tokenExpired) await this.companion.auditExpiredToken(req.device, body); // yazımdan sonra, hata yutulur
+    return result;
   }
 }

@@ -60,6 +60,9 @@ paths:
         ile iletebilir (saat `POST /devices/{id}/companions` ile kaydedilmiş olmalı; iptal edilmiş/kayıtsız/başka
         kişiye geçmiş saatin sinyali `DEVICE_NOT_BRIDGED`). Token'sız istek yalnız simülatör açıkken
         (SIMULATOR_ENABLED, geliştirme) kabul edilir; geçersiz/iptal edilmiş token her zaman 401.
+        T-103 (S-C-089): süresi en çok 90 gün önce dolmuş token'la (imza geçerli, cihaz etkin) yalnız alarm sinyalleri
+        (SOS, FALL, INACTIVITY, CANCEL, OK, CALLBACK_REQUEST) yazılır ve yanıt `X-Device-Token: refresh-required` taşır;
+        aynı partideki rutin sinyal `TOKEN_EXPIRED`. Yalnız rutin sinyal taşıyan parti 401.
         SIMULATOR_KNOWN_PERSONS_ONLY=true iken token'sız partide kayıtsız kişi (profile.protected_person'da yok)
         varsa parti 422 alır (varsayılan kapalı).
         T-092: telefon token'ı `POST /devices/bridged` ile bu telefona bağlanmış etkin BLE cihazların sinyallerini de
@@ -71,6 +74,10 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '202':
           description: Kabul edildi (kalıcı yazıldı; olay işleme eşzamansız)
+          headers:
+            X-Device-Token:
+              schema: { type: string, enum: [refresh-required] }
+              description: T-103 token'ın süresi dolmuş; alarm yazıldı, cihaz `POST /devices/{id}/token` ile yenilemeli
           content:
             application/json:
               schema:
@@ -2242,7 +2249,9 @@ paths:
   /devices/{id}/token:
     post:
       summary: Cihaz token'ını yenile (geçerli token ile). T-041
-      description: Token 1 yıl geçerlidir; istemci `refreshAfter` sonrasında (bitişe 30 gün kala) yeniler.
+      description: |
+        Token 1 yıl geçerlidir; istemci `refreshAfter` sonrasında (bitişe 30 gün kala) yeniler. T-103: süresi en çok 90
+        gün önce dolmuş token da yenilenir (imza geçerli, cihaz kaldırılmamış); daha eskisi 401, yeniden eşleştirme.
       operationId: refreshDeviceToken
       security: [{ deviceToken: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
@@ -4079,11 +4088,13 @@ components:
           maxLength: 200
           description: Sinyalin anahtarı (gönderilen değer geçerli biçimdeyse); cihaz tampon kaydını bununla bulur
         reason:
-          enum: [SCHEMA_INVALID, UNSUPPORTED_SIGNAL, PERSON_MISMATCH, DEVICE_MISMATCH, DEVICE_NOT_BRIDGED]
+          enum:
+            [SCHEMA_INVALID, UNSUPPORTED_SIGNAL, PERSON_MISMATCH, DEVICE_MISMATCH, DEVICE_NOT_BRIDGED, TOKEN_EXPIRED]
           description: |
             SCHEMA_INVALID şemaya uymuyor; UNSUPPORTED_SIGNAL cihaz türü bu sinyali gönderemez / kayıtsız cihaz
             (simülatör kapalı); PERSON_MISMATCH token'ın kişisi değil; DEVICE_MISMATCH token'ın cihazı değil ve
-            köprü yapılamaz; DEVICE_NOT_BRIDGED köprülenen cihaz bu kişinin etkin saati değil (iptal/kayıtsız).
+            köprü yapılamaz; DEVICE_NOT_BRIDGED köprülenen cihaz bu kişinin etkin saati değil (iptal/kayıtsız);
+            TOKEN_EXPIRED token'ın süresi dolmuş ve sinyal alarm değil (alarm yazılır; token yenilenmeli).
     SignalBatchProblem:
       allOf:
         - { $ref: '#/components/schemas/Problem' }
