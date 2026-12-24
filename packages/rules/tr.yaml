@@ -15,14 +15,18 @@ call112DeadlineSec: { SOS: 180, FALL: 300, INACTIVITY: 1200 }
 #  Çevrimdışı atlama (S5.1) kapsamanın çevrimiçi kuralını kullanır (coverage.onlineMin: A 15 dk, B 30 dk; köprü).
 #  autoAnswerSec: P1'de sesli cihaz bu sürede kendiliğinden cevaplar (yanınızdayız aramasında asla); sessiz kalan
 #  otomatik cevaplı aramayı operatör "Bağlandı, ses yok" (SILENT) diye girer: "cevap yok" değil olası acil durum
-#  unclaimedSupervisorSec: kuyrukta üstlenilmeyen P1 → amir çağrılır (O-P1-UNCLAIMED)
-#  unclaimedVoiceContact: üstlenilmeyen P1'de 1. yakına sesli mesaj (S5.3; sahip kararı, varsayılan kapalı)
+#  unclaimedSupervisorSec: kuyrukta üstlenilmeyen P1 → amir çağrılır (O-P1-UNCLAIMED), 60 sn'de bir yinelenir
+#  unclaimedVoiceContact: üstlenilmeyen ve kişiye ulaşılmamış P1'de aileye F-NO-OPERATOR (S5.3). İlk sahip kararı
+#  kapalıydı; T-104 kurulu açtı: operatör yokken ailenin haberi olmaması, gereksiz bir aramadan kötüdür. phrase: eski
+#  yalnız-ses metni (geriye uyum)
+#  maxOpenPerOperator: bir operatörde bundan çok açık P1/P2 → amire O-OPERATOR-OVERLOAD (üstlenme reddedilmez)
 #  awayFromHomeM: kişi evden bu kadar uzaktaysa komşu ve anahtar sahibi adımları atlanır (S5.5)
 #  operatorPrompt (T-089, S7.1): operatörün "Soru gönder" komutu; olay türünün cihaz sorusu yoksa (SOS) bu metin ve süre
 ladder:
   autoAnswerSec: 10
   unclaimedSupervisorSec: 90
-  unclaimedVoiceContact: { enabled: false, afterSec: 180, phrase: V-NO-OPERATOR }
+  unclaimedVoiceContact: { enabled: true, afterSec: 180, phrase: V-NO-OPERATOR }
+  maxOpenPerOperator: 2
   awayFromHomeM: 200
   operatorPrompt: { windowSec: 60, tts: W-OP-PROMPT }
 # docs/07 S3.3–S3.7 (T-088) sinyal birleştirme. İki farklı cihaz corroborateSec içinde düşme bildirirse olay

@@ -10,7 +10,7 @@ import { createHarness, type Harness, sig } from './support/harness';
 
 /**
  * Kalıcı amir uyarıları (gece karar 2): her supervisor.alert kalıcı, tekrar teslimde tek; "gördüm" audit'li; öncelik
- * bazlı üstlenme hedefi aşılınca kuyruğa her girişte tek O-QUEUE-UNCLAIMED.
+ * bazlı üstlenme hedefi aşılınca kuyruğa her girişte tek O-QUEUE-UNCLAIMED. T-104: müsait operatör yok, operatör yükü.
  */
 let h: Harness;
 let events: EventService;
@@ -89,5 +89,82 @@ describe('kalıcı amir uyarıları', () => {
       [a!.id],
     );
     expect(audit).toEqual([{ actor_id: 'sup-1' }]);
+  });
+
+  it('E1: kuyruğa dönen olay hedefini zaten aşmıştır → yeni girişte beklemeden uyarı, giriş başına bir', async () => {
+    await deliver('SOS', 'pp-r');
+    const [ev] = await events.all();
+    const t0 = Date.parse(ev!.escalatedAt!);
+    expect(await alerts.sweep(new Date(t0 + 11_000))).toBe(1);
+    await events.claim(ev!.id, 'op-1');
+    await events.unclaim(ev!.id, 'sup-1');
+    expect(await alerts.sweep(new Date(t0 + 12_000))).toBe(1);
+    expect(await alerts.sweep(new Date(t0 + 60_000))).toBe(0);
+  });
+
+  it('operasyon-10: bir operatörde ikiden çok açık P1/P2 → tek O-OPERATOR-OVERLOAD; üstlenme reddedilmez', async () => {
+    for (const p of ['pp-1', 'pp-2', 'pp-3']) await deliver('SOS', p);
+    const ids = (await events.all()).map((e) => e.id);
+    await events.claim(ids[0]!, 'op-1');
+    await events.claim(ids[1]!, 'op-1');
+    await alerts.sweep();
+    expect(await alerts.list()).toEqual([]);
+    await events.claim(ids[2]!, 'op-1');
+    await alerts.sweep();
+    await alerts.sweep();
+    expect(await alerts.list()).toMatchObject([
+      { code: 'O-OPERATOR-OVERLOAD', operatorId: 'op-1', eventId: ids[2], persistent: false },
+    ]);
+  });
+
+  it('olay olmayan kimlik (ortak cihaz uyarısı) görünümde null', async () => {
+    await alerts.record({
+      eventId: 'env-1',
+      payload: { code: 'O-OEM-LATENCY', eventId: 'partner:acme', eventType: 'PARTNER', at: new Date().toISOString() },
+    } as never);
+    expect(await alerts.list()).toMatchObject([{ code: 'O-OEM-LATENCY', eventId: null, resolvedAt: null }]);
+  });
+});
+
+describe('müsait operatör yok (T-104, sistem-8)', () => {
+  const T0 = Date.parse('2026-12-01T10:00:00Z');
+  const at = (s: number) => new Date(T0 + s * 1000);
+  const operator = (subject: string, status: string, seen: number, statusAt = -600, kind = 'OPERATOR') =>
+    h.rows(
+      `INSERT INTO identity.operator (subject, kind, status, status_at, last_seen_at) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (subject) DO UPDATE SET status = EXCLUDED.status, status_at = EXCLUDED.status_at,
+         last_seen_at = EXCLUDED.last_seen_at`,
+      [subject, kind, status, at(statusAt), at(seen)],
+    );
+  const open = async () => (await alerts.list({ open: true })).map((a) => a.code);
+
+  it('son müsait operatör gidince 30 sn sonra kalıcı uyarı; "Gördüm" kapatmaz; biri müsait olunca kapanır', async () => {
+    await operator('op-1', 'AVAILABLE', 0);
+    await operator('sup-1', 'AVAILABLE', 0, -600, 'SUPERVISOR'); // amir müsait operatör sayılmaz
+    expect(await alerts.sweepOperators(at(10))).toBe(0);
+    await operator('op-1', 'BREAK', 10, 10);
+    expect(await alerts.sweepOperators(at(39))).toBe(0);
+    expect(await alerts.sweepOperators(at(40))).toBe(1);
+    expect(await alerts.sweepOperators(at(45))).toBe(0);
+    const [a] = await alerts.list({ open: true });
+    expect(a).toMatchObject({ code: 'O-NO-OPERATOR', eventId: null, eventType: 'SYSTEM', persistent: true });
+    await alerts.ack(a!.id, 'sup-1');
+    // moladan çevrim dışına geçiş aynı kesintidir: ikinci uyarı yok
+    await operator('op-1', 'OFFLINE', 50, 60);
+    expect(await alerts.sweepOperators(at(100))).toBe(0);
+    expect(await open()).toEqual(['O-NO-OPERATOR']);
+    await operator('op-2', 'AVAILABLE', 100);
+    await alerts.sweepOperators(at(105));
+    expect(await open()).toEqual([]);
+    const call = await h.rows<{ dedupe_key: string }>('SELECT dedupe_key FROM event.oncall_call');
+    expect(call).toHaveLength(1); // nöbetçi araması kesinti başına bir
+  });
+
+  it('bağlantısı kopan operatör 90 + 30 sn sonra; hiç operatör kaydı yoksa hemen', async () => {
+    await operator('op-1', 'AVAILABLE', 0);
+    expect(await alerts.sweepOperators(at(119))).toBe(0);
+    expect(await alerts.sweepOperators(at(120))).toBe(1);
+    await h.rows('TRUNCATE identity.operator, event.supervisor_alert');
+    expect(await alerts.sweepOperators(at(200))).toBe(1);
   });
 });

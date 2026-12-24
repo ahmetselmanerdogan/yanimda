@@ -17,9 +17,12 @@ import { OpenApiBody } from '../../common/openapi-body';
 import { EventModule } from '../event/event.module';
 import { ProtectionService } from '../event/protection.service';
 import { OidcGuard, Roles, userOf, type UserRequest } from '../identity/oidc.guard';
+import { TelephonyModule } from '../telephony/telephony.module';
 import { AlertsService } from './alerts.service';
 import { CoverageBoardService } from './coverage-board.service';
 import { MetricsService } from './metrics.service';
+import { OncallService } from './oncall.service';
+import { type OpsStatus, OpsStatusService } from './ops-status.service';
 import { SupervisorService } from './supervisor.service';
 
 /**
@@ -35,6 +38,7 @@ export class SupervisorController {
     @Inject(AlertsService) private readonly alerts: AlertsService,
     @Inject(ProtectionService) private readonly protection: ProtectionService,
     @Inject(CoverageBoardService) private readonly board: CoverageBoardService,
+    @Inject(OncallService) private readonly oncall: OncallService,
   ) {}
 
   /** GET /v1/supervisor/coverage — seviye başına kişi sayısı ve akşam planlı şarj (T-085, S4.11). */
@@ -86,6 +90,13 @@ export class SupervisorController {
     return this.supervisor.setAutoAssign(body?.enabled, userOf(req).sub);
   }
 
+  /** PUT /v1/supervisor/oncall — amirin kendi nöbet numarası (şifreli saklanır, geri dönmez); null kaldırır. */
+  @Put('oncall')
+  @HttpCode(204)
+  async setOncall(@Body(new OpenApiBody('setOncallPhone')) body: { phone?: unknown }, @Req() req: UserRequest) {
+    await this.oncall.setPhone(userOf(req).sub, body.phone);
+  }
+
   /** Yedek merkeze taşma bayrağı (v1.0'da işaret; yönlendirme v2.0). */
   @Put('overflow')
   overflow(@Body(new OpenApiBody('setOverflow')) body: { enabled?: unknown }, @Req() req: UserRequest) {
@@ -93,11 +104,25 @@ export class SupervisorController {
   }
 }
 
+/** T-104: konsolun 5 sn'de bir okuduğu servis durumu (müsait operatör, bekleyen P1, telefoni, kimlik sunucusu). */
+@Controller('ops')
+@UseGuards(OidcGuard)
+@Roles('OPERATOR', 'SUPERVISOR', 'ADMIN')
+export class OpsController {
+  constructor(@Inject(OpsStatusService) private readonly ops: OpsStatusService) {}
+
+  /** GET /v1/ops/status */
+  @Get('status')
+  status(): Promise<OpsStatus> {
+    return this.ops.status();
+  }
+}
+
 /** T-025 SLA ve metrikler (E-09, D-11), T-074 amir panosu. */
 @Module({
-  imports: [EventModule],
-  providers: [MetricsService, SupervisorService, AlertsService, CoverageBoardService],
-  controllers: [SupervisorController],
+  imports: [EventModule, TelephonyModule],
+  providers: [MetricsService, SupervisorService, AlertsService, CoverageBoardService, OncallService, OpsStatusService],
+  controllers: [SupervisorController, OpsController],
   exports: [MetricsService, SupervisorService, AlertsService, CoverageBoardService],
 })
 export class MetricsModule {}

@@ -30,7 +30,6 @@ import {
   type RulePack,
   staticRules,
 } from '../src/modules/event/rules.loader';
-import { deliveryFor } from '../src/modules/notify/policy';
 import { parseContacts, pickKeyHolder, reachableAt } from '../src/modules/profile/contacts';
 import type { DialRequest } from '../src/modules/telephony/cpaas';
 import { FakeProvider } from '../src/modules/telephony/fake-cpaas';
@@ -45,7 +44,7 @@ import { createHarness, type Harness, sig } from './support/harness';
  *  - otomatik cevaplı sessiz arama olası acil durum; işitme/konuşma güçlüğünde ulaşılamadı + yakınlara erken
  *  - evden uzakta komşu/anahtar sahibi atlanır; anahtar sahibi varma süresi en kısa olan
  *  - 112 son sınırı kuyruğa düşüşten (SOS 180, düşme 300, hareketsizlik 1200)
- *  - 90 sn üstlenilmeyen P1 → amir; 180 sn sesli mesaj yalnız bayrakla
+ *  - 90 sn üstlenilmeyen P1 → amir; 180 sn aileye F-NO-OPERATOR yalnız bayrakla (ayrıntı ladder-sweep.spec.ts)
  *  - sistem 112'yi aramaz, P1'i kapatmaz
  */
 const pack = loadRulePack('TR');
@@ -226,7 +225,8 @@ describe('S5.2 / S5.4 süre tablosu (kural paketi)', () => {
     expect(ladderOf(pack)).toEqual({
       autoAnswerSec: 10,
       unclaimedSupervisorSec: 90,
-      unclaimedVoiceContact: { enabled: false, afterSec: 180, phrase: 'V-NO-OPERATOR' },
+      unclaimedVoiceContact: { enabled: true, afterSec: 180, phrase: 'V-NO-OPERATOR' }, // T-104'te açıldı
+      maxOpenPerOperator: 2,
       awayFromHomeM: 200,
       operatorPrompt: { windowSec: 60, tts: 'W-OP-PROMPT' }, // T-089 operatörün "Soru gönder" komutu
     });
@@ -644,26 +644,13 @@ describe('S5.2 T+0 ve S5.3 üstlenilmeyen P1 (LadderService)', () => {
     expect(push.sent).toHaveLength(0);
   });
 
-  it('90 sn üstlenilmeyen P1 → tek O-P1-UNCLAIMED; 89 sn yok; sesli mesaj bayrak kapalıyken yok', async () => {
+  it('S5.8: gecikme taraması yalnız insanı uyarır; olayı kapatmaz, 112 bildirimi yazmaz', async () => {
     await person();
     const id = await queued('SOS');
-    const [{ at }] = await h.rows<{ at: Date }>(
-      `SELECT max(at) AS at FROM event.transition WHERE event_id = $1 AND to_state = 'OPERATOR_QUEUE'`,
-      [id],
-    );
-    const plus = (s: number) => new Date(new Date(at).getTime() + s * 1000);
-    expect(await ladder.sweep(plus(89))).toBe(0);
-    expect(await ladder.sweep(plus(90))).toBe(1);
-    expect(await ladder.sweep(plus(200))).toBe(0);
-    const alerts = await h.rows<{ code: string; event_id: string }>(
-      'SELECT code, event_id FROM event.supervisor_alert',
-    );
-    expect(alerts).toEqual([{ code: 'O-P1-UNCLAIMED', event_id: id }]);
-    expect((await outbox('supervisor.alert')).map((o) => o.payload.payload.code)).toEqual(['O-P1-UNCLAIMED']);
-    expect(await outbox('notify.requested')).toHaveLength(0);
-    // S5.8: sistem P1'i kapatmaz, 112'yi aramaz
+    await ladder.sweep(new Date(Date.now() + 10 * 60_000));
     const [ev] = await h.rows<{ state: string }>('SELECT state FROM event.event WHERE id = $1', [id]);
     expect(ev!.state).toBe('OPERATOR_QUEUE');
+    expect(await h.rows('SELECT 1 FROM event.dispatch')).toEqual([]);
     expect(t('O-P1-UNCLAIMED', 'tr', { type: 'SOS' })).toContain('SOS');
   });
 
@@ -685,34 +672,21 @@ describe('S5.2 T+0 ve S5.3 üstlenilmeyen P1 (LadderService)', () => {
     const plus = (s: number) => new Date(new Date(up).getTime() + s * 1000);
     expect(await ladder.sweep(plus(5))).toBe(0);
     expect(await ladder.sweep(plus(90))).toBe(1);
-    expect(await ladder.sweep(plus(200))).toBe(0);
     const [a] = await h.rows<{ dedupe_key: string }>('SELECT dedupe_key FROM event.supervisor_alert');
-    expect(a!.dedupe_key).toBe(`p1-unclaimed:${id}:${new Date(up).toISOString()}`);
+    expect(a!.dedupe_key).toBe(`p1-unclaimed:${id}:${new Date(up).toISOString()}:0`);
   });
 
-  it('bayrak açıkken 180 sn üstlenilmeyen P1 → 1. yakına bir kez sesli mesaj (V-NO-OPERATOR, yalnız ses)', async () => {
-    const on: RulePack = {
+  it('kural paketi bayrağı kapalıysa üstlenilmeyen P1’de aileye bildirim gitmez', async () => {
+    const off: RulePack = {
       ...pack,
-      ladder: { ...pack.ladder, unclaimedVoiceContact: { enabled: true, afterSec: 180, phrase: 'V-NO-OPERATOR' } },
+      ladder: { ...pack.ladder, unclaimedVoiceContact: { enabled: false, afterSec: 180, phrase: 'V-NO-OPERATOR' } },
     };
-    ladder = new LadderService(h.db, h.outbox, staticRules(on), devices);
+    ladder = new LadderService(h.db, h.outbox, staticRules(off), devices);
     await person();
-    const id = await queued('SOS');
-    const [{ at }] = await h.rows<{ at: Date }>(
-      `SELECT max(at) AS at FROM event.transition WHERE event_id = $1 AND to_state = 'OPERATOR_QUEUE'`,
-      [id],
-    );
-    const plus = (s: number) => new Date(new Date(at).getTime() + s * 1000);
-    await ladder.sweep(plus(179));
-    expect(await outbox('notify.requested')).toHaveLength(0);
-    await ladder.sweep(plus(180));
-    await ladder.sweep(plus(240));
-    const reqs = (await outbox('notify.requested')).map((o) => o.payload.payload);
-    expect(reqs).toEqual([
-      expect.objectContaining({ code: 'V-NO-OPERATOR', audience: 'FAMILY', eventId: id, protectedPersonId: PERSON }),
-    ]);
-    expect(deliveryFor('V-NO-OPERATOR')).toMatchObject({ voiceOnly: true, urgency: 'URGENT' });
-    expect(t('V-NO-OPERATOR', 'tr', { name: 'Ayşe' })).toContain("112'yi arayın");
+    await queued('SOS');
+    await ladder.sweep(new Date(Date.now() + 10 * 60_000));
+    const reqs = (await outbox('notify.requested')).map((o) => o.payload.payload.code);
+    expect(reqs).not.toContain('F-NO-OPERATOR');
   });
 });
 

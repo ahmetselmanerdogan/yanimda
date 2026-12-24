@@ -61,6 +61,12 @@
           },
           "additionalProperties": false
         },
+        "maxOpenPerOperator": {
+          "description": "T-104: operatör başına açık P1/P2 sınırı; aşılınca O-OPERATOR-OVERLOAD",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        },
         "awayFromHomeM": { "type": "integer", "minimum": 50, "maximum": 10000 },
         "operatorPrompt": {
           "description": "T-089 operatörün \"Soru gönder\" komutu (olay türünün cihaz sorusu yoksa)",

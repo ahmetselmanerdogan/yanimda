@@ -384,6 +384,10 @@
     "text": "{name} yardım istedi. Operatör hatta.",
     "action": "Olayı aç"
   },
+  "F-NO-OPERATOR": {
+    "channel": "family",
+    "text": "Operatörümüz henüz {name} ile görüşemedi. Lütfen kendisini hemen arayın; ulaşamazsanız 112'yi arayın."
+  },
   "F-EVT-OK": {
     "channel": "family",
     "text": "{name} iyi. Yanlış alarm, saatini iptal etti."
@@ -624,6 +628,26 @@
     "channel": "console",
     "text": "Acil olay ({type}) hâlâ üstlenilmedi. Amir: hemen üstlenin ya da bir operatöre verin.",
     "action": "Üstlen"
+  },
+  "O-112-DEADLINE": {
+    "channel": "console",
+    "text": "112 süresi doldu: kişiye ulaşılamadı. 112'yi arayın."
+  },
+  "O-FIRST-CALL-LATE": {
+    "channel": "console",
+    "text": "Olay üstlenildi ama arama başlamadı."
+  },
+  "O-EMERGENCY-NO-112": {
+    "channel": "console",
+    "text": "Acil teyit edildi, 112 adımı başlamadı."
+  },
+  "O-NO-OPERATOR": {
+    "channel": "console",
+    "text": "Müsait operatör yok."
+  },
+  "O-OPERATOR-OVERLOAD": {
+    "channel": "console",
+    "text": "Bir operatörde ikiden çok açık olay var."
   },
   "O-DISPATCH-ESCALATE": {
     "channel": "console",
@@ -1820,6 +1844,10 @@
   "V-NO-OPERATOR": {
     "channel": "voice",
     "text": "Yanımda acil yardım servisi: {name} için acil durum uyarısı aldık. Lütfen hemen 112'yi arayın."
+  },
+  "V-ONCALL": {
+    "channel": "voice",
+    "text": "Yanımda: sahipsiz acil olay var. Konsolu açın."
   },
   "V-COVERAGE-NONE": {
     "channel": "voice",
@@ -4285,6 +4313,10 @@
     "channel": "console",
     "text": "Ortak cihaz"
   },
+  "O-TYPE-SYSTEM": {
+    "channel": "console",
+    "text": "Sistem"
+  },
   "O-UI-GAP-NOT_WORN": {
     "channel": "console",
     "text": "Kolye günlerdir takılmadı (üretici bildirimi)"
@@ -4843,6 +4875,14 @@
     "channel": "console",
     "text": "Olay sizde değil"
   },
+  "O-ERR-OPERATOR-UNAVAILABLE": {
+    "channel": "console",
+    "text": "Bu operatör şu an olay alamıyor. Başka operatör seçin."
+  },
+  "O-ERR-OPEN-URGENT": {
+    "channel": "console",
+    "text": "Açık acil olay var. Önce devredin ya da kuyruğa bırakın."
+  },
   "O-ERR-RESULT-INVALID": {
     "channel": "console",
     "text": "Geçersiz sonuç"
@@ -4978,6 +5018,10 @@
   "O-ERR-OPERATOR-NOT-FOUND": {
     "channel": "console",
     "text": "Operatör yok"
+  },
+  "O-ERR-ONCALL-PHONE": {
+    "channel": "console",
+    "text": "Geçerli bir telefon numarası girin."
   },
   "O-ERR-RECORDING-NOT-FOUND": {
     "channel": "console",

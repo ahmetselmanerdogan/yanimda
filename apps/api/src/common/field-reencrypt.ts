@@ -20,8 +20,9 @@ export interface EncryptedField {
   /** Rapor adı (şema.tablo.sütun). */
   name: string;
   table: string;
-  /** Birincil anahtar sütunu (uuid). */
+  /** Birincil anahtar sütunu (varsayılan uuid). */
   id: string;
+  idType?: 'uuid' | 'text';
   column: string;
   /** Şifrelemede kullanılan AAD — yazan kodla birebir aynı olmalı. */
   context: (id: string) => string;
@@ -52,6 +53,15 @@ export const ENCRYPTED_FIELDS: readonly EncryptedField[] = [
     id: 'id',
     column: 'vendor_account_enc',
     context: (id) => `vendor-link:${id}`,
+  },
+  {
+    // metrics/oncall.service.ts (T-104)
+    name: 'identity.operator.oncall_phone',
+    table: 'identity.operator',
+    id: 'subject',
+    idType: 'text',
+    column: 'oncall_phone',
+    context: (id) => `oncall:${id}`,
   },
 ];
 
@@ -96,11 +106,12 @@ async function reencryptField(
 ): Promise<FieldReencryptResult> {
   const r: FieldReencryptResult = { name: f.name, stale: 0, updated: 0, skipped: 0, failed: 0, failedIds: [] };
   // Tablo/sütun adları sabit listeden (kullanıcı girdisi değil); değerler parametreli.
+  const type = f.idType ?? 'uuid';
   const select = `SELECT ${f.id}::text AS id, ${f.column} AS value FROM ${f.table}
-    WHERE ${f.column} IS NOT NULL AND split_part(${f.column}, ':', 2) <> $1 AND ${f.id} > $2::uuid
+    WHERE ${f.column} IS NOT NULL AND split_part(${f.column}, ':', 2) <> $1 AND ${f.id} > $2::${type}
     ORDER BY ${f.id} LIMIT $3`;
-  const update = `UPDATE ${f.table} SET ${f.column} = $1 WHERE ${f.id} = $2::uuid AND ${f.column} = $3 RETURNING 1 AS ok`;
-  let after = '00000000-0000-0000-0000-000000000000';
+  const update = `UPDATE ${f.table} SET ${f.column} = $1 WHERE ${f.id} = $2::${type} AND ${f.column} = $3 RETURNING 1 AS ok`;
+  let after = type === 'uuid' ? '00000000-0000-0000-0000-000000000000' : '';
   for (;;) {
     const rows = await db.query<{ id: string; value: string }>(select, [cipher.activeKid, after, batch]);
     if (!rows.length) break;

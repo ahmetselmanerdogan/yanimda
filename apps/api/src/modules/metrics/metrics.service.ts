@@ -18,6 +18,7 @@ import { setSecurityEventSink } from '../../common/security-events';
 import { DB, type Db } from '../../db/client';
 import { EventService } from '../event/event.service';
 import { falseAlarmStats } from '../false-alarm/stats';
+import { availableOperator } from './operators';
 
 const BUCKETS = [0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600];
 const CONFIRMED: EventState[] = ['CONFIRMED_OK', 'CONFIRMED_EMERGENCY'];
@@ -114,6 +115,17 @@ export class MetricsService implements OnModuleInit, OnApplicationBootstrap, OnA
       registers,
       async collect() {
         this.set((await falseAlarmStats(store, new Date(), 30, 3)).ratio);
+      },
+    });
+    new Gauge({
+      name: 'yanimda_operators_available',
+      help: 'T-104: müsait (AVAILABLE ve konsolu bağlı) operatör sayısı',
+      registers,
+      async collect() {
+        const r = (await store.execute(
+          sql`SELECT count(*)::int AS n FROM identity.operator o WHERE ${availableOperator(new Date())}`,
+        )) as unknown as Rows<{ n: number }>;
+        this.set(Number(r.rows[0]?.n ?? 0));
       },
     });
     const security = new Counter({
