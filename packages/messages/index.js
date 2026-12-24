@@ -2,9 +2,11 @@ const tr = require('./tr.json');
 const catalogs = { tr };
 module.exports = {
   catalogs,
-  t: (code, lang = 'tr', vars = {}) => {
+  // channel: 'sms' | 'voice' — girdinin o kanala özel metni varsa o, yoksa `text`.
+  t: (code, lang = 'tr', vars = {}, { channel } = {}) => {
     const tpl = (catalogs[lang] || tr)[code];
     if (!tpl) throw new Error(`Mesaj kataloğunda yok: ${code}`);
-    return tpl.text.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? `{${k}}`));
+    const text = (channel === 'sms' || channel === 'voice' ? tpl[channel] : undefined) ?? tpl.text;
+    return text.replace(/\{(\w+)\}/g, (_, k) => String(vars[k] ?? `{${k}}`));
   },
 };
