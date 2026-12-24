@@ -6,6 +6,7 @@ import {
   hmacHex,
   parseJson,
   type PaymentProvider,
+  type RemoteSubscription,
   safeEqualHex,
   SignatureError,
   str,
@@ -28,6 +29,16 @@ const o = (v: unknown): Obj => (v && typeof v === 'object' ? (v as Obj) : {});
 export function stripeSignature(secret: string, rawBody: Buffer | string, t: number): string {
   return `t=${t},v1=${hmacHex(secret, `${t}.${rawBody.toString()}`)}`;
 }
+
+const REMOTE: Record<string, RemoteSubscription['state']> = {
+  active: 'ACTIVE',
+  trialing: 'ACTIVE',
+  past_due: 'UNPAID',
+  unpaid: 'UNPAID',
+  incomplete: 'UNPAID',
+  incomplete_expired: 'ENDED',
+  canceled: 'ENDED',
+};
 
 const TYPES: Record<string, PaymentEventType> = {
   'checkout.session.completed': 'CHECKOUT_COMPLETED',
@@ -146,12 +157,41 @@ export class StripeProvider implements PaymentProvider {
     return { ...base, type: 'IGNORED' };
   }
 
-  async cancel(ref: string): Promise<void> {
-    const r = await this.http(`${this.base}/v1/subscriptions/${encodeURIComponent(ref)}`, {
-      method: 'DELETE',
-      headers: { authorization: `Bearer ${this.cfg.secretKey}` },
+  private sub(ref: string, init: { method: 'GET' | 'POST' | 'DELETE'; form?: Record<string, string> }) {
+    return this.http(`${this.base}/v1/subscriptions/${encodeURIComponent(ref)}`, {
+      method: init.method,
+      headers: {
+        authorization: `Bearer ${this.cfg.secretKey}`,
+        ...(init.form ? { 'content-type': 'application/x-www-form-urlencoded' } : {}),
+      },
+      ...(init.form ? { body: new URLSearchParams(init.form) } : {}),
     });
+  }
+
+  async cancel(ref: string, o: { atPeriodEnd?: boolean } = {}): Promise<void> {
+    const r = await this.sub(
+      ref,
+      o.atPeriodEnd ? { method: 'POST', form: { cancel_at_period_end: 'true' } } : { method: 'DELETE' },
+    );
     if (r.ok || r.status === 404) return; // zaten silinmiş
+    if ((await this.fetchSubscription(ref).catch(() => null))?.state === 'ENDED') return; // zaten iptal
     throw new Error(`stripe iptal HTTP ${r.status}`);
+  }
+
+  async undoCancel(ref: string): Promise<void> {
+    const r = await this.sub(ref, { method: 'POST', form: { cancel_at_period_end: 'false' } });
+    if (!r.ok) throw new Error(`stripe iptal geri alma HTTP ${r.status}`);
+  }
+
+  async fetchSubscription(ref: string): Promise<RemoteSubscription> {
+    const r = await this.sub(ref, { method: 'GET' });
+    if (r.status === 404) return { state: 'ENDED' };
+    if (!r.ok) throw new Error(`stripe abonelik HTTP ${r.status}`);
+    const j = o(await r.json());
+    // API 2025+: dönem sonu abonelik kaleminde; eski sürümlerde kökte.
+    const items = o(j.items).data;
+    const end = Number(o(Array.isArray(items) ? items[0] : null).current_period_end ?? j.current_period_end);
+    const state = REMOTE[str(j.status) ?? ''] ?? 'UNKNOWN';
+    return { state, ...(Number.isFinite(end) && end > 0 ? { periodEnd: new Date(end * 1000) } : {}) };
   }
 }

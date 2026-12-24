@@ -25,7 +25,7 @@ import { createHarness, type Harness, sig } from './support/harness';
  *  - şifreli alanlar (kapı notu, tıbbi özet) DB'de düz metin değil
  *  - başka ailenin kişisi 404
  *  - davet kodu 15 dk sonra geçersiz
- * Ek: tıbbi özet rıza zamanı olmadan reddedilir, aileye geri okunmaz, yalnız olayı yürüten operatöre çözülür (audit).
+ * Ek: tıbbi özetin rıza anını sunucu yazar (T-107), aileye geri okunmaz, yalnız olayı yürüten operatöre çözülür (audit).
  */
 const key = () => randomBytes(32).toString('base64');
 const KEYS = `k1:${key()}`;
@@ -251,16 +251,30 @@ describe('kişi (C-02)', () => {
 });
 
 describe('tıbbi özet (C-03)', () => {
-  it('rıza zamanı zorunlu; şifreli saklanır; aileye içerik geri okunmaz; audit içeriksiz', async () => {
+  it('rıza anını sunucu yazar, telefonun gönderdiği yok sayılır; metin sürümüyle kaydedilir; şifreli saklanır; aileye içerik geri okunmaz; audit içeriksiz', async () => {
     const p = await create();
-    expect(await status(profile.setMedical(ALICE, p.id, { ...MED, consentAt: undefined }))).toBe(400);
-    expect(await status(profile.setMedical(ALICE, p.id, { ...MED, consentAt: 'dün' }))).toBe(400);
     const future = new Date(Date.now() + 3_600_000).toISOString();
-    expect(await status(profile.setMedical(ALICE, p.id, { ...MED, consentAt: future }))).toBe(400);
+    for (const consentAt of [undefined, 'dün', future])
+      expect(await status(profile.setMedical(ALICE, p.id, { ...MED, consentAt }))).toBe('ok');
     expect(await status(profile.setMedical(ALICE, p.id, { ...MED, bloodType: 'C+' }))).toBe(400);
 
-    const r = await profile.setMedical(ALICE, p.id, MED);
-    expect(r).toMatchObject({ present: true, consentAt: MED.consentAt });
+    const at = new Date('2026-11-05T10:00:00Z');
+    const r = await profile.setMedical(ALICE, p.id, MED, at);
+    expect(r).toMatchObject({ present: true, consentAt: at.toISOString() });
+    const consents = await h.rows(
+      `SELECT subject_kind, subject_id, text_version, text_hash, channel FROM profile.consent
+       WHERE person_id = $1 AND purpose = 'MEDICAL' AND at = $2`,
+      [p.id, at],
+    );
+    expect(consents).toEqual([
+      {
+        subject_kind: 'OWNER',
+        subject_id: 'fam-alice',
+        text_version: 'taslak-2026-11',
+        text_hash: expect.stringMatching(/^[0-9a-f]{64}$/),
+        channel: 'FAMILY_APP',
+      },
+    ]);
     const [row] = await h.rows<{ ciphertext: string; consent_by: string }>(
       'SELECT ciphertext, consent_by FROM health.medical_summary WHERE protected_person_id = $1',
       [p.id],
@@ -270,13 +284,14 @@ describe('tıbbi özet (C-03)', () => {
       expect(row.ciphertext).not.toContain(plain);
     expect(row.consent_by).toBe('fam-alice');
     const view = await profile.get(ALICE, p.id);
-    expect(view.medical).toMatchObject({ present: true, consentAt: MED.consentAt });
+    expect(view.medical).toMatchObject({ present: true, consentAt: at.toISOString() });
+    expect(view.medicalUpdatedAt).toBe(at.toISOString());
     expect(JSON.stringify(view)).not.toContain('Penisilin');
     const audit = await h.rows<{ data: unknown }>(
       "SELECT data FROM audit.log WHERE entity_id = $1 AND action = 'health.medical_set'",
       [p.id],
     );
-    expect(audit).toHaveLength(1);
+    expect(audit).toHaveLength(4);
     expect(JSON.stringify(audit)).not.toMatch(/Hipertansiyon|Metformin|Penisilin|Kalp/);
   });
 
@@ -349,7 +364,7 @@ describe('rehber (C-03, zincir numaraları)', () => {
     // Hiçbir şey değişmedi; MEMBER okumaya devam eder.
     const v = await profile.get(member, p.id);
     expect(v).toMatchObject({ displayName: p.displayName, myRole: 'MEMBER', medical: { present: true } });
-    expect(v.doorAccessNote).toBe(p.doorAccessNote);
+    expect(v.doorAccessNote).toBeNull(); // kapı kodu üyeye yalnız acil olay sürerken (T-107)
     // Sahip ve yönetici değiştirebilir.
     expect((await profile.update(ALICE, p.id, { displayName: 'Yeni Ad' })).displayName).toBe('Yeni Ad');
     expect((await profile.update(ADMIN, p.id, { birthYear: 1950 })).birthYear).toBe(1950);

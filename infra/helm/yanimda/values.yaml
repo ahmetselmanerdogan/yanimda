@@ -83,6 +83,16 @@ api:
     PAYMENT_PROVIDER: live
     IYZICO_BASE_URL: https://api.iyzipay.com
     KVKK_NOTICE_VERSION: taslak-2026-11
+    # T-107: sürüm "taslak-" iken, yasal metinlerde "[YER TUTUCU]" varken ya da fiyat taslakken kayıt ve ödeme 503
+    CONTRACT_TEXT_VERSION: taslak-2026-11
+    SIGNUP_COUNTRIES: TR
+    # Web alt bilgisi ve KVKK sayfası (GET /v1/public/support); boş alan gösterilmez
+    SUPPORT_PHONE: ''
+    SUPPORT_EMAIL: ''
+    KVKK_CONTACT: ''
+    SELLER_NAME: ''
+    SELLER_MERSIS: ''
+    SELLER_ADDRESS: ''
     # Personel web push (amir uyarıları; anahtarlar Secret'ta VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY)
     VAPID_SUBJECT: mailto:destek@yanimda.app
     # T-092 değer kuralları bayrağı: yazılı mevzuat görüşü olmadan 'true' yapılmaz

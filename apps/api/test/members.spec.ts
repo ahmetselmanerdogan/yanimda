@@ -194,7 +194,7 @@ describe('üye listesi', () => {
       ['OWNER', false],
       ['MEMBER', true],
     ]);
-    expect(Object.keys(member.items[0]).sort()).toEqual(['createdAt', 'id', 'isMe', 'relation', 'role']);
+    expect(Object.keys(member.items[0]).sort()).toEqual(['createdAt', 'displayName', 'id', 'isMe', 'relation', 'role']);
     expect(JSON.stringify(member)).not.toContain('fam-alice');
     expect(await outcome(profile.members(CAROL, p.id))).toBe('404 F-ERR-PERSON-NOT-FOUND');
     expect((await profile.members(ADMIN, p.id)).items).toHaveLength(2);

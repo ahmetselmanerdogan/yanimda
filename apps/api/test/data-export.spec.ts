@@ -121,7 +121,7 @@ describe('kişisel veri dışa aktarma (8.3.2)', () => {
     expect(x.persons).toHaveLength(1);
     const [person] = x.persons;
     expect(person!.profile).toMatchObject({ id: p.id, displayName: 'Ayşe Y.', doorAccessNote: DOOR, myRole: 'OWNER' });
-    expect(person!.profile.medical).toMatchObject({ present: true, consentAt: MED.consentAt });
+    expect(person!.profile.medical).toMatchObject({ present: true, consentAt: expect.any(String) });
     expect(person!.contacts).toEqual([expect.objectContaining({ displayName: 'Mehmet', phoneLast2: '43' })]);
     expect(person!.devices).toEqual([
       expect.objectContaining({ id: '0190c1d2-0000-7000-8000-00000000d001', kind: 'WEAR_OS' }),
@@ -133,7 +133,10 @@ describe('kişisel veri dışa aktarma (8.3.2)', () => {
       { day: '2026-11-10', steps: 3200, hrMin: null, hrAvg: 71, hrMax: null, wristMinutes: 0 },
     ]);
     expect(person!.subscriptions).toEqual([expect.objectContaining({ plan: 'STANDARD', status: 'TRIAL' })]);
-    expect(person!.consents.medicalConsentAt).toBe(MED.consentAt);
+    expect(person!.consents.medicalConsentAt).toEqual(expect.any(String));
+    expect(person!.consents.records).toEqual([
+      expect.objectContaining({ purpose: 'MEDICAL', subjectKind: 'OWNER', accepted: true, channel: 'FAMILY_APP' }),
+    ]);
     expect(person!.members).toEqual([expect.objectContaining({ role: 'OWNER', isMe: true })]);
     expect(x.withheld).toEqual(expect.arrayContaining(['MEDICAL_CONTENT', 'CONTACT_PHONE_FULL', 'HEALTH_VITALS']));
   });

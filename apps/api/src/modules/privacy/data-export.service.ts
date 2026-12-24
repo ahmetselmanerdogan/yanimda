@@ -1,11 +1,12 @@
 import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import type { DataExport, DataExportPerson, DataExportWithheld, EventState, EventType } from '@yanimda/contracts';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
 
 import { fail } from '../../common/catalog-error';
 import { DB, type Db } from '../../db/client';
 import {
   auditLog,
+  consent,
   dailySummary,
   device,
   event,
@@ -183,6 +184,12 @@ export class DataExportService {
       .from(vendorLink)
       .where(eq(vendorLink.protectedPersonId, id))
       .orderBy(asc(vendorLink.createdAt));
+    // Kendi onayları ve kişinin cihaz izinleri; başka aile üyesinin kaydı verilmez.
+    const records = await this.db
+      .select()
+      .from(consent)
+      .where(and(eq(consent.personId, id), or(eq(consent.subjectId, actor.id ?? ''), eq(consent.subjectKind, 'ELDER'))))
+      .orderBy(asc(consent.at));
 
     return {
       profile,
@@ -233,6 +240,14 @@ export class DataExportService {
       consents: {
         kvkk: subs.map((s) => ({ noticeVersion: s.kvkkNoticeVersion, explicitConsentAt: iso(s.explicitConsentAt) })),
         medicalConsentAt: iso(med?.consentAt),
+        records: records.map((c) => ({
+          subjectKind: c.subjectKind,
+          purpose: c.purpose,
+          textVersion: c.textVersion,
+          accepted: c.accepted,
+          channel: c.channel,
+          at: c.at.toISOString(),
+        })),
         vendorLinks: links.map((l) => ({
           partner: l.partner,
           dataRegion: l.dataRegion,

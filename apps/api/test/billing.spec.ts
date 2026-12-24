@@ -1,15 +1,17 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { FieldCipher } from '../src/common/field-cipher';
 import { type BillingConfig, BillingService } from '../src/modules/billing/billing.service';
 import { FakeConsumerAccounts, KeycloakConsumerAccounts } from '../src/modules/billing/consumer-accounts';
+import { legalTexts } from '../src/modules/billing/legal-texts';
 import {
+  dueReminder,
   effective,
   endsTrial,
   GRACE_DAYS,
-  onFirstEvent,
+  onAlarmClosed,
   onPaymentEvent,
   onSweep,
   type PaymentEvent,
@@ -33,7 +35,8 @@ import { createHarness, type Harness } from './support/harness';
  *  - sandbox ödeme → ACTIVE (sahte sağlayıcı ve imzalı Stripe olayıyla; gerçek sandbox hesabı yok)
  *  - webhook tekrarları idempotent (tek kayıt, tek denetim, tek bildirim)
  *  - iptal → CANCELED ve koruma kapanır (cihaz config protectionActive=false)
- * Ek: deneme ilk olay / 30 gün; ödeme bekliyor 7 gün koruma + F-SUB-PAY; askıda F-SUB-SUSPENDED ve cihaz metni.
+ * Ek: deneme operatöre ulaşan ilk olay / 30 gün; ödeme bekliyor 7 gün koruma; askıda F-SUB-SUSPENDED ve cihaz metni.
+ * T-107: iptal dönem sonunda, geri alma, yeniden başlatma, iki sekmede ödeme, gecikmiş ve kaçan bildirimler.
  */
 const DAY = 86_400_000;
 const T0 = new Date('2026-11-01T09:00:00Z');
@@ -74,16 +77,85 @@ describe('yaşam döngüsü (saf)', () => {
   });
 
   it('denemeyi yalnız gerçek alarm bitirir', () => {
-    expect(['SOS', 'FALL', 'INACTIVITY'].every(endsTrial)).toBe(true);
+    expect(['SOS', 'FALL'].every(endsTrial)).toBe(true);
     expect(
-      ['BATTERY_LOW', 'CONNECTION_LOST', 'WATCH_OFF', 'CALLBACK', 'FOLLOW_UP', 'TEST', undefined].some(endsTrial),
+      ['INACTIVITY', 'BATTERY_LOW', 'CONNECTION_LOST', 'WATCH_OFF', 'CALLBACK', 'FOLLOW_UP', 'TEST', undefined].some(
+        endsTrial,
+      ),
     ).toBe(false);
   });
 
-  it('ilk olay denemeyi bitirir; ikinci olay ve bitmiş deneme dokunulmaz', () => {
-    expect(onFirstEvent(facts(), plus(3))).toEqual({ trialEndsAt: plus(3) });
-    expect(onFirstEvent(facts({ trialEndsAt: plus(3) }), plus(5))).toBeNull();
-    expect(onFirstEvent(facts({ status: 'ACTIVE' }), plus(5))).toBeNull();
+  it('deneme sonu olay kapanışından 24 saat (acil durumda 72 saat) sonra; yalnız denemede', () => {
+    expect(onAlarmClosed(facts(), plus(3), 'FALSE_ALARM')).toEqual({ trialEndsAt: plus(4), trialEndNoticeAt: plus(4) });
+    expect(onAlarmClosed(facts(), plus(3), 'EMERGENCY')?.trialEndsAt).toEqual(plus(6));
+    expect(onAlarmClosed(facts({ status: 'ACTIVE' }), plus(5), null)).toBeNull();
+    expect(onAlarmClosed(facts({ cancelAt: plus(5) }), plus(4), null)).toBeNull();
+    // Her hafta düğmeye basmak denemeyi sonsuza uzatmaz.
+    expect(onAlarmClosed(facts({ trialEndsAt: plus(32) }), plus(32.5), 'EMERGENCY')?.trialEndsAt).toEqual(plus(33));
+    expect(onAlarmClosed(facts({ trialEndsAt: plus(33) }), plus(33), 'EMERGENCY')).toBeNull();
+  });
+
+  it('iptal: cancel_at gelene kadar CANCELING ve korumalı; süren olay korumayı açık tutar', () => {
+    const f = facts({ status: 'ACTIVE', renewsAt: plus(30), cancelAt: plus(30) });
+    expect(effective(f, plus(29))).toEqual({ status: 'CANCELING', protectionActive: true, until: plus(30) });
+    expect(effective(f, plus(31))).toMatchObject({ status: 'CANCELED', protectionActive: false });
+    expect(effective(f, plus(31), true)).toMatchObject({ protectionActive: true });
+    expect(onSweep('s', f, plus(29))).toBeNull();
+    expect(onSweep('s', f, plus(30))?.patch).toMatchObject({ status: 'CANCELED', canceledAt: plus(30) });
+    // Biz istediğimiz için sağlayıcının "bitti" bildirimi korumayı erken kapatmaz.
+    expect(onPaymentEvent('s', f, pev('SUBSCRIPTION_CANCELED', plus(10))).patch.status).toBeUndefined();
+  });
+
+  it('süren olay: süresi dolan bekleme korumayı kapatmaz; askıya alınmış olanı geri açmaz (S-C-042)', () => {
+    const pd = facts({ status: 'PAST_DUE', pastDueSince: plus(30), graceUntil: plus(37) });
+    expect(effective(pd, plus(38))).toMatchObject({ status: 'SUSPENDED', protectionActive: false });
+    expect(effective(pd, plus(38), true)).toMatchObject({ status: 'PAYMENT_PENDING', protectionActive: true });
+    expect(effective({ ...pd, suspendedAt: plus(37) }, plus(38), true).protectionActive).toBe(false);
+  });
+
+  it('denemede kart reddi denemeyi kısaltmaz (S-C-017); gecikmiş ret bildirimi beklemeyi alındığı andan sayar (S-C-024)', () => {
+    const t = onPaymentEvent('s', facts(), pev('PAYMENT_FAILED', plus(5)));
+    expect(t).toMatchObject({ outcome: 'applied', patch: { lastProviderEventAt: plus(5) } });
+    expect(t.patch.status).toBeUndefined();
+    expect(t.notify).toBeUndefined();
+    const late = onPaymentEvent('s', facts({ status: 'ACTIVE' }), pev('PAYMENT_FAILED', plus(40)), plus(50));
+    expect(late.patch).toMatchObject({ status: 'PAST_DUE', pastDueSince: plus(40), graceUntil: plus(57) });
+  });
+
+  it('sağlayıcı aboneliği kapatırsa 7 gün bekleme, bildirim ve yeniden ödeme yolu (S-C-059)', () => {
+    const t = onPaymentEvent(
+      's',
+      facts({ status: 'ACTIVE', providerSubscriptionRef: 'sub_1' }),
+      pev('SUBSCRIPTION_CANCELED', plus(20), { providerSubscriptionRef: 'sub_1' }),
+    );
+    expect(t.patch).toMatchObject({ status: 'PAST_DUE', graceUntil: plus(27), providerSubscriptionRef: null });
+    expect(t.notify?.code).toBe('F-SUB-PROVIDER-ENDED');
+  });
+
+  it('ikinci ödeme sayfası: farklı sağlayıcı aboneliği çift tahsilat; iptalden sonra ödenen de', () => {
+    const paid = facts({ status: 'ACTIVE', providerSubscriptionRef: 'sub_1' });
+    const second = pev('CHECKOUT_COMPLETED', plus(1), { providerSubscriptionRef: 'sub_2' });
+    expect(onPaymentEvent('s', paid, second)).toEqual({ patch: {}, outcome: 'double_charge' });
+    expect(onPaymentEvent('s', { ...paid, status: 'CANCELED' }, second).outcome).toBe('double_charge');
+    // Eski aboneliğin haberi yenisini bozmaz.
+    expect(
+      onPaymentEvent('s', paid, pev('PAYMENT_FAILED', plus(2), { providerSubscriptionRef: 'sub_0' })).outcome,
+    ).toBe('ignored');
+  });
+
+  it('ön bildirimler: denemede 7 ve 1 gün, yıllıkta 30 ve 7 gün; her biri bir kez; aylıkta yok', () => {
+    expect(dueReminder('s', facts(), plus(22))).toBeNull();
+    expect(dueReminder('s', facts(), plus(23))?.kind).toBe('TRIAL_7D');
+    expect(dueReminder('s', facts({ trialEndNoticeAt: plus(23) }), plus(28))).toBeNull();
+    expect(dueReminder('s', facts({ trialEndNoticeAt: plus(23) }), plus(29))?.kind).toBe('TRIAL_1D');
+    expect(dueReminder('s', facts({ trialEndNoticeAt: plus(29) }), plus(29.5))).toBeNull();
+    const y = facts({ status: 'ACTIVE', plan: 'STANDARD_YEARLY', renewsAt: plus(365) });
+    expect(dueReminder('s', y, plus(334))).toBeNull();
+    expect(dueReminder('s', y, plus(336))?.dedupeKey).toMatch(/:30$/);
+    expect(dueReminder('s', { ...y, renewNoticeAt: plus(336) }, plus(350))).toBeNull();
+    expect(dueReminder('s', { ...y, renewNoticeAt: plus(336) }, plus(359))?.dedupeKey).toMatch(/:7$/);
+    expect(dueReminder('s', { ...y, plan: 'STANDARD' }, plus(359))).toBeNull();
+    expect(dueReminder('s', { ...y, cancelAt: plus(365) }, plus(359))).toBeNull();
   });
 
   it('olay tablosu', () => {
@@ -114,10 +186,10 @@ describe('yaşam döngüsü (saf)', () => {
     );
   });
 
-  it('tarama: deneme sonu → PAST_DUE (+F-SUB-PAY), bekleme sonu → askı (+F-SUB-SUSPENDED, bir kez)', () => {
+  it('tarama: deneme sonu → PAST_DUE (+F-SUB-TRIAL-ENDED), bekleme sonu → askı (+F-SUB-SUSPENDED, bir kez)', () => {
     const t1 = onSweep('s', facts(), plus(30));
     expect(t1?.patch).toMatchObject({ status: 'PAST_DUE', pastDueSince: plus(30), graceUntil: plus(37) });
-    expect(t1?.notify?.code).toBe('F-SUB-PAY');
+    expect(t1?.notify?.code).toBe('F-SUB-TRIAL-ENDED');
     const pd = facts({ status: 'PAST_DUE', pastDueSince: plus(30), graceUntil: plus(37) });
     expect(onSweep('s', pd, plus(36))).toBeNull();
     expect(onSweep('s', pd, plus(37))?.notify?.code).toBe('F-SUB-SUSPENDED');
@@ -261,7 +333,7 @@ const cfg = (): BillingConfig => ({
   apiBase: 'http://api',
   kvkkNoticeVersion: 'taslak-1',
   exposeDevCode: true,
-  env: { STRIPE_PRICE_STANDARD: 'price_std' },
+  env: { STRIPE_PRICE_STANDARD: 'price_std', SIGNUP_COUNTRIES: 'TR,US' },
   sweepMs: 0,
 });
 const stripeHttp = (async (url: string) => {
@@ -270,6 +342,13 @@ const stripeHttp = (async (url: string) => {
     return Response.json({ id: 'cs_1', url: 'https://checkout.stripe.test/cs_1' });
   return Response.json({ id: 'sub_1', status: 'canceled' });
 }) as typeof fetch;
+
+/** Web'in GET /plans'tan aldığı metin özetleri: ön bilgilendirme ve sözleşme ayrı ayrı onaylanır. */
+const CONSENTS = (() => {
+  const x = legalTexts({}, 'taslak-1');
+  return { precontractHash: x.precontract.hash, contractHash: x.contract.hash };
+})();
+const PAY = { consents: CONSENTS };
 
 const signupBody = (over: Record<string, unknown> = {}) => ({
   plan: 'STANDARD',
@@ -372,7 +451,9 @@ describe('kayıt (hesap + kişi + deneme)', () => {
 
   it("telefon: hatalı kod 400, doğru kod Keycloak'ta doğrulanmış; ödeme doğrulamasız 409", async () => {
     const r = await billing.signup(signupBody(), 'i');
-    await expect(billing.checkoutWithToken(r.subscriptionId, r.signupToken, {})).rejects.toMatchObject({ status: 409 });
+    await expect(billing.checkoutWithToken(r.subscriptionId, r.signupToken, PAY)).rejects.toMatchObject({
+      status: 409,
+    });
     const wrong = r.devCode === '000000' ? '000001' : '000000';
     await expect(billing.verifyPhone(r.subscriptionId, r.signupToken, { code: wrong })).rejects.toMatchObject({
       status: 400,
@@ -389,6 +470,7 @@ describe('ödeme ve webhook', () => {
   it('KABUL: sahte sandbox ödeme → ACTIVE; cihaz config koruma açık', async () => {
     const r = await signupAndVerify();
     const s = await billing.checkoutWithToken(r.subscriptionId, r.signupToken, {
+      ...PAY,
       billing: { city: 'İstanbul', address: 'x' },
     });
     expect(s.kind).toBe('redirect');
@@ -416,7 +498,7 @@ describe('ödeme ve webhook', () => {
 
   it('KABUL: webhook tekrarı idempotent (tek kayıt, tek denetim, tek bildirim); imzasız 400', async () => {
     const r = await signupAndVerify();
-    const s = await billing.checkoutWithToken(r.subscriptionId, r.signupToken, {});
+    const s = await billing.checkoutWithToken(r.subscriptionId, r.signupToken, PAY);
     await billing.fakePay(s.checkoutRef, {}); // sahte ödeme gerçek saati yazar: sonraki olaylar ona göre
     const at = (d: number) => plus(d, new Date());
     const failed = fake.webhook({
@@ -447,9 +529,146 @@ describe('ödeme ve webhook', () => {
     await expect(billing.webhook({ rawBody: Buffer.from('{}'), headers: {} })).rejects.toMatchObject({ status: 400 });
   });
 
+  it('aynı webhook eşzamanlı 10 kez gelir: bir kez işlenir (S-C-022)', async () => {
+    const r = await signupAndVerify();
+    const w = fake.webhook({
+      id: 'evt_par',
+      type: 'payment.succeeded',
+      created: Date.now(),
+      subscriptionId: r.subscriptionId,
+    });
+    const out = await Promise.all(Array.from({ length: 10 }, () => billing.webhook(w)));
+    expect(out.filter((x) => !x.duplicate)).toHaveLength(1);
+    expect(out.every((x) => x.received)).toBe(true);
+    const audits = await h.rows(
+      `SELECT 1 FROM audit.log WHERE entity_id = $1 AND action = 'subscription.payment_succeeded'`,
+      [r.subscriptionId],
+    );
+    expect(audits).toHaveLength(1);
+  });
+
+  it('iki sekmede ödeme: ikisi de eşleşir, ikincisi çift tahsilat olarak işaretlenir ve sağlayıcıda kapatılır (S-C-020)', async () => {
+    const r = await signupAndVerify();
+    const a = await billing.checkoutWithToken(r.subscriptionId, r.signupToken, PAY);
+    const b = await billing.checkoutWithToken(r.subscriptionId, r.signupToken, PAY);
+    expect(b.checkoutRef).not.toBe(a.checkoutRef);
+    expect(await billing.fakePay(a.checkoutRef, {})).toMatchObject({ outcome: 'applied' }); // eski sekme kaybolmaz
+    fake.down = true; // ikinci aboneliği kapatma ilk denemede başarısız
+    expect(await billing.fakePay(b.checkoutRef, {})).toMatchObject({ outcome: 'double_charge' });
+    expect(fake.canceled).toEqual([]);
+    fake.down = false;
+    await billing.sweep(plus(1, new Date()));
+    expect(fake.canceled).toEqual([`fake_sub_${b.checkoutRef.replace('fake_cs_', '')}`]);
+    expect((await billing.view(r.subscriptionId)).status).toBe('ACTIVE');
+    const rows = await h.rows(`SELECT double_charge FROM profile.checkout_session ORDER BY created_at, ref`);
+    expect(rows.filter((x) => x.double_charge)).toHaveLength(1);
+    expect(await h.rows(`SELECT 1 FROM audit.log WHERE action = 'subscription.double_charge'`)).toHaveLength(1);
+  });
+
+  it('ön bilgilendirme ve sözleşme onayı olmadan ödeme açılmaz; onay sürüm ve özetiyle kaydedilir', async () => {
+    const r = await signupAndVerify();
+    for (const consents of [
+      undefined,
+      { precontractHash: CONSENTS.precontractHash },
+      { ...CONSENTS, contractHash: 'eski' },
+    ])
+      await expect(billing.checkoutWithToken(r.subscriptionId, r.signupToken, { consents })).rejects.toMatchObject({
+        response: { code: 'F-ERR-CONTRACT-CONSENT' },
+      });
+    await billing.checkoutWithToken(r.subscriptionId, r.signupToken, PAY);
+    const rows = await h.rows(
+      `SELECT purpose, text_version, text_hash, subject_kind, channel FROM profile.consent WHERE purpose IN ('PRECONTRACT', 'CONTRACT') ORDER BY purpose`,
+    );
+    expect(rows).toEqual([
+      {
+        purpose: 'CONTRACT',
+        text_version: 'taslak-2026-11',
+        text_hash: CONSENTS.contractHash,
+        subject_kind: 'OWNER',
+        channel: 'WEB',
+      },
+      {
+        purpose: 'PRECONTRACT',
+        text_version: 'taslak-2026-11',
+        text_hash: CONSENTS.precontractHash,
+        subject_kind: 'OWNER',
+        channel: 'WEB',
+      },
+    ]);
+  });
+
+  it('yenileme bildirimi kaçtı: tarih 3 günden fazla geçince sağlayıcıya sorulur (E5)', async () => {
+    const r = await signupAndVerify();
+    const s = await billing.checkoutWithToken(r.subscriptionId, r.signupToken, PAY);
+    await billing.fakePay(s.checkoutRef, {});
+    const renews = new Date((await billing.view(r.subscriptionId)).renewsAt!);
+    const ref = `fake_sub_${s.checkoutRef.replace('fake_cs_', '')}`;
+    await billing.sweep(plus(2, renews));
+    expect((await billing.view(r.subscriptionId, plus(2, renews))).renewsAt).toBe(renews.toISOString());
+    // Ulaşılamıyor: durum değişmez, sonra yeniden sorulur.
+    fake.down = true;
+    await billing.sweep(plus(4, renews));
+    expect((await billing.view(r.subscriptionId)).status).toBe('ACTIVE');
+    fake.down = false;
+    await billing.sweep(plus(5, renews));
+    expect(new Date((await billing.view(r.subscriptionId)).renewsAt!).getTime()).toBeGreaterThan(
+      plus(25, renews).getTime(),
+    );
+    // Sonraki dönemde sağlayıcı "bitti" diyor → bekleme ve sahibine haber.
+    const next = new Date((await billing.view(r.subscriptionId)).renewsAt!);
+    fake.remote.set(ref, { state: 'ENDED' });
+    await billing.sweep(plus(4, next));
+    expect(await billing.view(r.subscriptionId, plus(4, next))).toMatchObject({
+      effectiveStatus: 'PAYMENT_PENDING',
+      paymentMethodOnFile: false,
+    });
+    expect(await outboxCodes()).toEqual(['F-SUB-PROVIDER-ENDED']);
+  });
+
+  it('kapalı kapı: üretimde taslak metin varken kayıt ve ödeme 503; durum okuma sürer', async () => {
+    const r = await signupAndVerify();
+    Object.assign((billing as unknown as { cfg: BillingConfig }).cfg.env, { NODE_ENV: 'production' });
+    const off = { status: 503, response: { code: 'F-ERR-SIGNUP-OFF' } };
+    await expect(billing.signup(signupBody(), 'x')).rejects.toMatchObject(off);
+    await expect(billing.checkoutWithToken(r.subscriptionId, r.signupToken, PAY)).rejects.toMatchObject(off);
+    expect((await billing.statusWithToken(r.subscriptionId, r.signupToken)).effectiveStatus).toBe('TRIAL');
+  });
+
+  it('kayda kapalı ülke 400; GET /plans yalnız açık ülkeyi ve metin özetlerini verir', async () => {
+    const c = (billing as unknown as { cfg: BillingConfig }).cfg;
+    c.env = {};
+    await expect(billing.signup(signupBody({ country: 'US' }), 'x')).rejects.toMatchObject({ status: 400 });
+    expect(billing.plans('US')).toMatchObject({
+      country: 'TR',
+      countries: ['TR'],
+      legal: { precontract: { hash: CONSENTS.precontractHash }, contract: { hash: CONSENTS.contractHash } },
+    });
+  });
+
+  it('giriş yapmış sahip telefonunu sonradan doğrular ve ödemeye geçer; üye doğrulayamaz', async () => {
+    const r = await billing.signup(signupBody(), 'i');
+    const me: Actor = { kind: 'FAMILY', id: [...accounts.users.keys()][0]! };
+    await expect(billing.checkoutForPerson(me, r.protectedPersonId, PAY)).rejects.toMatchObject({
+      response: { code: 'F-ERR-PHONE-NOT-VERIFIED' },
+    });
+    const sent = await billing.sendPhoneCodeForPerson(me, r.protectedPersonId);
+    expect(sent.phoneVerification).toBe('SENT');
+    expect(await billing.verifyPhoneForPerson(me, r.protectedPersonId, { code: sent.devCode })).toEqual({
+      phoneVerified: true,
+    });
+    await expect(billing.sendPhoneCodeForPerson(me, r.protectedPersonId)).rejects.toMatchObject({ status: 409 });
+    expect((await billing.checkoutForPerson(me, r.protectedPersonId, PAY)).kind).toBe('redirect');
+    await expect(billing.sendPhoneCodeForPerson({ kind: 'ADMIN' }, r.protectedPersonId)).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(
+      billing.sendPhoneCodeForPerson({ kind: 'FAMILY', id: 'x' }, r.protectedPersonId),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
   it('Stripe (US): checkout oturumu, imzalı checkout.session.completed → ACTIVE, ödeme hatası → PAST_DUE', async () => {
     const r = await signupAndVerify({ country: 'US' });
-    const s = await billing.checkoutWithToken(r.subscriptionId, r.signupToken, {});
+    const s = await billing.checkoutWithToken(r.subscriptionId, r.signupToken, PAY);
     expect(s).toEqual({ kind: 'redirect', url: 'https://checkout.stripe.test/cs_1', checkoutRef: 'cs_1' });
     const send = (body: object, at: Date) => {
       const raw = JSON.stringify(body);
@@ -526,8 +745,11 @@ describe('ödeme ve webhook', () => {
         sendSms: async () => ({ providerId: 'x' }),
       },
     );
-    await expect(billing.checkoutWithToken(r.subscriptionId, r.signupToken, {})).rejects.toMatchObject({ status: 400 });
+    await expect(billing.checkoutWithToken(r.subscriptionId, r.signupToken, PAY)).rejects.toMatchObject({
+      status: 400,
+    });
     const s = await billing.checkoutWithToken(r.subscriptionId, r.signupToken, {
+      ...PAY,
       billing: { city: 'Ankara', address: 'Çankaya' },
     });
     expect(s.kind).toBe('embed');
@@ -539,86 +761,140 @@ describe('ödeme ve webhook', () => {
 });
 
 describe('deneme, bekleme, askı', () => {
-  it('ilk gerçek olay denemeyi bitirir → PAST_DUE + F-SUB-PAY → 7 gün sonra askı + F-SUB-SUSPENDED, cihazda koruma kapalı', async () => {
+  /** Olay + geçişleri; `path` operatör kuyruğundan geçmiş / kişi iptal etmiş olabilir. */
+  const alarm = async (
+    pp: string,
+    o: {
+      type?: string;
+      path?: string[];
+      closedAt?: Date;
+      outcome?: string;
+      test?: boolean;
+      at?: Date;
+      priority?: number;
+    },
+  ) => {
+    const id = randomUUID();
+    const at = o.at ?? plus(2);
+    await h.pg.query(
+      `INSERT INTO event.event (id, protected_person_id, type, priority, state, created_at, closed_at, confirmed_outcome,
+         source_signal_ids, is_test) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '{}', $9)`,
+      [
+        id,
+        pp,
+        o.type ?? 'SOS',
+        o.priority ?? 1,
+        o.closedAt ? 'CLOSED' : 'OPERATOR_QUEUE',
+        at,
+        o.closedAt ?? null,
+        o.outcome ?? null,
+        !!o.test,
+      ],
+    );
+    for (const to of o.path ?? ['OPERATOR_QUEUE', 'CLOSED'])
+      await h.pg.query(
+        `INSERT INTO event.transition (id, event_id, from_state, to_state, actor_kind, at) VALUES (gen_random_uuid(), $1, 'CREATED', $2, 'SYSTEM', $3)`,
+        [id, to, at],
+      );
+    return id;
+  };
+  const close = (id: string, at: Date, outcome = 'EMERGENCY') =>
+    h.pg.query(`UPDATE event.event SET state = 'CLOSED', closed_at = $2, confirmed_outcome = $3 WHERE id = $1`, [
+      id,
+      at,
+      outcome,
+    ]);
+
+  it('operatöre ulaşan ilk alarm kapandıktan 72 saat sonra deneme biter → 7 gün bekleme → askı, cihazda koruma kapalı', async () => {
     const r = await billing.signup(signupBody(), 'i', T0);
     const pp = r.protectedPersonId;
-    expect(await billing.onEventCreated({ protectedPersonId: pp, type: 'SOS', isTest: true }, plus(2))).toBe(false);
-    expect(await billing.onEventCreated({ protectedPersonId: pp, type: 'SOS' }, plus(3))).toBe(true);
-    expect(await billing.onEventCreated({ protectedPersonId: pp, type: 'FALL' }, plus(4))).toBe(false);
+    const id = await alarm(pp, { closedAt: plus(3), outcome: 'EMERGENCY' });
+    expect(await billing.onEventClosed(id, plus(3))).toBe(true);
+    expect(await billing.onEventClosed(id, plus(3))).toBe(false); // tekrar teslim
+    expect((await billing.view(r.subscriptionId, plus(5))).trialEndsAt).toBe(plus(6).toISOString());
+    expect(await billing.sweep(plus(5))).toBe(0);
+    expect(await outboxCodes()).toEqual([]); // hastane günlerinde ödeme mesajı yok
 
-    expect(await billing.sweep(plus(3, new Date(T0.getTime() + 1000)))).toBe(1);
-    expect(await outboxCodes()).toEqual(['F-SUB-PAY']);
-    // Saat sabit (T0 + 3 gün): gerçek saate bağlıyken 2026-11-11'den sonra SUSPENDED görünüyordu.
-    const pending = await deviceConfig(r.protectedPersonId, 'ANDROID_PHONE', plus(3, new Date(T0.getTime() + 1000)));
+    expect(await billing.sweep(plus(6))).toBe(1);
+    expect(await outboxCodes()).toEqual(['F-SUB-TRIAL-ENDED']);
+    const pending = await deviceConfig(pp, 'ANDROID_PHONE', plus(7));
     expect(pending.subscription).toMatchObject({
       status: 'PAYMENT_PENDING',
       protectionActive: true,
       messageCode: 'P-SUB-PAY',
     });
     expect(pending.messages['P-SUB-PAY']).toBeDefined();
-    expect(await billing.sweep(plus(9))).toBe(0);
-
-    expect(await billing.sweep(plus(10))).toBe(1);
-    expect(await billing.sweep(plus(11))).toBe(0);
-    expect(await outboxCodes()).toEqual(['F-SUB-PAY', 'F-SUB-SUSPENDED']);
-    const view = await billing.view(r.subscriptionId, plus(11));
-    expect(view).toMatchObject({ status: 'PAST_DUE', effectiveStatus: 'SUSPENDED', protectionActive: false });
+    expect(await billing.sweep(plus(12))).toBe(0);
+    expect(await billing.sweep(plus(13))).toBe(1);
+    expect(await billing.sweep(plus(14))).toBe(0);
+    expect(await outboxCodes()).toEqual(['F-SUB-TRIAL-ENDED', 'F-SUB-SUSPENDED']);
+    expect(await billing.view(r.subscriptionId, plus(14))).toMatchObject({
+      status: 'PAST_DUE',
+      effectiveStatus: 'SUSPENDED',
+      protectionActive: false,
+    });
 
     // Ödeme gelince askı kalkar.
     await billing.apply(
-      pev('PAYMENT_SUCCEEDED', plus(12), { subscriptionId: r.subscriptionId, eventId: 'late-pay' }),
-      plus(12),
+      pev('PAYMENT_SUCCEEDED', plus(15), { subscriptionId: r.subscriptionId, eventId: 'late-pay' }),
+      plus(15),
     );
-    expect(await billing.view(r.subscriptionId, plus(12))).toMatchObject({ status: 'ACTIVE', protectionActive: true });
+    expect(await billing.view(r.subscriptionId, plus(15))).toMatchObject({ status: 'ACTIVE', protectionActive: true });
   });
 
-  it('sistem olayları (pil, bağlantı, saat çıkarıldı, geri arama, takip) denemeyi bitirmez (inceleme bulgusu 5)', async () => {
-    const r = await billing.signup(signupBody(), 'i', T0);
-    for (const type of [
-      'BATTERY_LOW',
-      'BATTERY_DEAD',
-      'CONNECTION_LOST',
-      'WATCH_OFF',
-      'CALLBACK',
-      'FOLLOW_UP',
-      undefined,
-    ])
-      expect(await billing.onEventCreated({ protectedPersonId: r.protectedPersonId, type }, plus(2))).toBe(false);
-    expect(await billing.sweep(plus(3))).toBe(0);
-    expect((await billing.view(r.subscriptionId, plus(3))).effectiveStatus).toBe('TRIAL');
-    expect(await billing.onEventCreated({ protectedPersonId: r.protectedPersonId, type: 'INACTIVITY' }, plus(4))).toBe(
-      true,
-    );
-  });
-
-  it('süren olay varken tarama ertelenir: acil durumun ortasında F-SUB-PAY / askı gitmez (inceleme bulgusu 5)', async () => {
+  it('denemeyi bitirmeyenler: test, "İyiyim" ile iptal, kuyruğa ulaşmayan, hareketsizlik, sistem olayları', async () => {
     const r = await billing.signup(signupBody(), 'i', T0);
     const pp = r.protectedPersonId;
-    expect(await billing.onEventCreated({ protectedPersonId: pp, type: 'SOS' }, plus(3))).toBe(true);
-    const ev = '01960000-0000-7000-8000-000000000001';
-    await h.pg.query(
-      `INSERT INTO event.event (id, protected_person_id, type, priority, state, created_at, source_signal_ids, is_test)
-       VALUES ($1, $2, 'SOS', 1, 'CONTACT_CHAIN', $3, '{}', false)`,
-      [ev, pp, plus(3)],
-    );
-    expect(await billing.sweep(plus(3, new Date(T0.getTime() + 60_000)))).toBe(0);
-    expect(await outboxCodes()).toEqual([]);
-    // Test olayı açıkken ertelenmez; gerçek olay kapanınca işlenir.
-    await h.pg.query("UPDATE event.event SET state = 'CLOSED', closed_at = $2 WHERE id = $1", [ev, plus(3)]);
-    expect(await billing.sweep(plus(3, new Date(T0.getTime() + 120_000)))).toBe(1);
-    expect(await outboxCodes()).toEqual(['F-SUB-PAY']);
+    const closedAt = plus(2);
+    const none = [
+      await alarm(pp, { closedAt, test: true }),
+      await alarm(pp, { type: 'FALL', closedAt, path: ['DEVICE_PROMPT', 'CANCELLED_BY_USER', 'CLOSED'] }),
+      await alarm(pp, { type: 'FALL', closedAt, path: ['OPERATOR_QUEUE', 'CANCELLED_BY_USER', 'CLOSED'] }),
+      await alarm(pp, { type: 'FALL', closedAt, path: ['DEVICE_PROMPT', 'CLOSED'] }),
+    ];
+    for (const type of ['INACTIVITY', 'BATTERY_LOW', 'CONNECTION_LOST', 'WATCH_OFF', 'CALLBACK', 'FOLLOW_UP'])
+      none.push(await alarm(pp, { type, closedAt }));
+    for (const id of none) expect(await billing.onEventClosed(id, closedAt)).toBe(false);
+    expect(await billing.onEventClosed(await alarm(pp, {}), closedAt)).toBe(false); // hâlâ açık
+    expect(await billing.onEventClosed('kötü-kimlik')).toBe(false);
+    expect((await billing.view(r.subscriptionId, plus(3))).trialEndsAt).toBe(plus(30).toISOString());
+  });
 
-    // Bekleme biterken yine süren olay varsa askı ertelenir.
-    const ev2 = '01960000-0000-7000-8000-000000000002';
-    await h.pg.query(
-      `INSERT INTO event.event (id, protected_person_id, type, priority, state, created_at, source_signal_ids, is_test)
-       VALUES ($1, $2, 'FALL', 1, 'OPERATOR_QUEUE', $3, '{}', false)`,
-      [ev2, pp, plus(10)],
-    );
-    expect(await billing.sweep(plus(11))).toBe(0);
-    await h.pg.query("UPDATE event.event SET state = 'CLOSED', closed_at = $2 WHERE id = $1", [ev2, plus(11)]);
-    expect(await billing.sweep(plus(11))).toBe(1);
-    expect(await outboxCodes()).toEqual(['F-SUB-PAY', 'F-SUB-SUSPENDED']);
+  it('deneme biterken az önce kapanan alarm: kapanış bildirimi gecikse de 24 / 72 saat beklenir', async () => {
+    const r = await billing.signup(signupBody(), 'i', T0);
+    await alarm(r.protectedPersonId, { closedAt: plus(29.9), outcome: 'EMERGENCY', at: plus(29.8) });
+    expect(await billing.sweep(plus(30))).toBe(0);
+    expect(await outboxCodes()).not.toContain('F-SUB-TRIAL-ENDED');
+    expect((await billing.view(r.subscriptionId, plus(30))).effectiveStatus).toBe('TRIAL');
+    expect(await billing.sweep(plus(32.9))).toBe(1);
+  });
+
+  it('süren olay varken tarama ertelenir ve koruma kapanmaz: ödeme mesajı / askı olaydan sonra (S-C-042)', async () => {
+    const r = await billing.signup(signupBody(), 'i', T0);
+    const pp = r.protectedPersonId;
+    const ev = await alarm(pp, { type: 'BATTERY_LOW', priority: 3, at: plus(29) });
+    expect(await billing.sweep(plus(31))).toBe(0);
+    expect(await outboxCodes()).not.toContain('F-SUB-TRIAL-ENDED');
+    await close(ev, plus(31), 'OK');
+    expect(await billing.sweep(plus(31))).toBe(1);
+
+    const ev2 = await alarm(pp, { type: 'FALL', at: plus(37) });
+    expect(await billing.sweep(plus(39))).toBe(0);
+    // Bekleme doldu ama olay sürüyor: cihaz ve aile korumayı açık görür.
+    expect((await deviceConfig(pp, 'ANDROID_PHONE', plus(39))).subscription.protectionActive).toBe(true);
+    expect((await billing.view(r.subscriptionId, plus(39))).protectionActive).toBe(true);
+    await close(ev2, plus(39));
+    expect((await billing.view(r.subscriptionId, plus(39))).protectionActive).toBe(false);
+    expect(await billing.sweep(plus(39))).toBe(1);
+    expect((await outboxCodes()).at(-1)).toBe('F-SUB-SUSPENDED');
+  });
+
+  it('deneme sonu ön bildirimi 7 ve 1 gün önce, gündüz, birer kez', async () => {
+    await billing.signup(signupBody(), 'i', T0);
+    await billing.sweep(new Date(plus(23).getTime() + 14 * 3_600_000)); // gece 02:00
+    expect(await outboxCodes()).toEqual([]);
+    for (const d of [24, 24.1, 25, 29, 29.1]) await billing.sweep(plus(d));
+    expect(await outboxCodes()).toEqual(['F-SUB-TRIAL-7D', 'F-SUB-TRIAL-1D']);
   });
 
   it('olay olmazsa 30. gün PAST_DUE', async () => {
@@ -630,16 +906,47 @@ describe('deneme, bekleme, askı', () => {
 });
 
 describe('tek tık iptal', () => {
-  it('KABUL: iptal → CANCELED, sağlayıcıda sonlanır, cihaz config koruma kapalı; geç webhook geri açmaz', async () => {
-    const r = await signupAndVerify();
-    const s = await billing.checkoutWithToken(r.subscriptionId, r.signupToken, {});
+  const owner = (): Actor => ({ kind: 'FAMILY', id: [...accounts.users.keys()][0]! });
+  const pay = async (r: { subscriptionId: string; signupToken: string }) => {
+    const s = await billing.checkoutWithToken(r.subscriptionId, r.signupToken, PAY);
     await billing.fakePay(s.checkoutRef, {});
-    const owner: Actor = { kind: 'FAMILY', id: [...accounts.users.keys()][0]! };
-    const v = await billing.cancel(owner, r.protectedPersonId);
-    expect(v).toMatchObject({ status: 'CANCELED', effectiveStatus: 'CANCELED', protectionActive: false });
-    expect(fake.canceled).toEqual([`fake_sub_${r.subscriptionId}`]);
+    return (
+      await h.rows<{ ref: string }>(`SELECT provider_subscription_ref AS ref FROM profile.subscription WHERE id = $1`, [
+        r.subscriptionId,
+      ])
+    )[0]!.ref;
+  };
+
+  it('KABUL: ödenmiş dönemde iptal → CANCELING, koruma yenileme tarihine kadar; tarih gelince CANCELED', async () => {
+    const r = await signupAndVerify();
+    const ref = await pay(r);
+    const v = await billing.cancel(owner(), r.protectedPersonId);
+    expect(v).toMatchObject({
+      status: 'ACTIVE',
+      effectiveStatus: 'CANCELING',
+      protectionActive: true,
+      cancelUndoable: true,
+      renewsAt: null,
+    });
+    expect(v.until).toBe(v.cancelAt);
+    expect(new Date(v.until!).getTime()).toBeGreaterThan(Date.now() + 27 * DAY);
+    expect(v).not.toHaveProperty('refundEstimateMinor');
+    expect([...fake.cancelAtPeriodEnd]).toEqual([ref]);
+    // Cihazda koruma açık; sözleşmede olmayan durum gitmez.
+    expect((await deviceConfig(r.protectedPersonId)).subscription).toMatchObject({
+      status: 'ACTIVE',
+      protectionActive: true,
+    });
+    expect(await outboxCodes()).toEqual(['F-CANCEL-CONFIRM', 'F-CANCEL-MEMBERS']);
+    // İkinci basış aynı durumu döner, bildirim tekrarlanmaz.
+    expect((await billing.cancel(owner(), r.protectedPersonId)).cancelAt).toBe(v.cancelAt);
+    expect(await outboxCodes()).toHaveLength(2);
+
+    const end = new Date(new Date(v.until!).getTime() + 1000);
+    expect(await billing.sweep(end)).toBe(1);
+    expect((await billing.view(r.subscriptionId, end)).status).toBe('CANCELED');
     for (const kind of ['ANDROID_PHONE', 'WEAROS_WATCH']) {
-      const c = await deviceConfig(r.protectedPersonId, kind);
+      const c = await deviceConfig(r.protectedPersonId, kind, end);
       expect(c.subscription).toMatchObject({ status: 'CANCELED', protectionActive: false });
       expect(c.messages[c.subscription.messageCode!]).toBeDefined();
     }
@@ -651,7 +958,69 @@ describe('tek tık iptal', () => {
     });
     expect(await billing.webhook(late)).toMatchObject({ outcome: 'terminal' });
     expect((await billing.view(r.subscriptionId)).status).toBe('CANCELED');
-    await expect(billing.cancel(owner, r.protectedPersonId)).rejects.toMatchObject({ status: 404 });
+    await expect(billing.cancel(owner(), r.protectedPersonId)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('iptal geri alınır; iptal yoksa ve sağlayıcı desteklemiyorsa 409; sağlayıcıya ulaşılamazsa 502 ve durum değişmez', async () => {
+    const r = await signupAndVerify();
+    await pay(r);
+    await expect(billing.undoCancel(owner(), r.protectedPersonId)).rejects.toMatchObject({ status: 409 });
+    fake.down = true;
+    await expect(billing.cancel(owner(), r.protectedPersonId)).rejects.toMatchObject({ status: 502 });
+    expect((await billing.view(r.subscriptionId)).cancelAt).toBeNull();
+    fake.down = false;
+    await billing.cancel(owner(), r.protectedPersonId);
+    const v = await billing.undoCancel(owner(), r.protectedPersonId);
+    expect(v).toMatchObject({ effectiveStatus: 'ACTIVE', cancelAt: null });
+    expect(fake.cancelAtPeriodEnd.size).toBe(0);
+    expect((await outboxCodes()).at(-1)).toBe('F-CANCEL-UNDONE');
+    await billing.cancel(owner(), r.protectedPersonId);
+    Object.defineProperty(fake, 'undoCancel', { value: undefined });
+    expect((await billing.status(owner(), r.protectedPersonId)).cancelUndoable).toBe(false);
+    await expect(billing.undoCancel(owner(), r.protectedPersonId)).rejects.toMatchObject({
+      response: { code: 'F-ERR-CANCEL-UNDO-OFF' },
+    });
+  });
+
+  it('kalan sürenin tutarı yalnız yöneticiye görünür; iade yapılmaz (E6)', async () => {
+    const r = await signupAndVerify();
+    await pay(r);
+    await billing.cancel(owner(), r.protectedPersonId);
+    const admin = await billing.status({ kind: 'ADMIN' }, r.protectedPersonId);
+    expect(admin.refundEstimateMinor).toBeGreaterThan(admin.amountMinor! * 0.9); // ilk gün: dönemin tamamına yakını
+    expect(admin.refundEstimateMinor).toBeLessThanOrEqual(admin.amountMinor!);
+    expect(await billing.status(owner(), r.protectedPersonId)).not.toHaveProperty('refundEstimateMinor');
+  });
+
+  it('süren acil olay varken iptal: koruma sürer, olay kapanınca CANCELED (S-C-056)', async () => {
+    const r = await signupAndVerify();
+    const id = randomUUID();
+    await h.pg.query(
+      `INSERT INTO event.event (id, protected_person_id, type, priority, state, source_signal_ids, is_test)
+       VALUES ($1, $2, 'SOS', 1, 'OPERATOR_QUEUE', '{}', false)`,
+      [id, r.protectedPersonId],
+    );
+    const v = await billing.cancel(owner(), r.protectedPersonId);
+    expect(v).toMatchObject({ status: 'TRIAL', effectiveStatus: 'CANCELING', protectionActive: true });
+    expect(await billing.sweep(plus(1, new Date()))).toBe(0);
+    await h.pg.query(`UPDATE event.event SET state = 'CLOSED', closed_at = now() WHERE id = $1`, [id]);
+    expect(await billing.sweep(plus(1, new Date()))).toBe(1);
+    expect((await billing.view(r.subscriptionId)).status).toBe('CANCELED');
+  });
+
+  it('yeniden başlatma: aynı kişi, deneme yok, koruma ödemeyle açılır; iptal edilmemişse 409', async () => {
+    const r = await signupAndVerify();
+    await expect(billing.restart(owner(), r.protectedPersonId)).rejects.toMatchObject({ status: 409 });
+    await billing.cancel(owner(), r.protectedPersonId);
+    const v = await billing.restart(owner(), r.protectedPersonId);
+    expect(v.id).not.toBe(r.subscriptionId);
+    expect(v).toMatchObject({ status: 'PAST_DUE', effectiveStatus: 'SUSPENDED', protectionActive: false });
+    expect(await outboxCodes()).toEqual(['F-CANCEL-CONFIRM', 'F-CANCEL-MEMBERS']); // "ödeme alınamadı" yok
+    await expect(billing.restart(owner(), r.protectedPersonId)).rejects.toMatchObject({ status: 409 });
+    const s = await billing.checkoutForPerson(owner(), r.protectedPersonId, PAY);
+    await billing.fakePay(s.checkoutRef, {});
+    expect(await billing.status(owner(), r.protectedPersonId)).toMatchObject({ id: v.id, effectiveStatus: 'ACTIVE' });
+    expect(await h.rows(`SELECT id FROM profile.protected_person`)).toHaveLength(1);
   });
 
   it('yalnız sahip iptal eder: MEMBER 403, başka aile 404; deneme (ödemesiz) iptal sağlayıcıya gitmez', async () => {

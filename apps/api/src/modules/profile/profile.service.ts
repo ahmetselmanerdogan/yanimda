@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -8,21 +9,35 @@ import {
   Optional,
 } from '@nestjs/common';
 import { t } from '@yanimda/messages';
-import { and, asc, count, eq, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { fail } from '../../common/catalog-error';
 import { FieldCipher } from '../../common/field-cipher';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db, type Tx } from '../../db/client';
-import { auditLog, event, familyMember, medicalSummary, protectedPerson, subscription } from '../../db/schema';
+import {
+  accountTermination,
+  auditLog,
+  event,
+  familyMember,
+  medicalSummary,
+  protectedPerson,
+  subscription,
+} from '../../db/schema';
+import { assertLaunchOpen } from '../billing/launch-gate';
+import { kvkkNoticeVersionOf, legalTexts } from '../billing/legal-texts';
+import { type EffectiveStatus, GRACE_DAYS } from '../billing/lifecycle';
+import { currentSubscription, effectiveNow, iso } from '../billing/subscription-protection';
 import { EnrollmentService } from '../device/enrollment.service';
 import { EventService } from '../event/event.service';
 import { learningOf, loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
-import { normalizeAddress } from './address';
-import { type Actor, listContacts, replaceContacts } from './contacts';
+import { normalizeAddress, provinceServed } from './address';
+import { type ConsentChannel, latestConsent, recordConsents } from './consents';
+import { addContact, deleteContact, items, orderContacts, patchContact, replaceAll } from './contact-items';
+import type { Actor } from './contacts';
 import { GEOCODER, type Geocoder } from './geocoder';
-import { acceptMemberInvite, createMemberInvite, listMembers, removeMember } from './members';
+import { acceptMemberInvite, createMemberInvite, listMembers, removeMember, transferOwner } from './members';
 
 export const FIELD_CIPHER = Symbol('FIELD_CIPHER');
 
@@ -64,7 +79,42 @@ export interface PersonView {
   coverageToleranceMin: number;
   medical: { present: boolean; consentAt: string | null; updatedAt: string | null };
   createdAt: string;
+  // T-107 (sözleşme S5)
+  /** Kurulum adımları; `complete` = adres + aranacak kişi + saat. `consentRenewal`: aydınlatma metni yenilendi. */
+  setup: {
+    address: boolean;
+    contacts: boolean;
+    device: boolean;
+    test: boolean;
+    complete: boolean;
+    consentRenewal: boolean;
+  };
+  subscription: {
+    effectiveStatus: EffectiveStatus | 'NONE';
+    protectionActive: boolean;
+    until: string | null;
+    /** Hesap sahibinin ödeme adımı (aile web); ödeme gerekmiyorsa ya da çağıran sahip değilse null. */
+    payUrl: string | null;
+  };
+  /** `myRole` ile aynı; yönetici çağrısında OWNER yetkisindedir. */
+  role: 'OWNER' | 'MEMBER';
+  /** 112'ye okunacak ad soyad (displayName ekranda görünen ad). */
+  fullName: string | null;
+  medicalUpdatedAt: string | null;
 }
+
+export interface CreateOptions {
+  /** Onaylanan aydınlatma sürümü ve kanal; rıza kaydına yazılır. */
+  consent?: { channel: ConsentChannel; kvkkNoticeVersion: string };
+  /** Hesap sahibinin adı (üye listesi, "sizi ekledi" SMS'i). */
+  ownerName?: string;
+}
+/** Bir hesabın koruyabileceği en çok kişi (`MAX_PERSONS_PER_OWNER`, varsayılan 4). */
+export const maxPersonsPerOwner = (env: NodeJS.ProcessEnv = process.env): number => {
+  const n = Number(env.MAX_PERSONS_PER_OWNER || 4);
+  return Number.isInteger(n) && n > 0 ? n : 4;
+};
+const PHONE_KINDS = ['ANDROID_PHONE', 'IOS_PHONE'];
 export const HOLD_KINDS = ['HOSPITAL', 'TRAVEL'] as const;
 export type HoldKind = (typeof HOLD_KINDS)[number];
 /** Bekleme modunun en uzun süresi. */
@@ -101,7 +151,6 @@ export interface SameAddressPerson {
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const CONSENT_SKEW_MS = 5 * 60_000;
 const ctxDoor = (id: string) => `door:${id}`;
 const ctxMedical = (id: string) => `medical:${id}`;
 
@@ -131,7 +180,27 @@ export class ProfileService {
 
   // ---- kişi ----
 
-  async create(actor: Actor, body: unknown, now = new Date()): Promise<PersonView> {
+  /**
+   * POST /v1/protected-persons — uygulamadan ekleme. Aile, web kaydındaki gibi güncel KVKK aydınlatma sürümünü ve
+   * açık rızayı gönderir (`consents`); yönetici / kurum kişisinde rıza kurumun sürecindedir.
+   */
+  async add(actor: Actor, body: unknown, now = new Date()): Promise<PersonView> {
+    if (actor.kind !== 'FAMILY') return this.create(actor, body, now);
+    assertLaunchOpen();
+    const kvkkNoticeVersion = this.assertConsents(obj(body).consents);
+    return this.create(actor, body, now, { consent: { channel: 'FAMILY_APP', kvkkNoticeVersion } });
+  }
+
+  private assertConsents(v: unknown): string {
+    const c = v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+    const current = kvkkNoticeVersionOf();
+    if (c.kvkkNoticeVersion !== current) throw fail(BadRequestException, 'F-ERR-KVKK-VERSION');
+    if (c.explicitConsent !== true) throw fail(BadRequestException, 'F-ERR-EXPLICIT-CONSENT');
+    return current;
+  }
+
+  async create(actor: Actor, body: unknown, now = new Date(), opts: CreateOptions = {}): Promise<PersonView> {
+    if (actor.kind === 'FAMILY') assertLaunchOpen();
     const b = obj(body);
     const displayName = str(b.displayName, 'displayName', 100);
     if (!displayName) throw fail(BadRequestException, 'A-ERR-FIELD-REQUIRED', { field: 'displayName' });
@@ -144,13 +213,14 @@ export class ProfileService {
       // İnceleme bulgusu 4: abonelik yalnız aile (tüketici) kişisine açılır. Yönetici/kurum eklediği kişi abonelik
       // dışıdır (koruma her zaman açık, subscriptionProtection → null); zorla denemeye sokulup askıya düşmez.
       const consumer = actor.kind === 'FAMILY';
+      const trial = consumer && (await this.trialAvailable(tx, actor.id!));
       await tx.insert(protectedPerson).values({
         id,
         displayName,
         ...patch,
         doorAccessNoteEnc,
         learningModeUntil,
-        status: consumer ? 'TRIAL' : 'ACTIVE',
+        status: !consumer ? 'ACTIVE' : trial ? 'TRIAL' : 'PAST_DUE',
         createdAt: now,
         updatedAt: now,
       });
@@ -161,17 +231,85 @@ export class ProfileService {
           subject: actor.id!,
           role: 'OWNER',
           relation: optStr(b.relation, 'relation', 50),
+          displayName: opts.ownerName ?? (await this.accountName(tx, actor.id!)),
         });
       if (consumer)
-        await tx
-          .insert(subscription)
-          .values({ id: uuidv7(), protectedPersonId: id, plan: 'STANDARD', status: 'TRIAL', startedAt: now });
+        await tx.insert(subscription).values({
+          id: uuidv7(),
+          protectedPersonId: id,
+          plan: 'STANDARD',
+          status: trial ? 'TRIAL' : 'PAST_DUE',
+          startedAt: now,
+          trialUsed: true,
+          // Denemesiz kişi: ödeme için 7 gün, koruma hemen başlar.
+          ...(trial ? {} : { pastDueSince: now, graceUntil: new Date(now.getTime() + GRACE_DAYS * 86_400_000) }),
+          ...(opts.consent ? { kvkkNoticeVersion: opts.consent.kvkkNoticeVersion, explicitConsentAt: now } : {}),
+        });
+      if (consumer && opts.consent) await this.recordKvkk(tx, id, actor.id!, opts.consent, now);
       await this.audit(tx, actor, 'profile.person_created', id, {
         fields: Object.keys(patch),
         doorNote: !!doorAccessNoteEnc,
       });
     });
     return this.get(actor, id);
+  }
+
+  /**
+   * Hesap sahibi başına bir deneme ve en çok `MAX_PERSONS_PER_OWNER` kişi. Aynı hesabın eşzamanlı eklemeleri sıraya
+   * girer (iki deneme açılmasın).
+   */
+  private async trialAvailable(tx: Tx, subject: string): Promise<boolean> {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`owner:${subject}`}))`);
+    const owned = await tx
+      .select({ status: protectedPerson.status, trialUsed: subscription.trialUsed })
+      .from(familyMember)
+      .innerJoin(protectedPerson, eq(protectedPerson.id, familyMember.protectedPersonId))
+      .leftJoin(subscription, eq(subscription.protectedPersonId, protectedPerson.id))
+      .where(and(eq(familyMember.subject, subject), eq(familyMember.role, 'OWNER')));
+    const [{ n }] = await tx
+      .select({ n: count(sql`DISTINCT ${protectedPerson.id}`) })
+      .from(familyMember)
+      .innerJoin(protectedPerson, eq(protectedPerson.id, familyMember.protectedPersonId))
+      .where(
+        and(
+          eq(familyMember.subject, subject),
+          eq(familyMember.role, 'OWNER'),
+          sql`${protectedPerson.status} <> 'CANCELED'`,
+        ),
+      );
+    const max = maxPersonsPerOwner();
+    if (Number(n) >= max) throw fail(ConflictException, 'F-ERR-PERSON-LIMIT', { max });
+    return !owned.some((o) => o.trialUsed);
+  }
+
+  /** Hesabın başka kişide yazdığı ad (uygulamadan ikinci kişi eklerken). */
+  private async accountName(tx: Tx, subject: string): Promise<string | null> {
+    const [m] = await tx
+      .select({ name: familyMember.displayName })
+      .from(familyMember)
+      .where(and(eq(familyMember.subject, subject), isNotNull(familyMember.displayName)))
+      .orderBy(desc(familyMember.createdAt))
+      .limit(1);
+    return m?.name ?? null;
+  }
+
+  private async recordKvkk(
+    tx: Tx,
+    personId: string,
+    subject: string,
+    c: NonNullable<CreateOptions['consent']>,
+    now: Date,
+  ) {
+    const texts = legalTexts(process.env, c.kvkkNoticeVersion);
+    const e = { personId, subjectKind: 'OWNER', subjectId: subject, channel: c.channel } as const;
+    await recordConsents(
+      tx,
+      [
+        { ...e, purpose: 'KVKK_NOTICE', text: texts.kvkkNotice },
+        { ...e, purpose: 'EXPLICIT_CONSENT', text: texts.explicitConsent },
+      ],
+      now,
+    );
   }
 
   async list(actor: Actor, limit = 50, offset = 0): Promise<{ items: PersonView[]; total: number }> {
@@ -195,6 +333,13 @@ export class ProfileService {
       .select({ consentAt: medicalSummary.consentAt, updatedAt: medicalSummary.updatedAt })
       .from(medicalSummary)
       .where(eq(medicalSummary.protectedPersonId, id));
+    const f = await this.facts(id);
+    const setup = {
+      address: !!row.addressLine && !!row.city,
+      contacts: f.contacts,
+      device: f.device,
+      test: f.test,
+    };
     return {
       id: row.id,
       displayName: row.displayName,
@@ -213,13 +358,18 @@ export class ProfileService {
             lng: row.lng,
           }
         : null,
-      doorAccessNote: row.doorAccessNoteEnc ? this.cipher.decrypt(row.doorAccessNoteEnc, ctxDoor(id)) : null,
+      // Kapı kodu evin anahtarıdır: aile üyesi yalnız acil olay (P1–P2) sürerken görür, sahip her zaman.
+      doorAccessNote:
+        row.doorAccessNoteEnc && (role !== 'MEMBER' || f.urgent)
+          ? this.cipher.decrypt(row.doorAccessNoteEnc, ctxDoor(id))
+          : null,
       myRole: role,
       dailySummary: row.dailySummaryEnabled,
       locationSharing: row.locationSharing,
       hearingSpeechImpaired: row.hearingSpeechImpaired,
       holdMode:
-        row.holdMode && row.holdUntil && row.holdUntil > new Date()
+        // Kapatılmış hesapta susturma iç işarettir; "hastanede / seyahatte" diye gösterilmez.
+        row.holdMode && row.holdUntil && row.holdUntil > new Date() && !(await this.closed(id))
           ? { kind: row.holdMode as HoldKind, until: row.holdUntil.toISOString() }
           : null,
       coverageToleranceMin: row.coverageToleranceMin,
@@ -229,21 +379,84 @@ export class ProfileService {
         updatedAt: med?.updatedAt.toISOString() ?? null,
       },
       createdAt: row.createdAt.toISOString(),
+      setup: {
+        ...setup,
+        complete: setup.address && setup.contacts && setup.device,
+        consentRenewal: await this.consentRenewal(id),
+      },
+      subscription: await this.subscriptionOf(id, role),
+      role: role ?? 'OWNER',
+      fullName: row.fullName,
+      medicalUpdatedAt: med?.updatedAt.toISOString() ?? null,
     };
+  }
+
+  /** Kurulumun tamamlanma durumu. Cihaz: takılan / taşınan cihaz (yalnız telefon düşmeyi algılamaz). */
+  private async facts(id: string) {
+    const r = (await this.db.execute(sql`
+      SELECT
+        EXISTS (SELECT 1 FROM profile.contact WHERE protected_person_id = ${id} AND role = 'CONTACT' AND active) AS contacts,
+        EXISTS (SELECT 1 FROM device.device WHERE protected_person_id = ${id}::uuid AND revoked_at IS NULL
+                AND retired_at IS NULL AND kind NOT IN (${sql.join(
+                  PHONE_KINDS.map((k) => sql`${k}`),
+                  sql`, `,
+                )})) AS device,
+        EXISTS (SELECT 1 FROM event.event WHERE protected_person_id = ${id} AND is_test AND state = 'CLOSED') AS test,
+        EXISTS (SELECT 1 FROM event.event WHERE protected_person_id = ${id} AND NOT is_test AND state <> 'CLOSED'
+                AND priority <= 2) AS urgent`)) as unknown as {
+      rows: { contacts: boolean; device: boolean; test: boolean; urgent: boolean }[];
+    };
+    return r.rows[0]!;
+  }
+
+  private async consentRenewal(id: string): Promise<boolean> {
+    const sub = await currentSubscription(this.db, id);
+    if (!sub) return false; // kurum kişisi: rıza kurumun sürecinde
+    const last = await latestConsent(this.db, id, 'KVKK_NOTICE');
+    return (last?.textVersion ?? sub.kvkkNoticeVersion) !== kvkkNoticeVersionOf();
+  }
+
+  private async subscriptionOf(id: string, role: 'OWNER' | 'MEMBER' | null): Promise<PersonView['subscription']> {
+    const sub = await currentSubscription(this.db, id);
+    const e = await effectiveNow(this.db, sub, new Date());
+    const status = e.status ?? 'NONE';
+    const payable =
+      role === 'OWNER' &&
+      (['TRIAL', 'PAYMENT_PENDING', 'SUSPENDED'].includes(status) ||
+        (status === 'CANCELED' && !(await this.closed(id))));
+    const web = (process.env.FAMILY_WEB_URL || 'http://localhost:5175').replace(/\/+$/, '');
+    return {
+      effectiveStatus: status,
+      protectionActive: e.protectionActive,
+      until: iso(e.until),
+      payUrl: payable ? `${web}/hesap?kisi=${id}` : null,
+    };
+  }
+
+  private async closed(id: string): Promise<boolean> {
+    const [r] = await this.db
+      .select({ id: accountTermination.protectedPersonId })
+      .from(accountTermination)
+      .where(eq(accountTermination.protectedPersonId, id));
+    return !!r;
   }
 
   /** Kişi bilgisi (ad, adres, kapı notu, konum paylaşımı …) 112'ye okunur: yalnız OWNER (veya yönetici); MEMBER 403. */
   async update(actor: Actor, id: string, body: unknown, now = new Date()): Promise<PersonView> {
     await this.authorizeOwner(actor, id);
     const b = obj(body);
-    const patch = await this.patchOf(b, now);
+    if (await this.closed(id)) throw fail(ConflictException, 'F-ERR-ACCOUNT-CLOSED');
+    const patch = await this.patchOf(b, now, id);
     if (b.displayName !== undefined) {
       const n = str(b.displayName, 'displayName', 100);
       if (!n) throw fail(BadRequestException, 'A-ERR-FIELD-REQUIRED', { field: 'displayName' });
       patch.displayName = n;
     }
     if ('doorAccessNote' in b) patch.doorAccessNoteEnc = this.door(id, b.doorAccessNote);
+    // Aydınlatma metni yenilendiğinde (`setup.consentRenewal`) sahip yeni sürümü buradan onaylar.
+    const renewed = b.consents !== undefined && actor.kind === 'FAMILY' ? this.assertConsents(b.consents) : null;
     await this.db.transaction(async (tx) => {
+      if (renewed) await this.recordKvkk(tx, id, actor.id!, { channel: 'FAMILY_APP', kvkkNoticeVersion: renewed }, now);
       await tx
         .update(protectedPerson)
         .set({ ...patch, updatedAt: now })
@@ -264,9 +477,8 @@ export class ProfileService {
   async setMedical(actor: Actor, id: string, body: unknown, now = new Date()) {
     await this.authorizeOwner(actor, id);
     const b = obj(body);
-    const consentAt = typeof b.consentAt === 'string' ? new Date(b.consentAt) : null;
-    if (!consentAt || Number.isNaN(consentAt.getTime()) || consentAt.getTime() > now.getTime() + CONSENT_SKEW_MS)
-      throw fail(BadRequestException, 'F-ERR-CONSENT-AT-REQUIRED');
+    // Rıza anı sunucunun saatidir; eski uygulamanın gönderdiği `consentAt` okunmaz (telefon saati kanıt sayılmaz).
+    const consentAt = now;
     const medical: Medical = {
       conditions: list(b.conditions, 'conditions'),
       medications: list(b.medications, 'medications'),
@@ -281,6 +493,20 @@ export class ProfileService {
         .insert(medicalSummary)
         .values({ protectedPersonId: id, ...values })
         .onConflictDoUpdate({ target: medicalSummary.protectedPersonId, set: values });
+      await recordConsents(
+        tx,
+        [
+          {
+            personId: id,
+            subjectKind: 'OWNER',
+            subjectId: actor.id ?? actor.kind,
+            purpose: 'MEDICAL',
+            text: legalTexts().medical,
+            channel: actor.kind === 'ADMIN' ? 'ADMIN' : 'FAMILY_APP',
+          },
+        ],
+        now,
+      );
       // İçerik yazılmaz; yalnız hangi alanların dolu olduğu.
       await this.audit(tx, actor, 'health.medical_set', id, {
         consentAt: consentAt.toISOString(),
@@ -307,17 +533,35 @@ export class ProfileService {
     // Yönetici: simülatör kişileri (uuid olmayan kimlik) için de yazabilir; aile yalnız kendi kişisine.
     // Aranacak kişiler acil zincirini belirler: yalnız sahip değiştirir (bulgu 10).
     if (actor.kind !== 'ADMIN') await this.authorizeOwner(actor, id);
-    return replaceContacts(this.db, id, body, actor);
+    return replaceAll(this.db, id, body, actor);
   }
 
   async contacts(actor: Actor, id: string) {
     if (actor.kind !== 'ADMIN') await this.access(actor, id);
-    return listContacts(this.db, id);
+    return items(this.db, id);
+  }
+
+  async addContact(actor: Actor, id: string, body: unknown) {
+    await this.authorizeOwner(actor, id);
+    return addContact(this.db, id, body, actor);
+  }
+  async patchContact(actor: Actor, id: string, contactId: string, body: unknown) {
+    await this.authorizeOwner(actor, id);
+    return patchContact(this.db, id, contactId, body, actor);
+  }
+  async deleteContact(actor: Actor, id: string, contactId: string) {
+    await this.authorizeOwner(actor, id);
+    await deleteContact(this.db, id, contactId, actor);
+  }
+  async orderContacts(actor: Actor, id: string, body: unknown) {
+    await this.authorizeOwner(actor, id);
+    return orderContacts(this.db, id, body, actor);
   }
 
   /** C-02 davet: 6 haneli kod, 15 dk; SMS metni katalogdan (gönderim T-053). */
   async invite(actor: Actor, id: string, now = new Date()) {
-    await this.access(actor, id);
+    // Eşleştirme kodu korumayı taşıyan cihazı bağlar: yalnız hesap sahibi (veya yönetici).
+    await this.authorizeOwner(actor, id);
     if (!this.enrollment) throw new Error('EnrollmentService yok');
     const r = await this.enrollment.createInvite(id, now);
     await this.db.insert(auditLog).values({
@@ -342,7 +586,17 @@ export class ProfileService {
 
   /** POST /v1/family/members/accept — davet kodunu giren aile hesabı MEMBER olur. */
   acceptMemberInvite(actor: Actor, body: unknown, now = new Date()) {
-    return acceptMemberInvite(this.db, actor, body, now);
+    // Metin sürümünü göndermeyen eski uygulamada rıza kaydı yazılmaz: gösterilmeyen metin onaylanmış sayılmaz.
+    const version = (body as Record<string, unknown> | null)?.kvkkVersion;
+    if (version === undefined || version === null) return acceptMemberInvite(this.db, actor, body, now);
+    if (version !== kvkkNoticeVersionOf()) throw fail(BadRequestException, 'F-ERR-KVKK-VERSION');
+    return acceptMemberInvite(this.db, actor, body, now, { text: legalTexts().kvkkNotice, channel: 'WEB' });
+  }
+
+  /** POST …/owner/transfer — sahip (yeniden giriş yapmış) hesabı bir üyeye devreder. */
+  async transferOwner(actor: Actor, id: string, body: unknown) {
+    await this.authorizeOwner(actor, id);
+    await transferOwner(this.db, actor, id, obj(body).memberId);
   }
 
   /** GET /v1/protected-persons/{id}/members — OWNER ve MEMBER görür. */
@@ -516,8 +770,9 @@ export class ProfileService {
   }
 
   /** Ortak alanlar (oluşturma ve güncelleme). Adres değişirse yeniden konumlanır. */
-  private async patchOf(b: Record<string, unknown>, now: Date): Promise<Patch> {
+  private async patchOf(b: Record<string, unknown>, now: Date, id?: string): Promise<Patch> {
     const p: Patch = {};
+    if (b.fullName !== undefined) p.fullName = optStr(b.fullName, 'fullName', 100);
     if (b.birthYear !== undefined) {
       const y = b.birthYear;
       if (y !== null && (!Number.isInteger(y) || (y as number) < 1900 || (y as number) > now.getUTCFullYear()))
@@ -591,6 +846,7 @@ export class ProfileService {
         const city = str(a.city, 'address.city', 60);
         if (!line || !city) throw fail(BadRequestException, 'F-ERR-ADDRESS-REQUIRED');
         const district = optStr(a.district, 'address.district', 60);
+        await this.assertProvince(city, id);
         Object.assign(p, {
           addressLine: line,
           district,
@@ -603,6 +859,19 @@ export class ProfileService {
       }
     }
     return p;
+  }
+
+  /** Hizmet verilmeyen il 409. Kayıtlı kişinin aynı ildeki adres düzeltmesi engellenmez (112'ye doğru adres gitsin). */
+  private async assertProvince(city: string, id?: string) {
+    if (provinceServed(this.rules.current(), city)) return;
+    if (id) {
+      const [p] = await this.db
+        .select({ city: protectedPerson.city })
+        .from(protectedPerson)
+        .where(eq(protectedPerson.id, id));
+      if (p?.city && normalizeAddress([p.city]) === normalizeAddress([city])) return;
+    }
+    throw fail(ConflictException, 'F-ERR-PROVINCE-OFF');
   }
 
   private async geocode(address: string) {

@@ -62,6 +62,12 @@ export class ProfileGuard implements CanActivate {
   }
 }
 
+/** Geri alınması zor işlem: kullanıcı kısa süre önce parolasıyla girmiş olmalı (token `auth_time`; yenilemeyle ilerlemez). */
+export const REAUTH_MAX_AGE_SEC = 600;
+export function assertRecentLogin(authTime: number | undefined, now = new Date()) {
+  if (!authTime || now.getTime() / 1000 - authTime > REAUTH_MAX_AGE_SEC) throw fail(ForbiddenException, 'F-ERR-REAUTH');
+}
+
 /** T-040 profil (C-02, C-03, C-04). Başka ailenin kişisi 404. */
 @Controller('protected-persons')
 @UseGuards(ProfileGuard)
@@ -70,7 +76,7 @@ export class ProfileController {
 
   @Post()
   create(@Body(new OpenApiBody('createProtectedPerson')) body: unknown, @Req() req: ActorRequest) {
-    return this.profile.create(actorOf(req), body);
+    return this.profile.add(actorOf(req), body);
   }
 
   @Get()
@@ -98,7 +104,7 @@ export class ProfileController {
     return this.profile.update(actorOf(req), id, body);
   }
 
-  /** PUT /v1/protected-persons/{id}/medical — rıza zamanı zorunlu; içerik geri okunmaz. */
+  /** PUT /v1/protected-persons/{id}/medical — rıza anı sunucunun saati; içerik geri okunmaz. */
   @Put(':id/medical')
   medical(@Param('id') id: string, @Body(new OpenApiBody('setMedical')) body: unknown, @Req() req: ActorRequest) {
     return this.profile.setMedical(actorOf(req), id, body);
@@ -110,7 +116,7 @@ export class ProfileController {
     await this.profile.deleteMedical(actorOf(req), id);
   }
 
-  /** PUT /v1/protected-persons/{id}/contacts — [{role, priority?, displayName?, phone}]; CONTACT sıralı 1–5. */
+  /** PUT /v1/protected-persons/{id}/contacts — listenin tamamı (eski uygulama); boş liste 400. CONTACT sıralı 1–5. */
   @Put(':id/contacts')
   contacts(@Param('id') id: string, @Body(new OpenApiBody('setContacts')) body: unknown, @Req() req: ActorRequest) {
     return this.profile.setContacts(actorOf(req), id, body);
@@ -119,6 +125,37 @@ export class ProfileController {
   @Get(':id/contacts')
   listContacts(@Param('id') id: string, @Req() req: ActorRequest) {
     return this.profile.contacts(actorOf(req), id);
+  }
+
+  @Post(':id/contacts')
+  addContact(@Param('id') id: string, @Body(new OpenApiBody('addContact')) body: unknown, @Req() req: ActorRequest) {
+    return this.profile.addContact(actorOf(req), id, body);
+  }
+
+  /** PUT …/contacts/order { ids } — yakınların arama sırası. */
+  @Put(':id/contacts/order')
+  orderContacts(
+    @Param('id') id: string,
+    @Body(new OpenApiBody('orderContacts')) body: unknown,
+    @Req() req: ActorRequest,
+  ) {
+    return this.profile.orderContacts(actorOf(req), id, body);
+  }
+
+  @Patch(':id/contacts/:contactId')
+  patchContact(
+    @Param('id') id: string,
+    @Param('contactId') contactId: string,
+    @Body(new OpenApiBody('patchContact')) body: unknown,
+    @Req() req: ActorRequest,
+  ) {
+    return this.profile.patchContact(actorOf(req), id, contactId, body);
+  }
+
+  @Delete(':id/contacts/:contactId')
+  @HttpCode(204)
+  async deleteContact(@Param('id') id: string, @Param('contactId') contactId: string, @Req() req: ActorRequest) {
+    await this.profile.deleteContact(actorOf(req), id, contactId);
   }
 
   /** POST /v1/protected-persons/{id}/test-sos — TEST olayı (C-05). `Idempotency-Key` aynı isteği tekrarlar. */
@@ -161,6 +198,19 @@ export class ProfileController {
   @HttpCode(204)
   async removeMember(@Param('id') id: string, @Param('memberId') memberId: string, @Req() req: ActorRequest) {
     await this.profile.removeMember(actorOf(req), id, memberId);
+  }
+
+  /** POST …/owner/transfer { memberId } — sahip son 10 dakikada giriş yapmış olmalı (403 F-ERR-REAUTH). */
+  @Post(':id/owner/transfer')
+  @HttpCode(204)
+  async transferOwner(
+    @Param('id') id: string,
+    @Body(new OpenApiBody('transferOwner')) body: unknown,
+    @Req() req: ActorRequest,
+  ) {
+    const actor = actorOf(req);
+    if (actor.kind === 'FAMILY') assertRecentLogin(req.user?.authTime);
+    await this.profile.transferOwner(actor, id, body);
   }
 }
 

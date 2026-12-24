@@ -8,6 +8,7 @@ import {
   hmacHex,
   parseJson,
   type PaymentProvider,
+  type RemoteSubscription,
   safeEqualHex,
   SignatureError,
   str,
@@ -47,6 +48,24 @@ export function iyzicoWebhookSignature(cfg: Pick<IyzicoConfig, 'secretKey' | 'me
       f('orderReferenceCode') +
       f('customerReferenceCode'),
   );
+}
+
+const REMOTE: Record<string, RemoteSubscription['state']> = {
+  ACTIVE: 'ACTIVE',
+  UPGRADED: 'ACTIVE',
+  UNPAID: 'UNPAID',
+  CANCELED: 'ENDED',
+  EXPIRED: 'ENDED',
+};
+
+/** Ödenmiş son siparişin dönem sonu (`orders[].endPeriod`, ms); yanıtta yoksa undefined (dönem paketten hesaplanır). */
+function periodEndOf(d: Obj): Date | undefined {
+  const ends = (Array.isArray(d.orders) ? d.orders : [])
+    .map(o)
+    .filter((x) => x.orderStatus === 'SUCCESS')
+    .map((x) => Number(x.endPeriod))
+    .filter((n) => Number.isFinite(n) && n > 0);
+  return ends.length ? new Date(Math.max(...ends)) : undefined;
 }
 
 const TYPES: Record<string, PaymentEventType> = {
@@ -130,7 +149,9 @@ export class IyzicoProvider implements PaymentProvider {
   async completeCheckout(token: string): Promise<PaymentEvent> {
     const j = await this.call('GET', `/v2/subscription/checkoutform/${encodeURIComponent(token)}`);
     const d = o(j.data);
+    const periodEnd = periodEndOf(d);
     return {
+      ...(periodEnd ? { periodEnd } : {}),
       provider: this.name,
       eventId: `checkout:${token}`,
       type: d.subscriptionStatus === 'ACTIVE' ? 'CHECKOUT_COMPLETED' : 'IGNORED',
@@ -167,7 +188,25 @@ export class IyzicoProvider implements PaymentProvider {
     };
   }
 
+  /**
+   * iyzico dönem sonu iptalini ve iptali geri almayı desteklemez: abonelik hemen biter (yeni tahsilat olmaz), ödenmiş
+   * dönemin koruması bizde `cancel_at`'e kadar sürer. Zaten iptal edilmiş abonelikte iyzico hata döner; durumu
+   * okuyup bitmişse başarı sayılır (yoksa müşteri iptal edemiyordu, S-C-055).
+   */
   async cancel(ref: string): Promise<void> {
-    await this.call('POST', `/v2/subscription/subscriptions/${encodeURIComponent(ref)}/cancel`, {});
+    try {
+      await this.call('POST', `/v2/subscription/subscriptions/${encodeURIComponent(ref)}/cancel`, {});
+    } catch (e) {
+      if ((await this.fetchSubscription(ref).catch(() => null))?.state === 'ENDED') return;
+      throw e;
+    }
+  }
+
+  async fetchSubscription(ref: string): Promise<RemoteSubscription> {
+    const j = await this.call('GET', `/v2/subscription/subscriptions/${encodeURIComponent(ref)}`);
+    const data = o(j.data);
+    const d = Array.isArray(data.items) ? o(data.items[0]) : data;
+    const periodEnd = periodEndOf(d);
+    return { state: REMOTE[str(d.subscriptionStatus) ?? ''] ?? 'UNKNOWN', ...(periodEnd ? { periodEnd } : {}) };
   }
 }

@@ -18,6 +18,10 @@ import { RateLimit, WEBHOOK_LIMIT } from '../../common/rate-limit';
 import type { Actor } from '../profile/contacts';
 import { ProfileGuard } from '../profile/profile.controller';
 import { BillingService } from './billing.service';
+import { ContactNoticeService } from './contact-notice.service';
+import { MemberSignupService } from './member-signup.service';
+import { supportInfo } from './support';
+import { TerminationService } from './termination.service';
 
 interface RawRequest {
   rawBody?: Buffer;
@@ -36,7 +40,32 @@ interface Redirectable {
  */
 @Controller()
 export class BillingController {
-  constructor(@Inject(BillingService) private readonly billing: BillingService) {}
+  constructor(
+    @Inject(BillingService) private readonly billing: BillingService,
+    @Inject(MemberSignupService) private readonly members: MemberSignupService,
+    @Inject(ContactNoticeService) private readonly notices: ContactNoticeService,
+  ) {}
+
+  /** GET /v1/public/support — destek, arayan numara, satıcı ve KVKK başvuru bilgisi (girişsiz). */
+  @Get('public/support')
+  support() {
+    return supportInfo();
+  }
+
+  /** POST /v1/public/contacts/opt-out { code } — SMS'teki "Beni çıkar" (girişsiz, imzalı ve tek kullanımlık kod). */
+  @Post('public/contacts/opt-out')
+  @RateLimit({ name: 'contact-optout', limit: 20, windowSec: 3600, by: 'ip' })
+  @HttpCode(200)
+  optOut(@Body(new OpenApiBody('contactOptOut')) body: { code: string }) {
+    return this.notices.optOut(body.code);
+  }
+
+  /** POST /v1/family/members/signup — hesabı olmayan davetli: hesap + üyelik (abonelik ve kişi açılmaz). */
+  @Post('family/members/signup')
+  @RateLimit({ name: 'member-signup', limit: 10, windowSec: 3600, by: 'ip' })
+  memberSignup(@Body(new OpenApiBody('signupMember')) body: unknown) {
+    return this.members.signup(body);
+  }
 
   /** GET /v1/plans?country=TR|US — adım 1 paketleri. */
   @Get('plans')
@@ -113,7 +142,10 @@ export class BillingController {
 @Controller('protected-persons')
 @UseGuards(ProfileGuard)
 export class SubscriptionController {
-  constructor(@Inject(BillingService) private readonly billing: BillingService) {}
+  constructor(
+    @Inject(BillingService) private readonly billing: BillingService,
+    @Inject(TerminationService) private readonly termination: TerminationService,
+  ) {}
 
   @Get(':id/subscription')
   get(@Param('id') id: string, @Req() req: RawRequest) {
@@ -124,6 +156,50 @@ export class SubscriptionController {
   @HttpCode(200)
   cancel(@Param('id') id: string, @Req() req: RawRequest) {
     return this.billing.cancel(req.actor!, id);
+  }
+
+  /** POST …/cancel/undo — dönem sonu iptalini geri al. */
+  @Post(':id/subscription/cancel/undo')
+  @HttpCode(200)
+  undoCancel(@Param('id') id: string, @Req() req: RawRequest) {
+    return this.billing.undoCancel(req.actor!, id);
+  }
+
+  /** POST …/restart — iptal edilmiş aboneliği aynı kişiyle yeniden başlat (deneme yok). */
+  @Post(':id/subscription/restart')
+  @HttpCode(200)
+  restart(@Param('id') id: string, @Req() req: RawRequest) {
+    return this.billing.restart(req.actor!, id);
+  }
+
+  /** POST …/phone/code — hesap sahibi telefonunu giriş yaptıktan sonra doğrular. */
+  @Post(':id/subscription/phone/code')
+  @RateLimit({ name: 'signup-sms', limit: 5, windowSec: 3600, by: 'param:id' })
+  @HttpCode(202)
+  phoneCode(@Param('id') id: string, @Req() req: RawRequest) {
+    return this.billing.sendPhoneCodeForPerson(req.actor!, id);
+  }
+
+  @Post(':id/subscription/phone/verify')
+  @RateLimit({ name: 'signup-verify', limit: 10, windowSec: 3600, by: 'param:id' })
+  @HttpCode(200)
+  phoneVerify(
+    @Param('id') id: string,
+    @Body(new OpenApiBody('verifySubscriptionPhone')) body: unknown,
+    @Req() req: RawRequest,
+  ) {
+    return this.billing.verifyPhoneForPerson(req.actor!, id, body);
+  }
+
+  /** POST /v1/protected-persons/{id}/terminate { reason } — hizmeti sonlandır (vefat, bakım evi, diğer). */
+  @Post(':id/terminate')
+  @HttpCode(204)
+  async terminate(
+    @Param('id') id: string,
+    @Body(new OpenApiBody('terminatePerson')) body: unknown,
+    @Req() req: RawRequest,
+  ) {
+    await this.termination.terminate(req.actor!, id, body);
   }
 
   @Post(':id/subscription/checkout')

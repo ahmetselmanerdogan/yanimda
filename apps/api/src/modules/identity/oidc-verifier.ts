@@ -24,6 +24,8 @@ export interface UserPrincipal {
   roles: Role[];
   /** Ekranda gösterilecek ad (ör. operatör adı). Log'a yazılmaz. */
   name?: string;
+  /** Son parola girişi (epoch sn, `auth_time`): hassas işlemde yeniden giriş istenir (T-107). */
+  authTime?: number;
 }
 
 export interface IssuerConfig {
@@ -149,7 +151,13 @@ export class OidcVerifier {
         : typeof claims.preferred_username === 'string'
           ? claims.preferred_username
           : undefined;
-    return { sub: claims.sub, realm: issuer.realm, roles, ...(name ? { name } : {}) };
+    return {
+      sub: claims.sub,
+      realm: issuer.realm,
+      roles,
+      ...(name ? { name } : {}),
+      ...(typeof claims.auth_time === 'number' ? { authTime: claims.auth_time } : {}),
+    };
   }
 
   private async keyFor(issuer: string, kid: string | undefined, now: Date) {

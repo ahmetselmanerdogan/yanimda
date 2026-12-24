@@ -21,6 +21,12 @@ export interface CheckoutRequest {
 export type CheckoutSession =
   { kind: 'redirect'; url: string; checkoutRef: string } | { kind: 'embed'; html: string; checkoutRef: string };
 
+/** Sağlayıcıdaki durum: ACTIVE · UNPAID (tahsilat başarısız) · ENDED (iptal / süresi doldu) · UNKNOWN. */
+export interface RemoteSubscription {
+  state: 'ACTIVE' | 'UNPAID' | 'ENDED' | 'UNKNOWN';
+  periodEnd?: Date;
+}
+
 export interface WebhookInput {
   rawBody: Buffer;
   headers: Record<string, string | string[] | undefined>;
@@ -42,8 +48,16 @@ export interface PaymentProvider {
   owns(headers: WebhookInput['headers']): boolean;
   createCheckout(req: CheckoutRequest): Promise<CheckoutSession>;
   parseWebhook(input: WebhookInput, now?: Date): PaymentEvent;
-  /** Sağlayıcıdaki aboneliği sonlandır (tekrar çağrılırsa hata vermemeli). */
-  cancel(providerSubscriptionRef: string): Promise<void>;
+  /**
+   * Sağlayıcıdaki aboneliği sonlandır (zaten sonlanmışsa hata vermez). `atPeriodEnd`: destekleyen sağlayıcıda dönem
+   * sonunda biter ve `undoCancel` ile geri alınabilir; desteklemeyende (iyzico) hemen biter, ödenmiş dönemin
+   * koruması bizde sürer.
+   */
+  cancel(providerSubscriptionRef: string, o?: { atPeriodEnd?: boolean }): Promise<void>;
+  /** Dönem sonu iptalini geri al. Yoksa iptal geri alınamaz. */
+  undoCancel?(providerSubscriptionRef: string): Promise<void>;
+  /** Aboneliğin sağlayıcıdaki durumu (haber gelmeyen yenilemede sorulur). */
+  fetchSubscription?(providerSubscriptionRef: string): Promise<RemoteSubscription>;
   /** Tarayıcı dönüşü (iyzico callback token'ı) → tamamlanma olayı. Yalnız iyzico. */
   completeCheckout?(checkoutRef: string): Promise<PaymentEvent>;
 }
