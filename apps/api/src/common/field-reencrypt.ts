@@ -53,6 +53,14 @@ export const ENCRYPTED_FIELDS: readonly EncryptedField[] = [
     column: 'vendor_account_enc',
     context: (id) => `vendor-link:${id}`,
   },
+  {
+    // inbound.service.ts ctxCaller (T-102; en çok 24 saat yaşar)
+    name: 'telephony.inbound_call.caller_enc',
+    table: 'telephony.inbound_call',
+    id: 'id',
+    column: 'caller_enc',
+    context: (id) => `inbound-caller:${id}`,
+  },
 ];
 
 export interface FieldReencryptResult {

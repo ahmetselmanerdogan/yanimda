@@ -619,7 +619,13 @@ paths:
               required: [outcome]
               properties:
                 outcome: { enum: [OK, EMERGENCY, FALSE_ALARM, TEST, UNREACHABLE] }
-                note: { type: string, maxLength: 2000 }
+                note:
+                  type: string
+                  maxLength: 2000
+                  description: |
+                    T-102: gerçek P1/P2 olay kişinin kendisiyle konuşulmadan OK / FALSE_ALARM ile kapanıyorsa zorunlu
+                    gerekçe (yoksa 400 O-ERR-CLOSE-REASON); amire O-CLOSE-UNVERIFIED düşer. Test olmayan olay TEST
+                    sonucuyla kapanmaz (400 O-ERR-CLOSE-NOT-TEST).
                 followUpAfterHours:
                   type: integer
                   minimum: 1
@@ -3168,6 +3174,17 @@ components:
                   id: { type: string, format: uuid }
                   type: { $ref: '#/components/schemas/EventType' }
                   state: { $ref: '#/components/schemas/EventState' }
+                  signalAt:
+                    type: [string, 'null']
+                    format: date-time
+                    description: 'T-102: alarmın cihazdaki anı; bilinmiyorsa null'
+                  notes:
+                    type: array
+                    description: 'T-102: sistemin düştüğü notlar (en çok 20); code katalog anahtarıdır (O-NOTE-…)'
+                    items:
+                      type: object
+                      required: [code, at]
+                      properties: { code: { type: string }, at: { type: string, format: date-time } }
               chain: { oneOf: [{ $ref: '#/components/schemas/ChainView' }, { type: 'null' }] }
               calls: { type: array, items: { $ref: '#/components/schemas/CallView' } }
               ladder: { $ref: '#/components/schemas/LadderView' }
@@ -4491,6 +4508,10 @@ components:
           type: [string, 'null']
           format: date-time
           description: '0039 otomatik atama: lockedBy bu ana kadar kabul etmezse (üstlen / herhangi bir işlem) olay kuyruğa döner'
+        signalAt:
+          type: [string, 'null']
+          format: date-time
+          description: 'T-102: alarmın cihazdaki anı (basış / algılama). createdAt sunucuya ulaştığı andır; arası açıksa alarm gecikmiştir'
         person:
           oneOf:
             - type: 'null'
