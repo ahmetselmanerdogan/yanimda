@@ -29,6 +29,24 @@
       },
       "additionalProperties": false
     },
+    "center": {
+      "description": "T-105 çağrı merkezinin ili: masa hattından aranan 112 bu ildeki merkeze düşer (boşken il dışı uyarısı yok)",
+      "type": "object",
+      "required": ["city"],
+      "properties": { "city": { "type": ["string", "null"], "minLength": 2, "maxLength": 40 } },
+      "additionalProperties": false
+    },
+    "serviceProvinces": {
+      "description": "T-105 merkezin ili dışında 112 ile aktarma protokolü olan iller",
+      "type": "array",
+      "items": { "type": "string", "minLength": 2, "maxLength": 40 },
+      "uniqueItems": true
+    },
+    "dispatchCenters": {
+      "description": "T-105 il → o ildeki 112 merkezinin doğrudan numarası (E.164)",
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "^\\+[1-9][0-9]{6,14}$" }
+    },
     "falseAlarm": {
       "description": "D-07 yanlış alarm (T-071): pencere ve eşik görüşmesini tetikleyen tekrar sayısı",
       "type": "object",
@@ -62,6 +80,7 @@
           "additionalProperties": false
         },
         "awayFromHomeM": { "type": "integer", "minimum": 50, "maximum": 10000 },
+        "p1OfflineSkipMin": { "type": "integer", "minimum": 15, "maximum": 240 },
         "operatorPrompt": {
           "description": "T-089 operatörün \"Soru gönder\" komutu (olay türünün cihaz sorusu yoksa)",
           "type": "object",
@@ -402,9 +421,19 @@
           "stepTimeoutSec": { "type": "object", "additionalProperties": { "type": "integer" } },
           "followUpAfterHours": { "type": "integer" },
           "operatorScript": {
-            "type": "string",
-            "pattern": "^O-SCRIPT-[A-Z0-9-]+$",
-            "description": "Bu olay tipinde kişi/yakın aramalarında operatör metni (112 hariç); ör. TEST → kurulum görüşmesi"
+            "description": "Bu olay tipinde operatör metni (112 ve anahtar sahibi hariç). Düz kod yalnız kişiye okunur; { elder, contact } biçiminde contact yakın ve komşu adımlarına",
+            "oneOf": [
+              { "type": "string", "pattern": "^O-SCRIPT-[A-Z0-9-]+$" },
+              {
+                "type": "object",
+                "required": ["elder", "contact"],
+                "properties": {
+                  "elder": { "type": "string", "pattern": "^O-SCRIPT-[A-Z0-9-]+$" },
+                  "contact": { "type": "string", "pattern": "^O-SCRIPT-[A-Z0-9-]+$" }
+                },
+                "additionalProperties": false
+              }
+            ]
           }
         },
         "additionalProperties": false,

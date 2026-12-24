@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   HttpCode,
   Inject,
   NotFoundException,
@@ -57,10 +58,10 @@ export class ChainController {
     return this.dispatch.update(id, { kind, id: u.sub }, body);
   }
 
-  /** GET /v1/events/{id} — olay + zincir. */
+  /** GET /v1/events/{id} — olay + zincir. Aranan kişinin adı ve dört soru yalnız olayı yürüten operatöre (T-105). */
   @Get(':id')
-  get(@Param('id') id: string) {
-    return this.chain.get(id);
+  get(@Param('id') id: string, @Req() req: UserRequest) {
+    return this.chain.get(id, userOf(req).sub);
   }
 
   /** GET /v1/events/{id}/person — kişi kartı + tıbbi özet (yalnız olayı yürüten operatör; T-040). */
@@ -113,7 +114,32 @@ export class ChainController {
     return this.chain.stepResult(id, n, userOf(req).sub, body);
   }
 
-  /** POST /v1/events/{id}/escalate-112 — gerekçe zorunlu; kalan adımlar atlanır. */
+  /** POST /v1/events/{id}/chain/steps/{n}/reopen — atlanmış adımı geri aç (gerekçeli, denetimli). */
+  @Post(':id/chain/steps/:n/reopen')
+  @HttpCode(200)
+  reopen(
+    @Param('id') id: string,
+    @Param('n', ParseIntPipe) n: number,
+    @Req() req: UserRequest,
+    @Body(new OpenApiBody('reopenStep')) body: unknown,
+  ) {
+    return this.chain.reopen(id, n, userOf(req).sub, body);
+  }
+
+  /** POST /v1/events/{id}/chain/steps/{n}/reveal-number — aranacak numara (yalnız olayı yürüten operatör, denetimli). */
+  @Post(':id/chain/steps/:n/reveal-number')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  revealNumber(
+    @Param('id') id: string,
+    @Param('n', ParseIntPipe) n: number,
+    @Req() req: UserRequest,
+    @Body(new OpenApiBody('revealStepNumber')) body: unknown,
+  ) {
+    return this.chain.revealNumber(id, n, userOf(req).sub, body);
+  }
+
+  /** POST /v1/events/{id}/escalate-112 — gerekçe isteğe bağlı ("iyi" teyidi geri alınıyorsa zorunlu). */
   @Post(':id/escalate-112')
   @HttpCode(200)
   escalate(@Param('id') id: string, @Req() req: UserRequest, @Body(new OpenApiBody('escalate112')) body: unknown) {

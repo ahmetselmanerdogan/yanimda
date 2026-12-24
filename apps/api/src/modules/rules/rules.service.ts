@@ -11,6 +11,7 @@ import YAML from 'yaml';
 import { fail } from '../../common/catalog-error';
 import { DB, type Db } from '../../db/client';
 import { procedureTemplate } from '../../db/schema';
+import { operatorScriptCodes } from '../chain/rule-extras';
 import type { RulePack, RulesProvider } from '../event/rules.loader';
 
 export const RULES_DIR = join(__dirname, '../../../../../packages/rules');
@@ -145,8 +146,8 @@ export class RulesService implements RulesProvider {
       types.add(r.type);
       const tts = r.devicePrompt?.tts;
       if (tts && !catalogs.tr[tts]) throw fail(BadRequestException, 'O-ERR-RULES-TTS-MISSING', { code: tts });
-      if (r.operatorScript && !catalogs.tr[r.operatorScript])
-        throw fail(BadRequestException, 'O-ERR-RULES-SCRIPT-MISSING', { code: r.operatorScript });
+      for (const code of operatorScriptCodes(r))
+        if (!catalogs.tr[code]) throw fail(BadRequestException, 'O-ERR-RULES-SCRIPT-MISSING', { code });
       const phrase = r.autoVoiceScreening?.phrase;
       if (phrase && catalogs.tr[phrase]?.channel !== 'voice')
         throw fail(BadRequestException, 'O-ERR-RULES-SCREEN-MISSING', { code: phrase });

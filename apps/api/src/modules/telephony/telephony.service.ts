@@ -21,7 +21,15 @@ import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db, type Tx } from '../../db/client';
 import { auditLog, call, contact, device, event, protectedPerson } from '../../db/schema';
-import { type ContactInput, type ContactRole, pickKeyHolder, replaceContacts } from '../profile/contacts';
+import {
+  type ChainContact,
+  chainContacts,
+  contactForStep,
+  type ContactInput,
+  type ContactRole,
+  personNumber,
+  replaceContacts,
+} from '../profile/contacts';
 import { conferenceTwiml, type CpaasProvider, EMPTY_TWIML, sayTwiml, type WebhookUrls } from './cpaas';
 import type { RecordingStore } from './recording-store';
 import { clientIdentity, twilioVoiceToken, voiceConfigFromEnv } from './voice-token';
@@ -108,13 +116,13 @@ export function liveCallSql(now: Date, s: CallStaleness): SQL {
   return sql`((c.status IN ('queued', 'ringing') AND c.updated_at >= ${setup}::timestamptz)
     OR (c.status = 'in-progress' AND c.created_at >= ${max}::timestamptz))`;
 }
-/** Adım hedefi → rehber rolü. 112 (EMERGENCY) masa sabit hattından elle (T-052); aile bildirimi arama değil. */
-const ROLE_OF: Partial<Record<ChainStep['target'], ContactRole>> = {
-  WATCH: 'WATCH',
-  ELDER_PHONE: 'ELDER',
-  CONTACT: 'CONTACT',
-  NEIGHBOR: 'NEIGHBOR',
-};
+type StepRef = Pick<ChainStep, 'target' | 'contactIndex'>;
+interface PickOptions {
+  now: Date;
+  timeZone: string;
+  ignoreHours?: boolean;
+  voice?: 'WATCH' | 'ELDER_PHONE';
+}
 
 /** Twilio CallStatus / DialCallStatus → bizim durumumuz. */
 export function mapStatus(s: string | undefined): CallStatus | null {
@@ -415,35 +423,48 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
     return replaceContacts(this.db, personId, input, { kind: 'ADMIN' });
   }
 
-  private async contactFor(
-    q: Db | Tx,
-    personId: string,
-    step: ChainStep,
-    voice?: 'WATCH' | 'ELDER_PHONE',
-  ): Promise<typeof contact.$inferSelect | null> {
-    if (step.target === 'KEY_HOLDER') return this.keyHolderFor(q, personId);
-    if (step.target === 'VOICE_DEVICE') {
-      // T-087 en iyi cihaza yeniden: merdivenin seçtiği sesli hedef; yoksa saat, o da yoksa telefon.
-      for (const target of voice ? [voice] : (['WATCH', 'ELDER_PHONE'] as const)) {
-        const c = await this.contactFor(q, personId, { ...step, target, contactIndex: undefined });
-        if (c) return c;
-      }
-      return null;
+  /** Adımda aranacak rehber kaydı (seçim: profile/contacts.ts contactForStep). */
+  private async contactFor(q: Db | Tx, personId: string, step: StepRef, o: PickOptions): Promise<ChainContact | null> {
+    const rows = await chainContacts(q, personId);
+    if (!rows.length) return null;
+    const pick = (s: StepRef) =>
+      contactForStep(rows, s, { now: o.now, timeZone: o.timeZone, ignoreHours: o.ignoreHours });
+    if (step.target !== 'VOICE_DEVICE') return pick(step);
+    // T-087 en iyi cihaza yeniden: merdivenin seçtiği sesli hedef; yoksa saat, o da yoksa telefon.
+    for (const target of o.voice ? [o.voice] : (['WATCH', 'ELDER_PHONE'] as const)) {
+      const c = pick({ target });
+      if (c) return c;
     }
-    const role = ROLE_OF[step.target];
-    if (!role) return null;
-    const [c] = await q
-      .select()
-      .from(contact)
-      .where(
-        and(
-          eq(contact.protectedPersonId, personId),
-          eq(contact.role, role),
-          eq(contact.priority, step.contactIndex ?? 1),
-        ),
-      )
-      .limit(1);
-    return c ?? null;
+    return null;
+  }
+
+  private async timeZoneOf(q: Db | Tx, personId: string): Promise<string> {
+    const [p] = /^[0-9a-f-]{36}$/i.test(personId)
+      ? await q.select({ tz: protectedPerson.timezone }).from(protectedPerson).where(eq(protectedPerson.id, personId))
+      : [];
+    return p?.tz ?? 'Europe/Istanbul';
+  }
+
+  /**
+   * T-105 adımın numarası (operatöre gösterim; denetim çağıranda). Cihazın kendi numarası önce, sonra rehber. 112
+   * adımında kişinin kendi numarası. CPaaS kapalıyken de çalışır. Log'a yazılmaz.
+   */
+  async numberFor(
+    q: Db | Tx,
+    p: {
+      personId: string;
+      step: StepRef;
+      now: Date;
+      ignoreHours?: boolean;
+      deviceId?: string;
+      voice?: 'WATCH' | 'ELDER_PHONE';
+    },
+  ): Promise<string | null> {
+    if (p.step.target === 'EMERGENCY') return personNumber(q, p.personId);
+    const own = p.deviceId ? await this.deviceNumberOf(q, p.deviceId) : null;
+    if (own) return own;
+    const c = await this.contactFor(q, p.personId, p.step, { ...p, timeZone: await this.timeZoneOf(q, p.personId) });
+    return c?.phoneE164 ?? null;
   }
 
   /** T-087 (S5.2): cihaza özel sesli arama numarası (etkin cihaz); yoksa null. Log'a yazılmaz. */
@@ -456,17 +477,22 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
     return d?.n ?? null;
   }
 
-  /** T-087 (S5.6): anahtarı olan, şu an ulaşılabilir, eve en çabuk varan yakın/komşu. */
-  private async keyHolderFor(q: Db | Tx, personId: string) {
-    const rows = await q
-      .select()
-      .from(contact)
-      .where(and(eq(contact.protectedPersonId, personId), eq(contact.hasKey, true)));
-    if (!rows.length) return null;
-    const [p] = /^[0-9a-f-]{36}$/i.test(personId)
-      ? await q.select({ tz: protectedPerson.timezone }).from(protectedPerson).where(eq(protectedPerson.id, personId))
-      : [];
-    return pickKeyHolder(rows, new Date(), p?.tz ?? 'Europe/Istanbul');
+  /**
+   * T-105: operatörün süren başka araması (bu adımınki değil). Webhook'u gelmemiş asılı arama sayılmaz; adımına
+   * "cevap yok / meşgul / yanlış numara / atlandı" yazılmış arama da bitmiş sayılır: geciken durum bildirimi acil
+   * zinciri bekletmesin.
+   */
+  private async busyWithOther(tx: Tx, operatorId: string, eventId: string, stepN: number): Promise<boolean> {
+    const r = (await tx.execute(sql`
+      SELECT 1 FROM telephony.call c
+      WHERE c.operator_id = ${operatorId} AND ${liveCallSql(new Date(), this.staleness)}
+        AND NOT (c.event_id = ${eventId}::uuid AND c.step_n = ${stepN})
+        AND NOT EXISTS (
+          SELECT 1 FROM chain.chain_run r JOIN chain.chain_step s ON s.run_id = r.id
+          WHERE r.event_id = c.event_id AND s.n = c.step_n AND s.result IS NOT NULL
+            AND s.result NOT IN ('REACHED', 'SILENT'))
+      LIMIT 1`)) as unknown as { rows: unknown[] };
+    return r.rows.length > 0;
   }
 
   // ---- arama ----
@@ -485,12 +511,23 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
       voice?: 'WATCH' | 'ELDER_PHONE';
       /** T-087 (S5.2): aranacak cihaz; kendi numarası (device.voice_number) varsa ondan aranır. */
       deviceId?: string;
+      /** T-105: P1'de ve 112 sonrasında anahtar sahibinin ulaşılabilir saatine bakılmaz. */
+      ignoreHours?: boolean;
     },
   ): Promise<{ callId: string; fresh: boolean } | null> {
     if (!this.provider) return null;
     const own = p.deviceId ? await this.deviceNumberOf(tx, p.deviceId) : null;
-    const c = own ? null : await this.contactFor(tx, p.personId, p.step, p.voice);
+    const c = own
+      ? null
+      : await this.contactFor(tx, p.personId, p.step, {
+          now: new Date(),
+          timeZone: await this.timeZoneOf(tx, p.personId),
+          voice: p.voice,
+          ignoreHours: p.ignoreHours,
+        });
     if (!c && !own) return null;
+    if (await this.busyWithOther(tx, p.operatorId, p.eventId, p.step.n))
+      throw fail(ConflictException, 'O-ERR-CALL-IN-PROGRESS');
     const [last] = await tx
       .select()
       .from(call)

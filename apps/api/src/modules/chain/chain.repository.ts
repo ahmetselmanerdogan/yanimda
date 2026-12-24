@@ -1,4 +1,4 @@
-import type { ChainStep, ChainView, StepAssessment, StepResult, StepTarget } from '@yanimda/contracts';
+import type { ChainStep, ChainView, StepAssessment, StepResult, StepTarget, StepTriage } from '@yanimda/contracts';
 import { and, asc, eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -29,6 +29,9 @@ function toStep(r: StepRow): ChainStep {
     operatorId: r.operatorId ?? undefined,
     completedAt: iso(r.completedAt),
     scriptReadAt: iso(r.scriptReadAt),
+    ...(r.withPerson !== null ? { withPerson: r.withPerson } : {}),
+    ...(r.reopenedAt ? { reopenedAt: r.reopenedAt.toISOString() } : {}),
+    ...(r.triage ? { triage: r.triage as StepTriage } : {}),
   };
 }
 
@@ -106,6 +109,9 @@ export class ChainRepository {
         operatorId: s.operatorId ?? null,
         completedAt: s.completedAt ? new Date(s.completedAt) : null,
         scriptReadAt: s.scriptReadAt ? new Date(s.scriptReadAt) : null,
+        withPerson: s.withPerson ?? null,
+        reopenedAt: s.reopenedAt ? new Date(s.reopenedAt) : null,
+        triage: s.triage ?? null,
       })
       .where(and(eq(chainStep.runId, runId), eq(chainStep.n, s.n)));
   }

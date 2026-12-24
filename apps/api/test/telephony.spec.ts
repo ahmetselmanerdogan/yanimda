@@ -209,6 +209,47 @@ describe('sahte CPaaS ile tam akış', () => {
     expect((await callsOf(id)).map((c) => c.status)).toEqual(['completed', 'completed']);
   });
 
+  it('T-105: süren araması olan operatör başka adımı ya da başka olayı arayamaz; sonuç yazılınca arar', async () => {
+    const id = await claimed();
+    // Sağlayıcı araması hiç bitmez (webhook gelmez): satır "canlı" kalır.
+    const stuck = new FakeProvider({ stepMs: 1, talkMs: 1, transport: async () => undefined });
+    tel = new TelephonyService(h.db, h.outbox, stuck, store, ENV);
+    chain = new ChainService(h.db, h.events(new InMemoryTimers()), loadProcedures(), tel);
+    await chain.call(id, 1, 'op-1');
+    await stuck.settled;
+    await tel.setContacts('pp-diger', [{ role: 'WATCH', phone: '+905550000006' }]);
+    const other = await claimed('pp-diger');
+    await expect(chain.call(other, 1, 'op-1')).rejects.toMatchObject({ status: 409 });
+    expect(await callsOf(other)).toEqual([]);
+    // "Cevap yok" yazıldı: geç kalan durum bildirimi sıradaki aramayı bekletmez.
+    await chain.stepResult(id, 1, 'op-1', { result: 'NO_ANSWER' });
+    expect((await chain.call(id, 2, 'op-1')).calls).toHaveLength(2);
+    await stuck.settled;
+  });
+
+  it('T-105 numarayı göster: yalnız yürüten operatöre, gerekçeyle; 112 adımında kişinin numarası; denetimde numara yok', async () => {
+    const id = await claimed();
+    const show = (n: number, body: unknown, op = 'op-1') => chain.revealNumber(id, n, op, body);
+    await expect(show(4, {})).rejects.toMatchObject({ status: 400 });
+    await expect(show(4, { reason: 'MERAK' })).rejects.toMatchObject({ status: 400 });
+    await expect(show(4, { reason: 'CPAAS_DOWN' }, 'op-2')).rejects.toMatchObject({ status: 409 });
+    expect(await show(4, { reason: 'CPAAS_DOWN' })).toEqual({ number: NUM.contact1, expiresInSec: 60 });
+    expect(await show(1, { reason: 'CALL_FAILED' })).toMatchObject({ number: NUM.watch });
+    expect(await show(6, { reason: 'OTHER', note: '112 hattı istedi' }).catch((e) => e.status)).toBe(409); // anahtar sahibi yok
+    const r = await chain.escalate112(id, 'op-1', { reason: 'UNREACHABLE' });
+    const n112 = r.chain!.current!;
+    expect(await show(n112, { reason: 'ASKED_BY_112', note: 'geri arayacaklar' })).toMatchObject({ number: NUM.elder });
+    expect((await chain.get(id, 'op-1')).chain!.steps.at(-1)!.note).toBe('geri arayacaklar');
+    const audit = await h.rows<{ data: unknown }>(
+      "SELECT data FROM audit.log WHERE action = 'contact.number_revealed' ORDER BY id",
+    );
+    expect(audit.map((a) => a.data)).toEqual([
+      { n: 4, kind: 'CALL_CONTACT', reason: 'CPAAS_DOWN' },
+      { n: 1, kind: 'CALL_WATCH', reason: 'CALL_FAILED' },
+      { n: n112, kind: 'CALL_112', reason: 'ASKED_BY_112', note: true },
+    ]);
+  });
+
   it('webhook sırası bozuk gelirse durum geri gitmez; bilinmeyen arama sessizce yok sayılır', async () => {
     const id = await claimed();
     await chain.call(id, 1, 'op-1');
