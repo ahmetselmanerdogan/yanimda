@@ -9,9 +9,11 @@ import { bus, LocalBus } from '../src/common/bus';
 import { InMemoryTimers } from '../src/common/timers/memory-timers';
 import { ChainService } from '../src/modules/chain/chain.service';
 import { loadProcedures } from '../src/modules/chain/procedures';
-import type { EventService } from '../src/modules/event/event.service';
+import type { EventService, QueueItem } from '../src/modules/event/event.service';
+import { loadRulePack } from '../src/modules/event/rules.loader';
 import { oidcConfigFromEnv, OidcVerifier } from '../src/modules/identity/oidc-verifier';
 import { QUEUE_WS_PATH, QueueGateway, type QueueMessage } from '../src/modules/queue/queue.gateway';
+import { queueRow, queueRows } from '../src/modules/queue/queue-view';
 import { type FakeOidc, startFakeOidc } from './support/fake-oidc';
 import { createHarness, type Harness, sig } from './support/harness';
 
@@ -83,6 +85,46 @@ describe('kuyruk sorgusu', () => {
     await chain.close(id, 'op-1', { outcome: 'FALSE_ALARM' });
     expect(await events.queueItem(id)).toBeNull();
     expect((await events.queuePage({ limit: 50, offset: 0 })).total).toBe(0);
+  });
+});
+
+describe('112 son sınırı ve sıra (T-104, operasyon-1)', () => {
+  const T0 = Date.parse('2026-12-01T10:00:00Z');
+  const row = (o: Partial<QueueItem>): QueueItem => ({
+    eventId: 'e',
+    type: 'SOS',
+    priority: 1,
+    state: 'OPERATOR_QUEUE',
+    createdAt: new Date(T0).toISOString(),
+    escalatedAt: new Date(T0).toISOString(),
+    lockedBy: null,
+    lockUntil: null,
+    isTest: false,
+    headOfQueue: false,
+    offerUntil: null,
+    person: null,
+    ...o,
+  });
+  const pack = loadRulePack('TR');
+
+  it('P1’ler kalan süreye göre; öteki öncelikler geldiği sırada', () => {
+    const rows = queueRows(
+      [
+        row({ eventId: 'fall', type: 'FALL', escalatedAt: new Date(T0 - 60_000).toISOString() }), // 240 sn kaldı
+        row({ eventId: 'sos' }), // 180 sn kaldı
+        row({ eventId: 'late', type: 'FALL', escalatedAt: new Date(T0 - 400_000).toISOString() }), // geçti
+        row({ eventId: 'p2b', type: 'INACTIVITY', priority: 2 }),
+        row({ eventId: 'p2a', type: 'INACTIVITY', priority: 2, escalatedAt: new Date(T0 - 90_000).toISOString() }),
+      ],
+      pack,
+    );
+    expect(rows.map((r) => r.eventId)).toEqual(['late', 'sos', 'fall', 'p2b', 'p2a']);
+    expect(rows[1]!.call112DeadlineAt).toBe(new Date(T0 + 180_000).toISOString());
+  });
+  it('test, sınırsız tür, 112 bildirilmiş ya da "iyi" olayda sınır yok; signalAt olduğu gibi geçer', () => {
+    for (const o of [{ isTest: true }, { type: 'CALLBACK' }, { state: 'DISPATCH' }, { state: 'CONFIRMED_OK' }])
+      expect(queueRow(row(o as Partial<QueueItem>), pack).call112DeadlineAt).toBeNull();
+    expect(queueRow({ ...row({}), signalAt: 'x' } as QueueItem, pack)).toMatchObject({ signalAt: 'x' });
   });
 });
 
@@ -262,6 +304,68 @@ describe('WebSocket /v1/ws/queue', () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(anon.msgs).toEqual([]);
   });
+
+  it('T-104: snapshot ve upsert satırında call112DeadlineAt', async () => {
+    await deliver(sig('SOS', { protectedPersonId: 'pp-d' }));
+    const c = client(idp.token({ sub: 'op-1' }));
+    const snap = (await c.next((m) => m.type === 'snapshot')) as { items: { call112DeadlineAt: string }[] };
+    const ev = await events.get(await idOf('pp-d'));
+    const want = new Date(Date.parse(ev.escalatedAt!) + 180_000).toISOString();
+    expect(snap.items[0]!.call112DeadlineAt).toBe(want);
+    await h.worker().drain();
+    expect(await c.next((m) => m.type === 'upsert')).toMatchObject({ item: { call112DeadlineAt: want } });
+  });
+
+  it('T-104: servis uyarısı herkese; geciken olay uyarısı amire ve olayın operatörüne, sahipsizse herkese', async () => {
+    const op1 = client(idp.token({ sub: 'op-1' }));
+    const op2 = client(idp.token({ sub: 'op-2' }));
+    const sup = client(idp.token({ sub: 'sup-1', roles: ['SUPERVISOR'] }));
+    for (const c of [op1, op2, sup]) await c.next((m) => m.type === 'snapshot');
+    const emit = (code: string, operatorId?: string) =>
+      bus.deliver('supervisor.alert', {
+        payload: { code, eventId: null, eventType: 'SYSTEM', at: 'x', ...(operatorId ? { operatorId } : {}) },
+      } as never);
+    await emit('O-NO-OPERATOR');
+    await emit('O-112-DEADLINE', 'op-1');
+    await emit('O-EMERGENCY-NO-112');
+    await emit('O-OPERATOR-OVERLOAD', 'op-1');
+    await sup.next((m) => m.type === 'alert' && m.alert.code === 'O-OPERATOR-OVERLOAD');
+    await new Promise((r) => setTimeout(r, 50));
+    const seen = (c: { msgs: QueueMessage[] }) => c.msgs.flatMap((m) => (m.type === 'alert' ? [m.alert.code] : []));
+    expect(seen(op1)).toEqual(['O-NO-OPERATOR', 'O-112-DEADLINE', 'O-EMERGENCY-NO-112']);
+    expect(seen(op2)).toEqual(['O-NO-OPERATOR', 'O-EMERGENCY-NO-112']);
+  });
+
+  it('T-104: kimlik sunucusu kapalıyken süresi dolan bağlantı kapanmaz ve yeniden bağlanabilir; açıkken 4401', async () => {
+    let down = false;
+    const uses: string[] = [];
+    const v = new OidcVerifier(
+      oidcConfigFromEnv(idp.env),
+      async (u) => {
+        if (down) throw new TypeError('fetch failed');
+        return (await fetch(u)).json();
+      },
+      { graceSec: 900, onGrace: async (g) => void uses.push(g.use) },
+    );
+    await gw.close();
+    gw = new QueueGateway(events, v, undefined);
+    gw.attach(server, bus);
+    const expiring = () => idp.token({ sub: 'op-1', expInSec: 1 });
+    const live = client(expiring());
+    await live.next((m) => m.type === 'snapshot');
+    expect(await live.closed).toBe(4401); // sunucu ayakta: süre dolunca kapanır
+
+    down = true;
+    await new Promise((r) => setTimeout(r, 3_100)); // "açık" sonucu en çok 3 sn geçerli
+    const kept = client(expiring());
+    await kept.next((m) => m.type === 'snapshot');
+    await new Promise((r) => setTimeout(r, 1_500));
+    expect(kept.ws.readyState).toBe(WebSocket.OPEN);
+    const again = client(idp.token({ sub: 'op-1', expInSec: -120 }));
+    await again.next((m) => m.type === 'snapshot');
+    expect(uses).toEqual(['GET QueueGateway']);
+    expect(await client(idp.token({ sub: 'op-1', expInSec: -1000 })).closed).toBe(4401);
+  }, 15_000);
 
   it('yeniden bağlanınca tam liste', async () => {
     await deliver(sig('SOS', { protectedPersonId: 'pp-r1' }));

@@ -17,9 +17,11 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { bus as globalBus, type LocalBus } from '../../common/bus';
 import { safeError } from '../../common/safe-error';
 import { EventService } from '../event/event.service';
+import { loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { OidcVerifier, type Role, type UserPrincipal } from '../identity/oidc-verifier';
 import { type SupervisorDashboard, SupervisorService } from '../metrics/supervisor.service';
 import { REDIS } from '../signal/idempotency.store';
+import { queueRow, queueRows } from './queue-view';
 
 export const QUEUE_WS_PATH = '/v1/ws/queue';
 const CHANNEL = 'yanimda:queue';
@@ -27,6 +29,19 @@ const AUTH_TIMEOUT_MS = 5_000;
 const PING_MS = 30_000;
 const SNAPSHOT_LIMIT = 200;
 const ALLOWED: Role[] = ['OPERATOR', 'SUPERVISOR'];
+/** Kimlik sunucusu kapalıyken süresi dolan bağlantı bu aralıkla yeniden denetlenir (sunucu dönünce uzatma biter). */
+const GRACE_RECHECK_MS = 30_000;
+/** Tüm personele giden uyarılar: sahipsiz iş ya da servis durumu; üstlenebilecek herkes görmeli. */
+const EVERYONE: ReadonlySet<string> = new Set([
+  'O-QUEUE-UNCLAIMED',
+  'O-P1-UNCLAIMED',
+  'O-NO-OPERATOR',
+  'O-CPAAS-DOWN',
+  'O-INBOUND-WAITING',
+  'O-ALARM-DLQ',
+]);
+/** Amirle birlikte olayın operatörüne de giden uyarılar; olay sahipsizse herkese. */
+const OWNER_TOO: ReadonlySet<string> = new Set(['O-112-DEADLINE', 'O-FIRST-CALL-LATE', 'O-EMERGENCY-NO-112']);
 export const QUEUE_ENV = Symbol('QUEUE_ENV');
 
 /** Sunucu → istemci mesajları (T-022). */
@@ -97,6 +112,7 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
   private push?: NodeJS.Timeout;
   private pushing = false;
   private server?: Server;
+  private readonly rules: RulesProvider;
   private readonly onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => this.upgrade(req, socket, head);
 
   constructor(
@@ -106,7 +122,10 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     @Optional() @Inject(HttpAdapterHost) private readonly host?: HttpAdapterHost,
     @Optional() @Inject(SupervisorService) private readonly supervisor?: SupervisorService,
     @Optional() @Inject(QUEUE_ENV) private readonly env: NodeJS.ProcessEnv = process.env,
-  ) {}
+    @Optional() @Inject(RULES) rules?: RulesProvider,
+  ) {
+    this.rules = rules ?? staticRules(loadRulePack());
+  }
 
   onApplicationBootstrap() {
     const server = this.host?.httpAdapter?.getHttpServer() as Server | undefined;
@@ -189,7 +208,7 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     let user: UserPrincipal;
     let exp: number;
     try {
-      user = await this.verifier.verify(msg.token);
+      user = await this.verifier.verify(msg.token, new Date(), { grace: true });
       exp = expOf(msg.token);
     } catch {
       return c.ws.close(4401, 'auth');
@@ -197,15 +216,43 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     if (!user.roles.some((r) => ALLOWED.includes(r))) return c.ws.close(4403, 'role');
     const first = !c.user;
     c.user = user;
-    clearTimeout(c.expiry);
-    c.expiry = setTimeout(() => c.ws.close(4401, 'expired'), Math.max(0, exp * 1000 - Date.now()));
+    await this.verifier.auditGrace(user, GRACE_USE);
+    this.watchExpiry(c, msg.token, user.graceExp === undefined ? exp * 1000 - Date.now() : GRACE_RECHECK_MS);
     if (!first) return; // token yenileme
     this.send(c, { type: 'ready', user: { sub: user.sub, roles: user.roles } });
-    const { items, total } = await this.events.queuePage({ limit: SNAPSHOT_LIMIT, offset: 0 });
-    this.send(c, { type: 'snapshot', items, total });
+    this.send(c, { type: 'snapshot', ...(await this.snapshot()) });
     await this.markSeen(c);
     if (isSupervisor(c)) await this.pushDashboard(c);
     await this.pushInbound(c);
+  }
+
+  private async snapshot() {
+    const { items, total } = await this.events.queuePage({ limit: SNAPSHOT_LIMIT, offset: 0 });
+    return { items: queueRows(items, this.rules.current()), total };
+  }
+
+  /**
+   * Token süresi dolunca bağlantı 4401 ile kapanır. Kimlik sunucusu kapalıysa (T-104) kapanmaz: operatör elindeki olayı
+   * kaybetmesin; en çok AUTH_GRACE_SEC, 30 sn'de bir yeniden denetlenerek sürer.
+   */
+  private watchExpiry(c: Client, token: string, ms: number) {
+    clearTimeout(c.expiry);
+    c.expiry = setTimeout(
+      () => {
+        void this.verifier
+          .verify(token, new Date(), { grace: true })
+          .then(async (u) => {
+            if (c.ws.readyState !== WebSocket.OPEN) return;
+            // exp anında token saat kayması payıyla (30 sn) hâlâ geçerlidir: kararı sunucunun durumu verir.
+            if (u.graceExp === undefined && !(await this.verifier.idpDown())) return c.ws.close(4401, 'expired');
+            await this.verifier.auditGrace(u, GRACE_USE);
+            this.watchExpiry(c, token, GRACE_RECHECK_MS);
+          })
+          .catch(() => c.ws.close(4401, 'expired'));
+      },
+      Math.max(0, ms),
+    );
+    c.expiry.unref?.();
   }
 
   private lastQueue = '';
@@ -220,7 +267,7 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     if (this.syncing || ![...this.clients].some((c) => c.user)) return;
     this.syncing = true;
     try {
-      const { items, total } = await this.events.queuePage({ limit: SNAPSHOT_LIMIT, offset: 0 });
+      const { items, total } = await this.snapshot();
       const key = JSON.stringify(items);
       this.broadcast(
         key === this.lastQueue ? { type: 'tick', at: new Date().toISOString() } : { type: 'snapshot', items, total },
@@ -313,18 +360,23 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
   private async deliver(f: Fanout) {
     if (!this.clients.size) return;
     try {
-      // Amir uyarıları yalnız SUPERVISOR/ADMIN'e; üstlenilmeyen kuyruk uyarısı herkese (operatör üstlenebilir).
-      if ('alert' in f)
+      // Amir uyarıları SUPERVISOR/ADMIN'e; sahipsiz iş ve servis durumu herkese; geciken olay sahibine de.
+      if ('alert' in f) {
+        const { code, operatorId } = f.alert;
+        const all = EVERYONE.has(code) || (OWNER_TOO.has(code) && !operatorId);
         return this.broadcast(
           { type: 'alert', alert: f.alert },
-          f.alert.code === 'O-QUEUE-UNCLAIMED' || f.alert.code === 'O-P1-UNCLAIMED'
+          all
             ? undefined
-            : (c) => !!c.user?.roles.some((r) => r === 'SUPERVISOR' || r === 'ADMIN'),
+            : (c) =>
+                !!c.user?.roles.some((r) => r === 'SUPERVISOR' || r === 'ADMIN') ||
+                (OWNER_TOO.has(code) && c.user?.sub === operatorId),
         );
+      }
       const item = await this.events.queueItem(f.eventId);
       this.broadcast(
         item
-          ? { type: 'upsert', item, ...(f.alarm ? { alarm: f.alarm } : {}) }
+          ? { type: 'upsert', item: queueRow(item, this.rules.current()), ...(f.alarm ? { alarm: f.alarm } : {}) }
           : { type: 'remove', eventId: f.eventId },
       );
     } catch (e) {
@@ -354,6 +406,9 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     }
   }
 }
+
+/** Denetim: canlı kuyruk bağlantısının uzatılması (okuma sayılır, dakikada bir). */
+const GRACE_USE = { method: 'GET', what: 'QueueGateway' };
 
 const isSupervisor = (c: Client) => !!c.user?.roles.includes('SUPERVISOR');
 

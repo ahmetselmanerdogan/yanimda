@@ -8,13 +8,14 @@ import { loadProcedures } from '../src/modules/chain/procedures';
 import type { EventService } from '../src/modules/event/event.service';
 import { SupervisorService } from '../src/modules/metrics/supervisor.service';
 import { AssignmentService } from '../src/modules/queue/assignment.service';
+import { HandoverService } from '../src/modules/queue/handover.service';
 import { createHarness, type Harness, sig } from './support/harness';
 
 /**
  * Otomatik atama (1 milyon kişi değerlendirmesi, 2026-11-13): tek ortak kuyruk her olayı her operatöre gösteriyordu;
  * yüzlerce operatörde "kim alacak" belirsiz kalır. Amir bayrağı (`auto_assign`) açıkken kuyruktaki olay öncelik ve
  * yaş sırasıyla, en uzun süredir boşta kalan uygun operatöre atanır; operatör ACCEPT_SEC içinde olayı açmazsa olay
- * kuyruğa döner, operatör molaya alınır, amire uyarı gider.
+ * kuyruğa döner, amire uyarı gider; başka müsait operatör varsa operatör molaya alınır (T-104).
  */
 let h: Harness;
 let events: EventService;
@@ -183,7 +184,7 @@ describe('otomatik atama', () => {
     await chain.dispatchScript(id, 'op-1', 'dispatch112', at(4)).catch(() => undefined);
     expect((await events.queueItem(id))?.offerUntil).toBe(at(21).toISOString());
     expect(await svc().run(at(22))).toMatchObject({ missed: 1 });
-    expect((await status('op-1')).status).toBe('BREAK');
+    expect((await status('op-1')).status).toBe('AVAILABLE'); // tek operatör: hizmet kendini kapatmaz (T-104)
   });
 
   it('"Kabul et" (üstlen) teklifi kabul eder ve zinciri kurar', async () => {
@@ -275,5 +276,153 @@ describe('otomatik atama', () => {
     expect(x.assigned + y.assigned).toBe(4);
     const assigned = (await events.all()).filter((e) => e.state === 'OPERATOR_ASSIGNED');
     expect(new Set(assigned.map((e) => e.operatorId)).size).toBe(4);
+  });
+
+  it('T-104: son müsait operatör teklifi kaçırırsa müsait kalır ve teklif yinelenir', async () => {
+    await enable();
+    await operator('op-1');
+    await operator('op-break', { status: 'BREAK' });
+    await operator('op-gone', { seenSecAgo: 600 });
+    const id = await raise('SOS', 'pp-1');
+    await svc().run(at(1));
+    expect(await svc().run(at(22))).toEqual({ assigned: 1, missed: 1 }); // aynı operatöre yeniden
+    expect(await status('op-1')).toMatchObject({ status: 'AVAILABLE' });
+    expect((await events.get(id)).operatorId).toBe('op-1');
+    expect((await events.queueItem(id))?.offerUntil).toBe(at(42).toISOString());
+  });
+
+  it('E2: iki operatör aynı turda teklif kaçırırsa en az biri müsait kalır; üçüncü müsaitse ikisi de molaya', async () => {
+    await enable();
+    await operator('op-1', { idleSec: 300 });
+    await operator('op-2', { idleSec: 200 });
+    await raise('SOS', 'pp-1');
+    await raise('SOS', 'pp-2');
+    expect(await svc().run(at(1))).toMatchObject({ assigned: 2 });
+    const s = [svc(), svc()];
+    await Promise.all(s.map((x) => x.run(at(22))));
+    const both = [(await status('op-1')).status, (await status('op-2')).status].sort();
+    expect(both).toEqual(['AVAILABLE', 'BREAK']);
+  });
+
+  it('E3: elinde başka açık P1/P2 olan operatör teklifi kaçırınca molaya alınmaz', async () => {
+    await enable();
+    await operator('op-1', { idleSec: 3000 });
+    const mine = await raise('SOS', 'pp-own');
+    const chain = new ChainService(h.db, events, loadProcedures('TR'));
+    const v = await chain.claim(mine, 'op-1');
+    await chain.stepResult(mine, v.chain!.current!, 'op-1', { result: 'REACHED', assessment: 'EMERGENCY' });
+    await raise('SOS', 'pp-1');
+    await svc().run(at(1));
+    await operator('op-2', { status: 'BREAK' });
+    await h.rows("UPDATE identity.operator SET status = 'AVAILABLE' WHERE subject = 'op-2'");
+    expect(await svc().run(at(22))).toMatchObject({ missed: 1 });
+    expect((await status('op-1')).status).toBe('AVAILABLE');
+  });
+
+  it('operasyon-1: P1’ler 112 sınırına kalan süreye göre atanır (sonra gelen SOS, eski düşmeden önce)', async () => {
+    await enable();
+    const fall = await raise('FALL', 'pp-fall');
+    await h.rows("UPDATE event.event SET device_prompt_until = now() - interval '1 hour' WHERE id = $1", [fall]);
+    await events.recoverOverdue(0);
+    const sos = await raise('SOS', 'pp-sos');
+    await h.rows('UPDATE event.event SET escalated_at = $2, created_at = $2 WHERE id = $1', [fall, at(-60)]);
+    await h.rows('UPDATE event.event SET escalated_at = $2 WHERE id = $1', [sos, at(0)]);
+    await operator('op-1');
+    await svc().run(at(1));
+    expect(await events.get(sos)).toMatchObject({ operatorId: 'op-1' }); // SOS 180 sn, düşme 240 sn kaldı
+    expect(await events.get(fall)).toMatchObject({ state: 'OPERATOR_QUEUE' });
+  });
+});
+
+describe('elle atama ve devir (T-104, operasyon-9, operasyon-11)', () => {
+  let ho: HandoverService;
+  beforeEach(() => {
+    ho = new HandoverService(h.db, events, { acceptSec: 20 });
+  });
+  const audit = async (id: string, action: string) =>
+    (
+      await h.rows<{ actor_id: string; data: Record<string, unknown> }>(
+        'SELECT actor_id, data FROM audit.log WHERE entity_id = $1 AND action = $2 ORDER BY id',
+        [id, action],
+      )
+    ).map((r) => ({ by: r.actor_id, ...r.data }));
+
+  it('amir kuyruktaki olayı operatöre teklif eder (bayrak kapalı da olsa); açılmazsa kuyruğa döner', async () => {
+    await operator('op-1');
+    const id = await raise('SOS', 'pp-1');
+    await ho.assign(id, 'op-1', 'sup-1', at(1));
+    expect(await events.get(id)).toMatchObject({ state: 'OPERATOR_ASSIGNED', operatorId: 'op-1' });
+    expect((await events.queueItem(id))?.offerUntil).toBe(at(21).toISOString());
+    expect(await audit(id, 'event.assigned')).toEqual([{ by: 'sup-1', from: null, to: 'op-1', offered: true }]);
+    expect(await svc().run(at(22))).toEqual({ assigned: 0, missed: 1 });
+    expect(await events.get(id)).toMatchObject({ state: 'OPERATOR_QUEUE' });
+  });
+
+  it('amir başkasındaki olayı alıp verir; hedef müsait değilse 409 ve olay yerinde kalır; kapalı olay 409', async () => {
+    await operator('op-1');
+    await operator('op-break', { status: 'BREAK' });
+    const id = await raise('SOS', 'pp-1');
+    await events.claim(id, 'op-9');
+    for (const op of ['op-break', 'op-yok'])
+      await expect(ho.assign(id, op, 'sup-1', at(1))).rejects.toMatchObject({ status: 409 });
+    expect((await events.get(id)).operatorId).toBe('op-9');
+    await ho.assign(id, 'op-1', 'sup-1', at(1));
+    expect((await events.get(id)).operatorId).toBe('op-1');
+    await events.closeByOperator(id, 'op-1', 'FALSE_ALARM');
+    await expect(ho.assign(id, 'op-1', 'sup-1', at(2))).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('devir: yalnız olayın operatörü, not zorunlu; null → hemen kuyruk, not olay geçmişinde, denetimde yok', async () => {
+    const id = await raise('SOS', 'pp-1');
+    await events.claim(id, 'op-1');
+    await expect(ho.handover(id, 'op-2', null, 'not', at(1))).rejects.toMatchObject({ status: 409 });
+    await expect(ho.handover(id, 'op-1', null, '  ', at(1))).rejects.toMatchObject({ status: 400 });
+    await ho.handover(id, 'op-1', null, 'Kızı Zeynep yolda', at(1));
+    const ev = await events.get(id);
+    expect(ev).toMatchObject({ state: 'OPERATOR_QUEUE' });
+    expect(ev.transitions.at(-1)).toMatchObject({ actorId: 'op-1', note: 'Kızı Zeynep yolda' });
+    expect(await audit(id, 'event.handover')).toEqual([{ by: 'op-1', to: null, state: 'OPERATOR_ASSIGNED' }]);
+    const log = await h.rows('SELECT data FROM audit.log WHERE entity_id = $1', [id]);
+    expect(JSON.stringify(log)).not.toContain('Zeynep');
+  });
+
+  it('devir hedefe teklif olur; kabul edilmezse kuyruğa döner; hedef müsait değilse olay devredende kalır', async () => {
+    await operator('op-2');
+    const id = await raise('SOS', 'pp-1');
+    await events.claim(id, 'op-1');
+    await expect(ho.handover(id, 'op-1', 'op-yok', 'vardiya sonu', at(1))).rejects.toMatchObject({ status: 409 });
+    expect((await events.get(id)).operatorId).toBe('op-1');
+    await ho.handover(id, 'op-1', 'op-2', 'vardiya sonu', at(1));
+    expect(await events.get(id)).toMatchObject({ state: 'OPERATOR_ASSIGNED', operatorId: 'op-2' });
+    await svc().run(at(22));
+    expect(await events.get(id)).toMatchObject({ state: 'OPERATOR_QUEUE' });
+  });
+
+  it('teyitli olay devredilir: durum korunur, not kalır; kabul edilmezse sahipsiz bırakılıp uyarılır', async () => {
+    await operator('op-2');
+    const id = await raise('SOS', 'pp-1');
+    const chain = new ChainService(h.db, events, loadProcedures('TR'));
+    const v = await chain.claim(id, 'op-1');
+    await chain.stepResult(id, v.chain!.current!, 'op-1', { result: 'REACHED', assessment: 'EMERGENCY' });
+    await ho.handover(id, 'op-1', 'op-2', '112 aranacak', at(1));
+    const ev = await events.get(id);
+    expect(ev).toMatchObject({ state: 'CONFIRMED_EMERGENCY', operatorId: 'op-2' });
+    expect(ev.transitions.at(-1)).toMatchObject({ to: 'CONFIRMED_EMERGENCY', note: '112 aranacak' });
+    const s = new AssignmentService(h.db, events, { acceptSec: 20 }, undefined, h.outbox);
+    await s.run(at(22));
+    expect(await events.get(id)).toMatchObject({ state: 'CONFIRMED_EMERGENCY', operatorId: undefined });
+    expect((await alerts()).map((a) => a.code)).toContain('O-LOCK-LOST');
+  });
+
+  it('olayı kuyruğa bırakan operatöre, başka uygun operatör varken otomatik atama geri vermez', async () => {
+    await enable();
+    await operator('op-1', { idleSec: 9000 }); // en uzun boşta: normalde ilk o
+    await operator('op-2', { idleSec: 10 });
+    const id = await raise('SOS', 'pp-1');
+    await events.claim(id, 'op-1');
+    await ho.handover(id, 'op-1', null, 'mola', new Date());
+    await h.rows("UPDATE identity.operator SET last_seen_at = now() + interval '1 second'");
+    await svc().run(new Date());
+    expect((await events.get(id)).operatorId).toBe('op-2');
   });
 });
