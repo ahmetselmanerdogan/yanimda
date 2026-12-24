@@ -1,15 +1,16 @@
 import { randomUUID } from 'node:crypto';
 
 import { Logger } from '@nestjs/common';
-import type { KafkaEnvelope } from '@yanimda/contracts';
-import { and, asc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
+import { type EventType, type KafkaEnvelope, type Signal, TOPICS } from '@yanimda/contracts';
+import { and, arrayContains, asc, desc, eq, inArray, isNull, lte, sql } from 'drizzle-orm';
 
-import type { Db } from '../db/client';
-import { outbox, outboxDlq, outboxSide } from '../db/schema';
+import type { Db, Tx } from '../db/client';
+import { event, outbox, outboxDlq, outboxSide } from '../db/schema';
 import type { LocalBus } from './bus';
 import type { OutboxBus } from './outbox';
 import { isTransient } from './problem.filter';
 import { safeError, safeErrorDetail } from './safe-error';
+import { raiseSupervisorAlert } from './supervisor-alert';
 
 export interface OutboxWorkerOptions {
   /** Yoklama aralığı (ms). Aynı süreçteki yazımlar işçiyi zaten anında uyandırır. */
@@ -50,6 +51,53 @@ export const OUTBOX_PARTITIONS = 32;
 const STUCK_RETRY_MS = 1000;
 /** Bölüm kiraları: id = PART_LEASE_BASE + bölüm. */
 const PART_LEASE_BASE = 100;
+/**
+ * T-102 satır sınıfı. `alarm`: alarm ve cevabı (INACTIVITY de burada: cevabı olan "İyiyim" ondan önce işlenmesin).
+ * `signal`: kişinin diğer sinyalleri. `other`: olay yayını, bildirim, uyarı.
+ */
+type RowClass = 'alarm' | 'signal' | 'other';
+const ALARM_KINDS: ReadonlySet<string> = new Set(['SOS', 'FALL', 'INACTIVITY', 'CANCEL', 'OK']);
+type Row = Pick<typeof outbox.$inferSelect, 'topic' | 'envelope' | 'pkey'>;
+const signalOf = (row: Pick<Row, 'topic' | 'envelope'>): Partial<Signal> | null =>
+  row.topic === TOPICS.signalReceived ? ((row.envelope as KafkaEnvelope<Signal>).payload ?? null) : null;
+const classOf = (row: Row): RowClass => {
+  const s = signalOf(row);
+  return !s ? 'other' : ALARM_KINDS.has(s.kind ?? '') ? 'alarm' : 'signal';
+};
+
+/**
+ * Takılan (başarısız / geri çekilmedeki) satırlar. Sıra kişi başınadır ama sınıflar aynı ölçüde beklemez (T-102):
+ * alarm yalnız önündeki takılı alarmı, olay yayını yalnız takılı yayını, rutin sinyal hepsini bekler. Böylece bozuk
+ * bir nabız ya da pil satırı aynı kişinin SOS'unu tutmaz; FALL'dan önce CANCEL yine işlenmez.
+ */
+class Blocked {
+  private readonly keys = new Map<string, Set<RowClass>>();
+
+  add(row: Row) {
+    const set = this.keys.get(row.pkey) ?? new Set<RowClass>();
+    set.add(classOf(row));
+    this.keys.set(row.pkey, set);
+  }
+  has(row: Row): boolean {
+    const set = this.keys.get(row.pkey);
+    if (!set) return false;
+    const c = classOf(row);
+    return c === 'signal' || set.has(c);
+  }
+  /** Alarmı tutmayan bir satırı takılı anahtarlar: arkada bekleyen alarmları ayrıca aranır. */
+  passable(): string[] {
+    return [...this.keys].filter(([, set]) => !set.has('alarm')).map(([k]) => k);
+  }
+}
+
+/** İşlenemeyen SOS / düşme: ham olay açılacak sinyal (kişi ve anahtar varsa). */
+function deadAlarmOf(row: Row): (Partial<Signal> & Pick<Signal, 'kind' | 'idempotencyKey'>) | null {
+  const s = signalOf(row);
+  return s && (s.kind === 'SOS' || s.kind === 'FALL') && s.idempotencyKey && s.protectedPersonId ? (s as Signal) : null;
+}
+/** Ham olay da açılamadıysa satır bu aralıkla yeniden denenir. */
+const RAW_RETRY_MS = 30_000;
+
 /** Kira 1: eski tek işçi kirası; bölümlü işçiler onu bu sahiple sonsuza dek tutar (deploy çiti, 0038). */
 const FENCE_OWNER = 'partitioned';
 
@@ -75,6 +123,9 @@ const FENCE_OWNER = 'partitioned';
  *   Geçici altyapı hatası (denetim bulgusu: kısa veritabanı kesintisinde FALL DLQ'ya düşmesin) ayrı sayılır
  *   (transient_attempts): en çok 30 sn geri çekilmeyle ~1 saat denenir, sonra DLQ (yanlış sınıflanmış kalıcı hata
  *   core şeridini sonsuza dek tıkamasın). Bekleyen satır OutboxStalled uyarısını tetikler.
+ * - T-102: işlenemeyen SOS / düşme sessizce DLQ'ya gitmez. Olay motoru kapsama okumadan ham olay açar (`signal.dead`),
+ *   aynı transaction'da DLQ satırı ve amir uyarısı (O-ALARM-DLQ) yazılır. Ham olay da açılamazsa amir uyarılır, satır
+ *   elde tutulur ve 30 sn arayla yeniden denenir (en çok transientMaxAttempts).
  * - last_error yalnız hata adı + kodu (safeErrorDetail): Drizzle mesajındaki sorgu parametreleri PII içerebilir.
  * - En az bir kez teslim: teslim ile işaretleme arasında süreç ölürse satır yeniden teslim edilir.
  * - Teslim transaction dışında: aboneler kendi transaction'larını açar, işçi bağlantı tutmaz (havuz 1 olsa da çalışır).
@@ -357,7 +408,7 @@ export class OutboxWorker {
    */
   private async drainBatch(p: number, shouldYield?: ShouldYield): Promise<{ delivered: number; more: boolean }> {
     const pending = and(eq(outbox.part, p), isNull(outbox.processedAt));
-    const blocked = new Set<string>();
+    const blocked = new Blocked();
     let delivered = 0;
     const keys = (
       await this.db
@@ -376,6 +427,27 @@ export class OutboxWorker {
       const r = await this.deliverRows(p, rows, blocked);
       if (r.lost) return { delivered: r.delivered, more: false };
       if (r.delivered > 0) return { delivered: r.delivered, more: true };
+      // Takılı satırın arkasında toplu turdan çok satır varsa alarm yukarıdaki listede hiç görünmez: ayrıca aranır.
+      const stuck = rows.length === this.batchSize ? blocked.passable() : [];
+      if (stuck.length) {
+        const alarms = await this.db
+          .select()
+          .from(outbox)
+          .where(
+            and(
+              pending,
+              eq(outbox.urgent, true),
+              eq(outbox.topic, TOPICS.signalReceived),
+              inArray(outbox.pkey, stuck),
+              inArray(sql`${outbox.envelope} #>> '{payload,kind}'`, [...ALARM_KINDS]),
+            ),
+          )
+          .orderBy(asc(outbox.id))
+          .limit(this.batchSize);
+        const a = await this.deliverRows(p, alarms, blocked);
+        if (a.lost) return { delivered: a.delivered, more: false };
+        if (a.delivered > 0) return { delivered: a.delivered, more: true };
+      }
     }
     // Bölümün acil anahtarları takılıysa (geri çekilmede) kendi acil satırı turu bıraktırmaz: bırakılan tur yeniden
     // aynı takılı anahtarı bulurdu.
@@ -390,20 +462,20 @@ export class OutboxWorker {
   /**
    * Teslim transaction DIŞINDA yapılır: aboneler (ör. EventService) kendi transaction'larını açabilir;
    * işçi bağlantı tutmaz. Teslim ile işaretleme arasında süreç ölürse satır yeniden teslim edilir (en az bir kez).
-   * Anahtarın satırı geri çekilmedeyse veya başarısız olursa o anahtar `blocked`'a girer: arkasındaki satırları
-   * ondan önce teslim edilmez (FALL'dan önce CANCEL işlenmesin). `shouldYield` verilirse en az bir satır teslim
+   * Anahtarın satırı geri çekilmedeyse veya başarısız olursa `blocked`'a girer: arkasındaki satırları ondan önce
+   * teslim edilmez (FALL'dan önce CANCEL işlenmesin; alarmın beklemediği satırlar için bkz. Blocked). `shouldYield` verilirse en az bir satır teslim
    * edildikten sonra yieldCheckMs aralıkla yoklanır; acil iş bekliyorsa tur bırakılır (`yielded`).
    */
   private async deliverRows(
     p: number,
     rows: (typeof outbox.$inferSelect)[],
-    blocked: Set<string>,
+    blocked: Blocked,
     shouldYield?: () => Promise<boolean>,
   ): Promise<{ delivered: number; lost: boolean; yielded?: boolean }> {
     let delivered = 0;
     let checkedAt = Date.now();
     for (const row of rows) {
-      if (blocked.has(row.pkey)) continue;
+      if (blocked.has(row)) continue;
       if (shouldYield && delivered > 0 && Date.now() - checkedAt >= this.yieldCheckMs) {
         checkedAt = Date.now();
         if (await shouldYield()) return { delivered, lost: false, yielded: true };
@@ -411,7 +483,7 @@ export class OutboxWorker {
       if (!(await this.keepLease(p))) return { delivered, lost: true }; // kira kaybedildi (çok uzun tur)
       const now = this.now();
       if (row.nextAttemptAt > now) {
-        blocked.add(row.pkey); // anahtarın baştaki satırı geri çekilmede: sıra korunur
+        blocked.add(row); // anahtarın baştaki satırı geri çekilmede: sıra korunur
         continue;
       }
       try {
@@ -437,7 +509,28 @@ export class OutboxWorker {
         const lastError = `${transient ? '[geçici] ' : ''}${safeErrorDetail(e)}`.slice(0, 1000);
         if (transient ? transientAttempts >= this.transientMaxAttempts : attempts >= this.maxAttempts) {
           const total = attempts + transientAttempts;
+          const alarm = deadAlarmOf(row);
+          const raised = alarm ? await this.raiseDead(row.envelope as KafkaEnvelope<Signal>) : true;
+          if (alarm && !raised && total < this.transientMaxAttempts) {
+            await this.db.transaction(async (tx) => {
+              await this.alertDead(tx, alarm, now);
+              await tx
+                .update(outbox)
+                .set({
+                  attempts,
+                  // Sayaç ilerler: ham olay hiç açılamazsa satır sonsuza dek dönmez.
+                  transientAttempts: transient ? transientAttempts : transientAttempts + 1,
+                  lastError,
+                  nextAttemptAt: new Date(now.getTime() + RAW_RETRY_MS),
+                })
+                .where(eq(outbox.id, row.id));
+            });
+            this.log.error(`Outbox #${row.id}: ${alarm.kind} için ham olay da açılamadı; amir uyarıldı, denenecek`);
+            blocked.add(row);
+            continue;
+          }
           await this.db.transaction(async (tx) => {
+            if (alarm) await this.alertDead(tx, alarm, now);
             await tx.insert(outboxDlq).values({
               id: row.id,
               topic: row.topic,
@@ -459,10 +552,41 @@ export class OutboxWorker {
           .where(eq(outbox.id, row.id));
         const n = transient ? `${transientAttempts}/${this.transientMaxAttempts}` : `${attempts}/${this.maxAttempts}`;
         this.log.warn(`Outbox #${row.id} (${row.topic}) teslim edilemedi (${lastError}), deneme ${n}`);
-        blocked.add(row.pkey);
+        blocked.add(row);
       }
     }
     return { delivered, lost: false };
+  }
+
+  /** Olay motoru (signal.dead abonesi) ham olayı açar; aynı sinyal ikinci kez olay açmaz. Hata verirse false. */
+  private async raiseDead(envelope: KafkaEnvelope<Signal>): Promise<boolean> {
+    try {
+      await this.bus.deliver(TOPICS.signalDead, envelope, 'core');
+      return true;
+    } catch (e) {
+      this.log.error(`Ham olay açılamadı: ${safeError(e)}`);
+      return false;
+    }
+  }
+
+  /** Amir uyarısı (sinyal başına bir): olay açıldıysa ona, açılamadıysa sinyalin kendisine bağlı. */
+  private async alertDead(tx: Tx, s: Pick<Signal, 'kind' | 'idempotencyKey'>, now: Date) {
+    const [ev] = await tx
+      .select({ id: event.id, type: event.type, state: event.state })
+      .from(event)
+      .where(arrayContains(event.sourceSignalIds, [s.idempotencyKey]))
+      .orderBy(desc(event.createdAt))
+      .limit(1);
+    if (ev?.state === 'CLOSED') return; // alarm daha önce işlenmiş ve kapanmış: "hemen arayın" yanıltır
+    const outboxBus = this.outboxBus;
+    if (!outboxBus) return;
+    await raiseSupervisorAlert(tx, outboxBus, {
+      code: 'O-ALARM-DLQ',
+      eventId: ev?.id ?? `signal:${s.idempotencyKey}`,
+      eventType: (ev?.type ?? s.kind) as EventType,
+      at: now.toISOString(),
+      dedupeKey: `alarm-dlq:${s.idempotencyKey}`,
+    });
   }
 
   /** Side: abone başına sıralı teslim; teslim edilen satır sayısı. Eş zamanlı çağrılar aynı turu paylaşır. */
