@@ -417,16 +417,17 @@ describe('ödeme ve webhook', () => {
   it('KABUL: webhook tekrarı idempotent (tek kayıt, tek denetim, tek bildirim); imzasız 400', async () => {
     const r = await signupAndVerify();
     const s = await billing.checkoutWithToken(r.subscriptionId, r.signupToken, {});
-    await billing.fakePay(s.checkoutRef, {});
+    await billing.fakePay(s.checkoutRef, {}); // sahte ödeme gerçek saati yazar: sonraki olaylar ona göre
+    const at = (d: number) => plus(d, new Date());
     const failed = fake.webhook({
       id: 'evt_fail_1',
       type: 'payment.failed',
-      created: plus(31).getTime(),
+      created: at(31).getTime(),
       subscriptionId: r.subscriptionId,
     });
-    const a = await billing.webhook(failed, plus(31));
-    const b = await billing.webhook(failed, plus(31));
-    const c = await billing.webhook(failed, plus(32));
+    const a = await billing.webhook(failed, at(31));
+    const b = await billing.webhook(failed, at(31));
+    const c = await billing.webhook(failed, at(32));
     expect(a).toMatchObject({ duplicate: false, outcome: 'applied' });
     expect(b).toMatchObject({ duplicate: true });
     expect(c).toMatchObject({ duplicate: true });
@@ -439,7 +440,7 @@ describe('ödeme ve webhook', () => {
       [r.subscriptionId],
     );
     expect(audits).toHaveLength(1);
-    expect((await billing.view(r.subscriptionId, plus(32))).effectiveStatus).toBe('PAYMENT_PENDING');
+    expect((await billing.view(r.subscriptionId, at(32))).effectiveStatus).toBe('PAYMENT_PENDING');
 
     const tampered = { ...failed, rawBody: Buffer.from(failed.rawBody.toString().replace('evt_fail_1', 'evt_fail_2')) };
     await expect(billing.webhook(tampered)).rejects.toMatchObject({ status: 400 });
