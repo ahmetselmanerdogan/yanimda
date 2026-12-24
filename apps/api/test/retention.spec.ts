@@ -82,6 +82,45 @@ describe('saklama temizliği (8.3.8)', () => {
     expect(await count('signal.daily_summary')).toBe(1);
   });
 
+  it('nabız 90 gün: ham HEART_RATE silinir, HEARTBEAT ve günlük özet satırı kalır ama nabzı boşalır (E4)', async () => {
+    const days = RETENTION_DEFAULTS.heartRateDays;
+    expect(days).toBe(90);
+    const add = (at: string, kind: string, value: number | null, payload: object, key: string) =>
+      h.rows(
+        `INSERT INTO signal.signal (time, device_id, protected_person_id, kind, value, payload, idempotency_key)
+         VALUES ($1, 'dev-1', $2, $3, $4, $5, $6)`,
+        [at, PERSON, kind, value, JSON.stringify(payload), key],
+      );
+    for (const [at, k] of [
+      [ago(days + 1), 'old'],
+      [ago(days - 1), 'new'],
+    ] as const) {
+      await add(at, 'HEART_RATE', 72, {}, `hr-${k}`);
+      await add(at, 'HEARTBEAT', null, { payload: { steps: 10, hrAvg: 70 } }, `hb-${k}`);
+      await add(at, 'STEPS', 10, { payload: { steps: 10 } }, `st-${k}`);
+    }
+    await h.rows(
+      `INSERT INTO signal.daily_summary (protected_person_id, day, steps, hr_min, hr_avg, hr_max)
+       VALUES ($1, $2, 100, 60, 70, 80), ($1, $3, 200, 61, 71, 81)`,
+      [PERSON, ago(days + 2).slice(0, 10), ago(3).slice(0, 10)],
+    );
+    expect(await svc.run(NOW)).toMatchObject({ heartRates: 2, dailyHeartRates: 1, signals: 0 });
+    const left = await h.rows(
+      `SELECT idempotency_key AS k, payload->'payload'->'hrAvg' AS hr, payload->'payload'->'steps' AS steps
+       FROM signal.signal WHERE kind <> 'STEPS' ORDER BY idempotency_key`,
+    );
+    expect(left).toEqual([
+      { k: 'hb-new', hr: 70, steps: 10 },
+      { k: 'hb-old', hr: null, steps: 10 },
+      { k: 'hr-new', hr: null, steps: null },
+    ]);
+    expect(await h.rows('SELECT steps, hr_min, hr_avg, hr_max FROM signal.daily_summary ORDER BY day')).toEqual([
+      { steps: 100, hr_min: null, hr_avg: null, hr_max: null },
+      { steps: 200, hr_min: 61, hr_avg: 71, hr_max: 81 },
+    ]);
+    expect(await svc.run(NOW)).toMatchObject({ heartRates: 0, dailyHeartRates: 0 });
+  });
+
   it('outbox: yalnız işlenmiş ve süresi dolmuş; işlenmemiş, DLQ ve ölü side satırı kalır', async () => {
     const old = ago(RETENTION_DEFAULTS.outboxDays + 1);
     await h.rows(
@@ -133,7 +172,8 @@ describe('saklama temizliği (8.3.8)', () => {
     await notificationAt(old, 'failed', id(4), id(3)); // yedek de eski: ikisi birlikte silinir
     await notificationAt(old, 'sent', id(5));
     await notificationAt(ago(1), 'delivered', id(6), id(5)); // yedek yeni: asıl kalır
-    expect(await svc.run(NOW)).toMatchObject({ notifications: 3 });
+    await notificationAt(old, 'skipped', id(7)); // aynı numara: atlanmış sahip satırı
+    expect(await svc.run(NOW)).toMatchObject({ notifications: 4 });
     const left = await h.rows<{ id: string }>(`SELECT id::text FROM notify.notification ORDER BY id`);
     expect(left.map((r) => r.id)).toEqual([id(2), id(5), id(6)]);
   });

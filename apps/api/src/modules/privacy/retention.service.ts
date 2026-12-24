@@ -24,6 +24,11 @@ export interface RetentionConfig {
   signalLocationDays: number;
   /** signal.daily_summary (DAILY_SUMMARY_RETENTION_DAYS). */
   dailySummaryDays: number;
+  /**
+   * Nabız (HEART_RATE_RETENTION_DAYS): ham HEART_RATE satırı silinir; HEARTBEAT içindeki hrAvg ve günlük özetteki
+   * hr_min/avg/max boşaltılır (satır kalır). Değer kuralları açıkken ham kayıt zaten daha kısa (vitals.retention).
+   */
+  heartRateDays: number;
   /** event.outbox / outbox_side işlenmiş satırları (OUTBOX_RETENTION_DAYS). DLQ ve ölü side satırı asla. */
   outboxDays: number;
   /** profile.invite / member_invite: süresi dolduktan sonra (INVITE_RETENTION_DAYS). */
@@ -40,6 +45,7 @@ export const RETENTION_DEFAULTS: RetentionConfig = {
   signalDays: 400,
   signalLocationDays: 30,
   dailySummaryDays: 400,
+  heartRateDays: 90,
   outboxDays: 7,
   inviteDays: 30,
   notificationDays: 365,
@@ -52,12 +58,13 @@ type DayKey = Exclude<keyof RetentionConfig, 'sweepMs'>;
 /**
  * Ortam adı ve güvenlik tabanı (0 hariç en az). Taban, o veriyi okuyan kodun en uzun penceresidir:
  * öğrenme 14 gün + şarj öğrenmesi 15 gün + aylık kolye testi → ham sinyal ≥ 35; aile "son konum" 24 saat → ≥ 1;
- * aile günlük özet ekranı 31 gün → ≥ 31; bildirim yedeği / teslim raporu → ≥ 30.
+ * aile günlük özet ekranı 31 gün → ≥ 31 (nabız alanları da); bildirim yedeği / teslim raporu → ≥ 30.
  */
 const ENV: Record<DayKey, { env: string; min: number }> = {
   signalDays: { env: 'SIGNAL_RETENTION_DAYS', min: 35 },
   signalLocationDays: { env: 'SIGNAL_LOCATION_RETENTION_DAYS', min: 1 },
   dailySummaryDays: { env: 'DAILY_SUMMARY_RETENTION_DAYS', min: 31 },
+  heartRateDays: { env: 'HEART_RATE_RETENTION_DAYS', min: 31 },
   outboxDays: { env: 'OUTBOX_RETENTION_DAYS', min: 1 },
   inviteDays: { env: 'INVITE_RETENTION_DAYS', min: 1 },
   notificationDays: { env: 'NOTIFICATION_RETENTION_DAYS', min: 30 },
@@ -90,6 +97,10 @@ export interface RetentionReport {
   signals: number;
   signalLocations: number;
   dailySummaries: number;
+  /** Silinen ham HEART_RATE + nabzı boşaltılan HEARTBEAT satırı. */
+  heartRates: number;
+  /** Nabız alanları boşaltılan günlük özet. */
+  dailyHeartRates: number;
   outbox: number;
   outboxSide: number;
   invites: number;
@@ -161,6 +172,8 @@ export class RetentionService implements OnApplicationBootstrap, OnModuleDestroy
         signals: 0,
         signalLocations: 0,
         dailySummaries: 0,
+        heartRates: 0,
+        dailyHeartRates: 0,
         outbox: 0,
         outboxSide: 0,
         invites: 0,
@@ -195,6 +208,31 @@ export class RetentionService implements OnApplicationBootstrap, OnModuleDestroy
           sql`DELETE FROM signal.daily_summary WHERE (protected_person_id, day) IN (
                 SELECT protected_person_id, day FROM signal.daily_summary
                 WHERE day < (${t}::timestamptz)::date LIMIT ${BATCH})
+              RETURNING 1`,
+        );
+      }
+      if (c.heartRateDays > 0) {
+        const t = cut(c.heartRateDays);
+        r.heartRates = await batched(
+          tx,
+          sql`DELETE FROM signal.signal WHERE (idempotency_key, time) IN (
+                SELECT idempotency_key, time FROM signal.signal
+                WHERE time < ${t}::timestamptz AND kind = 'HEART_RATE' LIMIT ${BATCH})
+              RETURNING 1`,
+        );
+        r.heartRates += await batched(
+          tx,
+          sql`UPDATE signal.signal SET payload = payload #- '{payload,hrAvg}' WHERE (idempotency_key, time) IN (
+                SELECT idempotency_key, time FROM signal.signal
+                WHERE time < ${t}::timestamptz AND payload->'payload'->'hrAvg' IS NOT NULL LIMIT ${BATCH})
+              RETURNING 1`,
+        );
+        r.dailyHeartRates = await batched(
+          tx,
+          sql`UPDATE signal.daily_summary SET hr_min = NULL, hr_avg = NULL, hr_max = NULL
+              WHERE (protected_person_id, day) IN (
+                SELECT protected_person_id, day FROM signal.daily_summary
+                WHERE day < (${t}::timestamptz)::date AND num_nonnulls(hr_min, hr_avg, hr_max) > 0 LIMIT ${BATCH})
               RETURNING 1`,
         );
       }
