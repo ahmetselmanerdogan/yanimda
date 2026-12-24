@@ -80,7 +80,7 @@ describe('kuyruk sorgusu', () => {
     const id = await idOf('pp-c');
     expect(await events.queueItem(id)).toMatchObject({ eventId: id, state: 'OPERATOR_QUEUE' });
     await chain.claim(id, 'op-1');
-    await chain.close(id, 'op-1', { outcome: 'FALSE_ALARM' });
+    await chain.close(id, 'op-1', { outcome: 'FALSE_ALARM', note: 'yakını doğruladı' });
     expect(await events.queueItem(id)).toBeNull();
     expect((await events.queuePage({ limit: 50, offset: 0 })).total).toBe(0);
   });
@@ -213,7 +213,7 @@ describe('WebSocket /v1/ws/queue', () => {
       await c.next((m) => m.type === 'upsert' && (m.item as { lockedBy?: string }).lockedBy === 'op-1'),
     ).toBeTruthy();
 
-    await chain.close(id, 'op-1', { outcome: 'FALSE_ALARM' });
+    await chain.close(id, 'op-1', { outcome: 'FALSE_ALARM', note: 'yakını doğruladı' });
     await worker.drain();
     expect(await c.next((m) => m.type === 'remove')).toEqual({ type: 'remove', eventId: id });
   });

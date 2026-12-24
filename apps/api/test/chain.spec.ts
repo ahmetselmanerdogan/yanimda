@@ -337,7 +337,7 @@ describe('operatör kilidi (D-04)', () => {
     expect(await events.releaseExpiredLocks(new Date(t1.getTime() + 92_000))).toBe(0); // yeni kilit taze
   });
 
-  it('teyit edilmiş olay kilit dolunca operatörde kalır, yalnız amir uyarısı (bir kez)', async () => {
+  it('T-102: 112 aranmadan kilidi dolan acil olay kuyruğa döner; aynı operatör dönerse teyit ve 112 adımı sürer', async () => {
     const id = await queued();
     const t0 = new Date();
     await chain.claim(id, OP, t0);
@@ -345,8 +345,9 @@ describe('operatör kilidi (D-04)', () => {
     const later = new Date(t0.getTime() + 400_000);
     expect(await events.releaseExpiredLocks(later)).toBe(1);
     expect(await events.releaseExpiredLocks(later)).toBe(0);
-    expect(await events.get(id)).toMatchObject({ state: 'CONFIRMED_EMERGENCY', operatorId: OP });
-    expect(await status(chain.stepResult(id, N112, OP, { result: 'REACHED' }))).toBe('ok'); // operatör sürdürür
+    expect(await events.get(id)).toMatchObject({ state: 'OPERATOR_QUEUE', headOfQueue: true, operatorId: undefined });
+    expect((await chain.claim(id, OP)).event).toMatchObject({ state: 'CONFIRMED_EMERGENCY', operatorId: OP });
+    expect(await status(chain.stepResult(id, N112, OP, { result: 'REACHED' }))).toBe('ok');
   });
 
   it('kilidi dolan acil teyitli olayı başka operatör devralır, 112 adımını sürdürür; eski operatör 409', async () => {
@@ -363,15 +364,8 @@ describe('operatör kilidi (D-04)', () => {
     expect(new Date(taken.event.lockUntil!).getTime()).toBe(later.getTime() + 90_000);
     expect(await status(chain.stepResult(id, N112, OP, { result: 'REACHED' }, later))).toBe(409);
     expect(await status(chain.stepResult(id, N112, OP2, { result: 'REACHED' }, later))).toBe('ok');
-    const audit = await h.rows<{ actor_id: string; data: unknown }>(
-      "SELECT actor_id, data FROM audit.log WHERE action = 'event.taken_over' AND entity_id = $1",
-      [id],
-    );
-    expect(audit).toEqual([{ actor_id: OP2, data: { from: OP, state: 'CONFIRMED_EMERGENCY' } }]);
-    const topics = await h.rows<{ envelope: { payload: { reason?: string } } }>(
-      "SELECT envelope FROM event.outbox WHERE topic = 'event.updated'",
-    );
-    expect(topics.some((r) => r.envelope.payload.reason === 'TAKEN_OVER')).toBe(true);
+    const [, restored] = (await events.get(id)).transitions.filter((t) => t.to === 'CONFIRMED_EMERGENCY');
+    expect(restored).toMatchObject({ from: 'OPERATOR_ASSIGNED', actorId: OP2 });
   });
 
   it('kilit süresi dolmuş ama tarama henüz geçmemiş operatördeki olay da devralınır', async () => {

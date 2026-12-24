@@ -115,6 +115,8 @@ describe('Günlük öğrenme işi (sentetik 30 gün)', () => {
     const s = await protection.settingsOf(id);
     expect(s).toMatchObject({ inactivityMin: learned, start: (row.sleep_start as string).slice(0, 5) });
 
+    // Sentetik kişinin denemesi (Kasım) bugüne göre bitmiştir; hareketsizlik olayı koruma açıkken açılır (T-102).
+    await h.pg.exec("UPDATE profile.subscription SET status = 'ACTIVE'");
     // INACTIVITY değeri öğrenilmiş eşiğin altında → olay yok; üstünde → olay.
     await deliver(sig('INACTIVITY', { protectedPersonId: id, value: learned - 1 }));
     expect(await events.all()).toEqual([]);

@@ -81,7 +81,7 @@ describe('kapatma ve takip araması', () => {
     expect(timers.delayOf(`${b}.follow-up`)).toBe(2 * 3600 * 1000);
 
     const c = await claimed('pp-c');
-    await chain.close(c, 'op-1', { outcome: 'FALSE_ALARM' });
+    await chain.close(c, 'op-1', { outcome: 'FALSE_ALARM', note: 'yakını doğruladı' });
     expect(timers.pendingIds()).not.toContain(`${c}.follow-up`);
   });
 

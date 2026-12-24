@@ -67,7 +67,7 @@ describe('Prometheus metrikleri', () => {
     expect((await value('queue_depth', { priority: '1' }))[0]!.value).toBe(1);
 
     await chain.stepResult(id, 1, 'op-1', { result: 'REACHED', assessment: 'OK' });
-    await chain.close(id, 'op-1', { outcome: 'FALSE_ALARM' });
+    await chain.close(id, 'op-1', { outcome: 'FALSE_ALARM', note: 'yakını doğruladı' });
     await settle();
     expect(await count('event_decision_seconds', { priority: '1', outcome: 'ok' })).toBe(1);
     expect((await value('false_alarm_ratio'))[0]!.value).toBe(1);
@@ -113,7 +113,7 @@ describe('amir panosu özeti', () => {
     await chain.claim(a, 'op-1');
     const b = await idOf('pp-b');
     await chain.claim(b, 'op-2');
-    await chain.close(b, 'op-2', { outcome: 'FALSE_ALARM' });
+    await chain.close(b, 'op-2', { outcome: 'FALSE_ALARM', note: 'yakını doğruladı' });
 
     const d = await new SupervisorService(h.db).dashboard();
     expect(d.queue).toEqual([{ priority: 4, waiting: 1, oldestWaitSec: expect.any(Number) }]);
