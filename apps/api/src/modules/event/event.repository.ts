@@ -122,6 +122,32 @@ export const clockLagSql = (s: Pick<Signal, 'receivedAt' | 'protectedPersonId' |
   GROUP BY date_trunc('minute', received_at)
   ORDER BY date_trunc('minute', received_at) DESC LIMIT 20`;
 
+/** Takip araması en çok 7 gün sonraya planlanır (MAX_FOLLOW_UP_HOURS); bundan 3 gün geç kalan plan unutulmuştur. */
+const FOLLOW_UP_MAX_MS = 7 * 86_400_000;
+const FOLLOW_UP_LATE_MS = 3 * 86_400_000;
+/** Zamanlayıcının kendi yedeğine tanınan süre. */
+const FOLLOW_UP_GRACE_MS = 2 * 60_000;
+
+/**
+ * Planlanmış, vadesi geçmiş ve hiç açılmamış takip aramalarının kaynak olayları. Son kapanan olaylardan başlar
+ * (event_closed_at_idx, 0051); plan denetim kaydındadır ({hours} ya da {minutes}).
+ */
+export const overdueFollowUpsSql = (now: Date) => {
+  const at = (ms: number) => sql`${new Date(now.getTime() - ms).toISOString()}::timestamptz`;
+  return sql`
+    SELECT e.id::text AS id FROM event.event e
+    CROSS JOIN LATERAL (
+      SELECT a.at + make_interval(secs => coalesce((a.data ->> 'hours')::float8 * 3600,
+                                                   (a.data ->> 'minutes')::float8 * 60)) AS due
+      FROM audit.log a
+      WHERE a.entity_type = 'event' AND a.entity_id = e.id::text AND a.action = 'event.follow_up_planned'
+      ORDER BY a.id DESC LIMIT 1) p
+    WHERE e.state = 'CLOSED' AND NOT e.is_test AND e.closed_at > ${at(FOLLOW_UP_MAX_MS + FOLLOW_UP_LATE_MS)}
+      AND p.due < ${at(FOLLOW_UP_GRACE_MS)} AND p.due > ${at(FOLLOW_UP_LATE_MS)}
+      AND NOT EXISTS (SELECT 1 FROM event.event f WHERE f.source_signal_ids @> ARRAY['follow-up:' || e.id::text])
+    ORDER BY p.due LIMIT 100`;
+};
+
 interface QueueRow {
   id: string;
   type: string;
@@ -539,6 +565,40 @@ export class EventRepository {
       rows: { reached: boolean }[];
     };
     return r.rows[0]?.reached === true;
+  }
+
+  /** Vadesi geçmiş, açılmamış takip aramalarının kaynak olay kimlikleri. */
+  async overdueFollowUps(now: Date): Promise<string[]> {
+    const r = (await this.db.execute(overdueFollowUpsSql(now))) as unknown as { rows: { id: string }[] };
+    return r.rows.map((x) => x.id);
+  }
+
+  /** `before`'dan önce açılmış, hâlâ bekleyen ve hatırlatılmamış "saat çıkarıldı" olayları. */
+  async unremindedWatchOff(before: Date): Promise<string[]> {
+    const rows = await this.db
+      .select({ id: event.id })
+      .from(event)
+      .where(
+        and(
+          eq(event.state, 'DEVICE_PROMPT'),
+          eq(event.type, 'WATCH_OFF'),
+          eq(event.isTest, false),
+          lt(event.createdAt, before),
+          sql`NOT EXISTS (SELECT 1 FROM audit.log a WHERE a.entity_type = 'event' AND a.entity_id = ${event.id}::text
+                          AND a.action = 'event.watch_off_reminded')`,
+        ),
+      );
+    return rows.map((r) => r.id);
+  }
+
+  /** Olay için bu denetim eylemi yazılmış mı. */
+  async audited(tx: Tx, eventId: string, action: string): Promise<boolean> {
+    const [r] = await tx
+      .select({ id: auditLog.id })
+      .from(auditLog)
+      .where(and(eq(auditLog.entityType, 'event'), eq(auditLog.entityId, eventId), eq(auditLog.action, action)))
+      .limit(1);
+    return !!r;
   }
 
   /** Cihaz sorusu süresi `before`'dan önce dolmuş, hâlâ DEVICE_PROMPT olan olaylar. */

@@ -14,7 +14,16 @@ const stage = (id: string, status: DispatchStage, extra: object = {}) => w.close
 /** SOS → acil teyit → 112 arandı; süreç NOTIFIED. */
 const dispatched = async (person?: string) => (await w.inState('SOS', 'DISPATCH', person)).id;
 const timer = (id: string) => w.s.timers.pendingIds().some((x) => x === `${id}.dispatch-check`);
-const fire = (id: string) => w.s.timers.fire(id, 'dispatch-check');
+/** Takip işi vakti gelince çalışır (T-113: erken iş uyarı yazmaz): süreç önce `min` dakika eskitilir. */
+const fire = async (id: string, min = 15) => {
+  await w.h.pg.query(
+    `UPDATE event.dispatch SET notified_at = notified_at - make_interval(mins => $2),
+       on_scene_at = on_scene_at - make_interval(mins => $2), last_check_at = last_check_at - make_interval(mins => $2)
+     WHERE event_id = $1`,
+    [id, min],
+  );
+  await w.s.timers.fire(id, 'dispatch-check');
+};
 const reminders = async (id: string) => (await w.alertsOf(id)).filter((c) => c.startsWith('O-DISPATCH'));
 
 describe('S-B-061 aşamalar', () => {
@@ -103,7 +112,7 @@ describe('S-B-062 ambulans gecikiyor', () => {
   it('S-B-062: ekip vardıysa ya da süreç bittiyse varış uyarısı çıkmaz', async () => {
     const arrived = await dispatched();
     await stage(arrived, 'ON_SCENE');
-    await fire(arrived);
+    await fire(arrived, 60);
     expect(await reminders(arrived)).toEqual(['O-DISPATCH-OPEN']);
     await w.reset();
     const done = await dispatched();
@@ -360,7 +369,7 @@ describe('S-B-067 olay ambulans varmadan kapanır', () => {
         ((await w.api('GET', '/events/dispatches?open=1')).body as unknown as DispatchView[]).map((d) => d.eventId);
       expect(await list()).toEqual([id]);
       expect(timer(id)).toBe(true);
-      await fire(id);
+      await fire(id, 60);
       expect(await reminders(id)).toEqual([at === 'ON_SCENE' ? 'O-DISPATCH-OPEN' : 'O-DISPATCH-REMIND']);
       expect((await stage(id, 'COMPLETED')).status).toBe(200);
       expect(await list()).toEqual([]);

@@ -33,10 +33,13 @@ export class InMemoryTimers implements Timers {
     this.jobs.delete(id);
   }
 
-  /** Test: işi süresini beklemeden çalıştır (bekleyen yoksa da çalıştırır: geç gelen/çift teslim benzetimi). */
-  async fire(eventId: string, kind: TimerKind): Promise<void> {
+  /**
+   * Test: işi süresini beklemeden, kurulduğu veriyle çalıştır. Bekleyen yoksa da çalıştırır (geç gelen/çift teslim
+   * benzetimi); öyleyse veri `data`'dan gelir.
+   */
+  async fire(eventId: string, kind: TimerKind, data = this.jobs.get(timerJobId(eventId, kind))?.job.data) {
     await this.cancel(eventId, kind);
-    await this.run({ eventId, kind });
+    await this.run({ eventId, kind, ...(data ? { data } : {}) });
   }
 
   pendingIds(): string[] {

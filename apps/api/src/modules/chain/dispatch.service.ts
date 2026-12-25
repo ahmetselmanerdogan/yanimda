@@ -153,6 +153,30 @@ export interface DispatchActor {
 }
 
 type Row = typeof dispatch.$inferSelect;
+
+/** Tekrar arası, varış öncesi hatırlatmada (dk). */
+const remindGapMin = () => Math.max(5, Math.round(arrivalSlaMin() / 3));
+/** Bir dakikadan az erken gelen iş (zamanlayıcı ve sunucu saati farkı) zamanında sayılır. */
+const EARLY_MS = 60_000;
+
+/**
+ * Sıradaki denetimin anı (ms). Takip işi (kurulum), açılış taraması ve `check` aynı hesabı kullanır: erken ya da ikinci
+ * kez gelen iş uyarı yazmaz, sayacı artırmaz. Varış öncesi: ilk denetim bildirim + SLA, sonra remindGapMin; ESCALATE'ten
+ * sonra escalateRepeatMin. Ekip yolda ve tahmini varış girildiyse ondan 5 dk sonrasından önce değil. Varış sonrası:
+ * varıştan ya da son denetimden openRemindMin sonra.
+ */
+function nextCheckAt(r: Row, escalated: boolean): number {
+  const last = r.lastCheckAt?.getTime();
+  if (ARRIVED.has(r.status as DispatchStage))
+    return Math.max(last ?? 0, (r.onSceneAt ?? r.notifiedAt).getTime()) + openRemindMin() * 60_000;
+  const due =
+    last === undefined
+      ? r.notifiedAt.getTime() + arrivalSlaMin() * 60_000
+      : last + (escalated ? escalateRepeatMin() : remindGapMin()) * 60_000;
+  return r.status === 'EN_ROUTE' && r.etaMin !== null && r.enRouteAt
+    ? Math.max(due, r.enRouteAt.getTime() + (r.etaMin + 5) * 60_000)
+    : due;
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Injectable()
@@ -160,6 +184,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Dispatch');
   private readonly chain: ChainRepository;
   private unsub?: () => void;
+  private sweepTimer?: NodeJS.Timeout;
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -174,10 +199,18 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     this.subscribe();
     void this.recover().catch((e) => this.log.error(`112 takibi yeniden kurulamadı: ${safeError(e)}`));
+    const every = Number(process.env.DISPATCH_SWEEP_MS ?? 60_000);
+    if (every > 0) {
+      this.sweepTimer = setInterval(() => {
+        void this.openMissing().catch((e) => this.log.error(`112 süreci taraması başarısız: ${safeError(e)}`));
+      }, every);
+      this.sweepTimer.unref();
+    }
   }
 
   onModuleDestroy() {
     this.unsub?.();
+    clearInterval(this.sweepTimer);
   }
 
   /** Olay geçişleri (core şerit): DISPATCH'e giriş süreci açar. Testler için ayrı bus. */
@@ -197,10 +230,31 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Açılış: son bir günün açık süreçlerinde eksik takip zamanlayıcısını kurar (T-113 öncesinde O-DISPATCH-ESCALATE
-   * sonrası takip duruyordu; Redis verisi de kaybolmuş olabilir). Bekleyen iş varsa kurulum etkisizdir.
+   * 112 aranmış (DISPATCH) ama süreç satırı olmayan olaylar: olay yayını işlenemediyse (outbox DLQ) süreç hiç açılmaz,
+   * ekibin varışı izlenmezdi. Açılan süreç sayısı.
+   */
+  async openMissing(): Promise<number> {
+    const r = (await this.db.execute(sql`
+      SELECT e.id::text AS id, t.at, t.actor_id FROM event.event e
+      CROSS JOIN LATERAL (SELECT t.at, t.actor_id FROM event.transition t
+                          WHERE t.event_id = e.id AND t.to_state = 'DISPATCH' ORDER BY t.seq DESC LIMIT 1) t
+      WHERE e.state = 'DISPATCH' AND NOT e.is_test
+        AND NOT EXISTS (SELECT 1 FROM event.dispatch d WHERE d.event_id = e.id)`)) as unknown as {
+      rows: { id: string; at: Date | string; actor_id: string | null }[];
+    };
+    let n = 0;
+    for (const x of r.rows) if (await this.open(x.id, x.actor_id, new Date(x.at))) n++;
+    if (n) this.log.warn(`Tarama: süreç satırı eksik ${n} 112 olayı takibe alındı`);
+    return n;
+  }
+
+  /**
+   * Açılış: eksik süreçleri açar (`openMissing`) ve son bir günün açık süreçlerinde eksik takip zamanlayıcısını kurar
+   * (T-113 öncesinde O-DISPATCH-ESCALATE sonrası takip duruyordu; Redis verisi de kaybolmuş olabilir). Bekleyen iş varsa
+   * kurulum etkisizdir.
    */
   async recover(now = new Date()): Promise<number> {
+    await this.openMissing();
     if (!this.timers) return 0;
     const rows = await this.db
       .select()
@@ -210,9 +264,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
             AND ${dispatch.notifiedAt} > ${new Date(now.getTime() - RECOVER_HOURS * 3_600_000).toISOString()}::timestamptz`,
       );
     for (const r of rows) {
-      const arrived = ARRIVED.has(r.status as DispatchStage);
-      const gap = arrived ? openRemindMin() : r.checks > NO_ARRIVAL_ALERTS ? escalateRepeatMin() : arrivalSlaMin();
-      const due = (r.lastCheckAt ?? r.notifiedAt).getTime() + gap * 60_000;
+      const due = nextCheckAt(r, r.checks > NO_ARRIVAL_ALERTS);
       await this.timers.schedule(r.eventId, 'dispatch-check', Math.max(0, due - now.getTime()));
     }
     return rows.length;
@@ -250,9 +302,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         // Tekrar teslim: süreç açıksa takip zamanlayıcısı eksik olabilir (önceki teslim commit ile kurulum arasında
         // öldüyse) → yeniden kur. İş kimliği <olay>.dispatch-check: zaten bekliyorsa ikinci kez eklenmez.
         const [row] = await tx.select({ status: dispatch.status }).from(dispatch).where(eq(dispatch.eventId, eventId));
-        if (row && !TERMINAL.has(row.status as DispatchStage))
-          await this.timers?.schedule(eventId, 'dispatch-check', arrivalSlaMin() * 60_000);
-        return false;
+        return row && !TERMINAL.has(row.status as DispatchStage) ? 'exists' : 'closed';
       }
       await tx.insert(dispatchUpdate).values({
         id: uuidv7(),
@@ -264,12 +314,13 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         source: by ? 'OPERATOR' : 'SYSTEM',
       });
       await this.audit(tx, by ? 'OPERATOR' : 'SYSTEM', by, 'dispatch.opened', eventId, { status: 'NOTIFIED' });
-      // Zamanlayıcı commit'ten ÖNCE (olay motoru kalıbı): commit sonrası çökme takibi sessizce düşürmesin.
-      await this.timers?.schedule(eventId, 'dispatch-check', arrivalSlaMin() * 60_000);
-      return true;
+      return 'opened';
     });
-    if (opened) this.log.log(`112 süreci açıldı (olay=${eventId})`);
-    return opened;
+    // Commit'ten sonra: Redis yavaşsa satır kilidi beklemez. Arada çökülürse outbox satırı işlenmemiştir, tekrar teslim
+    // yukarıdaki 'exists' yolundan kurar; açılıştaki `recover` da eksik işi kurar.
+    if (opened !== 'closed') await this.timers?.schedule(eventId, 'dispatch-check', arrivalSlaMin() * 60_000);
+    if (opened === 'opened') this.log.log(`112 süreci açıldı (olay=${eventId})`);
+    return opened === 'opened';
   }
 
   /**
@@ -418,6 +469,8 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Zamanlayıcı: süreç hâlâ açıksa amir uyarısı + yeniden kur.
+   *  - Vakti gelmemiş iş (ikinci çalışma, öbür API kopyasının yedeği, erken gelen iş) yalnız kalan süreye yeniden kurar
+   *    (`nextCheckAt`): sayaç artmaz, uyarı yazılmaz.
    *  - Ekip yoldaysa ve tahmini varış girildiyse bekleme max(SLA, yola çıkış + ETA + 5 dk); dolmadan uyarı yok.
    *  - Varış öncesi en çok NO_ARRIVAL_ALERTS uyarı, sonra kalıcı O-DISPATCH-ESCALATE ("112'yi tekrar arayın"); ekip
    *    varana ya da süreç kapanana kadar escalateRepeatMin aralıkla yenilenir. Kalıcı uyarı "Gördüm" ile kapanmaz;
@@ -430,22 +483,19 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       const [row] = await tx.select().from(dispatch).where(eq(dispatch.eventId, eventId)).for('update');
       if (!row || TERMINAL.has(row.status as DispatchStage)) return null;
       const arrived = ARRIVED.has(row.status as DispatchStage);
-      if (!arrived && row.status === 'EN_ROUTE' && row.etaMin !== null && row.enRouteAt) {
-        const due = row.enRouteAt.getTime() + (row.etaMin + 5) * 60_000;
-        if (due > now.getTime()) return Math.max(1, Math.ceil((due - now.getTime()) / 60_000));
-      }
       const limit = arrived ? OPEN_REMINDERS : NO_ARRIVAL_ALERTS;
       // ESCALATE'in gittiği sayaçtan değil denetimden anlaşılır: sınır değişince yoldaki süreç sessizce takipsiz kalmasın.
       if (arrived && row.checks > limit) return null;
       const first = !arrived && row.lastCheckAt ? await this.firstEscalation(tx, eventId) : null;
-      if (first && row.lastCheckAt) {
-        // Olay kapanmış, süreç unutulmuş: yineleme biter, son kalıcı uyarı süreç güncellenene kadar amirde açık kalır.
-        if (now.getTime() - first.getTime() >= FORGOTTEN_HOURS * 3_600_000 && (await this.eventClosed(tx, eventId)))
-          return null;
-        const left = row.lastCheckAt.getTime() + escalateRepeatMin() * 60_000 - now.getTime();
-        // Bir dakikaya kadar erken gelen iş (zamanlayıcı ve sunucu saati farkı) zamanında sayılır.
-        if (left > 60_000) return Math.ceil(left / 60_000);
-      }
+      // Olay kapanmış, süreç unutulmuş: yineleme biter, son kalıcı uyarı süreç güncellenene kadar amirde açık kalır.
+      if (
+        first &&
+        now.getTime() - first.getTime() >= FORGOTTEN_HOURS * 3_600_000 &&
+        (await this.eventClosed(tx, eventId))
+      )
+        return null;
+      const left = nextCheckAt(row, first !== null) - now.getTime();
+      if (left >= EARLY_MS) return Math.ceil(left / 60_000);
       const code = arrived ? 'O-DISPATCH-OPEN' : row.checks >= limit ? 'O-DISPATCH-ESCALATE' : 'O-DISPATCH-REMIND';
       const alert: SupervisorAlert = {
         code,
@@ -474,7 +524,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       await this.audit(tx, 'SYSTEM', null, 'dispatch.check', eventId, { status: row.status, alert: code });
       if (code === 'O-DISPATCH-ESCALATE') return escalateRepeatMin();
       if (arrived && row.checks + 1 >= OPEN_REMINDERS) return null;
-      return arrived ? openRemindMin() : Math.max(5, Math.round(arrivalSlaMin() / 3));
+      return arrived ? openRemindMin() : remindGapMin();
     });
     if (next !== null) await this.timers?.schedule(eventId, 'dispatch-check', next * 60_000);
     this.outbox.notifyCommitted();

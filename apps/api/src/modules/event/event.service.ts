@@ -233,6 +233,10 @@ const PASSIVE_TYPES = new Set<EventType>([
   'SPO2_LOW',
   'ROUTINE_DEVIATION',
 ]);
+/** Saat hatırlatması gönderildi (denetim eylemi): iş ya da tarama ikinci kez göndermez. */
+const WATCH_REMINDED = 'event.watch_off_reminded';
+/** Tarama, zamanlayıcının kendi yedeğine (15 sn) bu kadar öncelik tanır. */
+const TIMER_GRACE_MS = 2 * 60_000;
 /** Olay başına tutulan en çok sistem notu. */
 const MAX_NOTES = 20;
 /** Sahipsiz "iyi" teyitli olayda amir uyarısı aralığı (30 dk; tarama sapması payıyla). */
@@ -343,7 +347,9 @@ const pgCode = (e: unknown) =>
  *
  * Kalıcılık: olay event.event'te, geçişler event.transition'da. Her işlem tek transaction'da:
  * olay satırı FOR UPDATE kilitlenir → durum değişir → geçiş + audit.log + outbox (event.*) yazılır → commit.
- * Zamanlayıcılar commit'ten ÖNCE kurulur, iptaller commit'ten SONRA yapılır.
+ * Zamanlayıcılar commit'ten SONRA kurulur ve iptal edilir: Redis yavaşsa olay satırının kilidi beklemez. Commit ile
+ * kurulum arasında çöken süreci periyodik tarama telafi eder (soru/bekleme: device_prompt_until; takip araması ve saat
+ * hatırlatması: recoverFollowUps, recoverWatchReminders).
  * Periyodik tarama: süresi geçmiş cihaz sorusu/bekleme → operatör; kapsama (T-085/T-086): gece, susan cihaz, şarj
  * boşluğu ve "kapsama yok" zamanlayıcıları → KAPSAMA BOŞLUĞU (eski BATTERY_DEAD / CONNECTION_LOST taraması yerine).
  */
@@ -384,7 +390,13 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     const every = Number(process.env.EVENT_SWEEP_MS ?? 30_000);
     if (every > 0) {
       const tick = () =>
-        Promise.all([this.recoverOverdue(), this.sweepProtection(), this.releaseExpiredLocks()])
+        Promise.all([
+          this.recoverOverdue(),
+          this.sweepProtection(),
+          this.releaseExpiredLocks(),
+          this.recoverFollowUps(),
+          this.recoverWatchReminders(),
+        ])
           .catch((e) => this.log.error(`Tarama başarısız: ${safeError(e)}`))
           .finally(() => (this.sweepTimer = setTimeout(tick, every)));
       void tick();
@@ -454,14 +466,12 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
 
   // ---- D-09 zamanlayıcı işleyicileri: GÜNCEL durumu kilitli okur, beklenen durumda değilse no-op ----
   private registerTimerHandlers() {
-    const expire =
-      (note: string) =>
-      async ({ eventId }: TimerJob) => {
-        const found = await this.withEvent(eventId, async (u) => {
-          if (u.ev.state === 'DEVICE_PROMPT') this.escalate(u, note);
-        });
-        if (found === null) this.log.warn(`Zamanlayıcı: olay bulunamadı ${eventId}`);
-      };
+    const expire = (note: string) => async (job: TimerJob) => {
+      const found = await this.withEvent(job.eventId, async (u) => {
+        if (this.waitOver(u.ev, job)) this.escalate(u, note);
+      });
+      if (found === null) this.log.warn(`Zamanlayıcı: olay bulunamadı ${job.eventId}`);
+    };
     this.timers.on('prompt-expire', expire('cevap yok'));
     this.timers.on('silent-ask-expire', (job) => this.onSilentAskExpired(job));
     this.timers.on('learning-ask-expire', this.screenOrEscalate('2. sessiz soru cevapsız'));
@@ -470,26 +480,84 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       await this.resolveScreening(eventId, { status: 'NO_ANSWER', reason: 'TIMEOUT' }, { hangup: true });
     });
     this.timers.on('watch-off-remind', async ({ eventId }) => {
-      await this.withEvent(eventId, async (u) => {
-        if (u.ev.state !== 'DEVICE_PROMPT') return;
-        await this.notify(u.tx, u.ev.protectedPersonId, [{ code: 'P-WATCH-OFF-2H', audience: 'ELDER' }], {
-          dedupeBase: `watch-off-remind:${u.ev.id}`,
-          eventId: u.ev.id,
-        });
-      });
+      await this.remindWatchOff(eventId);
     });
     this.timers.on('follow-up', async ({ eventId }) => {
-      const src = await this.repo.get(eventId);
-      if (!src) return void this.log.warn(`Takip: kaynak olay bulunamadı ${eventId}`);
-      // İş transaction içinde (commit'ten önce) planlanır; kapanış geri alındıysa iş yine de kalır → kaynak kapalı
-      // değilse takip açılmaz. Test olayı gerçek takip doğurmaz (T-063).
-      if (src.state !== 'CLOSED' || src.isTest) return;
-      await this.create('FOLLOW_UP', {
-        protectedPersonId: src.protectedPersonId,
-        sourceId: `follow-up:${eventId}`,
-        location: src.location,
-      });
+      await this.openFollowUp(eventId);
     });
+  }
+
+  /**
+   * Bekleme işi hâlâ geçerli mi: olay soruda / beklemede ve o sırada başka bir süre işlemiyor. Yerel yedek ya da BullMQ
+   * aynı işi ikinci kez çalıştırabilir; bu arada yeni bir soru sorulmuş, ön eleme başlamış ya da bekleme uzamışsa eski
+   * iş onu erken bitirmemeli (her sürenin kendi işi ve taraması vardır). Süresi dolmuş olayda ve bitiş anı taşımayan
+   * işte (önceki sürüm) iş geçerlidir: şüphede alarm susmaz.
+   */
+  private waitOver(ev: EventRecord, job: TimerJob): boolean {
+    if (ev.state !== 'DEVICE_PROMPT') return false;
+    const until = job.data?.until;
+    return (
+      !until ||
+      !ev.devicePromptUntil ||
+      until === ev.devicePromptUntil ||
+      Date.parse(ev.devicePromptUntil) <= Date.now()
+    );
+  }
+
+  /** Bekleme işini commit'ten sonra kurar; `until`: işin ait olduğu süre (waitOver). */
+  private waitTimer(u: Uow, kind: TimerKind, ms: number) {
+    const { id, devicePromptUntil: until } = u.ev;
+    u.after.push(() => this.timers.schedule(id, kind, ms, { until }));
+  }
+
+  /** Saat çıkarıldı hatırlatması; olay başına bir kez. Gönderildiyse true. */
+  private async remindWatchOff(eventId: string): Promise<boolean> {
+    const sent = await this.withEvent(eventId, async (u) => {
+      if (u.ev.state !== 'DEVICE_PROMPT' || (await this.repo.audited(u.tx, u.ev.id, WATCH_REMINDED))) return false;
+      await this.notify(u.tx, u.ev.protectedPersonId, [{ code: 'P-WATCH-OFF-2H', audience: 'ELDER' }], {
+        dedupeBase: `watch-off-remind:${u.ev.id}`,
+        eventId: u.ev.id,
+      });
+      await this.repo.insertAudit(u.tx, { actorKind: 'SYSTEM', action: WATCH_REMINDED, entityId: u.ev.id });
+      return true;
+    });
+    return sent === true;
+  }
+
+  /** Planlı takip araması: kaynak olay başına bir FOLLOW_UP (`follow-up:<id>` kaynağı). Açıldıysa true. */
+  private async openFollowUp(eventId: string): Promise<boolean> {
+    const src = await this.repo.get(eventId);
+    if (!src) {
+      this.log.warn(`Takip: kaynak olay bulunamadı ${eventId}`);
+      return false;
+    }
+    if (src.state !== 'CLOSED' || src.isTest) return false; // test olayı gerçek takip doğurmaz (T-063)
+    return this.create('FOLLOW_UP', {
+      protectedPersonId: src.protectedPersonId,
+      sourceId: `follow-up:${eventId}`,
+      location: src.location,
+    });
+  }
+
+  /**
+   * Tarama: planlanmış (event.follow_up_planned) ama vadesi geçtiği hâlde açılmamış takip aramaları. Redis verisi
+   * silinmiş ya da süreç commit ile kurulum arasında çökmüşse iş kaybolur, plan denetim kaydında durur.
+   */
+  async recoverFollowUps(now = new Date()): Promise<number> {
+    let n = 0;
+    for (const id of await this.repo.overdueFollowUps(now)) if (await this.openFollowUp(id)) n++;
+    if (n) this.log.warn(`Tarama: ${n} gecikmiş takip araması açıldı`);
+    return n;
+  }
+
+  /** Tarama: hatırlatma vakti geçmiş, hatırlatılmamış "saat çıkarıldı" beklemeleri. */
+  async recoverWatchReminders(now = new Date()): Promise<number> {
+    const min = ruleFor(this.pack, 'WATCH_OFF')?.remindAfterMin;
+    if (!min) return 0;
+    let n = 0;
+    for (const id of await this.repo.unremindedWatchOff(new Date(now.getTime() - min * 60_000 - TIMER_GRACE_MS)))
+      if (await this.remindWatchOff(id)) n++;
+    return n;
   }
 
   /**
@@ -498,10 +566,10 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
    * cevapsızsa yükseltilir. SOS/FALL'da sessiz soru yoktur, değişmez. Yükseltmeden önce otomatik sesli ön eleme
    * (T-072, `screenOrEscalate`).
    */
-  private async onSilentAskExpired({ eventId }: TimerJob) {
+  private async onSilentAskExpired(job: TimerJob) {
     const pack = this.pack;
-    const found = await this.withEvent(eventId, async (u) => {
-      if (u.ev.state !== 'DEVICE_PROMPT') return;
+    const found = await this.withEvent(job.eventId, async (u) => {
+      if (!this.waitOver(u.ev, job)) return;
       const rule = ruleFor(pack, u.ev.type);
       const extra = rule?.learningMode?.extraSilentAsks ?? 0;
       const now = new Date();
@@ -520,12 +588,12 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
           payload: { eventId: u.ev.id, devicePromptUntil: u.ev.devicePromptUntil, reason: 'LEARNING_MODE_REASK' },
         });
         // T-090: soru cihaza PROMPT olarak gider (DevicePromptService, LEARNING_MODE_REASK güncellemesiyle yeni bitiş).
-        await this.timers.schedule(u.ev.id, 'learning-ask-expire', win); // commit'ten önce (bkz. sınıf notu)
+        this.waitTimer(u, 'learning-ask-expire', win);
         return;
       }
       if (!(await this.startScreening(u))) this.escalate(u, 'cevap yok');
     });
-    if (found === null) this.log.warn(`Zamanlayıcı: olay bulunamadı ${eventId}`);
+    if (found === null) this.log.warn(`Zamanlayıcı: olay bulunamadı ${job.eventId}`);
   }
 
   // ---- T-072 (D-12) otomatik sesli ön eleme ----
@@ -538,18 +606,18 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
 
   /** Bekleme/soru cevapsız: ön eleme başlatılabiliyorsa başlat, yoksa yükselt. */
   private screenOrEscalate(note: string) {
-    return async ({ eventId }: TimerJob) => {
-      const found = await this.withEvent(eventId, async (u) => {
-        if (u.ev.state === 'DEVICE_PROMPT' && !(await this.startScreening(u))) this.escalate(u, note);
+    return async (job: TimerJob) => {
+      const found = await this.withEvent(job.eventId, async (u) => {
+        if (this.waitOver(u.ev, job) && !(await this.startScreening(u))) this.escalate(u, note);
       });
-      if (found === null) this.log.warn(`Zamanlayıcı: olay bulunamadı ${eventId}`);
+      if (found === null) this.log.warn(`Zamanlayıcı: olay bulunamadı ${job.eventId}`);
     };
   }
 
   /**
    * Kural `autoVoiceScreening` açıksa (asla SOS/FALL) ön eleme satırı aynı transaction'da yazılır, olay cihaz
-   * sorusunda kalır ve süresi ön eleme süresine uzar (tarama güvenlik ağı), süre zamanlayıcısı commit'ten önce kurulur,
-   * arama commit'ten sonra başlar. Başladıysa true.
+   * sorusunda kalır ve süresi ön eleme süresine uzar (tarama güvenlik ağı), commit'ten sonra süre zamanlayıcısı
+   * kurulur, ardından arama başlar. Başladıysa true.
    */
   private async startScreening(u: Uow): Promise<boolean> {
     const rule = ruleFor(this.pack, u.ev.type);
@@ -575,7 +643,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       topic: TOPICS.eventUpdated,
       payload: { eventId: u.ev.id, devicePromptUntil: u.ev.devicePromptUntil, reason: 'VOICE_SCREENING' },
     });
-    await this.timers.schedule(u.ev.id, 'voice-screen-expire', ms); // commit'ten önce (bkz. sınıf notu)
+    this.waitTimer(u, 'voice-screen-expire', ms);
     const screener = this.screener;
     u.after.push(() => screener.dial(u.ev.id));
     return true;
@@ -628,7 +696,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
           dedupeBase: `watch-off-screen-ok:${u.ev.id}`,
           eventId: u.ev.id,
         });
-        await this.timers.schedule(u.ev.id, 'watch-off-operator', ms); // commit'ten önce (bkz. sınıf notu)
+        this.waitTimer(u, 'watch-off-operator', ms);
       } else if (r.status === 'OK') {
         this.transition(u, 'CANCELLED_BY_USER', 'SYSTEM', undefined, `${SCREENING_NOTE.OK} (${r.input ?? '-'})`);
         this.close(u, 'OK', 'sesli ön eleme', 'SYSTEM');
@@ -1381,15 +1449,14 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
             `prompt ${rule.devicePrompt.tts ?? ''} ${win / 1000}s`,
           );
           await this.flush(u);
-          await this.timers.schedule(u.ev.id, this.promptKind(rule), win); // commit'ten önce (bkz. sınıf notu)
+          this.waitTimer(u, this.promptKind(rule), win);
         } else if (WAITING_TYPES.has(type) && rule.operatorAfterMin) {
           const wait = rule.operatorAfterMin * 60_000;
           u.ev.devicePromptUntil = new Date(now.getTime() + wait).toISOString();
           this.transition(u, 'DEVICE_PROMPT', 'SYSTEM', undefined, `bekleniyor ${rule.operatorAfterMin} dk`);
           await this.flush(u);
-          await this.timers.schedule(u.ev.id, 'watch-off-operator', wait);
-          if (rule.remindAfterMin)
-            await this.timers.schedule(u.ev.id, 'watch-off-remind', rule.remindAfterMin * 60_000);
+          this.waitTimer(u, 'watch-off-operator', wait);
+          if (rule.remindAfterMin) this.waitTimer(u, 'watch-off-remind', rule.remindAfterMin * 60_000);
         } else if (
           (type === 'COVERAGE_GAP' ||
             (s.asked && !NEVER_SCREEN.has(type)) ||
@@ -1571,7 +1638,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     // Kısa süre: eski iş iptal, yenisi kurulur (commit sonrası; arada çökme olursa tarama devicePromptUntil'i görür).
     u.after.push(async () => {
       await this.timers.cancel(id, kind);
-      await this.timers.schedule(id, kind, Math.max(0, until - Date.now()));
+      await this.timers.schedule(id, kind, Math.max(0, until - Date.now()), { until: new Date(until).toISOString() });
     });
   }
 
@@ -1747,7 +1814,8 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
           entityId: u.ev.id,
           data: { minutes: f.crossCancelFollowUpMin, reason: 'CROSS_DEVICE_CANCEL', by: s.deviceId },
         });
-        await this.timers.schedule(u.ev.id, 'follow-up', f.crossCancelFollowUpMin * 60_000); // commit'ten önce
+        const id = u.ev.id;
+        u.after.push(() => this.timers.schedule(id, 'follow-up', f.crossCancelFollowUpMin * 60_000));
       }
     });
   }
@@ -1805,16 +1873,20 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
   /**
    * Karar H12 (docs/07 S3.6): çevrimdışı saat düşmeyi ve kendi iptalini birlikte getirdi; iptal sorudan önce ulaşmış
    * görünür. Olayı bildiren tek cihaz oysa, iptal bu olayın düşmesini gösteriyorsa ve cihaz saatiyle düşmeden sonraki
-   * soru süresi + 2 dk içindeyse geçerlidir.
+   * soru süresi + 2 dk içindeyse geçerlidir. T-113: hareketsizlik de öyle, yalnız cevap olayı açan alarmınsa. SOS'ta
+   * hiç geçerli değildir.
    */
   private async offlineCancel(u: Uow, s: Signal, askedAt: string): Promise<boolean> {
     const forSignal = payloadText(s, 'sourceSignalId');
     if (!forSignal || !u.ev.devicePromptUntil || !this.onlySource(u.ev, s.deviceId)) return false;
-    const fall = (await this.repo.alarmsOfDevice(u.tx, u.ev.sourceSignalIds, s.deviceId)).find(
-      (a) => a.key === forSignal && a.kind === 'FALL',
+    const alarm = (await this.repo.alarmsOfDevice(u.tx, u.ev.sourceSignalIds, s.deviceId)).find(
+      (a) =>
+        a.key === forSignal &&
+        (a.kind === 'FALL' ||
+          (a.kind === 'INACTIVITY' && u.ev.type === 'INACTIVITY' && forSignal === u.ev.sourceSignalIds[0])),
     );
-    if (!fall) return false;
-    const after = Date.parse(s.occurredAt) - fall.at;
+    if (!alarm) return false;
+    const after = Date.parse(s.occurredAt) - alarm.at;
     const windowMs = Date.parse(u.ev.devicePromptUntil) - Date.parse(askedAt);
     return after > 0 && after <= windowMs + ANSWER_CLOCK_SLACK_MS;
   }
@@ -1838,7 +1910,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
   }
 
   private async cancelWaitTimers(eventId: string) {
-    for (const k of WAIT_TIMERS) await this.timers.cancel(eventId, k);
+    await Promise.all(WAIT_TIMERS.map((k) => this.timers.cancel(eventId, k)));
     await this.screener?.abort(eventId); // T-072: bekleyen ön eleme iptal, süren arama kapanır
   }
 
@@ -2121,7 +2193,8 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         entityId: u.ev.id,
         data: { hours },
       });
-      await this.timers.schedule(u.ev.id, 'follow-up', hours * 3600 * 1000); // commit'ten önce
+      const id = u.ev.id;
+      u.after.push(() => this.timers.schedule(id, 'follow-up', hours * 3600 * 1000));
     }
   }
 

@@ -101,6 +101,8 @@ describe('S-B-095 uyarı iki kez teslim edilir', () => {
     // Eski O-DISPATCH-NO-ARRIVAL'ın yerini alan kod.
     'O-DISPATCH-REMIND': async () => {
       const { id } = await w.inState('SOS', 'DISPATCH');
+      // T-113: takip işi varış süresi (15 dk) dolmadan uyarı yazmaz.
+      await w.h.pg.query("UPDATE event.dispatch SET notified_at = notified_at - interval '15 minutes'");
       await w.s.timers.fire(id, 'dispatch-check');
       return id;
     },
