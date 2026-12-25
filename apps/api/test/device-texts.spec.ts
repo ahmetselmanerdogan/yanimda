@@ -10,7 +10,8 @@ const OEM =
 const TEXTS: [code: string, text: string, action?: string][] = [
   ['W-SOS-SENT', 'Yardım isteğiniz ulaştı. Sizi arayacağız.'],
   ['W-SOS-NOLINK', "Bağlantı yok. Telefonunuzdan 112'yi arayın."],
-  ['W-SOS-CALLING', 'Operatörümüz aranıyor.', 'Vazgeç'],
+  // Kısa sözcük: saatte en büyük yazıda "Operatörümüz" satır ortasından bölünür (saat reposu AccessibilityTest).
+  ['W-SOS-CALLING', 'Operatör aranıyor.', 'Vazgeç'],
   ['W-PROMPT-HELP', 'Yardım çağır'],
   ['W-LOCKED', 'Korumayı başlatmak için kilidi açın.'],
   ['P-SOS-FAILED', "Yardım isteğiniz ulaşmadı. Operatörümüzü ya da 112'yi arayın."],

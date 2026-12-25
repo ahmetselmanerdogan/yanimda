@@ -13,7 +13,7 @@
   },
   "W-SOS-CALLING": {
     "channel": "watch",
-    "text": "Operatörümüz aranıyor.",
+    "text": "Operatör aranıyor.",
     "action": "Vazgeç"
   },
   "W-PROMPT-HELP": {
