@@ -101,7 +101,8 @@ const DELIVERY: Record<string, Delivery> = {
   'F-112-ON-SCENE': INFO, // 112 süreci: ekip ulaştı
   'F-112-TRANSPORT': INFO, // 112 süreci: hastaneye nakil
   'F-112-HOSPITAL': INFO, // 112 süreci: hastaneye ulaştı
-  'F-WELLNESS-MISSED': INFO, // düzenli arama: iki denemede ulaşılamadı
+  'F-WELLNESS-MISSED': INFO, // düzenli arama: kişi telefonu açmadı
+  'F-WELLNESS-NOT-CALLED': INFO, // düzenli arama: pencere doldu, kişi hiç aranamadı
   'F-WATCH-OFF-4H': INFO,
   'F-BAT-10': INFO,
   'F-FOLLOWUP': INFO,

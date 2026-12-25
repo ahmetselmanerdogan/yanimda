@@ -86,7 +86,7 @@ charging:
 # (V-COVERAGE-NONE, boşluk başına bir), aile 45 dk, KAPSAMA BOŞLUĞU 60 dk. YERİNDE KONTROL (P2, T-087):
 #  welfareDroppedH: takılı bir A sınıfı cihaz pili battery.warnPct'nin (%20) üzerindeyken birden sustu, 2 sa (uyanık)
 #  welfareSilentH: telefon dahil tüm cihazlar sessiz ve boşluk başından beri kimseye "iyi" ile ulaşılamadı, 6 sa (uyanık)
-#  welfareNoMovementH (S5.4): yanınızdayız araması iki denemede cevapsız (F-WELLNESS-MISSED) ve bu kadar saattir hiçbir
+#  welfareNoMovementH (S5.4): yanınızdayız araması cevapsız ya da yapılamadı (MISSED) ve bu kadar saattir hiçbir
 #  cihaz hareketi yok. Hastanede / seyahatte modunda (S4.10) hiçbiri çalışmaz; SOS ve düşme her zaman çalışır.
 coverageNone:
   { remindMin: 20, familyMin: 45, eventMin: 60, welfareSilentH: 6, welfareDroppedH: 2, welfareNoMovementH: 24 }

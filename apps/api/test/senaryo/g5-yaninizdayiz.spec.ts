@@ -71,12 +71,19 @@ async function sweepDue(id: string) {
   await wellness.sweep(at);
   return { at, check: (await wellness.checks({ personId: id })).find((x) => x.id === c.id)! };
 }
-async function closeUnreachable(eventId: string) {
+/** Kapanış anı verilir: yeniden deneme kararı plan penceresine göre alınır, testin gerçek saatine göre değil. */
+async function closeUnreachable(eventId: string, at: Date) {
   await chain.claim(eventId, OP);
   await chain.stepResult(eventId, 1, OP, { result: 'NO_ANSWER' });
   await chain.close(eventId, OP, { outcome: 'UNREACHABLE' });
+  await h.pg.query(
+    `UPDATE event.outbox SET envelope = jsonb_set(envelope::jsonb, '{payload,closedAt}', to_jsonb($1::text))
+     WHERE topic = 'event.closed' AND envelope->'payload'->>'id' = $2`,
+    [at.toISOString(), eventId],
+  );
   await h.worker().drain();
 }
+const after = (d: Date | string, min: number) => new Date(new Date(d).getTime() + min * 60_000);
 const movement = (id: string, kind: string, at: Date, value: number | null = null) =>
   h.pg.query(
     `INSERT INTO signal.signal (time, device_id, protected_person_id, kind, value, payload, idempotency_key)
@@ -133,65 +140,118 @@ describe('S-B-117 zamanı gelen arama', () => {
 });
 
 describe('S-B-118 ulaşılamadı', () => {
-  it('S-B-118: 1. deneme → 30 dk sonra yeniden, uyarı yok; 2. deneme → MISSED, amir ve aile bilgilenir', async () => {
-    const id = await person();
-    await plan(id);
-    const first = (await sweepDue(id)).check;
-    const before = Date.now();
-    await closeUnreachable(first.eventId!);
-    const again = (await wellness.checks({ personId: id })).find((x) => x.id === first.id)!;
-    expect(again).toMatchObject({ status: 'SCHEDULED', eventId: null });
-    const wait = (Date.parse(again.dueAt) - before) / 60_000;
-    expect(wait).toBeGreaterThanOrEqual(30);
-    expect(wait).toBeLessThan(31);
-    expect(
-      (await h.rows<{ attempts: number }>('SELECT attempts FROM event.check_call WHERE id = $1', [first.id]))[0],
-    ).toEqual({ attempts: 1 });
-    expect(await outbox('supervisor.alert')).not.toContain('O-WELLNESS-MISSED');
-    expect(await outbox('notify.requested')).not.toContain('FAMILY:F-WELLNESS-MISSED');
+  const byId = async (id: string, check: string) =>
+    (await wellness.checks({ personId: id })).find((x) => x.id === check)!;
+  /** Vadesinde başlatır, `min` dk sonra operatör "ulaşılamadı" diye kapatır. */
+  async function attempt(id: string, check: string, min = 5) {
+    const due = new Date((await byId(id, check)).dueAt);
+    await wellness.sweep(due);
+    const c = await byId(id, check);
+    expect(c.status).toBe('IN_PROGRESS');
+    const at = after(due, min);
+    await closeUnreachable(c.eventId!, at);
+    return at;
+  }
+  const count = async (topic: string, code: string) => (await outbox(topic)).filter((c) => c === code).length;
 
-    // 29. dakikada aranmaz, 30. dakikada aranır.
-    await wellness.sweep(new Date(Date.parse(again.dueAt) - 60_000));
+  // Karar: docs/07 S5.4 geçerli — iki yeniden deneme (30 dk ve 2 sa), pencere uzamaz.
+  it('S-B-118: 30 dk ve 2 sa sonra yeniden, arada uyarı yok; 3. deneme → MISSED, amir ve aile bilgilenir', async () => {
+    const id = await person();
+    await plan(id, { windowMin: 480 });
+    const c = await pending(id);
+    const first = await attempt(id, c.id);
+    let again = await byId(id, c.id);
+    expect(again).toMatchObject({ status: 'SCHEDULED', eventId: null, dueAt: after(first, 30).toISOString() });
+    // 29. dakikada aranmaz.
+    await wellness.sweep(after(first, 29));
     expect(await events.queue()).toEqual([]);
-    await wellness.sweep(new Date(Date.parse(again.dueAt)));
-    const [q] = await events.queue();
-    expect(q).toMatchObject({ type: 'CALLBACK', priority: 4 });
-    await closeUnreachable(q!.id);
-    expect((await wellness.checks({ personId: id, status: ['MISSED'] }))[0]).toMatchObject({
-      id: first.id,
-      outcome: 'UNREACHABLE',
-    });
-    expect((await outbox('supervisor.alert')).filter((c) => c === 'O-WELLNESS-MISSED')).toHaveLength(1);
-    expect((await outbox('notify.requested')).filter((c) => c === 'FAMILY:F-WELLNESS-MISSED')).toHaveLength(1);
-    // Kişiye bildirim ikinci denemede yinelenmez.
-    expect((await outbox('notify.requested')).filter((c) => c === 'ELDER:P-WELLNESS')).toHaveLength(1);
+    await attempt(id, c.id, 0);
+    again = await byId(id, c.id);
+    expect(again).toMatchObject({ status: 'SCHEDULED', dueAt: after(first, 120).toISOString() });
+    expect(again.windowUntil).toBe(c.windowUntil);
+    expect(await count('supervisor.alert', 'O-WELLNESS-MISSED')).toBe(0);
+    expect(await count('notify.requested', 'FAMILY:F-WELLNESS-MISSED')).toBe(0);
+
+    await attempt(id, c.id);
+    expect(await byId(id, c.id)).toMatchObject({ status: 'MISSED', outcome: 'UNREACHABLE' });
+    expect(await count('supervisor.alert', 'O-WELLNESS-MISSED')).toBe(1);
+    expect(await count('notify.requested', 'FAMILY:F-WELLNESS-MISSED')).toBe(1);
+    // Kişiye bildirim yeniden denemelerde yinelenmez.
+    expect(await count('notify.requested', 'ELDER:P-WELLNESS')).toBe(1);
+  });
+
+  it.each([
+    [15, 1],
+    [120, 2],
+  ])('S-B-118: pencere %s dk → %s deneme; sığmayan deneme yapılmaz, aile hemen öğrenir', async (windowMin, n) => {
+    const id = await person();
+    await plan(id, { windowMin });
+    const c = await pending(id);
+    for (let i = 0; i < n; i++) await attempt(id, c.id, 1);
+    expect(await byId(id, c.id)).toMatchObject({ status: 'MISSED', outcome: 'UNREACHABLE' });
+    expect(await count('notify.requested', 'FAMILY:F-WELLNESS-MISSED')).toBe(1);
+  });
+
+  it('S-B-118: yeniden deneme kuyrukta kaldı, pencere doldu → "ulaşılamadı" (hiç aranmadı değil)', async () => {
+    const id = await person();
+    await plan(id, { windowMin: 120 });
+    const c = await pending(id);
+    await attempt(id, c.id);
+    await wellness.sweep(new Date((await byId(id, c.id)).dueAt));
+    await movement(id, 'STEPS', new Date(c.dueAt), 200); // yerinde kontrol ayrı konu (S-B-120)
+    await wellness.sweep(new Date(c.windowUntil));
+    expect(await byId(id, c.id)).toMatchObject({ status: 'MISSED', outcome: 'UNREACHABLE' });
+    expect(await outbox('notify.requested')).toContain('FAMILY:F-WELLNESS-MISSED');
+    expect(await outbox('notify.requested')).not.toContain('FAMILY:F-WELLNESS-NOT-CALLED');
+    expect(await events.queue()).toEqual([]);
+  });
+
+  it('S-B-118: event.closed yeniden teslim edilirse başlamış yeni deneme geri alınmaz', async () => {
+    const id = await person();
+    await plan(id, { windowMin: 480 });
+    const c = await pending(id);
+    await attempt(id, c.id);
+    const old = (await events.all())[0]!;
+    await wellness.sweep(new Date((await byId(id, c.id)).dueAt));
+    const running = await byId(id, c.id);
+    await wellness.onEventClosed({ id: old.id, confirmedOutcome: 'UNREACHABLE', closedAt: c.dueAt });
+    expect(await byId(id, c.id)).toEqual(running);
+  });
+
+  it('S-B-118: aile planı değiştirince süren yeniden deneme silinmez; planı kapatınca silinir', async () => {
+    const id = await person();
+    await plan(id, { windowMin: 480 });
+    const c = await pending(id);
+    const at = await attempt(id, c.id);
+    await wellness.setPlan(OWNER, id, { localTime: '15:00' }, at);
+    expect(await byId(id, c.id)).toMatchObject({ status: 'SCHEDULED', outcome: 'UNREACHABLE' });
+    await wellness.setPlan(OWNER, id, { enabled: false }, at);
+    expect(await wellness.checks({ personId: id })).toEqual([]);
   });
 
   it('S-B-118: 2. denemede ulaşılırsa DONE_OK; aileye "görüşemedik" gitmez', async () => {
     const id = await person();
-    await plan(id);
-    const first = (await sweepDue(id)).check;
-    await closeUnreachable(first.eventId!);
-    const again = (await wellness.checks({ personId: id })).find((x) => x.id === first.id)!;
-    await wellness.sweep(new Date(Date.parse(again.dueAt)));
+    await plan(id, { windowMin: 120 });
+    const c = await pending(id);
+    await attempt(id, c.id);
+    await wellness.sweep(new Date((await byId(id, c.id)).dueAt));
     const [q] = await events.queue();
     await chain.claim(q!.id, OP);
     await chain.stepResult(q!.id, 1, OP, { result: 'REACHED', assessment: 'OK' });
     await chain.close(q!.id, OP, { outcome: 'OK' });
     await h.worker().drain();
-    expect((await wellness.checks({ personId: id })).find((x) => x.id === first.id)).toMatchObject({
-      status: 'DONE_OK',
-    });
+    expect(await byId(id, c.id)).toMatchObject({ status: 'DONE_OK' });
     expect(await outbox('notify.requested')).not.toContain('FAMILY:F-WELLNESS-MISSED');
   });
 });
 
 describe('S-B-119 arama hiç üstlenilmez', () => {
-  /** windowMin 15; geri arama kuyrukta kalır, pencere dolar. */
+  /** windowMin 15; geri arama kuyrukta kalır, pencere dolar. Kişi hareketli: yerinde kontrol açılmaz. */
   async function windowMissed() {
     const id = await person();
     await plan(id, { windowMin: 15 });
     const { check } = await sweepDue(id);
+    await movement(id, 'STEPS', new Date(check.dueAt), 200);
     const until = new Date(check.windowUntil);
     await wellness.sweep(until);
     return { id, check, until };
@@ -209,11 +269,80 @@ describe('S-B-119 arama hiç üstlenilmez', () => {
     expect(await events.get(check.eventId!)).toMatchObject({ state: 'CLOSED', confirmedOutcome: 'SUPPRESSED' });
   });
 
-  // ÜRÜN HATASI (wellness.service.ts sweep → miss(c.id, 'WINDOW', now)): family=false; arama hiç yapılamadığı hâlde
-  // aileye haber gitmez.
-  it.fails('S-B-119: pencere operatör yokluğundan dolarsa aileye haber gitmeli', async () => {
-    await windowMissed();
-    expect(await outbox('notify.requested')).toContain('FAMILY:F-WELLNESS-MISSED');
+  // Kod F-WELLNESS-MISSED değil: o metin "telefonu açmadı" der, oysa kişi hiç aranmadı.
+  it('S-B-119: pencere operatör yokluğundan dolarsa aileye "arayamadık" haberi bir kez gider', async () => {
+    const { until } = await windowMissed();
+    await wellness.sweep(new Date(until.getTime() + 60_000));
+    const sent = await outbox('notify.requested');
+    expect(sent.filter((c) => c === 'FAMILY:F-WELLNESS-NOT-CALLED')).toHaveLength(1);
+    expect(sent).not.toContain('FAMILY:F-WELLNESS-MISSED');
+  });
+
+  it('S-B-119: kesinti sonrası penceresi geçmiş dönem için arama açılmaz; amir ve aile öğrenir', async () => {
+    const id = await person();
+    await plan(id, { windowMin: 15 });
+    const c = await pending(id);
+    await movement(id, 'STEPS', new Date(c.dueAt), 200);
+    await wellness.sweep(after(c.windowUntil, 300));
+    expect(await events.all()).toEqual([]);
+    expect((await wellness.checks({ personId: id, status: ['MISSED'] }))[0]).toMatchObject({ outcome: 'WINDOW' });
+    expect(await outbox('notify.requested')).toEqual(['FAMILY:F-WELLNESS-NOT-CALLED']);
+    expect(await outbox('supervisor.alert')).toContain('O-WELLNESS-MISSED');
+  });
+
+  it('S-B-119: arama kuyruktayken kişi yardım istedi, pencere doldu → "arayamadık" denmez, SOS açık kalır', async () => {
+    const id = await person();
+    await plan(id, { windowMin: 15 });
+    const { check } = await sweepDue(id);
+    await deliver('SOS', id);
+    await wellness.sweep(new Date(check.windowUntil));
+    expect((await wellness.checks({ personId: id })).find((x) => x.id === check.id)).toMatchObject({
+      status: 'SKIPPED',
+      outcome: 'OPEN_EVENT',
+    });
+    expect(await events.queue()).toMatchObject([{ type: 'SOS', priority: 1 }]);
+    expect(await outbox('notify.requested')).not.toContain('FAMILY:F-WELLNESS-NOT-CALLED');
+  });
+
+  it('S-B-119: görüşüldü ama sonuç iletisi gecikti, pencere doldu → DONE_OK, "arayamadık" yok', async () => {
+    const id = await person();
+    await plan(id, { windowMin: 15 });
+    const { check } = await sweepDue(id);
+    await events.claim(check.eventId!, OP);
+    await events.closeByOperator(check.eventId!, OP, 'OK');
+    await wellness.sweep(new Date(check.windowUntil)); // event.closed henüz teslim edilmedi
+    await h.worker().drain();
+    expect((await wellness.checks({ personId: id })).find((x) => x.id === check.id)!.status).toBe('DONE_OK');
+    expect(await outbox('notify.requested')).not.toContain('FAMILY:F-WELLNESS-NOT-CALLED');
+    expect(
+      await h.rows("SELECT 1 FROM audit.log WHERE action = 'wellness.done' AND entity_id = $1", [id]),
+    ).toHaveLength(1);
+  });
+
+  it('S-B-119: hesap kapanınca geri çekilen arama "yapıldı" sayılmaz', async () => {
+    const id = await person();
+    await plan(id);
+    const { check } = await sweepDue(id);
+    await events.closeBySystem(check.eventId!, 'SUPPRESSED', 'ACCOUNT_TERMINATED');
+    await h.worker().drain();
+    expect((await wellness.checks({ personId: id })).find((x) => x.id === check.id)).toMatchObject({
+      status: 'SKIPPED',
+      outcome: 'NOT_PROTECTED',
+    });
+  });
+
+  it('S-B-119: olayı açıp satırı işaretlemeden ölen süreç → sonraki tarama aynı olaya bağlanır', async () => {
+    const id = await person();
+    await plan(id);
+    const c = await pending(id);
+    await events.raiseCallback(id, `wellness:${c.id}:0`, 'düzenli arama (yanınızdayız)', true);
+    await wellness.sweep(new Date(c.dueAt));
+    const [ev] = await events.all();
+    expect((await wellness.checks({ personId: id })).find((x) => x.id === c.id)).toMatchObject({
+      status: 'IN_PROGRESS',
+      eventId: ev!.id,
+    });
+    expect(await events.all()).toHaveLength(1);
   });
 
   it.each([
@@ -229,8 +358,7 @@ describe('S-B-119 arama hiç üstlenilmez', () => {
     expect((await events.queue()).map((e) => [e.type, e.priority])).toEqual(count ? [['WELFARE_CHECK', 2]] : []);
   });
 
-  // ÜRÜN HATASI (wellness.service.ts welfareSweep): sorgu yalnız outcome = 'UNREACHABLE' dönemlerine bakar.
-  it.fails('S-B-119: pencere kaçtı ve 24 saat hareket yok → yerinde kontrol açılmalı', async () => {
+  it('S-B-119: pencere kaçtı ve 24 saat hareket yok → yerinde kontrol açılmalı', async () => {
     const id = await person();
     const now = new Date();
     await missed(id, 'WINDOW', new Date(now.getTime() - 3600_000));
@@ -379,10 +507,62 @@ describe('S-B-123 hastanede / seyahatte modu', () => {
     expect(await events.queue()).toHaveLength(1);
   });
 
-  // ÜRÜN HATASI (wellness.service.ts skipReason): atlama nedenleri arasında hold yok. Hastanedeki / seyahatteki kişi
-  // aranır, ulaşılamayınca aileye "görüşemedik" gider.
-  it.fails.each([['HOSPITAL'], ['TRAVEL']])('S-B-123: mod %s iken arama açılmamalı', async (mode) => {
-    expect(await held(mode)).toMatchObject({ status: 'SKIPPED', eventId: null });
+  // Karar: docs/07 S4.10.
+  it.each([['HOSPITAL'], ['TRAVEL']])('S-B-123: mod %s iken arama açılmaz, kimseye bildirim gitmez', async (mode) => {
+    expect(await held(mode)).toMatchObject({ status: 'SKIPPED', outcome: 'ON_HOLD', eventId: null });
     expect(await events.queue()).toEqual([]);
+    expect(await outbox('notify.requested')).toEqual([]);
+    expect(await outbox('supervisor.alert')).toEqual([]);
+  });
+
+  const hold = (id: string, until: string) =>
+    h.pg.query("UPDATE profile.protected_person SET hold_mode = 'HOSPITAL', hold_until = $2 WHERE id = $1", [
+      id,
+      until,
+    ]);
+
+  it('S-B-123: modun süresi dolmuşsa arama açılır', async () => {
+    const id = await person();
+    await plan(id);
+    await hold(id, '2026-11-10T00:00:00Z');
+    expect((await sweepDue(id)).check).toMatchObject({ status: 'IN_PROGRESS' });
+  });
+
+  it('S-B-123: arama kuyruktayken mod açıldı → geri çekilir; aile ve amir uyarılmaz', async () => {
+    const id = await person();
+    await plan(id);
+    const { check, at } = await sweepDue(id);
+    await hold(id, '2027-05-01T00:00:00Z');
+    await wellness.sweep(at);
+    expect((await wellness.checks({ personId: id })).find((x) => x.id === check.id)).toMatchObject({
+      status: 'SKIPPED',
+      outcome: 'ON_HOLD',
+    });
+    expect(await events.queue()).toEqual([]);
+    await h.worker().drain();
+    await wellness.sweep(new Date(check.windowUntil));
+    expect(await outbox('notify.requested')).not.toContain('FAMILY:F-WELLNESS-NOT-CALLED');
+    expect(await outbox('supervisor.alert')).toEqual([]);
+  });
+
+  it('S-B-123: operatör görüşürken mod açılırsa dönem geri çekilmez', async () => {
+    const id = await person();
+    await plan(id);
+    const { check, at } = await sweepDue(id);
+    await chain.claim(check.eventId!, OP);
+    await hold(id, '2027-05-01T00:00:00Z');
+    await wellness.sweep(at);
+    expect((await wellness.checks({ personId: id })).find((x) => x.id === check.id)!.status).toBe('IN_PROGRESS');
+  });
+
+  it('S-B-123: kaçırılan aramadan sonra mod açıldı → yerinde kontrol denenmez (denetim dolmaz)', async () => {
+    const id = await person();
+    const now = new Date();
+    await missed(id, 'WINDOW', new Date(now.getTime() - 3600_000));
+    await hold(id, new Date(now.getTime() + DAY).toISOString());
+    expect(await wellness.welfareSweep(now)).toBe(0);
+    expect(
+      await h.rows("SELECT 1 FROM audit.log WHERE action = 'event.suppressed' AND entity_id LIKE 'welfare-%'"),
+    ).toEqual([]);
   });
 });

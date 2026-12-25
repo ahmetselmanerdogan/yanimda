@@ -600,7 +600,12 @@
   },
   "F-WELLNESS-MISSED": {
     "channel": "family",
-    "text": "Bugünkü hal hatır aramamızda {name} telefonu iki kez açmadı. Lütfen siz de arayın. Acil bir durum görürseniz 112'yi arayın.",
+    "text": "Bugünkü hal hatır aramamızda {name} telefonu açmadı. Lütfen siz de arayın. Acil bir durum görürseniz 112'yi arayın.",
+    "action": "Ara"
+  },
+  "F-WELLNESS-NOT-CALLED": {
+    "channel": "family",
+    "text": "{name} için planlanan hal hatır aramasını yapamadık. Lütfen kendisini siz arayın. Acil bir durum görürseniz 112'yi arayın.",
     "action": "Ara"
   },
   "F-DAILY": {
@@ -2268,6 +2273,10 @@
     "channel": "console",
     "text": "son 6 saatte görüşüldü"
   },
+  "O-UI-ADM-SKIP-ON_HOLD": {
+    "channel": "console",
+    "text": "hastanede / seyahatte"
+  },
   "O-UI-ADM-SKIP-NOT_PROTECTED": {
     "channel": "console",
     "text": "koruma kapalı"
@@ -2278,7 +2287,7 @@
   },
   "O-UI-ADM-MISS-UNREACHABLE": {
     "channel": "console",
-    "text": "iki denemede ulaşılamadı"
+    "text": "ulaşılamadı"
   },
   "O-UI-ADM-AUDIT-ACTION": {
     "channel": "console",
@@ -5391,7 +5400,7 @@
   },
   "O-UI-WELFARE-NO_MOVEMENT": {
     "channel": "console",
-    "text": "Yanınızdayız araması cevapsız ve 24 saattir cihaz hareketi yok"
+    "text": "Yanınızdayız aramasında görüşülemedi ve 24 saattir cihaz hareketi yok"
   },
   "O-UI-WELFARE-112": {
     "channel": "console",
