@@ -367,10 +367,10 @@ describe('OutboxWorker', () => {
   it('5 denemede başarısız satır outbox_dlq tablosuna taşınır, kuyruk ilerler', async () => {
     const seen: string[] = [];
     h.bus.subscribe<Signal>('signal.received', (e) => {
-      if (e.payload.kind === 'SOS') throw new Error('zehirli mesaj');
+      if (e.payload.kind === 'BATTERY') throw new Error('zehirli mesaj'); // SOS / düşme olaysız DLQ'ya gitmez
       seen.push(e.payload.kind);
     });
-    await h.signals.accept([sig('SOS'), sig('HEARTBEAT')]);
+    await h.signals.accept([sig('BATTERY', { value: 50 }), sig('HEARTBEAT')]);
     let t = Date.now();
     for (let i = 0; i < 5; i++) {
       t += 10 * 60_000;
