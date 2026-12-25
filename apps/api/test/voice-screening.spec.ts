@@ -455,12 +455,19 @@ describe('classifyScreening (saf)', () => {
     helpIf: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.helpIf!,
     acceptDigits: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.acceptDigits!,
     helpDigits: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.helpDigits!,
+    harmlessWords: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.harmlessWords!,
     minConfidence: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.minConfidence!,
   };
   it('kural paketi: yalnız "iyiyim" kabul, güven 0,6; iki ön eleme aynı sözleri kullanır', () => {
     expect(cfg).toMatchObject({ acceptIf: ['iyiyim'], minConfidence: 0.6 });
     const vital = rule(BASE.rules, 'HEART_ANOMALY').autoVoiceScreening!;
     expect(vital).toMatchObject({ acceptIf: cfg.acceptIf, helpIf: cfg.helpIf, minConfidence: 0.6, speech: true });
+    expect(vital.harmlessWords).toEqual(cfg.harmlessWords);
+  });
+  it('T-113: zararsız sözcük listesi yokken (dağıtımdan önce açılmış arama) yalnız kabul sözünün kendisi OK', () => {
+    const old = { ...cfg, harmlessWords: undefined };
+    const r = (SpeechResult: string) => classifyScreening({ SpeechResult, Confidence: '0.9' }, old).status;
+    expect([r('İyiyim.'), r('iyiyim iyiyim'), r('evet iyiyim')]).toEqual(['OK', 'OK', 'UNCLEAR']);
   });
   it.each([
     [{ Digits: '1' }, 'OK', 'DTMF', '1'],
@@ -483,6 +490,11 @@ describe('classifyScreening (saf)', () => {
     [{ SpeechResult: 'hastayım', Confidence: '0.9' }, 'HELP', 'SPEECH', 'hasta'],
     [{ SpeechResult: 'kan var', Confidence: '0.9' }, 'HELP', 'SPEECH', 'kan'],
     [{ SpeechResult: 'İyiyim kızım', Confidence: '0.8' }, 'OK', 'SPEECH', 'iyiyim'],
+    [{ SpeechResult: 'Evet, çok iyiyim teşekkür ederim', Confidence: '0.8' }, 'OK', 'SPEECH', 'iyiyim'],
+    // T-113 (S-B-102): listede olmayan her sözcük operatöre düşürür.
+    [{ SpeechResult: 'iyiyim ama başım dönüyor', Confidence: '0.9' }, 'UNCLEAR', 'SPEECH', null],
+    [{ SpeechResult: 'iyiyim diyemem', Confidence: '0.9' }, 'UNCLEAR', 'SPEECH', null],
+    [{ SpeechResult: 'iyiyimdir', Confidence: '0.9' }, 'UNCLEAR', 'SPEECH', null],
     [{ SpeechResult: 'iyi değilim', Confidence: '0.9' }, 'HELP', 'SPEECH', 'değil'],
     [{ SpeechResult: 'evet ama yardım lazım', Confidence: '0.9' }, 'HELP', 'SPEECH', 'yardım'],
     [{ SpeechResult: 'Hayır', Confidence: '0.2' }, 'HELP', 'SPEECH', 'hayır'],

@@ -29,6 +29,8 @@ export interface AutoVoiceScreening {
   phrase: string;
   acceptIf: string[];
   helpIf?: string[];
+  /** Kabul sözünün yanında zararsız sayılan sözcükler (T-113); başka sözcük varsa operatör. */
+  harmlessWords?: string[];
   acceptDigits?: string[];
   /** Yardım tuşları (varsayılan 2). */
   helpDigits?: string[];

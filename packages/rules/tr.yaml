@@ -1,6 +1,6 @@
 # 03-teknik-mimari.md "Kural paketi" — Türkiye varsayılanları (v1.0)
 country: TR
-version: 11
+version: 12
 # D-06 öğrenme modu (T-070): kişi oluşturulunca 30 gün; günlük iş son 14 güne bakar, en az 7 gün veri ister.
 learning: { days: 30, historyDays: 14, minDays: 7, inactivityPercentile: 95 }
 # D-07 yanlış alarm (T-071): 30 günde 3. yanlış alarmda aileye eşik önerisi + konsolda eşik görüşmesi (CALLBACK P4).
@@ -202,6 +202,8 @@ rules:
     # D-12 (T-072): soru cevapsızsa operatörden önce kişiye sesli arama; "iyiyim" ya da 1 → OK, diğer → kuyruk.
     # T-106: "evet" kabul değildir (telefonu "Evet, buyurun" diye açan kişi iyi olduğunu söylemiş sayılmaz). Yardım
     # sözleri kabulden önce bakılır. speech: false → konuşma tanıma sağlayıcıya gitmez, yalnız tuş.
+    # T-113: kabul sözünün yanında harmlessWords dışında bir sözcük varsa ("iyiyim diyemem", "iyiyim ama başım
+    # dönüyor") cevap operatöre düşer. "ama", "yok", "sayılır" gibi sözler bu listeye girmez.
     autoVoiceScreening: &screening
       enabled: true
       phrase: V-SCREEN-ASK
@@ -224,6 +226,36 @@ rules:
         - fena
         - hasta
         - kan
+      harmlessWords:
+        &harmlessWords [
+          evet,
+          alo,
+          efendim,
+          buyurun,
+          merhaba,
+          ben,
+          çok,
+          gayet,
+          tamam,
+          tabii,
+          teşekkür,
+          teşekkürler,
+          ederim,
+          sağ,
+          sağol,
+          sağolun,
+          ol,
+          olun,
+          şükür,
+          hamdolsun,
+          kızım,
+          oğlum,
+          evladım,
+          yavrum,
+          canım,
+          hanım,
+          bey,
+        ]
       acceptDigits: ['1']
       helpDigits: ['2']
       minConfidence: 0.6
@@ -302,6 +334,7 @@ rules:
         - fena
         - hasta
         - kan
+      harmlessWords: *harmlessWords
       acceptDigits: ['1']
       helpDigits: ['2']
       minConfidence: 0.6
