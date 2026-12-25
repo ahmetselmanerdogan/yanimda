@@ -397,6 +397,8 @@ export const inboundCall = telephonySchema.table('inbound_call', {
   /** 0043: bağlanamayan arayanın numarası, yalnız şifreli ve en çok 24 saat (`caller_expires_at`). */
   callerEnc: text('caller_enc'),
   callerExpiresAt: timestamptz('caller_expires_at'),
+  /** 0043: arayan numara birden çok korunan kişide kayıtlıysa adaylar; operatör seçer (`caller_expires_at`). */
+  candidateIds: text('candidate_ids').array(),
   callback: jsonb('callback').$type<InboundCallback>(),
 });
 
@@ -762,6 +764,8 @@ export const supervisorAlert = eventSchema.table('supervisor_alert', {
   at: timestamptz('at').notNull(),
   ackedAt: timestamptz('acked_at'),
   ackedBy: text('acked_by'),
+  /** 0043: olayı olmayan alarm uyarısında aranacak kişi. */
+  protectedPersonId: text('protected_person_id'),
 });
 
 /** 0024: personel web push aboneliği (amir uyarıları). */

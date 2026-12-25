@@ -32,6 +32,8 @@ export interface AlertView {
   eventId: string;
   eventType: string;
   operatorId: string | null;
+  /** 0043: olayı olmayan alarm uyarısında aranacak kişi (O-ALARM-NO-EVENT). */
+  protectedPersonId: string | null;
   at: string;
   ackedAt: string | null;
   ackedBy: string | null;
@@ -79,6 +81,7 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
         eventId: a.eventId,
         eventType: a.eventType,
         operatorId: a.operatorId ?? null,
+        protectedPersonId: a.protectedPersonId ?? null,
         at: new Date(a.at),
       })
       .onConflictDoNothing();
@@ -147,6 +150,7 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
       eventId: r.eventId,
       eventType: r.eventType,
       operatorId: r.operatorId,
+      protectedPersonId: r.protectedPersonId,
       at: r.at.toISOString(),
       ackedAt: r.ackedAt?.toISOString() ?? null,
       ackedBy: r.ackedBy,

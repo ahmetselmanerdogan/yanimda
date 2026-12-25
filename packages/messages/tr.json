@@ -649,9 +649,17 @@
     "channel": "console",
     "text": "İşlenemeyen alarm: olay elle açıldı. Kişiyi hemen arayın."
   },
+  "O-ALARM-NO-EVENT": {
+    "channel": "console",
+    "text": "Alarm geldi ama olay açılamadı. Kişiyi hemen arayın."
+  },
   "O-INBOUND-WAITING": {
     "channel": "console",
     "text": "Gelen arama 1 dakikadır bekliyor."
+  },
+  "O-INBOUND-AMBIGUOUS-LOST": {
+    "channel": "console",
+    "text": "Birden çok kişide kayıtlı numara aradı, bağlanamadan kapattı. Cevapsız aramalardan hemen geri arayın."
   },
   "O-CPAAS-DOWN": {
     "channel": "console",

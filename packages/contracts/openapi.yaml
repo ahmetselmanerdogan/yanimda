@@ -1510,7 +1510,8 @@ paths:
       description: |
         Her supervisor.alert (O-LOCK-LOST, O-DISPATCH-NO-ARRIVAL / OPEN / ESCALATE, O-CLOSE-NO-112,
         O-CLOSE-UNREACHABLE-NO-112, O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED,
-        O-WELLNESS-MISSED, T-102 O-ALARM-DLQ, O-INBOUND-WAITING, O-CLOSE-UNVERIFIED, O-CPAAS-DOWN (eventId
+        O-WELLNESS-MISSED, T-102 O-ALARM-DLQ, O-ALARM-NO-EVENT (olay açılamadı: eventId `signal:<anahtar>`, aranacak kişi
+        `protectedPersonId`; olay açılana dek 5 dakikada bir), O-INBOUND-AMBIGUOUS-LOST, O-INBOUND-WAITING, O-CLOSE-UNVERIFIED, O-CPAAS-DOWN (eventId
         `partner:cpaas`, eventType PARTNER), T-085 O-OEM-LATENCY — eventId `partner:<kod>`, eventType PARTNER) çekirdek şeritten kaydedilir; tekrar teslim tekilleştirilir. O-QUEUE-UNCLAIMED: kuyrukta
         önceliğin üstlenme hedefi (P1 10 sn, P2 30 sn, P3 120 sn, P4 600 sn) aşılınca kuyruğa her girişte bir kez.
         O-P1-UNCLAIMED (T-087, docs/07 S5.3): gerçek P1 kuyruğa girişten ladder.unclaimedSupervisorSec (90 sn) sonra

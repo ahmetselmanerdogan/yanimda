@@ -679,7 +679,6 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
   /** Outbox işçisi SOS / düşme sinyalini işleyemedi: ham olay. Hata fırlatırsa işçi satırı elinde tutar. */
   private async onDeadAlarm(s: Signal) {
     if (s.kind !== 'SOS' && s.kind !== 'FALL') return;
-    alarmDlq.inc({ kind: s.kind });
     await this.raiseDirect(s.kind, {
       protectedPersonId: s.protectedPersonId,
       sourceId: s.idempotencyKey,
@@ -688,6 +687,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       deviceId: s.deviceId,
       signalAt: await this.pressedAt(s),
     });
+    alarmDlq.inc({ kind: s.kind }); // açılamayan ham olay 30 sn'de bir denenir: her denemede sayılmaz
   }
 
   /** Basış anı, cihaz saatinin kayması düşülerek. Kayma okunamazsa cihazın bildirdiği an kullanılır (alarm beklemez). */

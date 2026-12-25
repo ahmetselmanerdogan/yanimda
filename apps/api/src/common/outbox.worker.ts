@@ -90,13 +90,17 @@ class Blocked {
   }
 }
 
+type DeadAlarm = Pick<Signal, 'kind' | 'idempotencyKey' | 'protectedPersonId'>;
+type DeadEvent = Pick<typeof event.$inferSelect, 'id' | 'type' | 'state'>;
 /** İşlenemeyen SOS / düşme: ham olay açılacak sinyal (kişi ve anahtar varsa). */
-function deadAlarmOf(row: Row): (Partial<Signal> & Pick<Signal, 'kind' | 'idempotencyKey'>) | null {
+function deadAlarmOf(row: Row): DeadAlarm | null {
   const s = signalOf(row);
   return s && (s.kind === 'SOS' || s.kind === 'FALL') && s.idempotencyKey && s.protectedPersonId ? (s as Signal) : null;
 }
 /** Ham olay da açılamadıysa satır bu aralıkla yeniden denenir. */
 const RAW_RETRY_MS = 30_000;
+/** Ham olay açılamadıkça amir uyarısı bu aralıkla yinelenir. */
+const RAW_ALERT_REPEAT_MS = 5 * 60_000;
 
 /** Kira 1: eski tek işçi kirası; bölümlü işçiler onu bu sahiple sonsuza dek tutar (deploy çiti, 0038). */
 const FENCE_OWNER = 'partitioned';
@@ -124,8 +128,9 @@ const FENCE_OWNER = 'partitioned';
  *   (transient_attempts): en çok 30 sn geri çekilmeyle ~1 saat denenir, sonra DLQ (yanlış sınıflanmış kalıcı hata
  *   core şeridini sonsuza dek tıkamasın). Bekleyen satır OutboxStalled uyarısını tetikler.
  * - T-102: işlenemeyen SOS / düşme sessizce DLQ'ya gitmez. Olay motoru kapsama okumadan ham olay açar (`signal.dead`),
- *   aynı transaction'da DLQ satırı ve amir uyarısı (O-ALARM-DLQ) yazılır. Ham olay da açılamazsa amir uyarılır, satır
- *   elde tutulur ve 30 sn arayla yeniden denenir (en çok transientMaxAttempts).
+ *   aynı transaction'da DLQ satırı ve amir uyarısı (O-ALARM-DLQ) yazılır. Ham olay da açılamazsa satır olaysız DLQ'ya
+ *   gitmez: elde tutulur, 30 sn arayla sınırsız denenir; amir kişi kimliğiyle uyarılır (O-ALARM-NO-EVENT, 5 dk'da
+ *   bir). Elde tutulan satır kişinin sonraki satırlarını bekletmez (ikinci basışı işlensin).
  * - last_error yalnız hata adı + kodu (safeErrorDetail): Drizzle mesajındaki sorgu parametreleri PII içerebilir.
  * - En az bir kez teslim: teslim ile işaretleme arasında süreç ölürse satır yeniden teslim edilir.
  * - Teslim transaction dışında: aboneler kendi transaction'larını açar, işçi bağlantı tutmaz (havuz 1 olsa da çalışır).
@@ -483,7 +488,8 @@ export class OutboxWorker {
       if (!(await this.keepLease(p))) return { delivered, lost: true }; // kira kaybedildi (çok uzun tur)
       const now = this.now();
       if (row.nextAttemptAt > now) {
-        blocked.add(row); // anahtarın baştaki satırı geri çekilmede: sıra korunur
+        // Anahtarın baştaki satırı geri çekilmede: sıra korunur. Ham olayı bekleyen alarm sırayı tutmaz.
+        if (!(deadAlarmOf(row) && this.exhausted(row))) blocked.add(row);
         continue;
       }
       try {
@@ -507,30 +513,24 @@ export class OutboxWorker {
         const attempts = row.attempts + (transient ? 0 : 1);
         const transientAttempts = row.transientAttempts + (transient ? 1 : 0);
         const lastError = `${transient ? '[geçici] ' : ''}${safeErrorDetail(e)}`.slice(0, 1000);
-        if (transient ? transientAttempts >= this.transientMaxAttempts : attempts >= this.maxAttempts) {
+        if (this.exhausted({ attempts, transientAttempts })) {
           const total = attempts + transientAttempts;
           const alarm = deadAlarmOf(row);
-          const raised = alarm ? await this.raiseDead(row.envelope as KafkaEnvelope<Signal>) : true;
-          if (alarm && !raised && total < this.transientMaxAttempts) {
-            await this.db.transaction(async (tx) => {
-              await this.alertDead(tx, alarm, now);
-              await tx
-                .update(outbox)
-                .set({
-                  attempts,
-                  // Sayaç ilerler: ham olay hiç açılamazsa satır sonsuza dek dönmez.
-                  transientAttempts: transient ? transientAttempts : transientAttempts + 1,
-                  lastError,
-                  nextAttemptAt: new Date(now.getTime() + RAW_RETRY_MS),
-                })
-                .where(eq(outbox.id, row.id));
-            });
-            this.log.error(`Outbox #${row.id}: ${alarm.kind} için ham olay da açılamadı; amir uyarıldı, denenecek`);
-            blocked.add(row);
+          const raised = alarm ? await this.raiseDead(row.envelope as KafkaEnvelope<Signal>, alarm) : null;
+          if (alarm && !raised) {
+            // Önce satır geri çekilir: uyarı yazılamasa da (olay tabloları bozuk olabilir) tur sürer, satır kaybolmaz.
+            await this.db
+              .update(outbox)
+              .set({ attempts, transientAttempts, lastError, nextAttemptAt: new Date(now.getTime() + RAW_RETRY_MS) })
+              .where(eq(outbox.id, row.id));
+            this.log.error(`Outbox #${row.id}: ${alarm.kind} için ham olay da açılamadı; satır elde, denenecek`);
+            await this.alertNoEvent(alarm, now).catch((err) =>
+              this.log.error(`Outbox #${row.id}: amir uyarısı yazılamadı: ${safeError(err)}`),
+            );
             continue;
           }
           await this.db.transaction(async (tx) => {
-            if (alarm) await this.alertDead(tx, alarm, now);
+            if (alarm && raised) await this.alertRaised(tx, alarm, raised, now);
             await tx.insert(outboxDlq).values({
               id: row.id,
               topic: row.topic,
@@ -558,35 +558,62 @@ export class OutboxWorker {
     return { delivered, lost: false };
   }
 
-  /** Olay motoru (signal.dead abonesi) ham olayı açar; aynı sinyal ikinci kez olay açmaz. Hata verirse false. */
-  private async raiseDead(envelope: KafkaEnvelope<Signal>): Promise<boolean> {
+  /** Olağan denemeler bitti: satır DLQ'ya gider; alarmda bundan sonra her turda ham olay da denenir. */
+  private exhausted(r: { attempts: number; transientAttempts: number }): boolean {
+    return r.attempts >= this.maxAttempts || r.transientAttempts >= this.transientMaxAttempts;
+  }
+
+  /**
+   * Olay motoru (signal.dead abonesi) ham olayı açar; aynı sinyal ikinci kez olay açmaz. Sinyalin olayı gerçekten
+   * varsa onu döner; açılamadıysa ya da okunamıyorsa null.
+   */
+  private async raiseDead(envelope: KafkaEnvelope<Signal>, s: DeadAlarm): Promise<DeadEvent | null> {
     try {
       await this.bus.deliver(TOPICS.signalDead, envelope, 'core');
-      return true;
     } catch (e) {
       this.log.error(`Ham olay açılamadı: ${safeError(e)}`);
-      return false;
+    }
+    try {
+      const [ev] = await this.db
+        .select({ id: event.id, type: event.type, state: event.state })
+        .from(event)
+        .where(arrayContains(event.sourceSignalIds, [s.idempotencyKey]))
+        .orderBy(desc(event.createdAt))
+        .limit(1);
+      return ev ?? null;
+    } catch (e) {
+      this.log.error(`Ham olay okunamadı: ${safeError(e)}`);
+      return null;
     }
   }
 
-  /** Amir uyarısı (sinyal başına bir): olay açıldıysa ona, açılamadıysa sinyalin kendisine bağlı. */
-  private async alertDead(tx: Tx, s: Pick<Signal, 'kind' | 'idempotencyKey'>, now: Date) {
-    const [ev] = await tx
-      .select({ id: event.id, type: event.type, state: event.state })
-      .from(event)
-      .where(arrayContains(event.sourceSignalIds, [s.idempotencyKey]))
-      .orderBy(desc(event.createdAt))
-      .limit(1);
-    if (ev?.state === 'CLOSED') return; // alarm daha önce işlenmiş ve kapanmış: "hemen arayın" yanıltır
-    const outboxBus = this.outboxBus;
-    if (!outboxBus) return;
-    await raiseSupervisorAlert(tx, outboxBus, {
+  /** Amir uyarısı: işlenemeyen alarm olay oldu (sinyal başına bir). */
+  private async alertRaised(tx: Tx, s: DeadAlarm, ev: DeadEvent, now: Date) {
+    if (ev.state === 'CLOSED' || !this.outboxBus) return; // işlenmiş ve kapanmış alarmda "hemen arayın" yanıltır
+    await raiseSupervisorAlert(tx, this.outboxBus, {
       code: 'O-ALARM-DLQ',
-      eventId: ev?.id ?? `signal:${s.idempotencyKey}`,
-      eventType: (ev?.type ?? s.kind) as EventType,
+      eventId: ev.id,
+      eventType: ev.type as EventType,
+      protectedPersonId: s.protectedPersonId,
       at: now.toISOString(),
       dedupeKey: `alarm-dlq:${s.idempotencyKey}`,
     });
+  }
+
+  /** Amir uyarısı: olay açılamadı. Kişi kimliği taşır (amir kişiyi bulup arar); açılana dek yinelenir. */
+  private async alertNoEvent(s: DeadAlarm, now: Date) {
+    const outboxBus = this.outboxBus;
+    if (!outboxBus) return;
+    await this.db.transaction((tx) =>
+      raiseSupervisorAlert(tx, outboxBus, {
+        code: 'O-ALARM-NO-EVENT',
+        eventId: `signal:${s.idempotencyKey}`,
+        eventType: s.kind as EventType,
+        protectedPersonId: s.protectedPersonId,
+        at: now.toISOString(),
+        dedupeKey: `alarm-no-event:${s.idempotencyKey}:${Math.floor(now.getTime() / RAW_ALERT_REPEAT_MS)}`,
+      }),
+    );
   }
 
   /** Side: abone başına sıralı teslim; teslim edilen satır sayısı. Eş zamanlı çağrılar aynı turu paylaşır. */

@@ -531,6 +531,8 @@ export interface SupervisorAlert {
   /** Olay türü; ortak uyarısında PARTNER (konsol O-TYPE-PARTNER). */
   eventType: EventType | 'PARTNER';
   operatorId?: string;
+  /** T-102: olayı olmayan uyarıda (O-ALARM-NO-EVENT; eventId `signal:<anahtar>`) aranacak kişi. */
+  protectedPersonId?: string;
   at: string;
 }
 

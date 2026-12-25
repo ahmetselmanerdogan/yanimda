@@ -78,10 +78,10 @@ describe('OutboxWorker core: geçici hata DLQ bütçesini tüketmez', () => {
   it('geçici hata da sonsuza dek kuyruğu tıkamaz: transientMaxAttempts sonra DLQ, kuyruk ilerler', async () => {
     const seen: string[] = [];
     h.bus.subscribe<Signal>('signal.received', (e) => {
-      if (e.payload.kind === 'SOS') throw transient();
+      if (e.payload.kind === 'BATTERY') throw transient(); // SOS / düşme olaysız DLQ'ya gitmez (aşağıda)
       seen.push(e.payload.kind);
     });
-    await h.signals.accept([sig('SOS'), sig('HEARTBEAT')]);
+    await h.signals.accept([sig('BATTERY', { value: 50 }), sig('HEARTBEAT')]);
     let t = Date.now();
     for (let i = 0; i < 8; i++) {
       t += 10 * 60_000;
@@ -120,7 +120,7 @@ describe('OutboxWorker core: geçici hata DLQ bütçesini tüketmez', () => {
       if (n <= 3) throw transient();
       throw new TypeError('zehirli mesaj');
     });
-    await h.signals.accept([sig('SOS')]);
+    await h.signals.accept([sig('HEARTBEAT')]);
     let t = Date.now();
     for (let i = 0; i < 7; i++) {
       t += 10 * 60_000;
@@ -168,7 +168,7 @@ describe('OutboxWorker last_error: PII yok', () => {
     h.bus.subscribe('signal.received', () => {
       throw drizzleErr();
     });
-    await h.signals.accept([sig('FALL')]);
+    await h.signals.accept([sig('HEARTBEAT')]);
     let t = Date.now();
     t += 10 * 60_000;
     await h.worker({ now: () => new Date(t) }).drain();
@@ -263,6 +263,12 @@ describe('T-102: işlenemeyen SOS / düşme ham olay olur', () => {
     h.rows<{ code: string; event_id: string; dedupe_key: string }>(
       "SELECT code, event_id, dedupe_key FROM event.supervisor_alert WHERE code = 'O-ALARM-DLQ'",
     );
+  /** Olay açılamadı uyarıları: kişiyi bulduran veriyle. */
+  const noEvent = () =>
+    h.rows<{ event_id: string; protected_person_id: string | null; at: Date }>(
+      "SELECT event_id, protected_person_id, at FROM event.supervisor_alert WHERE code = 'O-ALARM-NO-EVENT' ORDER BY at",
+    );
+  type Creating = { create(...a: unknown[]): Promise<boolean> };
   const run = async (rounds: number, opts = {}) => {
     let t = Date.now();
     for (let i = 0; i < rounds; i++) {
@@ -294,6 +300,7 @@ describe('T-102: işlenemeyen SOS / düşme ham olay olur', () => {
       expect(await alerts()).toEqual([
         { code: 'O-ALARM-DLQ', event_id: all[0]!.id, dedupe_key: `alarm-dlq:${s.idempotencyKey}` },
       ]);
+      expect(await noEvent()).toEqual([]);
       const [pub] = await h.rows<{ n: number }>(
         "SELECT count(*)::int AS n FROM event.outbox WHERE topic = 'supervisor.alert'",
       );
@@ -318,34 +325,105 @@ describe('T-102: işlenemeyen SOS / düşme ham olay olur', () => {
     expect(await alerts()).toEqual([]);
   });
 
-  it('ham olay da açılamazsa amir uyarılır, satır elde kalır ve düzelince olay açılır', async () => {
+  it('ham olay da açılamazsa satır elde kalır; uyarı kişiyi taşır ve yinelenir, olay açılınca gerçek olayla ikinci uyarı düşer', async () => {
     const events = brokenDecision();
-    const inner = events as unknown as { create(...a: unknown[]): Promise<boolean> };
+    const inner = events as unknown as Creating;
     const create = inner.create.bind(events);
     inner.create = () => Promise.reject(new Error('olay tablosu yok'));
-    const s = sig('SOS');
+    const s = sig('SOS', { protectedPersonId: 'pp-lost' });
     await h.signals.accept([s]);
     await run(7);
     expect(await dlqCount()).toBe(0);
-    expect(await alerts()).toEqual([
-      { code: 'O-ALARM-DLQ', event_id: `signal:${s.idempotencyKey}`, dedupe_key: `alarm-dlq:${s.idempotencyKey}` },
-    ]);
+    expect(await alerts()).toEqual([]); // "olay elle açıldı" denmez: olay yok
+    const first = await noEvent();
+    expect(first.length).toBeGreaterThan(1);
+    expect(first[0]).toMatchObject({ event_id: `signal:${s.idempotencyKey}`, protected_person_id: 'pp-lost' });
+    const [pub] = await h.rows<{ payload: Record<string, unknown> }>(
+      "SELECT envelope -> 'payload' AS payload FROM event.outbox WHERE topic = 'supervisor.alert' ORDER BY id LIMIT 1",
+    );
+    expect(pub!.payload).toMatchObject({ code: 'O-ALARM-NO-EVENT', protectedPersonId: 'pp-lost' });
+
     inner.create = create;
     await h.worker({ now: () => new Date(Date.now() + 24 * 3600_000) }).drain();
-    expect((await events.all()).map((e) => [e.type, e.state])).toEqual([['SOS', 'OPERATOR_QUEUE']]);
+    const [ev] = await events.all();
+    expect(ev).toMatchObject({ type: 'SOS', state: 'OPERATOR_QUEUE' });
     expect(await dlqCount()).toBe(1);
+    expect(await alerts()).toEqual([
+      { code: 'O-ALARM-DLQ', event_id: ev!.id, dedupe_key: `alarm-dlq:${s.idempotencyKey}` },
+    ]);
   });
 
-  it('ham olay hiç açılamazsa satır sonsuza dek dönmez: deneme sınırında DLQ', async () => {
-    h.bus.subscribe('signal.dead', () => {
-      throw new Error('kalıcı');
-    });
+  it.each([
+    ['kalıcı', () => new Error('kalıcı')],
+    ['geçici', transient],
+  ])(
+    '%s hatada deneme sınırı ne kadar aşılırsa aşılsın olaysız DLQ yok; uyarı en çok 5 dakikada bir',
+    async (_n, fail) => {
+      for (const topic of ['signal.dead', 'signal.received'])
+        h.bus.subscribe(topic, () => {
+          throw fail();
+        });
+      await h.signals.accept([sig('SOS')]);
+      let t = Date.now();
+      for (let i = 0; i < 60; i++) {
+        t += 60_000;
+        await h.worker({ now: () => new Date(t), transientMaxAttempts: 5 }).drain();
+      }
+      expect(await dlqCount()).toBe(0);
+      expect((await outboxRow())!.next_attempt_at.getTime()).toBe(t + 30_000);
+      const n = (await noEvent()).length;
+      expect(n).toBeGreaterThanOrEqual(10);
+      expect(n).toBeLessThanOrEqual(13);
+    },
+  );
+
+  it('signal.dead hata vermeden döner ama olay yoksa satır yine elde kalır', async () => {
     h.bus.subscribe('signal.received', () => {
       throw new Error('kalıcı');
     });
+    await h.signals.accept([sig('FALL')]);
+    await run(8);
+    expect(await dlqCount()).toBe(0);
+    expect((await noEvent()).length).toBeGreaterThan(0);
+  });
+
+  it('elde tutulan alarm kişinin sonraki alarmlarını ve sinyallerini bekletmez', async () => {
+    const seen: string[] = [];
+    let bad = '';
+    h.bus.subscribe<Signal>('signal.received', (e) => {
+      if (e.payload.idempotencyKey === bad) throw new Error('bozuk satır');
+      seen.push(e.payload.kind);
+    });
+    const s = sig('SOS');
+    bad = s.idempotencyKey;
+    await h.signals.accept([s]);
+    await run(6);
+    await h.signals.accept([sig('FALL'), sig('HEARTBEAT')]);
+    await h.worker().drain(); // elde tutulan satır geri çekilmede
+    expect(seen).toEqual(['FALL', 'HEARTBEAT']);
     await h.signals.accept([sig('SOS')]);
-    await run(12, { transientMaxAttempts: 10 });
-    expect(await dlqCount()).toBe(1);
-    expect(await alerts()).toHaveLength(1);
+    await run(1); // elde tutulan satır yine hata verirken
+    expect(seen).toEqual(['FALL', 'HEARTBEAT', 'SOS']);
+    expect(await dlqCount()).toBe(0);
+  });
+
+  it('uyarı yazılamazsa satır yine geri çekilir, başka kişinin alarmı işlenir', async () => {
+    const seen: string[] = [];
+    h.bus.subscribe<Signal>('signal.received', (e) => {
+      if (e.payload.protectedPersonId === 'pp-1') throw new Error('kalıcı');
+      seen.push(e.payload.protectedPersonId);
+    });
+    await h.signals.accept([sig('SOS')]);
+    await run(4);
+    await h.pg.exec('ALTER TABLE event.supervisor_alert RENAME TO supervisor_alert_x');
+    try {
+      await run(1);
+      await h.signals.accept([sig('SOS', { protectedPersonId: 'pp-2' })]);
+      await run(1);
+    } finally {
+      await h.pg.exec('ALTER TABLE event.supervisor_alert_x RENAME TO supervisor_alert');
+    }
+    expect(seen).toEqual(['pp-2']);
+    expect(await dlqCount()).toBe(0);
   });
 });

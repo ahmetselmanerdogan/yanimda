@@ -28,6 +28,7 @@ export async function raiseSupervisorAlert(
       eventId: alert.eventId,
       eventType: alert.eventType,
       operatorId: alert.operatorId ?? null,
+      protectedPersonId: alert.protectedPersonId ?? null,
       at: new Date(alert.at),
     })
     .onConflictDoNothing()
