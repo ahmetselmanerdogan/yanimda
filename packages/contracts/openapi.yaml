@@ -1890,7 +1890,7 @@ paths:
       summary: Kalıcı amir uyarıları (open=1 → görülmemişler), en yeni önce
       description: |
         Her supervisor.alert (O-LOCK-LOST, O-DISPATCH-REMIND / OPEN / ESCALATE, O-CLOSE-NO-112,
-        O-CLOSE-UNREACHABLE-NO-112, O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED,
+        O-CLOSE-UNREACHABLE-NO-112, O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED, T-113 O-P2-UNCLAIMED, O-112-UNREACHED, O-DISPATCH-CANCELED,
         O-WELLNESS-MISSED (arama hiç başlamadıysa eventId null), T-102 O-ALARM-DLQ, O-ALARM-NO-EVENT (olay açılamadı: eventId `signal:<anahtar>`, aranacak kişi
         `protectedPersonId`; olay açılana dek 5 dakikada bir), O-INBOUND-AMBIGUOUS-LOST, O-INBOUND-WAITING, O-CLOSE-UNVERIFIED, O-CPAAS-DOWN (eventId
         `partner:cpaas`, eventType PARTNER), T-085 O-OEM-LATENCY — eventId `partner:<kod>`, eventType PARTNER) çekirdek şeritten kaydedilir; tekrar teslim tekilleştirilir. O-QUEUE-UNCLAIMED: kuyrukta
@@ -1898,7 +1898,10 @@ paths:
         O-P1-UNCLAIMED (T-087, docs/07 S5.3): gerçek P1 ladder.unclaimedSupervisorSec (90 sn) sonra hâlâ
         üstlenilmemiş → amir çağrılır (web push, nöbetçi telefonu), üstlenilene kadar 60 sn'de bir. Bekleme süreleri
         kuyruğa ilk girişten (yükseltmede escalatedAt) sayılır; kuyruğa geri dönüş sıfırlamaz.
-        T-104 kalıcı uyarılar (persistent): O-112-DEADLINE, O-FIRST-CALL-LATE, O-EMERGENCY-NO-112, O-NO-OPERATOR.
+        O-P2-UNCLAIMED (T-113): P2 ladder.unclaimedP2Sec (300 sn) üstlenilmedi, aynı aralıkla yinelenir. O-112-UNREACHED:
+        aynı olayda 112'ye ikinci ve sonraki her başarısız denemede bir kez. O-DISPATCH-CANCELED: 112 süreci iptal edildi.
+        T-104 kalıcı uyarılar (persistent): O-112-DEADLINE, O-FIRST-CALL-LATE, O-EMERGENCY-NO-112, O-NO-OPERATOR; T-113
+        O-DISPATCH-ESCALATE (30 dk'da bir yenisi yazılır, önceki çözülür).
         "Gördüm" bunları kapatmaz; koşul bitince resolvedAt dolar ve açık listeden çıkar. O-OPERATOR-OVERLOAD: bir
         operatörde ladder.maxOpenPerOperator (2) üstünde açık P1/P2.
         WS `alert` SUPERVISOR/ADMIN'e; sahipsiz iş ve servis durumu (O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED, O-NO-OPERATOR …)

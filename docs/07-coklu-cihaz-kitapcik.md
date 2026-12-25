@@ -153,7 +153,7 @@ Gece takılı bir kolye veya saat seviyeyi TAM tutar; bugünkü kod bunu ifade e
 
 **S3.6 — "İyiyim" (iptal) hangi cihazdan kabul edilir?** Alarmı açan cihazdan, takılı herhangi bir A sınıfı cihazdan veya telefonda özel "İyiyim" ekranına dokunulunca; soru penceresi içinde ve soru açıldıktan sonra gelmek şartıyla. Aile uygulamasından ve B/C sınıfından asla. Doğrulanmış bir düşme başka bir cihazdan iptal edildiyse olay kapanır ama aynı gün P4 takip araması planlanır (ucuz sigorta).
 
-**S3.7 — Konum hangi cihazdan alınır?** En taze ve en doğru olan: 2 dk'dan yeni GPS önce, telefonun ağ konumu en son. Açık P1/P2 olay süresince konum 60 sn'de bir yeniden birleştirilir.
+**S3.7 — Konum hangi cihazdan alınır?** En taze ve en doğru olan: 2 dk'dan yeni GPS önce, telefonun ağ konumu en son. Açık P1/P2 olay süresince konum 60 sn'de bir yeniden birleştirilir. _Uygulama (T-113):_ olayın konumu 60 sn'den eskiyse sistem konum verebilen cihazlardan 60 sn'de bir konum ister (`ladder.locate`), taze konum gelince durur, kuyruğa girişten 15 dk sonra bırakır. Bu konumu yalnız operatör görür; aileye gizlenen konum gizli kalır.
 
 ## 4. Şarj ve pil
 
@@ -228,7 +228,7 @@ Kişiye yönelik denemeler en fazla \~75 sn sürer; ardından yakınlar ve anaht
 
 "Aile yolda" demek 112'yi durdurmaz; aile kişiye bizzat ulaştıysa durur. Yakının, komşunun ya da anahtar sahibinin "iyidir" demesi de ancak kişinin yanındaysa teyittir; uzaktan söylenirse zincir sürer (T-105). "İyi" teyidinden sonra durum kötüleşirse operatör yine doğrudan 112'ye geçebilir (gerekçe zorunlu). 112'ye anahtar sahibinin varma süresi ve kapı notu okunur; kapıyı kırma kararı 112'nindir. Mevcut kural sürer: 112 aranmadan "ulaşılamadı" kapanış amire uyarı üretir.
 
-**S5.3 — Operatör olayı hiç üstlenmezse?** 90 sn'de amir çağrılır. 180 sn'de hâlâ üstlenilmemişse (öneri, kararı sizde) sistem 1. yakını sesli mesajla arar: "Acil durum; lütfen 112'yi arayın." Üstlenilmemiş bir P1 hizmet hatasıdır ve sessizlik bu mesajdan kötüdür. _Uygulama (T-104):_ ilk sahip kararı kapalıydı, kurul açtı (`ladder.unclaimedVoiceContact.enabled: true`). Amir uyarısı üstlenilene kadar 60 sn'de bir yinelenir, nöbetçi telefonu aranır; 180 sn'de aileye `F-NO-OPERATOR` gider (kişiye bu arada ulaşıldıysa gitmez).
+**S5.3 — Operatör olayı hiç üstlenmezse?** 90 sn'de amir çağrılır. 180 sn'de hâlâ üstlenilmemişse (öneri, kararı sizde) sistem 1. yakını sesli mesajla arar: "Acil durum; lütfen 112'yi arayın." Üstlenilmemiş bir P1 hizmet hatasıdır ve sessizlik bu mesajdan kötüdür. _Uygulama (T-104):_ ilk sahip kararı kapalıydı, kurul açtı (`ladder.unclaimedVoiceContact.enabled: true`). Amir uyarısı üstlenilene kadar 60 sn'de bir yinelenir, nöbetçi telefonu aranır; 180 sn'de aileye `F-NO-OPERATOR` gider (kişiye bu arada ulaşıldıysa gitmez). _T-113:_ üstlenilmeyen P2'de 300 sn'de bir amire `O-P2-UNCLAIMED` (`ladder.unclaimedP2Sec`); nöbetçi telefonu aranmaz.
 
 **S5.4 — Olay türüne göre merdiven nasıl değişir?**
 

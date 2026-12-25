@@ -476,8 +476,7 @@ describe('açık olayda konum', () => {
     expect((await konum(id))!.lat).toBe(41.7);
   });
 
-  // Ürün hatası: docs/07 S3.7 "60 sn'de bir" der; sunucuda açık P1/P2 için konum isteyen ya da yenileyen iş yok.
-  it.fails('S-A-114: açık SOS’ta konum bir dakika eskiyince sistem cihazdan yeni konum ister', async () => {
+  it('S-A-114: açık SOS’ta konum bir dakika eskiyince sistem cihazdan yeni konum ister', async () => {
     const { push, cihazlar } = await saatli();
     const id = await ac(h, 'SOS', KISI, { deviceId: SAAT, ...yer(41, 'GPS'), occurredAt: once(5) });
     await k.chain.claim(id, 'op-1');
@@ -489,6 +488,93 @@ describe('açık olayda konum', () => {
       await k.events.sweepProtection(an);
       await k.events.recoverOverdue(0);
     }
-    expect(LOCATE(push).length).toBeGreaterThan(0);
+    expect(LOCATE(push).map((m) => [m.deviceId, m.data.eventId])).toEqual([
+      [SAAT, id],
+      [SAAT, id],
+    ]);
+  });
+
+  describe('S-A-114: konum tazelemenin sınırları', () => {
+    const an = (sn: number) => new Date(Date.now() + sn * 1000);
+    const acik = async (tur = 'SOS', ek: Record<string, unknown> = yer(41, 'GPS')) => {
+      const { push, cihazlar } = await saatli();
+      const id = await ac(h, tur, KISI, { deviceId: SAAT, ...ek, occurredAt: once(5) });
+      const yeni = () => new LadderService(h.db, h.outbox, staticRules(PACK), cihazlar);
+      return { push, cihazlar, id, merdiven: yeni(), yeni };
+    };
+
+    it('iki API sunucusu aynı anda tarasa da cihaza tek istek gider', async () => {
+      const { push, merdiven, yeni } = await acik();
+      await Promise.all([merdiven.locate(an(61)), yeni().locate(an(61)), yeni().locate(an(62))]);
+      expect(LOCATE(push)).toHaveLength(1);
+    });
+
+    it('taze konum gelince durur; konum yeniden eskiyince sürer; 15 dk sonra bırakır', async () => {
+      const { push, id, merdiven } = await acik();
+      await merdiven.locate(an(61));
+      const yaz = (sn: number) =>
+        h.rows('UPDATE event.event SET location = location || $2::jsonb WHERE id = $1', [
+          id,
+          JSON.stringify({ at: an(sn).toISOString() }),
+        ]);
+      await yaz(120);
+      await merdiven.locate(an(125));
+      expect(LOCATE(push)).toHaveLength(1);
+      await merdiven.locate(an(185));
+      expect(LOCATE(push)).toHaveLength(2);
+      await merdiven.locate(an(15 * 60 + 5));
+      expect(LOCATE(push)).toHaveLength(2);
+    });
+
+    it('konumsuz açılan olayda da konum istenir', async () => {
+      const { push, merdiven } = await acik('SOS', {});
+      await merdiven.locate(an(1));
+      expect(LOCATE(push)).toHaveLength(1);
+    });
+
+    it('konum izni kapalı cihaza, test olayına, kapanan ve "iyi" teyitli olaya istek gitmez', async () => {
+      const { push, id, merdiven } = await acik();
+      const saglik = (perms: string[]) =>
+        h.rows('UPDATE device.device SET health = $2 WHERE id = $1', [SAAT, JSON.stringify({ missingPerms: perms })]);
+      await saglik(['android.permission.ACCESS_FINE_LOCATION']);
+      await merdiven.locate(an(61));
+      await saglik([]);
+      await h.rows('UPDATE event.event SET is_test = true WHERE id = $1', [id]);
+      await merdiven.locate(an(62));
+      for (const durum of ['CONFIRMED_OK', 'CLOSED']) {
+        await h.rows('UPDATE event.event SET is_test = false, state = $2 WHERE id = $1', [id, durum]);
+        await merdiven.locate(an(63));
+      }
+      expect(LOCATE(push)).toEqual([]);
+      await h.rows("UPDATE event.event SET state = 'DISPATCH' WHERE id = $1", [id]);
+      await merdiven.locate(an(64)); // ekip yoldayken konum hâlâ gerekli
+      expect(LOCATE(push)).toHaveLength(1);
+    });
+
+    it('push hatası amir uyarılarını etkilemez', async () => {
+      const { id } = await acik();
+      const bozuk = { command: () => Promise.reject(new Error('push yok')) } as unknown as DeviceService;
+      const merdiven = new LadderService(h.db, h.outbox, staticRules(PACK), bozuk);
+      expect(await merdiven.sweep(an(95))).toBeGreaterThan(0);
+      const [u] = await h.rows<{ n: string }>(
+        "SELECT count(*) AS n FROM event.supervisor_alert WHERE event_id = $1 AND code = 'O-P1-UNCLAIMED'",
+        [id],
+      );
+      expect(Number(u!.n)).toBe(1);
+    });
+
+    // Sonda: denetim kaydı testler arasında silinmez, buradaki satır aynı cihazın sonraki isteğini erteler.
+    it('operatör az önce konum istediyse sistem yinelemez', async () => {
+      const { push, id, merdiven } = await acik();
+      await h.rows(
+        `INSERT INTO audit.log (at, actor_kind, action, entity_type, entity_id, data)
+         VALUES ($1, 'OPERATOR', 'device.command', 'device', $2, $3)`,
+        [an(40).toISOString(), SAAT, JSON.stringify({ type: 'LOCATE', eventId: id })],
+      );
+      await merdiven.locate(an(61));
+      expect(LOCATE(push)).toHaveLength(0);
+      await merdiven.locate(an(101));
+      expect(LOCATE(push)).toHaveLength(1);
+    });
   });
 });

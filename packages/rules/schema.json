@@ -87,6 +87,22 @@
         },
         "awayFromHomeM": { "type": "integer", "minimum": 50, "maximum": 10000 },
         "p1OfflineSkipMin": { "type": "integer", "minimum": 15, "maximum": 240 },
+        "unclaimedP2Sec": {
+          "description": "T-113: üstlenilmeyen P2 → amire O-P2-UNCLAIMED; aynı aralıkla yinelenir",
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 3600
+        },
+        "locate": {
+          "description": "T-113 (docs/07 S3.7): açık P1/P2 olayda konum staleSec'ten eskiyse cihazlardan everySec aralıkla, kuyruğa girişten sonra en çok maxMin dk konum istenir (maxMin 0: kapalı)",
+          "type": "object",
+          "properties": {
+            "staleSec": { "type": "integer", "minimum": 30, "maximum": 600 },
+            "everySec": { "type": "integer", "minimum": 30, "maximum": 600 },
+            "maxMin": { "type": "integer", "minimum": 0, "maximum": 120 }
+          },
+          "additionalProperties": false
+        },
         "operatorPrompt": {
           "description": "T-089 operatörün \"Soru gönder\" komutu (olay türünün cihaz sorusu yoksa)",
           "type": "object",

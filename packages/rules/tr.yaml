@@ -23,6 +23,7 @@ call112DeadlineSec: { SOS: 180, FALL: 300, INACTIVITY: 1200 }
 #  autoAnswerSec: P1'de sesli cihaz bu sürede kendiliğinden cevaplar (yanınızdayız aramasında asla); sessiz kalan
 #  otomatik cevaplı aramayı operatör "Bağlandı, ses yok" (SILENT) diye girer: "cevap yok" değil olası acil durum
 #  unclaimedSupervisorSec: kuyrukta üstlenilmeyen P1 → amir çağrılır (O-P1-UNCLAIMED), 60 sn'de bir yinelenir
+#  unclaimedP2Sec (T-113): üstlenilmeyen P2 (hareketsizlik, yerinde kontrol) → amire O-P2-UNCLAIMED, aynı aralıkla yinelenir
 #  unclaimedVoiceContact: üstlenilmeyen ve kişiye ulaşılmamış P1'de aileye F-NO-OPERATOR (S5.3). İlk sahip kararı
 #  kapalıydı; T-104 kurulu açtı: operatör yokken ailenin haberi olmaması, gereksiz bir aramadan kötüdür. phrase: eski
 #  yalnız-ses metni (geriye uyum)
@@ -31,15 +32,19 @@ call112DeadlineSec: { SOS: 180, FALL: 300, INACTIVITY: 1200 }
 #   (T-105: yalnız konum 10 dk'dan yeni ve 100 m'den isabetliyse; yoksa adımlar atlanmaz)
 #  p1OfflineSkipMin (T-105): P1'de sesli cihaz ancak bu kadar dk'dır görülmediyse "çevrimdışı" diye atlanır; daha
 #  yakında görülen cihaz aranır
+#  locate (T-113, S3.7): açık P1/P2'de konum staleSec'ten eskiyse everySec'te bir cihazlardan konum istenir; taze konum
+#  gelince durur, kuyruğa girişten maxMin dk sonra bırakılır (pil). Yalnız operatöre; aileye gizlenen konum gizli kalır
 #  operatorPrompt (T-089, S7.1): operatörün "Soru gönder" komutu; olay türünün cihaz sorusu yoksa (SOS) bu metin ve süre
 #  deviceFallbackCallSec (T-103): SOS bu sürede sunucu onayı almazsa cihaz merkezi arar (config `emergency.afterSec`)
 ladder:
   autoAnswerSec: 10
   unclaimedSupervisorSec: 90
+  unclaimedP2Sec: 300
   unclaimedVoiceContact: { enabled: true, afterSec: 180, phrase: V-NO-OPERATOR }
   maxOpenPerOperator: 2
   awayFromHomeM: 200
   p1OfflineSkipMin: 45
+  locate: { staleSec: 60, everySec: 60, maxMin: 15 }
   operatorPrompt: { windowSec: 60, tts: W-OP-PROMPT }
   deviceFallbackCallSec: 20
 # docs/07 S3.3–S3.7 (T-088) sinyal birleştirme. İki farklı cihaz corroborateSec içinde düşme bildirirse olay

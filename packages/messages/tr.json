@@ -1106,6 +1106,11 @@
     "text": "Acil olay ({type}) hâlâ üstlenilmedi. Amir: hemen üstlenin ya da bir operatöre verin.",
     "action": "Üstlen"
   },
+  "O-P2-UNCLAIMED": {
+    "channel": "console",
+    "text": "Öncelikli olay ({type}) hâlâ üstlenilmedi. Amir: üstlenin ya da bir operatöre verin.",
+    "action": "Üstlen"
+  },
   "O-112-DEADLINE": {
     "channel": "console",
     "text": "112 süresi doldu: kişiye ulaşılamadı. 112'yi arayın."

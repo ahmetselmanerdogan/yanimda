@@ -64,3 +64,26 @@ export const sweepRows = (now: Date, calling112Since: Date): SQL => sql`
     EXISTS (SELECT 1 FROM step s WHERE s.event_id = ev.id AND s.kind = 'CALL_112' AND s.result IS NULL
             AND s.called_at > ${calling112Since.toISOString()}::timestamptz) AS calling_112
   FROM ev ORDER BY ev.priority, ev.since`;
+
+/** Konumu tazelenecek olay adayı (LadderService.locate). */
+export interface LocateRow {
+  id: string;
+  person: string;
+  location: unknown;
+  created_at: Date | string;
+  source_signal_ids: string[];
+}
+
+/**
+ * Operatörün önündeki gerçek P1/P2 olaylar (112 süreci sürenler dahil: ekip kişiyi arıyor olabilir), kuyruğa girişten
+ * (yükseltmede yükseltme anından) sonra en çok `maxMin` dk. "İyi" teyidi verilen olayda konum istenmez.
+ */
+export const locateRows = (now: Date, maxMin: number): SQL => sql`
+  SELECT e.id::text AS id, e.protected_person_id AS person, e.location, e.created_at, e.source_signal_ids
+  FROM event.event e
+  WHERE e.state IN ('OPERATOR_QUEUE', 'OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_EMERGENCY', 'DISPATCH')
+    AND NOT e.is_test AND e.priority <= 2
+    AND coalesce(greatest((SELECT min(t.at) FROM event.transition t
+                           WHERE t.event_id = e.id AND t.to_state = 'OPERATOR_QUEUE'), e.escalated_at), e.created_at)
+        > ${new Date(now.getTime() - maxMin * 60_000).toISOString()}::timestamptz
+  ORDER BY e.priority, e.created_at`;
