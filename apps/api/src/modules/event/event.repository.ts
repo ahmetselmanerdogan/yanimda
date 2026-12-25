@@ -57,6 +57,8 @@ export interface EventRecord {
   signalAt: string | null;
   /** 0043: operatöre gösterilecek sistem notları (katalog kodu + an). */
   notes: EventNote[];
+  /** 0045: acil bildirim ailede kimseye ulaşmadı; sonradan ulaşırsa null. Bildirim modülü yazar (`toRow`'da yok). */
+  familyUnreachableAt?: string | null;
   transitions: TransitionRecord[];
 }
 
@@ -79,6 +81,8 @@ export interface QueueItem {
   offerUntil: string | null;
   /** 0043: alarmın cihazda verildiği an (createdAt'ten belirgin eskiyse alarm geç ulaşmıştır). */
   signalAt: string | null;
+  /** Acil bildirim ailede kimseye ulaşmadı (O-NOTE-FAMILY-UNREACHABLE); sonradan ulaşırsa null. */
+  familyUnreachableAt: string | null;
   person: { displayName: string; age: number | null } | null;
 }
 
@@ -105,6 +109,7 @@ interface QueueRow {
   head_of_queue: boolean;
   offer_until: Date | string | null;
   signal_at?: Date | string | null;
+  family_unreachable_at?: Date | string | null;
   display_name: string | null;
   birth_year: number | null;
   total?: number;
@@ -125,6 +130,7 @@ function toQueueItem(r: QueueRow, now: Date): QueueItem {
     headOfQueue: !!r.head_of_queue,
     offerUntil: isoOrNull(r.offer_until ?? null),
     signalAt: isoOrNull(r.signal_at ?? null),
+    familyUnreachableAt: isoOrNull(r.family_unreachable_at ?? null),
     person:
       r.display_name === null
         ? null
@@ -161,6 +167,7 @@ function toRecord(r: EventRow, transitions: TransitionRecord[] = []): EventRecor
     ...(r.headOfQueue ? { headOfQueue: true } : {}),
     signalAt: r.signalAt?.toISOString() ?? null,
     notes: r.notes,
+    familyUnreachableAt: r.familyUnreachableAt?.toISOString() ?? null,
     transitions,
   };
 }
@@ -300,7 +307,8 @@ export class EventRepository {
   private queueSql(where: ReturnType<typeof sql>, page?: { limit: number; offset: number }) {
     return sql`
       SELECT e.id::text AS id, e.type, e.priority, e.state, e.created_at, e.escalated_at, e.operator_id, e.lock_until,
-             e.is_test, e.head_of_queue, e.signal_at, p.display_name, p.birth_year, count(*) OVER ()::int AS total,
+             e.is_test, e.head_of_queue, e.signal_at, e.family_unreachable_at, p.display_name, p.birth_year,
+             count(*) OVER ()::int AS total,
              (SELECT a.expires_at FROM event.assignment a WHERE a.event_id = e.id AND a.outcome IS NULL
               ORDER BY a.id DESC LIMIT 1) AS offer_until
       FROM ${event} e

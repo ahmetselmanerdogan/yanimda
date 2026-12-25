@@ -1046,6 +1046,26 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+  /operators/available:
+    get:
+      summary: Devir hedefi olabilecek operatörler. T-104
+      description: |
+        Müsait, konsolu bağlı (90 sn) ve bekleyen teklifi olmayan operatörler; isteyen hariç, elinde en az olay olan
+        önce. `POST /v1/events/{id}/handover` ile aynı koşul: listedeki hedef o arada değişmediyse 409 dönmez.
+      operationId: availableOperators
+      security: [{ operatorToken: [] }]
+      responses:
+        '200':
+          description: Operatörler (boş olabilir)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AvailableOperator' } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /operators/me:
     get:
       summary: Operatörün kendi durumu. E-05, T-051 kalan
@@ -1072,9 +1092,9 @@ paths:
         Gelen SOS aramaları yalnız bağlı (WS, 90 sn) ve AVAILABLE operatörlere çalar (olayı yürüten operatör hariç:
         kendi olayının kişisi ararsa molada da çalar). OFFLINE amir işidir (`PUT /v1/supervisor/operators/{sub}/status`),
         burada 400.
-        T-102: BREAK iki durumda 409 döner. Başka bağlı ve AVAILABLE operatör yoksa O-ERR-LAST-OPERATOR; operatörün
-        elinde açık P1/P2 olay varsa O-ERR-BREAK-OPEN-EVENT. Amir kendi ucundan yine de değiştirebilir. `reason` yalnız
-        denetim kaydına yazılır.
+        T-102: BREAK iki durumda 409 döner. Başka bağlı, AVAILABLE ve tekliflere yanıt veren operatör yoksa
+        O-ERR-LAST-OPERATOR (amir kendi ucundan yine de değiştirebilir); operatörün elinde gerçek açık P1/P2 olay varsa
+        O-ERR-OPEN-URGENT (amirin ucundaki kod ve kuralla aynı). `reason` yalnız denetim kaydına yazılır.
       operationId: setMyOperatorStatus
       security: [{ operatorToken: [] }]
       requestBody:
@@ -4219,6 +4239,7 @@ components:
                       type: object
                       required: [code, at]
                       properties: { code: { type: string }, at: { type: string, format: date-time } }
+                  familyUnreachableAt: { $ref: '#/components/schemas/FamilyUnreachableAt' }
               chain: { oneOf: [{ $ref: '#/components/schemas/ChainView' }, { type: 'null' }] }
               calls: { type: array, items: { $ref: '#/components/schemas/CallView' } }
               ladder: { $ref: '#/components/schemas/LadderView' }
@@ -5769,6 +5790,20 @@ components:
         ackedBy: { type: [string, 'null'] }
         persistent: { type: boolean, description: '"Gördüm" kapatmaz' }
         resolvedAt: { type: [string, 'null'], format: date-time }
+    AvailableOperator:
+      type: object
+      required: [subject, name, openEvents]
+      additionalProperties: false
+      properties:
+        subject: { type: string, description: handover isteğindeki toOperatorId }
+        name: { type: [string, 'null'], description: Görünen ad }
+        openEvents: { type: integer, description: Elindeki kapanmamış olay sayısı (test hariç) }
+    FamilyUnreachableAt:
+      type: [string, 'null']
+      format: date-time
+      description: |
+        T-106: acil bildirimin ailede kimseye ulaşmadığı anlaşılan an; konsol O-NOTE-FAMILY-UNREACHABLE gösterir. Sonradan
+        ulaşırsa yine null.
     QueueItem:
       type: object
       required: [eventId, type, priority, state, createdAt, lockedBy, isTest, person]
@@ -5799,6 +5834,7 @@ components:
           type: [string, 'null']
           format: date-time
           description: 'T-102: alarmın cihazdaki anı (basış / algılama). createdAt sunucuya ulaştığı andır; arası açıksa alarm gecikmiştir'
+        familyUnreachableAt: { $ref: '#/components/schemas/FamilyUnreachableAt' }
         person:
           oneOf:
             - type: 'null'

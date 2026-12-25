@@ -22,7 +22,8 @@ import { auditLog, type InboundAttempt, inboundCall, operator } from '../../db/s
 import { ChainService } from '../chain/chain.service';
 import { EventService } from '../event/event.service';
 import { loadRulePack, numbersOf, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
-import { ONLINE_WINDOW_SEC, type OperatorStatus } from '../metrics/supervisor.service';
+import { ONLINE_WINDOW_SEC, openUrgentCount, respondingOperator } from '../metrics/operators';
+import type { OperatorStatus } from '../metrics/supervisor.service';
 import { type CpaasProvider, EMPTY_TWIML, xml } from './cpaas';
 import { formatTrNational, normalizePhone, trNumberKind } from './numbers';
 import type { RecordingStore } from './recording-store';
@@ -192,33 +193,40 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Operatör molaya çıkar (T-102). Son müsait ve bağlı operatör çıkamaz: gelen aramalar ve alarmlar karşılıksız kalır.
-   * Yönlendirme kilidi altında: aynı anda molaya basan iki operatörden biri kalır. Elinde yürüyen acil olay olan da
-   * çıkamaz. Amir zorla değiştirebilir (kendi ucu); amirin kendi durumu ve zaten müsait olmayan operatör serbesttir.
+   * Operatör molaya çıkar (T-102). Yerine müsait, bağlı ve tekliflere yanıt veren operatör kalmıyorsa çıkamaz: gelen
+   * aramalar ve alarmlar karşılıksız kalır. Elinde yürüyen acil olay olan da çıkamaz (amirin ucuyla aynı kural ve kod).
+   * Amir zorla değiştirebilir (kendi ucu); amirin kendi durumu ve zaten müsait olmayan operatör serbesttir.
+   *
+   * Karar, ilgili operatör satırları sabit sırada kilitlendikten sonra verilir (AssignmentService.breakIfCovered ile
+   * aynı kilit): aynı anda molaya basan ya da teklifi kaçıran iki operatörden biri kalır. Kendi satırının kilidi, o anda
+   * yazılan teklifi de bekletir (reserve). Yönlendirme kilidi, seçilmiş ama henüz çalmayan aramayı korur.
    */
   async takeBreak(subject: string, reason: BreakReason | undefined, now = new Date()) {
-    const online = new Date(now.getTime() - ONLINE_WINDOW_SEC * 1000).toISOString();
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${ROUTING_LOCK})`);
-      const held = (await tx.execute(sql`
-        SELECT 1 FROM event.event WHERE operator_id = ${subject} AND NOT is_test AND priority <= 2
-          AND state IN ('OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_EMERGENCY') LIMIT 1`)) as unknown as {
-        rows: unknown[];
-      };
-      if (held.rows.length) throw fail(ConflictException, 'O-ERR-BREAK-OPEN-EVENT');
       await tx.insert(operator).values({ subject }).onConflictDoNothing();
+      const locked = (await tx.execute(sql`
+        SELECT o.subject, o.kind, o.status, coalesce(${respondingOperator(now)}, false) AS responding
+        FROM identity.operator o WHERE o.subject = ${subject} OR (${respondingOperator(now)})
+        ORDER BY o.subject FOR UPDATE`)) as unknown as {
+        rows: { subject: string; kind: string; status: string; responding: boolean }[];
+      };
+      const me = locked.rows.find((o) => o.subject === subject);
+      const held = (await tx.execute(sql`SELECT ${openUrgentCount(subject)} AS n`)) as unknown as {
+        rows: { n: number }[];
+      };
+      if (Number(held.rows[0]?.n ?? 0) > 0) throw fail(ConflictException, 'O-ERR-OPEN-URGENT');
+      if (
+        me?.kind === 'OPERATOR' &&
+        me.status === 'AVAILABLE' &&
+        !locked.rows.some((o) => o.subject !== subject && o.responding)
+      )
+        throw fail(ConflictException, 'O-ERR-LAST-OPERATOR');
       const [row] = await tx
         .update(operator)
-        .set({ status: 'BREAK', statusAt: now, statusBy: subject })
-        .where(
-          sql`${operator.subject} = ${subject} AND (
-            ${operator.kind} <> 'OPERATOR' OR ${operator.status} <> 'AVAILABLE'
-            OR EXISTS (SELECT 1 FROM identity.operator o
-                       WHERE o.subject <> ${subject} AND o.kind = 'OPERATOR' AND o.status = 'AVAILABLE'
-                         AND o.last_seen_at > ${online}::timestamptz))`,
-        )
+        .set({ status: 'BREAK', statusAt: now, statusBy: subject, statusReason: null })
+        .where(eq(operator.subject, subject))
         .returning();
-      if (!row) throw fail(ConflictException, 'O-ERR-LAST-OPERATOR');
       await tx.insert(auditLog).values({
         actorKind: 'OPERATOR',
         actorId: subject,
@@ -227,7 +235,7 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
         entityId: subject,
         data: { status: 'BREAK', ...(reason ? { reason } : {}) },
       });
-      return { subject, status: 'BREAK' as const, statusAt: row.statusAt.toISOString(), statusBy: subject };
+      return { subject, status: 'BREAK' as const, statusAt: row!.statusAt.toISOString(), statusBy: subject };
     });
   }
 

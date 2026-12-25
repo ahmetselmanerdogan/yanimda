@@ -12,6 +12,7 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import type { AvailableOperator } from '@yanimda/contracts';
 
 import { fail } from '../../common/catalog-error';
 import { OpenApiBody } from '../../common/openapi-body';
@@ -80,6 +81,12 @@ export class QueueController {
     @Body(new OpenApiBody('handoverEvent')) body: { toOperatorId: string | null; note: string },
   ) {
     await this.handovers.handover(id, userOf(req).sub, body.toOperatorId, body.note);
+  }
+
+  /** GET /v1/operators/available — devir hedefi seçimi (operatöre açık; amir panosu yalnız amirde). */
+  @Get('operators/available')
+  async available(@Req() req: UserRequest): Promise<{ items: AvailableOperator[] }> {
+    return { items: await this.handovers.targets(userOf(req).sub) };
   }
 
   /** POST /v1/supervisor/events/{id}/assign — amir: olayı seçtiği operatöre teklif eder. */

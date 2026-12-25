@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Optional } from '@nestjs/common';
+import type { AvailableOperator } from '@yanimda/contracts';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -13,6 +14,13 @@ import { acceptSecOf, ASSIGNMENT_OPTIONS, type AssignmentOptions, HANDOVER_ACTIO
 import { alertOrphan, isConfirmed } from './orphan-alert';
 
 const NOTE_MAX = 500;
+
+/**
+ * Teklif verilebilir operatör (`o`): müsait, konsolu bağlı, bekleyen teklifi yok. Elinde olay olması engel değildir
+ * (karar insanın). Devir listesi ile teklifin kendisi aynı koşula bakar: listedeki hedef 409 dönmez.
+ */
+const offerable = (now: Date) => sql`${availableOperator(now)}
+  AND NOT EXISTS (SELECT 1 FROM event.assignment a WHERE a.operator_id = o.subject AND a.outcome IS NULL)`;
 
 /**
  * T-104 (operasyon-9, operasyon-11) elle atama ve devir. İkisi de otomatik atamadaki teklifi kullanır: hedefin konsolu
@@ -87,6 +95,19 @@ export class HandoverService {
     if (isConfirmed(ev.state)) throw fail(ConflictException, 'O-ERR-OPERATOR-UNAVAILABLE');
   }
 
+  /** Olayın devredilebileceği operatörler (`by` hariç); elinde en az olay olan önce. Test olayları sayılmaz. */
+  async targets(by: string, now = new Date()): Promise<AvailableOperator[]> {
+    const r = (await this.db.execute(sql`
+      SELECT o.subject, o.display_name AS name,
+             (SELECT count(*)::int FROM event.event e
+              WHERE e.operator_id = o.subject AND NOT e.is_test AND e.state <> 'CLOSED') AS n
+      FROM identity.operator o WHERE o.subject <> ${by} AND ${offerable(now)}
+      ORDER BY n, o.display_name NULLS LAST, o.subject`)) as unknown as {
+      rows: { subject: string; name: string | null; n: number }[];
+    };
+    return r.rows.map((x) => ({ subject: x.subject, name: x.name, openEvents: Number(x.n) }));
+  }
+
   /** Hedefe teklif; yazılamazsa (hedef uygun değil ya da hata) teyitli olay sahipsiz kalmasın. */
   private async offerOrRestore(ev: EventRecord, to: string, now: Date): Promise<boolean> {
     let offered = false;
@@ -159,11 +180,9 @@ export class HandoverService {
     if (!(await this.available(this.db, op, now))) throw fail(ConflictException, 'O-ERR-OPERATOR-UNAVAILABLE');
   }
 
-  /** Elinde olay olması engel değildir (karar insanın); bekleyen başka teklifi olana ikinci teklif verilmez. */
   private async available(q: Db | Tx, op: string, now: Date): Promise<boolean> {
     const r = (await q.execute(sql`
-      SELECT 1 FROM identity.operator o WHERE o.subject = ${op} AND ${availableOperator(now)}
-        AND NOT EXISTS (SELECT 1 FROM event.assignment a WHERE a.operator_id = o.subject AND a.outcome IS NULL)`)) as unknown as {
+      SELECT 1 FROM identity.operator o WHERE o.subject = ${op} AND ${offerable(now)}`)) as unknown as {
       rows: unknown[];
     };
     return r.rows.length === 1;

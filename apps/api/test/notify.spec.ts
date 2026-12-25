@@ -373,6 +373,24 @@ const addEvent = () =>
 const unreachable = async () =>
   (await h.rows<{ f: Date | null }>('SELECT family_unreachable_at AS f FROM event.event WHERE id = $1', [EV]))[0]!.f;
 
+describe('aileye ulaşılamadı işareti olay kartında ve kuyrukta', () => {
+  it('familyUnreachableAt: yoksa null, konunca an, ulaşınca yine null', async () => {
+    await addEvent();
+    const events = h.events(new InMemoryTimers());
+    const seen = async () => {
+      const [row] = (await events.queuePage({ limit: 10, offset: 0 })).items;
+      return [(await events.get(EV)).familyUnreachableAt, row!.familyUnreachableAt];
+    };
+    expect(await seen()).toEqual([null, null]);
+    const at = '2026-12-01T10:00:00.000Z';
+    await h.rows('UPDATE event.event SET family_unreachable_at = $2 WHERE id = $1', [EV, at]);
+    expect(await seen()).toEqual([at, at]);
+    // Olayın başka bir yazımı işareti silmez.
+    await events.claim(EV, 'op-1');
+    expect(await seen()).toEqual([at, at]);
+  });
+});
+
 describe('T-106 üstlenilmeyen acil durum (F-NO-OPERATOR)', () => {
   it('üç yakın: push + 3 SMS + 1. yakına 1 arama; eski ad V-NO-OPERATOR aynı metni ve sınıfı kullanır', async () => {
     await addThird();

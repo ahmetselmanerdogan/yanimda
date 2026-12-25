@@ -6634,10 +6634,6 @@
     "channel": "console",
     "text": "Şu an tek müsait operatörsünüz. Molaya çıkmak için amire haber verin."
   },
-  "O-ERR-BREAK-OPEN-EVENT": {
-    "channel": "console",
-    "text": "Elinizde açık acil olay var. Molaya çıkmadan önce olayı kapatın ya da devredin."
-  },
   "O-ERR-SEARCH-REASON": {
     "channel": "console",
     "text": "Süren aramanız yok. Kişiyi neden aradığınızı yazın (en az 5 karakter)."

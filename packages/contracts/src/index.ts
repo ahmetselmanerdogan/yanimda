@@ -574,6 +574,14 @@ export type DispatchReason = (typeof DISPATCH_REASONS)[number];
 export const FAMILY_SUMMARY_CODES = ['F-SUM-OK', 'F-SUM-112', 'F-SUM-FALSE', 'F-SUM-UNREACHABLE'] as const;
 export type FamilySummaryCode = (typeof FAMILY_SUMMARY_CODES)[number];
 
+/** T-104 devir hedefi (`GET /v1/operators/available`): müsait, bağlı, bekleyen teklifi yok. */
+export interface AvailableOperator {
+  subject: string;
+  name: string | null;
+  /** Elindeki kapanmamış olay sayısı (test hariç). */
+  openEvents: number;
+}
+
 export interface ChainView {
   procedureVersion: number;
   steps: ChainStep[];
