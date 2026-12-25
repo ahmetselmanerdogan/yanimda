@@ -125,7 +125,7 @@ export class BillingController {
 
   /** iyzico tarayıcı dönüşü (form POST, token) → web adım 3'e 303. */
   @Post('payments/iyzico/callback')
-  @RateLimit(WEBHOOK_LIMIT)
+  @RateLimit({ ...WEBHOOK_LIMIT, signed: false }) // tarayıcı isteği, imza taşımaz: her istek sayılır
   async iyzicoCallback(@Body() body: { token?: unknown } | undefined, @Res() res: Redirectable) {
     res.redirect(303, await this.billing.iyzicoCallback(body?.token));
   }

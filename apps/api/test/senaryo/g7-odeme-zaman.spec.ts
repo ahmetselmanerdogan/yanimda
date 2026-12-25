@@ -70,14 +70,14 @@ describe('Redis kapalıyken kayıt', () => {
     ['kuyruk kapalı', () => new Error("Stream isn't writeable and enableOfflineQueue options is false")],
     ['bağlantı kapandı', () => new Error('Connection is closed.')],
   ];
-  // Ürün hatası: problem.filter.ts isTransient ioredis hatalarını tanımaz → 500, Retry-After yok.
-  it.fails.each(hatalar)('S-C-109: kayıt, %s → 503 + Retry-After', async (_ad, hata) => {
+  // Karar H37: ioredis kesinti hataları geçici sayılır (eskiden 500, Retry-After yok).
+  it.each(hatalar)('S-C-109: kayıt, %s → 503 + Retry-After', async (_ad, hata) => {
     await u.yenile({ redis: kapaliRedis(hata) });
     const r = await u.istek('POST', '/signup', { govde: kayitGovdesi() });
     expect(ozet(r)).toBe('503:A-ERR-UNAVAILABLE');
     expect(r.headers.get('retry-after')).toBe('2');
   });
-  it.fails.each(hatalar)('S-C-109: telefon doğrulama, %s → 503 + Retry-After', async (_ad, hata) => {
+  it.each(hatalar)('S-C-109: telefon doğrulama, %s → 503 + Retry-After', async (_ad, hata) => {
     const r = await d.billing.signup(kayitGovdesi(), randomUUID());
     vi.spyOn(u.h.redis, 'get').mockImplementation(() => Promise.reject(hata()) as never);
     const v = await u.istek('POST', `/signup/${r.subscriptionId}/phone/verify`, {

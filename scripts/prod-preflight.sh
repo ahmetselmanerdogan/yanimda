@@ -10,7 +10,7 @@
 # Denetimler: dosya var + izin 0600/0400; CHANGE_ME / "example" yer tutucusu yok; tırnaksız değerde `$` yok (compose
 # env_file değerlerini de çözer); servis başına zorunlu anahtarlar dolu; sır uzunlukları (≥ 32 imza/HMAC/istemci sırrı,
 # ≥ 16 parola ve URL parolası); FIELD_ENC_KEYS her anahtar 32 bayt base64; API dosyasında Keycloak/yedek/izleme sırrı ve
-# ADMIN_TOKEN yok; dağıtım dosyasında sır yok; paylaşılan istemci sırları (API ↔ Keycloak, sonda ↔ Keycloak) eşit.
+# ADMIN_TOKEN yok; TRUST_PROXY (vekil sayısı) 1 ya da üstü; dağıtım dosyasında sır yok; paylaşılan istemci sırları (API ↔ Keycloak, sonda ↔ Keycloak) eşit.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -191,6 +191,13 @@ if isfile .env.prod.api; then
   "") ;;
   *) err "$f" "REDIS_URL rediss:// (TLS) olmalı" ;;
   esac
+  # Vekil sayısı (S-C-006): 0 / eksikse bütün istemciler tek IP sayılır, kayıt ve kod sınırları herkesi birlikte
+  # kilitler. Compose `environment` değeri env_file'ı ezer; orada yoksa bu dosyada olmalı.
+  tp=$(sed -nE "s/^[[:space:]]+TRUST_PROXY:[[:space:]]*['\"]?([^'\"#[:space:]]*).*/\1/p" "$ROOT/infra/docker-compose.prod.yml" | tail -n1)
+  tpf=$(get "$DIR/$f" TRUST_PROXY)
+  [ -z "$tpf" ] || [[ "$tpf" =~ ^[1-9][0-9]*$ ]] || err "$f" "TRUST_PROXY önündeki vekil sayısı olmalı (1 ya da üstü)"
+  [[ "${tp:-$tpf}" =~ ^[1-9][0-9]*$ ]] ||
+    err "$f" "TRUST_PROXY ne docker-compose.prod.yml içinde ne burada geçerli (Caddy arkasında 1)"
   minlen "$f" DEVICE_TOKEN_SECRET 32
   minlen "$f" SIGNUP_TOKEN_SECRET 32
   minlen "$f" BLE_ADDRESS_PEPPER 32

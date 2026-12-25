@@ -6,6 +6,7 @@ import { NestFactory } from '@nestjs/core';
 import { bus } from '../../src/common/bus';
 import { FieldCipher } from '../../src/common/field-cipher';
 import { configureHttpSecurity } from '../../src/common/http-security';
+import { configureServerTimeouts } from '../../src/common/http-server';
 import { OutboxBus } from '../../src/common/outbox';
 import { ProblemFilter } from '../../src/common/problem.filter';
 import { InMemoryTimers } from '../../src/common/timers/memory-timers';
@@ -263,6 +264,7 @@ export async function uygulama(env: NodeJS.ProcessEnv = { TRUST_PROXY: '1' }): P
   configureHttpSecurity(app, env);
   app.setGlobalPrefix('v1');
   app.useGlobalFilters(new ProblemFilter());
+  configureServerTimeouts(app.getHttpServer(), {}); // main.ts ile aynı: 5 sn boşta kapanan bağlantı ECONNRESET verir (S-B-001)
   await app.listen(0, '127.0.0.1');
   const base = `${await app.getUrl()}/v1`.replace('[::1]', '127.0.0.1');
   return {

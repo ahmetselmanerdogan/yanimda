@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { FieldCipher } from '../../src/common/field-cipher';
 import { configureHttpSecurity } from '../../src/common/http-security';
+import { configureServerTimeouts } from '../../src/common/http-server';
 import { ProblemFilter } from '../../src/common/problem.filter';
 import { BillingController } from '../../src/modules/billing/billing.controller';
 import { type BillingConfig, BillingService } from '../../src/modules/billing/billing.service';
@@ -96,6 +97,7 @@ beforeAll(async () => {
     configureHttpSecurity(app, { TRUST_PROXY: hops });
     app.setGlobalPrefix('v1');
     app.useGlobalFilters(new ProblemFilter());
+    configureServerTimeouts(app.getHttpServer(), {}); // main.ts ile aynı: 5 sn boşta kapanan bağlantı ECONNRESET verir (S-B-001)
     await app.listen(0, '127.0.0.1');
     urls[hops] = `${await app.getUrl()}/v1`.replace('[::1]', '127.0.0.1');
     closers.push(() => app.close());

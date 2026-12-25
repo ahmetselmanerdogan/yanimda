@@ -8,6 +8,7 @@ import type { ChainStep, EventState, KafkaEnvelope, Signal, StepResult } from '@
 import { bus } from '../../src/common/bus';
 import { FieldCipher } from '../../src/common/field-cipher';
 import { configureHttpSecurity } from '../../src/common/http-security';
+import { configureServerTimeouts } from '../../src/common/http-server';
 import { ProblemFilter } from '../../src/common/problem.filter';
 import { InMemoryTimers } from '../../src/common/timers/memory-timers';
 import { ChainController } from '../../src/modules/chain/chain.controller';
@@ -111,6 +112,7 @@ export class World {
     this.app.setGlobalPrefix('v1');
     this.app.useGlobalFilters(new ProblemFilter());
     configureHttpSecurity(this.app);
+    configureServerTimeouts(this.app.getHttpServer(), {}); // main.ts ile aynı: 5 sn boşta kapanan bağlantı ECONNRESET verir (S-B-001)
     await this.app.listen(0, '127.0.0.1');
     this.base = `http://127.0.0.1:${(this.app.getHttpServer().address() as AddressInfo).port}/v1`;
   }

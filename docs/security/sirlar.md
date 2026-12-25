@@ -156,8 +156,8 @@ cihazlar yeni davet koduyla yeniden eşleşmek zorundadır (yaşlı kullanıcıl
   yap → eskisini sil. Webhook imzası tek token'la doğrulandığı için geçiş anı tek dağıtımdır.
 - **S3, FCM, APNs:** önce yeni anahtar eklenir (sağlayıcılar aynı anda iki anahtara izin verir), dağıtım, sonra
   eskisi iptal.
-- **`ADMIN_TOKEN`:** üretimde tanımlanamaz (`NODE_ENV=production` + dolu → API açılmaz; `admin-token.guard.ts`
-  `assertAdminTokenPolicy`, CI `image` işi denetler). Üretim betikleri Keycloak hizmet hesabı (OIDC ADMIN) kullanır.
+- **`ADMIN_TOKEN`:** yalnız `NODE_ENV=development` / `test` iken tanımlanabilir (üretim, staging ya da NODE_ENV'i
+  unutulmuş sunucuda dolu → API açılmaz; `admin-token.guard.ts` `assertAdminTokenPolicy`, CI `image` işi denetler). Üretim betikleri Keycloak hizmet hesabı (OIDC ADMIN) kullanır.
   Geliştirme/CI'da iş başına rastgele (`ci.yml` `console-e2e`).
 
 ## 5. Sır sızıntısı olay müdahalesi
@@ -177,7 +177,7 @@ cihazlar yeni davet koduyla yeniden eşleşmek zorundadır (yaşlı kullanıcıl
 | `FIELD_ENC_KEYS` | DB erişimi de sızdı mı? Yeni anahtarla Faz 1–2 + acil yeniden şifreleme (`cli.js reencrypt`, §4.1 adım 4); eski anahtar imha. |
 | `DEVICE_TOKEN_SECRETS` / `DEVICE_TOKEN_SECRET` | §4.2 acil rotasyon (yalnız sızan `kid`); sahte sinyal analizi (`signal.signal`, beklenmeyen `SOS`). |
 | `TWILIO_*` | Token döndür; Twilio'da giden arama/SMS geçmişi; maliyet uyarısı. |
-| `ADMIN_TOKEN` | Üretimde kullanılamaz (T-081); geliştirme/staging dışı bir ortamda sızdıysa değeri boşalt, `audit.log` ve kural yükleme geçmişi. |
+| `ADMIN_TOKEN` | Geliştirme / test dışında kullanılamaz (T-081); başka bir ortamda sızdıysa değeri boşalt, `audit.log` ve kural yükleme geçmişi. |
 | DB parolası | Rol parolası değiştir, bağlantıları düşür (`pg_terminate_backend`), ağ erişimini doğrula. |
 
 ## 6. `health` şeması erişimi (T-081 (3))

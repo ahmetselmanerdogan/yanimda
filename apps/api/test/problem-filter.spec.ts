@@ -52,12 +52,25 @@ describe('ProblemFilter', () => {
     ['ECONNREFUSED', Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })],
     ['Drizzle sarmalı 57P01', Object.assign(new Error('Failed query'), { cause: { code: '57P01' } })],
     ['bağlantı koptu', new Error('Connection terminated unexpectedly')],
+    // H37: ioredis hatalarının kodu yok; iletisi ve adı tanınır.
+    ['Redis kuyruğu kapalı', new Error("Stream isn't writeable and enableOfflineQueue options is false")],
+    ['Redis bağlantısı kapandı', new Error('Connection is closed.')],
+    ['Redis komutu zaman aşımı', new Error('Command timed out')],
+    ['Redis deneme sınırı', Object.assign(new Error('x'), { name: 'MaxRetriesPerRequestError' })],
   ])('geçici altyapı hatası (%s) → 503 + Retry-After', (_n, e) => {
     const r = run(e);
     expect(r.status).toBe(503);
     expect(r.headers['Retry-After']).toBe('2');
     expect(r.body).toMatchObject({ code: 'A-ERR-UNAVAILABLE' });
     expect(isTransient(e)).toBe(true);
+  });
+
+  it('H55: çatının başka kopyasından gelen HttpException da durumunu korur (tsx)', () => {
+    class HttpException2 extends Error {
+      getStatus = () => 413;
+      getResponse = () => ({ message: 'request entity too large' });
+    }
+    expect(run(new HttpException2()).body).toMatchObject({ status: 413, detail: 'Gönderilen veri çok büyük' });
   });
 
   it('beklenmeyen hata → 500, iç mesaj (PII olabilir) dışarı sızmaz', () => {

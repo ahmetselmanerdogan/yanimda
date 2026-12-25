@@ -3,6 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { configureHttpSecurity } from '../../src/common/http-security';
+import { configureServerTimeouts } from '../../src/common/http-server';
 import { ProblemFilter } from '../../src/common/problem.filter';
 import { alarmBatch, RateLimiter, rateLimitInterceptor } from '../../src/common/rate-limit';
 import { CompanionService } from '../../src/modules/device/companion.service';
@@ -228,6 +229,7 @@ describe('HTTP: POST /v1/signals', () => {
     configureHttpSecurity(app, {});
     app.setGlobalPrefix('v1');
     app.useGlobalFilters(new ProblemFilter());
+    configureServerTimeouts(app.getHttpServer(), {}); // main.ts ile aynı: 5 sn boşta kapanan bağlantı ECONNRESET verir (S-B-001)
     await app.listen(0, '127.0.0.1');
     taban = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}/v1/signals`;
     kapat = () => app.close();
