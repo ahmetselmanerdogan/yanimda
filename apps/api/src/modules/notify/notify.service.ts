@@ -27,6 +27,7 @@ import {
   notification,
   protectedPerson,
   pushTarget,
+  voiceScreening,
 } from '../../db/schema';
 import { DevicePush } from '../device/device-push';
 import { PUSH, type PushPort } from '../device/push.port';
@@ -135,11 +136,14 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
         confirmedOutcome: event.confirmedOutcome,
         protectedPersonId: event.protectedPersonId,
         createdAt: event.createdAt,
+        screening: voiceScreening.status, // olay başına en çok bir ön eleme
       })
       .from(event)
+      .leftJoin(voiceScreening, eq(voiceScreening.eventId, event.id))
       .where(eq(event.id, eventId));
     if (!ev) return;
-    const code = familyNoticeFor(ev as Parameters<typeof familyNoticeFor>[0], { from, to });
+    const facts = { ...ev, helpAsked: ev.screening === 'HELP' } as Parameters<typeof familyNoticeFor>[0];
+    const code = familyNoticeFor(facts, { from, to });
     if (!code) return;
     await this.plan({
       code,

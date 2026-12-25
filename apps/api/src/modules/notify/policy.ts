@@ -5,7 +5,8 @@ import type { EventState, EventType } from '@yanimda/contracts';
  *
  * Aile bildirimi hangi geçişte:
  *  - Olay ilk kez operatör kuyruğuna düşünce (kilit düşmesi / amir geri alması hariç): FALL → F-EVT-FALL,
- *    SOS → F-EVT-SOS, INACTIVITY → F-EVT-INACTIVITY, WATCH_OFF → F-WATCH-OFF-4H
+ *    SOS → F-EVT-SOS, INACTIVITY → F-EVT-INACTIVITY, WATCH_OFF → F-WATCH-OFF-4H.
+ *    Kişi otomatik aramada yardım istediyse (`helpAsked`) tür ne olursa olsun F-EVT-SOS (acil teslim)
  *  - DISPATCH (112'ye ulaşıldı) → F-EVT-112
  *  - Kişi saatten iptal etti (CANCELLED_BY_USER → CLOSED), FALL/SOS → F-EVT-OK
  *  - Takip araması iyi kapandı (FOLLOW_UP, OK) → F-FOLLOWUP
@@ -19,6 +20,8 @@ export interface EventFacts {
   type: EventType;
   isTest: boolean;
   confirmedOutcome: string | null;
+  /** Sesli ön elemede yardım istedi ("düştüm", "yardım" ya da 2 tuşu). */
+  helpAsked?: boolean;
 }
 export interface TransitionFacts {
   from?: EventState;
@@ -45,7 +48,8 @@ export function familyNoticeFor(ev: EventFacts, t: TransitionFacts): string | nu
     if (t.to !== 'CLOSED') return null;
     return TEST_GOOD.has(ev.confirmedOutcome ?? '') ? 'F-TEST-DONE' : 'F-TEST-FAILED';
   }
-  if (t.to === 'OPERATOR_QUEUE' && !(t.from && REQUEUE_FROM.has(t.from))) return QUEUE_CODE[ev.type] ?? null;
+  if (t.to === 'OPERATOR_QUEUE' && !(t.from && REQUEUE_FROM.has(t.from)))
+    return ev.helpAsked ? 'F-EVT-SOS' : (QUEUE_CODE[ev.type] ?? null);
   if (t.to === 'DISPATCH') return 'F-EVT-112';
   if (t.to === 'CLOSED' && t.from === 'CANCELLED_BY_USER' && (ev.type === 'FALL' || ev.type === 'SOS'))
     return 'F-EVT-OK';

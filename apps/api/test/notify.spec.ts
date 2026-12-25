@@ -93,7 +93,10 @@ const req = (code: string, audience: 'ELDER' | 'FAMILY' = 'FAMILY', key = `k:${c
 });
 
 describe('kural tablosu (geçiş → aile bildirim kodu)', () => {
-  const ev = (type: EventType, extra: Partial<{ isTest: boolean; confirmedOutcome: string }> = {}) => ({
+  const ev = (
+    type: EventType,
+    extra: Partial<{ isTest: boolean; confirmedOutcome: string; helpAsked: boolean }> = {},
+  ) => ({
     id: 'e',
     type,
     isTest: false,
@@ -109,6 +112,13 @@ describe('kural tablosu (geçiş → aile bildirim kodu)', () => {
     ['CONNECTION_LOST', T('CREATED', 'OPERATOR_QUEUE'), {}, null],
     ['INACTIVITY', T('ESCALATED', 'OPERATOR_QUEUE'), {}, 'F-EVT-INACTIVITY'],
     ['INACTIVITY', T('OPERATOR_ASSIGNED', 'OPERATOR_QUEUE'), {}, null],
+    // Sesli ön elemede yardım isteyen kişi "sorumuza yanıt vermedi" diye anlatılmaz.
+    ['INACTIVITY', T('ESCALATED', 'OPERATOR_QUEUE'), { helpAsked: true }, 'F-EVT-SOS'],
+    ['WATCH_OFF', T('ESCALATED', 'OPERATOR_QUEUE'), { helpAsked: true }, 'F-EVT-SOS'],
+    ['HEART_ANOMALY', T('ESCALATED', 'OPERATOR_QUEUE'), { helpAsked: true }, 'F-EVT-SOS'],
+    ['HEART_ANOMALY', T('ESCALATED', 'OPERATOR_QUEUE'), {}, null],
+    ['INACTIVITY', T('OPERATOR_ASSIGNED', 'OPERATOR_QUEUE'), { helpAsked: true }, null],
+    ['INACTIVITY', T('CONFIRMED_OK', 'CLOSED'), { helpAsked: true, confirmedOutcome: 'OK' }, null],
     ['FALL', T('OPERATOR_ASSIGNED', 'OPERATOR_QUEUE'), {}, null], // kilit düştü: aile zaten biliyor
     ['FALL', T('CONTACT_CHAIN', 'OPERATOR_QUEUE'), {}, null], // amir geri aldı
     ['FALL', T('CONFIRMED_EMERGENCY', 'DISPATCH'), {}, 'F-EVT-112'],
@@ -212,6 +222,28 @@ describe('uçtan uca: olay geçişi → aile', () => {
     await notify.onTransition({ payload: { eventId: id, from: 'DEVICE_PROMPT', to: 'OPERATOR_QUEUE' } } as never);
     await notify.settled();
     expect(fcm.sent[0]!.body).toBe(`${NAME}: saat 4 saattir takılı değil. Operatörümüz şimdi kendisini arayacak.`);
+  });
+});
+
+describe('T-106 sesli ön elemede yardım istendi', () => {
+  it.each([
+    ['INACTIVITY', 'HELP', 'F-EVT-SOS'],
+    ['WATCH_OFF', 'HELP', 'F-EVT-SOS'],
+    ['INACTIVITY', 'UNCLEAR', 'F-EVT-INACTIVITY'],
+    ['INACTIVITY', 'NO_ANSWER', 'F-EVT-INACTIVITY'],
+  ])('%s + %s → %s', async (type, status, code) => {
+    const id = '0190b000-0000-7000-8000-0000000000e4';
+    await h.pg.exec(`INSERT INTO event.event (id, protected_person_id, type, priority, state)
+        VALUES ('${id}', '${PERSON}', '${type}', 2, 'OPERATOR_QUEUE');
+      INSERT INTO event.voice_screening (id, event_id, protected_person_id, event_type, provider, config, status)
+        VALUES ('0190b000-0000-7000-8000-0000000000e5', '${id}', '${PERSON}', '${type}', 'fake', '{}', '${status}')`);
+    await notify.onTransition({ payload: { eventId: id, from: 'ESCALATED', to: 'OPERATOR_QUEUE' } } as never);
+    await notify.settled();
+    const r = await rows();
+    expect(new Set(r.map((x) => x.code))).toEqual(new Set([code]));
+    // Yardım isteği acil sınıfta: herkese SMS ve sesli arama, 10 sn beklemeden.
+    expect(r.map((x) => x.channel)).toEqual(code === 'F-EVT-SOS' ? ['PUSH', 'SMS', 'SMS', 'VOICE'] : ['PUSH']);
+    if (code === 'F-EVT-SOS') expect(fcm.sent[0]!.body).toContain('yardım istedi');
   });
 });
 
