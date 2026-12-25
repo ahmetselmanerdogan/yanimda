@@ -508,6 +508,10 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(${ROUTING_LOCK})`);
       const [r] = await tx.select().from(inboundCall).where(eq(inboundCall.id, id)).for('update');
       if (!r || ENDED.includes(r.status as InboundStatus)) return null;
+      // T-113 (S-B-114): aynı webhook'un tekrarı bu kilidi beklerken ilk teslim operatörü çaldırmış olabilir. O deneme
+      // sürüyorsa aynı operatör döner; ikinci bir operatör çaldırılmaz, satırdaki deneme ezilmez.
+      if (r.status === 'ringing' && r.operatorId && r.attempts.at(-1)?.result === 'ringing')
+        return { ...r, operatorId: r.operatorId };
       const target = await this.pick(tx, r, now);
       if (target) {
         const attempts: InboundAttempt[] = [...r.attempts, { op: target, at: now.toISOString(), result: 'ringing' }];
@@ -684,11 +688,16 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
 
   private async markAttempt(r: Row, result: InboundAttempt['result'], now: Date) {
     if (!r.attempts.length) return;
-    const attempts = r.attempts.map((a, i) =>
-      i === r.attempts.length - 1 && a.result === 'ringing' ? { ...a, result, at: now.toISOString() } : a,
-    );
-    await this.db.update(inboundCall).set({ attempts, updatedAt: now }).where(eq(inboundCall.id, r.id));
-    r.attempts = attempts;
+    const last = r.attempts.length - 1;
+    r.attempts = await this.db.transaction(async (tx) => {
+      const [cur] = await tx.select().from(inboundCall).where(eq(inboundCall.id, r.id)).for('update');
+      if (!cur) return r.attempts;
+      // `r` kilitsiz okundu: bu arada sıradaki operatör çaldırılmış olabilir, onun denemesi ezilmez.
+      if (cur.attempts[last]?.result !== 'ringing') return cur.attempts;
+      const attempts = cur.attempts.map((a, i) => (i === last ? { ...a, result, at: now.toISOString() } : a));
+      await tx.update(inboundCall).set({ attempts, updatedAt: now }).where(eq(inboundCall.id, r.id));
+      return attempts;
+    });
   }
 
   private async end(r: Row, status: 'completed' | 'abandoned', now: Date, durationSec: number | null = null) {

@@ -1,6 +1,6 @@
 # 03-teknik-mimari.md "Kural paketi" — Türkiye varsayılanları (v1.0)
 country: TR
-version: 11
+version: 12
 # D-06 öğrenme modu (T-070): kişi oluşturulunca 30 gün; günlük iş son 14 güne bakar, en az 7 gün veri ister.
 learning: { days: 30, historyDays: 14, minDays: 7, inactivityPercentile: 95 }
 # D-07 yanlış alarm (T-071): 30 günde 3. yanlış alarmda aileye eşik önerisi + konsolda eşik görüşmesi (CALLBACK P4).
@@ -23,6 +23,7 @@ call112DeadlineSec: { SOS: 180, FALL: 300, INACTIVITY: 1200 }
 #  autoAnswerSec: P1'de sesli cihaz bu sürede kendiliğinden cevaplar (yanınızdayız aramasında asla); sessiz kalan
 #  otomatik cevaplı aramayı operatör "Bağlandı, ses yok" (SILENT) diye girer: "cevap yok" değil olası acil durum
 #  unclaimedSupervisorSec: kuyrukta üstlenilmeyen P1 → amir çağrılır (O-P1-UNCLAIMED), 60 sn'de bir yinelenir
+#  unclaimedP2Sec (T-113): üstlenilmeyen P2 (hareketsizlik, yerinde kontrol) → amire O-P2-UNCLAIMED, aynı aralıkla yinelenir
 #  unclaimedVoiceContact: üstlenilmeyen ve kişiye ulaşılmamış P1'de aileye F-NO-OPERATOR (S5.3). İlk sahip kararı
 #  kapalıydı; T-104 kurulu açtı: operatör yokken ailenin haberi olmaması, gereksiz bir aramadan kötüdür. phrase: eski
 #  yalnız-ses metni (geriye uyum)
@@ -31,15 +32,19 @@ call112DeadlineSec: { SOS: 180, FALL: 300, INACTIVITY: 1200 }
 #   (T-105: yalnız konum 10 dk'dan yeni ve 100 m'den isabetliyse; yoksa adımlar atlanmaz)
 #  p1OfflineSkipMin (T-105): P1'de sesli cihaz ancak bu kadar dk'dır görülmediyse "çevrimdışı" diye atlanır; daha
 #  yakında görülen cihaz aranır
+#  locate (T-113, S3.7): açık P1/P2'de konum staleSec'ten eskiyse everySec'te bir cihazlardan konum istenir; taze konum
+#  gelince durur, kuyruğa girişten maxMin dk sonra bırakılır (pil). Yalnız operatöre; aileye gizlenen konum gizli kalır
 #  operatorPrompt (T-089, S7.1): operatörün "Soru gönder" komutu; olay türünün cihaz sorusu yoksa (SOS) bu metin ve süre
 #  deviceFallbackCallSec (T-103): SOS bu sürede sunucu onayı almazsa cihaz merkezi arar (config `emergency.afterSec`)
 ladder:
   autoAnswerSec: 10
   unclaimedSupervisorSec: 90
+  unclaimedP2Sec: 300
   unclaimedVoiceContact: { enabled: true, afterSec: 180, phrase: V-NO-OPERATOR }
   maxOpenPerOperator: 2
   awayFromHomeM: 200
   p1OfflineSkipMin: 45
+  locate: { staleSec: 60, everySec: 60, maxMin: 15 }
   operatorPrompt: { windowSec: 60, tts: W-OP-PROMPT }
   deviceFallbackCallSec: 20
 # docs/07 S3.3–S3.7 (T-088) sinyal birleştirme. İki farklı cihaz corroborateSec içinde düşme bildirirse olay
@@ -202,6 +207,8 @@ rules:
     # D-12 (T-072): soru cevapsızsa operatörden önce kişiye sesli arama; "iyiyim" ya da 1 → OK, diğer → kuyruk.
     # T-106: "evet" kabul değildir (telefonu "Evet, buyurun" diye açan kişi iyi olduğunu söylemiş sayılmaz). Yardım
     # sözleri kabulden önce bakılır. speech: false → konuşma tanıma sağlayıcıya gitmez, yalnız tuş.
+    # T-113: kabul sözünün yanında harmlessWords dışında bir sözcük varsa ("iyiyim diyemem", "iyiyim ama başım
+    # dönüyor") cevap operatöre düşer. "ama", "yok", "sayılır" gibi sözler bu listeye girmez.
     autoVoiceScreening: &screening
       enabled: true
       phrase: V-SCREEN-ASK
@@ -224,6 +231,36 @@ rules:
         - fena
         - hasta
         - kan
+      harmlessWords:
+        &harmlessWords [
+          evet,
+          alo,
+          efendim,
+          buyurun,
+          merhaba,
+          ben,
+          çok,
+          gayet,
+          tamam,
+          tabii,
+          teşekkür,
+          teşekkürler,
+          ederim,
+          sağ,
+          sağol,
+          sağolun,
+          ol,
+          olun,
+          şükür,
+          hamdolsun,
+          kızım,
+          oğlum,
+          evladım,
+          yavrum,
+          canım,
+          hanım,
+          bey,
+        ]
       acceptDigits: ['1']
       helpDigits: ['2']
       minConfidence: 0.6
@@ -302,6 +339,7 @@ rules:
         - fena
         - hasta
         - kan
+      harmlessWords: *harmlessWords
       acceptDigits: ['1']
       helpDigits: ['2']
       minConfidence: 0.6

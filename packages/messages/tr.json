@@ -572,6 +572,21 @@
     "text": "{name} hastaneye ulaştı: {hospital}.",
     "action": "Olayı aç"
   },
+  "F-112-TRANSPORT-UNNAMED": {
+    "channel": "family",
+    "text": "{name} hastaneye götürülüyor.",
+    "action": "Olayı aç"
+  },
+  "F-112-HOSPITAL-UNNAMED": {
+    "channel": "family",
+    "text": "{name} hastaneye ulaştı.",
+    "action": "Olayı aç"
+  },
+  "F-112-HOSPITAL-MODE": {
+    "channel": "family",
+    "text": "{name} hastanedeyken uygulamada \"Hastanede\" modunu açabilirsiniz (ör. {days} gün). Bu sürede koruma hatırlatmaları gelmez; yardım düğmesi çalışmayı sürdürür.",
+    "sms": "Yanımda: {name} hastanedeyken uygulamada \"Hastanede\" modunu açabilirsiniz (ör. {days} gün)."
+  },
   "F-112-EN-ROUTE": {
     "channel": "family",
     "text": "112 ekibi yola çıktı.",
@@ -681,6 +696,24 @@
   "F-CONTACT-OPTOUT": {
     "channel": "family",
     "text": "{contact}, {name} için aranacak kişiler listesinden çıktı. Yeni bir kişi ekleyin.",
+    "action": "Aranacak kişiler"
+  },
+  "F-NUMBER-WRONG-PERSON": {
+    "channel": "family",
+    "text": "{name} için kayıtlı telefon ya da saat numarası yanlış çıktı. Acil durumda arayabilmemiz için numarayı düzeltin.",
+    "sms": "Yanımda: {name} için kayıtlı numara yanlış çıktı. Uygulamadan düzeltin.",
+    "action": "Aranacak kişiler"
+  },
+  "F-NUMBER-WRONG-CONTACT": {
+    "channel": "family",
+    "text": "{name} için aranacak {n}. yakının numarası yanlış çıktı. Acil durumda arayabilmemiz için numarayı düzeltin.",
+    "sms": "Yanımda: {name} için aranacak {n}. yakının numarası yanlış çıktı. Uygulamadan düzeltin.",
+    "action": "Aranacak kişiler"
+  },
+  "F-NUMBER-WRONG-NEIGHBOR": {
+    "channel": "family",
+    "text": "{name} için aranacak komşunun numarası yanlış çıktı. Acil durumda arayabilmemiz için numarayı düzeltin.",
+    "sms": "Yanımda: {name} için aranacak komşunun numarası yanlış çıktı. Uygulamadan düzeltin.",
     "action": "Aranacak kişiler"
   },
   "F-UI-SUB-PENDING": {
@@ -1091,6 +1124,11 @@
     "text": "Acil olay ({type}) hâlâ üstlenilmedi. Amir: hemen üstlenin ya da bir operatöre verin.",
     "action": "Üstlen"
   },
+  "O-P2-UNCLAIMED": {
+    "channel": "console",
+    "text": "Öncelikli olay ({type}) hâlâ üstlenilmedi. Amir: üstlenin ya da bir operatöre verin.",
+    "action": "Üstlen"
+  },
   "O-112-DEADLINE": {
     "channel": "console",
     "text": "112 süresi doldu: kişiye ulaşılamadı. 112'yi arayın."
@@ -1114,6 +1152,18 @@
   "O-DISPATCH-ESCALATE": {
     "channel": "console",
     "text": "112 ekibi hâlâ ulaşmadı ({type}). 112'yi tekrar arayın, gecikmenin nedenini ve tahmini varışı girin."
+  },
+  "O-DISPATCH-CANCELED": {
+    "channel": "console",
+    "text": "112 süreci iptal edildi ({type}). Operatörle görüşün; ekip hâlâ gerekiyorsa 112'yi yeniden arayın."
+  },
+  "O-DISPATCH-HOSPITAL-MODE": {
+    "channel": "console",
+    "text": "Kişi hastanede. Aileye uygulamadan \"Hastanede\" modunu açmasını önerin (önerilen bitiş: {until})."
+  },
+  "O-112-UNREACHED": {
+    "channel": "console",
+    "text": "112'ye art arda ulaşılamadı ({type}). Operatöre başka bir hattan 112'yi aratın."
   },
   "O-DISPATCH-NOT-OWNER": {
     "channel": "console",
@@ -1190,6 +1240,10 @@
   "O-NOTE-INBOUND-LOST": {
     "channel": "console",
     "text": "Kişi aradı, bağlanamadan kapattı."
+  },
+  "O-NOTE-WRONG-NUMBER": {
+    "channel": "console",
+    "text": "Son olayda bir numara yanlış çıktı. Doğru numarayı öğrenip kaydı güncelletin."
   },
   "O-NOTE-CONTACT-LOST": {
     "channel": "console",
@@ -6585,7 +6639,7 @@
   },
   "O-ERR-STEP-NOT-SKIPPED": {
     "channel": "console",
-    "text": "Yalnız atlanmış adım geri açılır."
+    "text": "Yalnız atlanan adımlar ve meşgul çıkan yakınlar yeniden aranabilir."
   },
   "O-ERR-STEP-112-FIRST": {
     "channel": "console",

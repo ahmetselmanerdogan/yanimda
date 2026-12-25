@@ -197,28 +197,28 @@ describe('112 süreci', () => {
     expect(timers.pendingIds()).toContain(`${id}.dispatch-check`);
   });
 
-  it('ekip yolda + tahmini varış: süre dolmadan uyarı yok; en çok 2 uyarı (T-105), sonra tek ESCALATE ve durur', async () => {
+  it('ekip yolda + tahmini varış: süre dolmadan uyarı yok; en çok 2 uyarı (T-105), sonra ESCALATE (T-113: 30 dk arayla)', async () => {
     const id = await dispatched();
     const t0 = new Date();
     await dispatch.update(id, op, { status: 'EN_ROUTE', etaMin: 25 }, t0);
     await dispatch.check({ eventId: id, kind: 'dispatch-check' }, new Date(t0.getTime() + 16 * 60_000));
     expect((await outbox('supervisor.alert')).map((p) => p.code)).toEqual([]);
-    for (let i = 0; i < 6; i++)
-      await dispatch.check({ eventId: id, kind: 'dispatch-check' }, new Date(t0.getTime() + (31 + i * 5) * 60_000));
-    expect((await outbox('supervisor.alert')).map((p) => p.code)).toEqual([
-      'O-DISPATCH-REMIND',
-      'O-DISPATCH-REMIND',
-      'O-DISPATCH-ESCALATE',
-    ]);
+    const at = (min: number) =>
+      dispatch.check({ eventId: id, kind: 'dispatch-check' }, new Date(t0.getTime() + min * 60_000));
+    for (let i = 0; i < 6; i++) await at(31 + i * 5); // ESCALATE 41. dk
+    const first = ['O-DISPATCH-REMIND', 'O-DISPATCH-REMIND', 'O-DISPATCH-ESCALATE'];
+    expect((await outbox('supervisor.alert')).map((p) => p.code)).toEqual(first);
+    await at(71);
+    expect((await outbox('supervisor.alert')).map((p) => p.code)).toEqual([...first, 'O-DISPATCH-ESCALATE']);
   });
 
-  it('sınır 3 iken üç uyarısı gitmiş açık süreç (T-105 öncesi): sıradaki denetim ESCALATE yayar, bir kez', async () => {
+  it('sınır 3 iken üç uyarısı gitmiş açık süreç (T-105 öncesi): sıradaki denetim ESCALATE yayar; hemen gelen tekrar iş yaymaz, takip sürer (T-113)', async () => {
     const id = await dispatched();
     await h.pg.query('UPDATE event.dispatch SET checks = 3 WHERE event_id = $1', [id]);
     await timers.fire(id, 'dispatch-check');
     await dispatch.check({ eventId: id, kind: 'dispatch-check' });
     expect((await outbox('supervisor.alert')).map((p) => p.code)).toEqual(['O-DISPATCH-ESCALATE']);
-    expect(timers.pendingIds()).not.toContain(`${id}.dispatch-check`);
+    expect(timers.pendingIds()).toContain(`${id}.dispatch-check`);
   });
 
   it('nakil ve hastaneye ulaşma ayrı aile bildirimleri; test olayında süreç açılmaz', async () => {
@@ -245,7 +245,8 @@ describe('112 süreci', () => {
     await dispatch.update(id, op, { status: 'CANCELLED' });
     codes = (await outbox('notify.requested')).map((p) => p.code);
     expect(codes).toContain('F-112-CANCELED');
-    expect(codes).not.toContain('F-112-HOSPITAL'); // hastane adı girilmedi
+    expect(codes).not.toContain('F-112-HOSPITAL'); // hastane adı girilmedi: adsız metin gider
+    expect(codes).toContain('F-112-HOSPITAL-UNNAMED');
   });
 
   it('T-105: aranma nedeni — operatörün kodu, acil teyit ya da ulaşılamama', async () => {

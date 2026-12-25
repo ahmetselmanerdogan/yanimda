@@ -236,6 +236,8 @@ describe('S5.2 / S5.4 süre tablosu (kural paketi)', () => {
       maxOpenPerOperator: 2,
       awayFromHomeM: 200,
       p1OfflineSkipMin: 45, // T-105
+      unclaimedP2Sec: 300, // T-113 (S-B-012)
+      locate: { staleSec: 60, everySec: 60, maxMin: 15 }, // T-113 (S3.7)
       operatorPrompt: { windowSec: 60, tts: 'W-OP-PROMPT' }, // T-089 operatörün "Soru gönder" komutu
     });
     expect(fusionOf(pack)).toMatchObject({ corroborateSec: 90, corroboratedPromptSec: 30, crossCancelFollowUp: true });

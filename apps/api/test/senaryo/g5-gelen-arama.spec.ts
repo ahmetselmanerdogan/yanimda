@@ -291,13 +291,29 @@ describe('S-B-114 yinelenen ve eşzamanlı aramalar', () => {
     expect(await eventsOf()).toHaveLength(1);
   });
 
-  // ÜRÜN HATASI (inbound.service.ts route/resume): ikinci teslim satırı 'routing' görürse yeniden yönlendirir; kilit
-  // altında satırın artık çaldığına bakılmaz. Aynı arama iki operatörü çaldırır, satırda yalnız sonuncusu kalır.
-  it.fails('S-B-114: ilk teslim yönlendirirken gelen tekrar aynı operatörü çaldırmalı', async () => {
+  it('S-B-114: ilk teslim yönlendirirken gelen tekrar aynı operatörü çaldırmalı', async () => {
     await operator('op-a', 'AVAILABLE', 600);
     await operator('op-b', 'AVAILABLE', 300);
     const [x, y] = await Promise.all([ring(ELDER, 'CA5'), ring(ELDER, 'CA5')]);
     expect(target(y)).toBe(target(x));
+    const [r] = await h.rows<{ attempts: unknown[] }>('SELECT attempts FROM telephony.inbound_call');
+    expect(r!.attempts).toHaveLength(1);
+  });
+
+  it('S-B-114: operatör açmayınca sıradaki operatör yine çalar; aynı anda iki kez gelen sonuç denemeyi ezmez', async () => {
+    await operator('op-a', 'AVAILABLE', 600);
+    await operator('op-b', 'AVAILABLE', 300);
+    const id = idOf(await ring(ELDER, 'CA6'))!;
+    const dial = () => inbound.webhook('dial', id, { CallSid: 'CA6', DialCallStatus: 'no-answer' });
+    const [x, y] = await Promise.all([dial(), dial()]);
+    expect([target(x), target(y)]).toEqual(['op_b', 'op_b']);
+    const [r] = await h.rows<{ attempts: { op: string; result: string }[] }>(
+      'SELECT attempts FROM telephony.inbound_call',
+    );
+    expect(r!.attempts.map((a) => [a.op, a.result])).toEqual([
+      ['op-a', 'no-answer'],
+      ['op-b', 'ringing'],
+    ]);
   });
 
   it.each([[2], [5], [20]])(

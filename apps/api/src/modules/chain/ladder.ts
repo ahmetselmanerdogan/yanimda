@@ -1,5 +1,6 @@
 import type { ChainStep, DeviceSummary, StepResult, StepTarget } from '@yanimda/contracts';
 
+import { setupRequirementOf } from '../device/device-health';
 import { isAlarmWearable, isWearable } from '../event/coverage';
 
 /**
@@ -47,6 +48,14 @@ export function ringTargets(devices: DeviceSummary[]): DeviceSummary[] {
     (d) =>
       d.online && ((isAlarmWearable(d) && !d.charging && d.onBody !== false) || voiceTargetOf(d) === 'ELDER_PHONE'),
   );
+}
+
+/**
+ * T-113: konum istenecek cihazlar. Konum iznini kapalı bildirmiş cihaz (sağlık bilgisi) atlanır; çevrimdışı görünen
+ * atlanmaz, yüksek öncelikli push uyuyan telefonu uyandırabilir. Konum yeteneği olmayan modeli DeviceService eler.
+ */
+export function locateTargets(devices: DeviceSummary[]): DeviceSummary[] {
+  return devices.filter((d) => !d.health?.missingPerms.some((p) => setupRequirementOf(p) === 'LOCATION'));
 }
 
 export interface LadderContext {

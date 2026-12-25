@@ -105,7 +105,8 @@ describe('S-B-101 yardım sözü', () => {
     const id = await started();
     const twiml = await hook('gather', id, { SpeechResult: speech, Confidence: confidence });
     expect(twiml).toContain(t('V-SCREEN-HELP'));
-    expect(await events.get(id)).toMatchObject({ state: 'OPERATOR_QUEUE', priority: 2 });
+    // T-102 kararı: otomatik aramada yardım isteyen kişinin olayı P1 olur (event.service markHelpAsked).
+    expect(await events.get(id)).toMatchObject({ state: 'OPERATOR_QUEUE', priority: 1 });
     expect((await events.queue()).map((e) => e.id)).toEqual([id]);
     expect(await rowOf(id)).toMatchObject({ status: 'HELP', input: 'SPEECH' });
   });
@@ -126,9 +127,8 @@ describe('S-B-102 kabul sözünün yanında başka içerik', () => {
     expect(await events.get(id)).toMatchObject({ state: 'OPERATOR_QUEUE' });
   });
 
-  // ÜRÜN HATASI (classify.ts:45): "iyiyim" cümlenin neresinde geçerse geçsin kabul sayılıyor; olumsuz ya da
-  // tanınmayan içerik taşıyan cümle olayı kapatıyor. Güvenli davranış: UNCLEAR → operatör.
-  it.fails.each([['iyiyim diyemem'], ['iyiyim ama başım dönüyor'], ['iyiyim sayılmam'], ['iyiyim demek zor, gelin']])(
+  // Kabul sözünün yanında zararsız sözcük listesinde (tr.yaml harmlessWords) olmayan bir söz varsa operatör sorar.
+  it.each([['iyiyim diyemem'], ['iyiyim ama başım dönüyor'], ['iyiyim sayılmam'], ['iyiyim demek zor, gelin']])(
     'S-B-102: "%s" → operatöre düşmeli',
     async (speech) => {
       const id = await started();

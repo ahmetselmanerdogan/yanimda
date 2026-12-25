@@ -1,4 +1,12 @@
-import { BadRequestException, ConflictException, Inject, Injectable, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  type OnModuleDestroy,
+  type OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import {
   type ChainStep,
   type ChainView,
@@ -11,6 +19,7 @@ import {
   FAMILY_SUMMARY_CODES,
   type FamilySummaryCode,
   type LadderView,
+  type NotifyRequest,
   type PersonFlags,
   STEP_RESULTS,
   type StepAssessment,
@@ -24,9 +33,10 @@ import {
 import { t } from '@yanimda/messages';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 
+import { bus as globalBus, type LocalBus } from '../../common/bus';
 import { fail } from '../../common/catalog-error';
 import { DB, type Db, type Tx } from '../../db/client';
-import { auditLog, devicePrompt, event } from '../../db/schema';
+import { auditLog, call, devicePrompt, event } from '../../db/schema';
 import { subscriptionProtection } from '../billing/subscription-protection';
 import { deviceSummaries } from '../event/coverage.service';
 import { type EventRecord, EventService, OPERATOR_STATES, type OperatorCtx } from '../event/event.service';
@@ -97,6 +107,16 @@ export interface EventWithChain {
 const CONTACT_TARGETS = new Set<StepTarget>(['CONTACT', 'KEY_HOLDER', 'NEIGHBOR']);
 /** Yakını "iyi" dedi ama kişinin yanında değil: teyit sayılmaz (adımın gerekçesi, konsol gösterir). */
 const OK_NOT_WITH = 'O-STEP-OK-NOT-WITH';
+/**
+ * T-113 (S-B-042): yanlış çıkan numaranın sahibi (rehber rolü). Metin numara ve kişi adı içermez; yalnız hesap
+ * sahibine gider (notify/policy OWNER_ONLY), SMS yedeği yanlış numaradaki yabancıya düşmesin.
+ */
+const WRONG_NUMBER_TEXT = {
+  WATCH: 'F-NUMBER-WRONG-PERSON',
+  ELDER: 'F-NUMBER-WRONG-PERSON',
+  CONTACT: 'F-NUMBER-WRONG-CONTACT',
+  NEIGHBOR: 'F-NUMBER-WRONG-NEIGHBOR',
+} as const;
 const REASON_TEXT: Record<DispatchReason, string> = {
   UNREACHABLE: 'O-112-REASON-UNREACHABLE',
   EMERGENCY_CONFIRMED: 'O-112-REASON-EMERGENCY_CONFIRMED',
@@ -139,7 +159,8 @@ const text = (v: unknown, max: number, field: string): string | undefined => {
  * Her işlem EventService.operate içinde: olay kilidi, sahiplik, operatör kilidinin uzatılması, tek transaction.
  */
 @Injectable()
-export class ChainService {
+export class ChainService implements OnModuleInit, OnModuleDestroy {
+  private unsub?: () => void;
   private readonly repo: ChainRepository;
   private readonly proc: ProcedurePack;
   private readonly rules: RulesProvider;
@@ -155,6 +176,42 @@ export class ChainService {
     this.repo = new ChainRepository(db);
     this.proc = proc ?? loadProcedures();
     this.rules = rules ?? staticRules(loadRulePack());
+  }
+
+  onModuleInit() {
+    this.subscribe();
+  }
+
+  onModuleDestroy() {
+    this.unsub?.();
+  }
+
+  /** Kapanan olaylar (side şerit: hatası alarm akışını bekletmez, işçi yeniden dener). Testler için ayrı bus. */
+  subscribe(bus: LocalBus = globalBus) {
+    this.unsub?.();
+    this.unsub = bus.subscribe<Pick<EventRecord, 'id' | 'type' | 'isTest' | 'protectedPersonId'>>(
+      TOPICS.eventClosed,
+      (e) => this.wrongNumberCallback(e.payload).then(() => undefined),
+      {
+        lane: 'side',
+        name: 'chain.wrong-number',
+        accepts: (e) => {
+          const ev = e.payload as Pick<EventRecord, 'type' | 'isTest'>;
+          // Geri aramanın kendisi yanlış numarayla biterse yenisi açılmaz (sonsuz döngü).
+          return !ev.isTest && ev.type !== 'CALLBACK';
+        },
+      },
+    );
+  }
+
+  /**
+   * T-113 (S-B-042): gerçek olayda bir numara yanlış çıktıysa olay kapanınca P4 geri arama: operatör numarayı kişiyle
+   * ya da hesap sahibiyle düzeltir. Kaynak kimliği olaydan: yeniden teslim ve ikinci API sunucusu ikinci iş açmaz.
+   */
+  private async wrongNumberCallback(ev: Pick<EventRecord, 'id' | 'protectedPersonId'>): Promise<boolean> {
+    const run = await this.repo.run(ev.id);
+    if (!run?.steps.some((s) => s.result === 'WRONG_NUMBER' && s.kind !== CALL_112)) return false;
+    return this.events.raiseCallback(ev.protectedPersonId, `wrong-number:${ev.id}`, t('O-NOTE-WRONG-NUMBER'));
   }
 
   /** `viewer`: isteyen operatör. Aranan kişinin adı ve dört soru yalnız olayı yürüten operatöre döner (T-105). */
@@ -282,7 +339,10 @@ export class ChainService {
           if (b.result === 'REACHED') {
             if (c.ev.state !== 'CONFIRMED_EMERGENCY') c.transition('CONFIRMED_EMERGENCY', '112');
             c.transition('DISPATCH', '112 arandı');
-          } else await this.append112(c, run); // 112'ye ulaşılamadı: tekrar denenir
+          } else {
+            await this.append112(c, run); // 112'ye ulaşılamadı: tekrar denenir
+            if (b.result !== 'SKIPPED') this.alert112Unreached(c, run);
+          }
         } else if (b.result === 'REACHED' && b.assessment === 'OK' && !hearsay) {
           c.transition('CONFIRMED_OK', `adım ${step.n}`);
           await this.skipPending(c, run, operatorId, 'resolved');
@@ -300,6 +360,8 @@ export class ChainService {
             c.publish(TOPICS.eventUpdated, { eventId: c.ev.id, reason: 'POSSIBLE_EMERGENCY', n: step.n });
           }
         }
+
+        if (b.result === 'WRONG_NUMBER') await this.reportWrongNumber(c, step);
 
         c.publish(TOPICS.chainStepResult, {
           eventId: c.ev.id,
@@ -355,7 +417,8 @@ export class ChainService {
   }
 
   /**
-   * T-105: atlanmış adımı geri aç (ör. saat dışı diye atlanan anahtar sahibi). 112 bekliyorsa önce o tamamlanır; 112
+   * T-105: atlanmış adımı geri aç (ör. saat dışı diye atlanan anahtar sahibi). T-113: meşgul çıkan yakın, komşu ve
+   * anahtar sahibi adımı da açılır; hattı birkaç dakika sonra boşalmış olabilir. 112 bekliyorsa önce o tamamlanır; 112
    * arandıktan sonra (DISPATCH) yakın adımları yine açılabilir: kapıyı açacak kişiyi aramak için. Aranmakta olan (sonucu
    * yazılmamış) adım varken açılmaz: geri açılan adım sıraya girer, süren aramanın sonucu yazılamaz olurdu. Yükseltilen
    * olayın eski planı da açılmaz; yeni planda aynı kişiler vardır.
@@ -370,8 +433,10 @@ export class ChainService {
         const run = await this.ensureRun(c);
         const step = run.steps.find((s) => s.n === n);
         if (!step) throw fail(ConflictException, 'O-ERR-STEP-NONE');
-        if ((step.result !== 'SKIPPED' && step.result !== 'OFFLINE_SKIPPED') || step.reason === UPGRADED)
-          throw fail(ConflictException, 'O-ERR-STEP-NOT-SKIPPED');
+        const skipped = step.result === 'SKIPPED' || step.result === 'OFFLINE_SKIPPED';
+        const busy = step.result === 'BUSY' && CONTACT_TARGETS.has(step.target);
+        const oldPlan = run.steps.some((s) => s.reason === UPGRADED && s.n >= step.n);
+        if ((!skipped && !busy) || oldPlan) throw fail(ConflictException, 'O-ERR-STEP-NOT-SKIPPED');
         if (c.ev.state === 'CONFIRMED_EMERGENCY') throw fail(ConflictException, 'O-ERR-STEP-112-FIRST');
         const open = c.ev.state === 'OPERATOR_ASSIGNED' || c.ev.state === 'CONTACT_CHAIN';
         if (!open && !(c.ev.state === 'DISPATCH' && step.kind !== CALL_112))
@@ -795,6 +860,62 @@ export class ChainService {
     for (const s of run.steps.filter((x) => !x.result && x.kind !== CALL_112))
       await this.skip(c, run, s, operatorId, reason, note);
     if (!run.steps.some((x) => !x.result && x.kind === CALL_112)) await this.append112(c, run);
+  }
+
+  /**
+   * T-113 (S-B-057): 112'ye ikinci ve sonraki her başarısız denemede amire hemen O-112-UNREACHED (60 sn'lik
+   * O-EMERGENCY-NO-112 taraması beklenmez). Gerekçeyle atlanan adım deneme sayılmaz; test olayında uyarı yok.
+   */
+  private alert112Unreached(c: OperatorCtx, run: Run) {
+    const failed = run.steps.filter(
+      (s) => s.kind === CALL_112 && s.result && s.result !== 'REACHED' && s.result !== 'SKIPPED',
+    ).length;
+    if (c.ev.isTest || failed < 2) return;
+    c.publish(TOPICS.supervisorAlert, {
+      code: 'O-112-UNREACHED',
+      eventId: c.ev.id,
+      eventType: c.ev.type,
+      at: c.now.toISOString(),
+      dedupeKey: `112-unreached:${c.ev.id}:${failed}`,
+    });
+  }
+
+  /**
+   * T-113 (S-B-042): numarayı düzeltebilecek hesap sahibine haber (acil değil). Olay + rehber kaydı başına bir kez;
+   * kayıt düzeltilmezse sonraki olay yeniden hatırlatır (kayıt düzenlenince kimliği değişmediği için yalnız kayıt
+   * kimliğine bağlanan anahtar ikinci yanlış numarayı sonsuza dek susturur). Yükte numara ve ad yok.
+   */
+  private async reportWrongNumber(c: OperatorCtx, step: ChainStep) {
+    if (c.ev.isTest || step.kind === CALL_112) return;
+    const contacts = await chainContacts(c.tx, c.ev.protectedPersonId);
+    const [dialed] = await c.tx
+      .select({ contactId: call.contactId })
+      .from(call)
+      .where(and(eq(call.eventId, c.ev.id), eq(call.stepN, step.n)))
+      .orderBy(desc(call.createdAt))
+      .limit(1);
+    const who =
+      contacts.find((x) => x.id === dialed?.contactId) ??
+      contactForStep(contacts, step, {
+        now: c.now,
+        timeZone: (await personFacts(c.tx, c.ev.protectedPersonId, c.now))?.timezone ?? DEFAULT_TZ,
+        ignoreHours: ignoreHours(c.ev, step),
+      });
+    const role = (who?.role ??
+      (isDeviceStep(step)
+        ? 'ELDER'
+        : step.target === 'CONTACT'
+          ? 'CONTACT'
+          : 'NEIGHBOR')) as keyof typeof WRONG_NUMBER_TEXT;
+    c.publish(TOPICS.notifyRequested, {
+      code: WRONG_NUMBER_TEXT[role],
+      audience: 'FAMILY',
+      memberRole: 'OWNER',
+      protectedPersonId: c.ev.protectedPersonId,
+      eventId: c.ev.id,
+      dedupeKey: `wrong-number:${c.ev.id}:${who?.id ?? step.target}`,
+      ...(role === 'CONTACT' ? { vars: { n: who?.priority ?? step.contactIndex ?? 1 } } : {}),
+    } satisfies NotifyRequest);
   }
 
   private async append112(c: OperatorCtx, run: Run) {

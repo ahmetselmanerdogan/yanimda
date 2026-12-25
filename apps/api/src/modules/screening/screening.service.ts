@@ -86,6 +86,7 @@ export class ScreeningService implements VoiceScreener, OnModuleInit {
       phrase: cfg.phrase,
       acceptIf: cfg.acceptIf,
       helpIf: cfg.helpIf ?? [],
+      harmlessWords: cfg.harmlessWords ?? [],
       acceptDigits: cfg.acceptDigits ?? ['1'],
       helpDigits: cfg.helpDigits ?? ['2'],
       ...(cfg.minConfidence !== undefined ? { minConfidence: cfg.minConfidence } : {}),

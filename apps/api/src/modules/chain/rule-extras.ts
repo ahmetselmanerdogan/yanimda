@@ -8,8 +8,18 @@ import type { Rule, RulePack } from '../event/rules.loader';
  */
 export type OperatorScript = string | { elder: string; contact: string };
 
+/** T-113 (docs/07 S3.7): açık P1/P2 olayda konumu tazeleme (LadderService.locate). */
+export interface LocateParams {
+  /** Konum bu kadar sn'den eskiyse istenir. */
+  staleSec: number;
+  /** İki istek arası en az (sn). */
+  everySec: number;
+  /** Kuyruğa girişten sonra en çok bu kadar dk istenir; 0 = kapalı. */
+  maxMin: number;
+}
+
 interface PackExtras {
-  ladder?: { p1OfflineSkipMin?: number };
+  ladder?: { p1OfflineSkipMin?: number; unclaimedP2Sec?: number; locate?: Partial<LocateParams> };
   center?: { city?: string | null };
   serviceProvinces?: string[];
   dispatchCenters?: Record<string, string>;
@@ -42,6 +52,14 @@ export function stepScript(rule: Rule | undefined, target: StepTarget, own: stri
 export const DEFAULT_P1_OFFLINE_SKIP_MIN = 45;
 export const p1OfflineSkipMinOf = (pack: RulePack): number =>
   extras(pack).ladder?.p1OfflineSkipMin ?? DEFAULT_P1_OFFLINE_SKIP_MIN;
+
+/** Üstlenilmeyen P2'de ikinci kademe amir uyarısı (O-P2-UNCLAIMED) ve yineleme aralığı (sn). */
+export const DEFAULT_UNCLAIMED_P2_SEC = 300;
+export const unclaimedP2SecOf = (pack: RulePack): number =>
+  extras(pack).ladder?.unclaimedP2Sec ?? DEFAULT_UNCLAIMED_P2_SEC;
+
+export const DEFAULT_LOCATE: LocateParams = { staleSec: 60, everySec: 60, maxMin: 15 };
+export const locateOf = (pack: RulePack): LocateParams => ({ ...DEFAULT_LOCATE, ...extras(pack).ladder?.locate });
 
 /** İl adı karşılaştırması: büyük/küçük harf, i/ı ve boşluk farkı önemsiz ("Istanbul" = "İSTANBUL"). */
 const cityKey = (s: string) => s.trim().toLocaleLowerCase('tr-TR').replace(/ı/g, 'i').replace(/\s+/g, ' ');

@@ -161,6 +161,8 @@ describe('kural tablosu (geçiş → aile bildirim kodu)', () => {
       expect(deliveryFor(c)).toMatchObject({ urgency: 'URGENT', parallelSmsVoice: true, voiceFallbackSec: 60 });
     for (const c of ['F-SUB-PAY', 'F-SUB-SUSPENDED', 'F-CANCEL-CONFIRM', 'F-CANCEL-CONFIRM-NOW', 'F-SETUP-INCOMPLETE'])
       expect(deliveryFor(c).ownerOnly, c).toBe(true);
+    // T-113: SMS yedeği ilk yakına gitmez (yanlış çıkan numara onunki olabilir).
+    expect(deliveryFor('F-NUMBER-WRONG-CONTACT')).toMatchObject({ urgency: 'INFO', ownerOnly: true });
     expect(deliveryFor('F-BAT-10').ownerOnly).toBeUndefined();
   });
 

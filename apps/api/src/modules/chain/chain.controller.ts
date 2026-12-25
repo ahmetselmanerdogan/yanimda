@@ -26,6 +26,9 @@ const dispatchActor = (req: UserRequest): DispatchActor => {
   return { kind, id: u.sub };
 };
 
+/** 112 süreci uçları: yalnız ADMIN rolü olan yönetici de her süreci görür ve günceller (DispatchService kuralı). */
+const DISPATCH_ROLES = ['OPERATOR', 'SUPERVISOR', 'ADMIN'] as const;
+
 /** E-02 üstlenme, E-03/E-04 zincir adımları, E-06 112 kısayolu, E-07 kapatma (T-021). */
 @Controller('events')
 @UseGuards(OidcGuard)
@@ -38,6 +41,7 @@ export class ChainController {
 
   /** GET /v1/events/dispatches?open=1 — 112 süreçleri (süren veya son 30 gün). Amir panosu ve yönetim. */
   @Get('dispatches')
+  @Roles(...DISPATCH_ROLES)
   dispatches(@Query('open') open?: string) {
     return this.dispatch.list({ open: open === '1' || open === 'true' });
   }
@@ -47,6 +51,7 @@ export class ChainController {
    * operatöre ve amire (denetimli).
    */
   @Get(':id/dispatch')
+  @Roles(...DISPATCH_ROLES)
   async dispatchOf(@Param('id') id: string, @Req() req: UserRequest) {
     const v = await this.dispatch.viewFor(id, dispatchActor(req));
     if (!v) throw fail(NotFoundException, 'O-ERR-DISPATCH-NOT-FOUND');
@@ -56,6 +61,7 @@ export class ChainController {
   /** POST /v1/events/{id}/dispatch — 112 aşaması / vaka no / tahmini varış / hastane / not (olay kapalıyken de). */
   @Post(':id/dispatch')
   @HttpCode(200)
+  @Roles(...DISPATCH_ROLES)
   updateDispatch(
     @Param('id') id: string,
     @Req() req: UserRequest,

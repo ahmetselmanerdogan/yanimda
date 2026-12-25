@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { bus } from '../../src/common/bus';
+import { FieldCipher } from '../../src/common/field-cipher';
 import { RecordingPush } from '../../src/modules/device/push.port';
 import type { RulePack } from '../../src/modules/event/rules.loader';
+import { OncallService } from '../../src/modules/metrics/oncall.service';
 import { NotifyService } from '../../src/modules/notify/notify.service';
 import { FakeProvider } from '../../src/modules/telephony/fake-cpaas';
 import { createHarness, type Harness } from '../support/harness';
@@ -199,6 +201,54 @@ describe('uzun bekleme', () => {
   });
 });
 
+describe('nöbetçi amirin telefonu', () => {
+  const sifre = new FieldCipher(`k1:${Buffer.alloc(32, 9).toString('base64')}`);
+  const nobet = async (tel: string | null) => {
+    const cpaas = new FakeProvider({ stepMs: 1, transport: async () => undefined });
+    const n = new OncallService(h.db, cpaas, sifre);
+    if (tel) await n.setPhone('amir-1', tel);
+    return { n, cpaas };
+  };
+  const satirlar = (id: string) =>
+    h.rows<{ code: string; status: string }>(
+      'SELECT code, status FROM event.oncall_call WHERE event_id = $1 ORDER BY created_at',
+      [id],
+    );
+
+  it('S-B-009: ilk O-P1-UNCLAIMED ve O-112-DEADLINE amirin nöbet numarasını arar; yinelenen uyarı yeniden aramaz', async () => {
+    const { n, cpaas } = await nobet('+905320000001');
+    const id = await kuyrukta(k, 'SOS', 'pp-1');
+    const t0 = await kuyrukGirisi(h, id);
+    await tara(t0, 85);
+    expect(await satirlar(id)).toEqual([]);
+    await tara(t0, 90, 90);
+    expect(await satirlar(id)).toEqual([{ code: 'O-P1-UNCLAIMED', status: 'PENDING' }]);
+    expect(await n.dial(saniye(t0, 91))).toBe(1);
+    await tara(t0, 300, 30);
+    expect(await n.dial(saniye(t0, 301))).toBe(1);
+    expect((await satirlar(id)).map((r) => r.code)).toEqual(['O-P1-UNCLAIMED', 'O-112-DEADLINE']);
+    expect((await satirlar(id)).some((r) => r.status === 'PENDING')).toBe(false);
+    expect(cpaas.tts.map((c) => c.to)).toEqual(['+905320000001', '+905320000001']);
+    expect(cpaas.tts[1]!.text).toContain('112');
+    expect(JSON.stringify(await h.rows('SELECT data FROM audit.log'))).not.toContain('5320000001');
+  });
+
+  // Hiç nöbet numarası yoksa kimse aranmaz; arama "atlandı" diye denetime yazılır, uyarı konsolda ve listede kalır.
+  // Canlı kapısı ve amir panosu numarası olan amir sayısını ayrıca gösterir (oncall.phones).
+  it('S-B-009: hiç amir numarası yokken arama atlanır ve denetlenir; amir uyarıları yine yinelenir', async () => {
+    const { n, cpaas } = await nobet(null);
+    const id = await kuyrukta(k, 'SOS', 'pp-1');
+    const t0 = await kuyrukGirisi(h, id);
+    await tara(t0, 90, 90);
+    expect(await n.dial(saniye(t0, 91))).toBe(0);
+    expect(cpaas.tts).toEqual([]);
+    expect(await satirlar(id)).toEqual([{ code: 'O-P1-UNCLAIMED', status: 'SKIPPED' }]);
+    expect((await denetim(h, 'oncall.skipped', id)).map((d) => d.data)).toMatchObject([{ reason: 'NO_PHONE' }]);
+    await tara(t0, 300, 30);
+    expect(say(await uyarilar(h, id), 'O-P1-UNCLAIMED')).toBe(4);
+  });
+});
+
 describe('kuyruğa yeniden giriş', () => {
   const dus = {
     'kilit doldu': async (id: string) => {
@@ -278,15 +328,22 @@ describe('P2 kuyrukta bekler', () => {
     return (await k.events.all())[0]!.id;
   };
   it.each(['INACTIVITY', 'WELFARE_CHECK'])(
-    'S-B-012: %s 31 sn → tek üstlenme uyarısı; 5 dk → yenisi yok',
+    'S-B-012: %s 31 sn → tek üstlenme uyarısı; 5 dk dolunca (T-113) O-P2-UNCLAIMED, 5 dk aralıkla yinelenir',
     async (tur) => {
       const id = await ac2(tur);
       expect(await k.events.get(id)).toMatchObject({ type: tur, priority: 2, state: 'OPERATOR_QUEUE' });
       const t0 = await kuyrukGirisi(h, id);
       await tara(t0, 31, 31);
       expect(await uyarilar(h, id)).toEqual(['O-QUEUE-UNCLAIMED']);
-      await tara(t0, 300, 30);
+      await tara(t0, 299, 13);
       expect(await uyarilar(h, id)).toEqual(['O-QUEUE-UNCLAIMED']);
+      await tara(t0, 599, 13);
+      expect(await uyarilar(h, id)).toEqual(['O-QUEUE-UNCLAIMED', 'O-P2-UNCLAIMED']);
+      await tara(t0, 600, 300);
+      expect(say(await uyarilar(h, id), 'O-P2-UNCLAIMED')).toBe(2);
+      await k.chain.claim(id, 'op-1');
+      await tara(t0, 1190, 70);
+      expect(say(await uyarilar(h, id), 'O-P2-UNCLAIMED')).toBe(2);
     },
   );
 
@@ -300,11 +357,11 @@ describe('P2 kuyrukta bekler', () => {
     expect(son).toMatchObject([{ persistent: true }]);
   });
 
-  // Ürün hatası: WELFARE_CHECK için call112DeadlineSec yok, O-P1-UNCLAIMED yalnız P1; 30 sn'den sonra sistem susuyor.
-  it.fails('S-B-012: WELFARE_CHECK 20 dk üstlenilmez → ikinci kademe amir uyarısı', async () => {
+  it('S-B-012: WELFARE_CHECK 20 dk üstlenilmez → ikinci kademe amir uyarısı', async () => {
     const id = await ac2('WELFARE_CHECK');
     await tara(await kuyrukGirisi(h, id), 1200, 30);
-    expect((await uyarilar(h, id)).length).toBeGreaterThan(1);
+    expect(await uyarilar(h, id)).toEqual(['O-QUEUE-UNCLAIMED', ...Array<string>(4).fill('O-P2-UNCLAIMED')]);
+    expect(await h.rows('SELECT code FROM event.oncall_call')).toEqual([]); // P2'de nöbetçi telefonu aranmaz
   });
 
   it('S-B-012: üstlenilen P2 uyarı üretmez; başkası üstlenmeye çalışırsa 409', async () => {

@@ -547,8 +547,11 @@ paths:
         NOTIFIED, ON_SCENE, AT_HOSPITAL, COMPLETED; diğerleri isteğe bağlı. Atlanan ON_SCENE aynı zamanı alır,
         atlanan isteğe bağlı aşamaya zaman yazılmaz.
         Aile: yola çıktı F-112-EN-ROUTE, olay yerinde F-112-ON-SCENE, nakil / hastanede F-112-TRANSPORT /
-        F-112-HOSPITAL (hastane adı girilmişse), iptal F-112-CANCELED. Ekip DISPATCH_ARRIVAL_SLA_MIN (15) içinde
-        ulaşmazsa amire en çok iki O-DISPATCH-REMIND, sonra tek O-DISPATCH-ESCALATE; ulaştıktan sonra süreç açık
+        F-112-HOSPITAL (hastane adı bilinmiyorsa -UNNAMED metni; ad sonradan girilirse adlı bildirim de gider), iptal
+        F-112-CANCELED. T-113: iptalde amire O-DISPATCH-CANCELED; AT_HOSPITAL'da "Hastanede" modu önerilir
+        (F-112-HOSPITAL-MODE, `hospitalModeSuggestion`), kendiliğinden açılmaz. Ekip DISPATCH_ARRIVAL_SLA_MIN (15) içinde
+        ulaşmazsa amire en çok iki O-DISPATCH-REMIND, sonra kalıcı O-DISPATCH-ESCALATE (DISPATCH_ESCALATE_REPEAT_MIN, 30
+        aralıkla; varışta ve süreç kapanınca çözülür); ulaştıktan sonra süreç açık
         kaldıkça O-DISPATCH-OPEN (DISPATCH_OPEN_REMIND_MIN, 60). Kapanmış süreç 409, geri aşama 409.
         Yetki: SUPERVISOR/ADMIN her süreci; OPERATOR yalnız olayı yürüttüğü (olayın operatörü) süreci — olay
         kapandıktan sonra da. Başka operatör 403 (`code: O-DISPATCH-NOT-OWNER`); süreç yoksa önce 404.
@@ -740,7 +743,9 @@ paths:
         P1'de ve 112 sonrasında saate bakılmaz). Sistem 112'yi, komşuyu, anahtar sahibini aramaz; P1'i kapatmaz.
         T-105: CONTACT / KEY_HOLDER / NEIGHBOR adımında OK yalnız withPerson = true ise CONFIRMED_OK yapar; değilse
         adım reason O-STEP-OK-NOT-WITH ile kapanır ve zincir sürer (CHAIN_REQUIRE_WITH_PERSON=off iken alanı hiç
-        göndermeyen eski konsolun OK'u sayılır; false yine sayılmaz). triage dört sorunun cevabıdır (112 betiğine girer).
+        göndermeyen eski konsolun OK'u sayılır; false yine sayılmaz).
+        T-113: gerçek olayda WRONG_NUMBER → hesap sahibine F-NUMBER-WRONG-* (olay + rehber kaydı başına bir; numara
+        yazılmaz) ve olay kapanınca kişiye P4 CALLBACK. triage dört sorunun cevabıdır (112 betiğine girer).
       operationId: stepResult
       security: [{ operatorToken: [] }]
       parameters: [{ $ref: '#/components/parameters/EventId' }, { $ref: '#/components/parameters/StepN' }]
@@ -766,10 +771,11 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
   /events/{id}/chain/steps/{n}/reopen:
     post:
-      summary: Atlanmış adımı geri aç (ör. saat dışı anahtar sahibi). T-105
+      summary: Atlanmış ya da meşgul çıkmış adımı geri aç (ör. saat dışı anahtar sahibi). T-105, T-113
       description: |
-        Yalnız olayı yürüten operatör; gerekçe zorunlu, denetlenir. Adım SKIPPED / OFFLINE_SKIPPED değilse (yükseltilen
-        olayın eski planı, reason upgraded, dahil), 112 adımı bekliyorsa ya da olay teyit edildiyse / kapandıysa 409.
+        Yalnız olayı yürüten operatör; gerekçe zorunlu, denetlenir. Açılan adımlar: SKIPPED, OFFLINE_SKIPPED ve
+        (T-113) BUSY çıkan yakın / komşu / anahtar sahibi. Başka sonuçta ya da yükseltilen olayın eski planında
+        (reason upgraded) O-ERR-STEP-NOT-SKIPPED; 112 adımı bekliyorsa ya da olay teyit edildiyse / kapandıysa 409.
         Aranmış ama sonucu yazılmamış adım varken 409 (O-ERR-CALL-IN-PROGRESS). 112 arandıktan sonra (DISPATCH) yakın adımları açılabilir;
         sonucu 112 sürecini değiştirmez. Geri açılan adım sistemce yeniden atlanmaz.
       operationId: reopenStep
@@ -1900,7 +1906,7 @@ paths:
       summary: Kalıcı amir uyarıları (open=1 → görülmemişler), en yeni önce
       description: |
         Her supervisor.alert (O-LOCK-LOST, O-DISPATCH-REMIND / OPEN / ESCALATE, O-CLOSE-NO-112,
-        O-CLOSE-UNREACHABLE-NO-112, O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED,
+        O-CLOSE-UNREACHABLE-NO-112, O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED, T-113 O-P2-UNCLAIMED, O-112-UNREACHED, O-DISPATCH-CANCELED,
         O-WELLNESS-MISSED (arama hiç başlamadıysa eventId null), T-102 O-ALARM-DLQ, O-ALARM-NO-EVENT (olay açılamadı: eventId `signal:<anahtar>`, aranacak kişi
         `protectedPersonId`; olay açılana dek 5 dakikada bir), O-INBOUND-AMBIGUOUS-LOST, O-INBOUND-WAITING, O-CLOSE-UNVERIFIED, O-CPAAS-DOWN (eventId
         `partner:cpaas`, eventType PARTNER), T-085 O-OEM-LATENCY — eventId `partner:<kod>`, eventType PARTNER) çekirdek şeritten kaydedilir; tekrar teslim tekilleştirilir. O-QUEUE-UNCLAIMED: kuyrukta
@@ -1908,7 +1914,10 @@ paths:
         O-P1-UNCLAIMED (T-087, docs/07 S5.3): gerçek P1 ladder.unclaimedSupervisorSec (90 sn) sonra hâlâ
         üstlenilmemiş → amir çağrılır (web push, nöbetçi telefonu), üstlenilene kadar 60 sn'de bir. Bekleme süreleri
         kuyruğa ilk girişten (yükseltmede escalatedAt) sayılır; kuyruğa geri dönüş sıfırlamaz.
-        T-104 kalıcı uyarılar (persistent): O-112-DEADLINE, O-FIRST-CALL-LATE, O-EMERGENCY-NO-112, O-NO-OPERATOR.
+        O-P2-UNCLAIMED (T-113): P2 ladder.unclaimedP2Sec (300 sn) üstlenilmedi, aynı aralıkla yinelenir. O-112-UNREACHED:
+        aynı olayda 112'ye ikinci ve sonraki her başarısız denemede bir kez. O-DISPATCH-CANCELED: 112 süreci iptal edildi.
+        T-104 kalıcı uyarılar (persistent): O-112-DEADLINE, O-FIRST-CALL-LATE, O-EMERGENCY-NO-112, O-NO-OPERATOR; T-113
+        O-DISPATCH-ESCALATE (30 dk'da bir yenisi yazılır, önceki çözülür).
         "Gördüm" bunları kapatmaz; koşul bitince resolvedAt dolar ve açık listeden çıkar. O-OPERATOR-OVERLOAD: bir
         operatörde ladder.maxOpenPerOperator (2) üstünde açık P1/P2.
         WS `alert` SUPERVISOR/ADMIN'e; sahipsiz iş ve servis durumu (O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED, O-NO-OPERATOR …)
@@ -5499,7 +5508,8 @@ components:
         error:
           type: [string, 'null']
           description: |
-            Başarısızlık nedeni (numara yok). `stale`: arama asılı kaldı (queued/ringing CALL_SETUP_STALE_SEC,
+            Başarısızlık nedeni (numara yok). T-113: sağlayıcının kodu (`21211`, `sip:404`); numaranın geçersiz olduğunu
+            söyleyen kodda öneri WRONG_NUMBER, diğer başarısızlıkta NO_ANSWER. `stale`: arama asılı kaldı (queued/ringing CALL_SETUP_STALE_SEC,
             in-progress CALL_MAX_DURATION_SEC aşıldı; webhook gelmedi veya arama başlatılamadı) — sistem kapattı,
             öneri yok, "Ara" yeniden arar.
         createdAt: { type: string, format: date-time }
@@ -5660,6 +5670,18 @@ components:
           description: |
             T-105 112'ye söylenen yer. Yalnız tek süreç yanıtında, olayı yürüten operatöre ve SUPERVISOR / ADMIN'e; her
             görüntüleme denetime yazılır (dispatch.place_viewed). Listede ve başka operatörde alan yoktur.
+        hospitalModeSuggestion:
+          description: |
+            T-113: kişi hastanede ve "Hastanede" modu kapalı: operatöre öneri (metin `code`). Modu aile
+            `PATCH /protected-persons/{id}` (`holdMode`) ile açar. Öneri yoksa null; listede alan yoktur.
+          oneOf:
+            - type: object
+              required: [code, kind, until]
+              properties:
+                code: { type: string, example: O-DISPATCH-HOSPITAL-MODE, description: Konsol metni (katalog kodu) }
+                kind: { enum: [HOSPITAL] }
+                until: { type: string, format: date-time, description: Önerilen bitiş (hastaneye varış + 3 gün) }
+            - type: 'null'
         stages: { type: object, additionalProperties: { type: string, format: date-time } }
         arrivalMin: { type: [number, 'null'], description: '112 aranması → ekip olay yerinde (dk)' }
         arrivalLate: { type: boolean }
