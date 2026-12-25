@@ -35,7 +35,8 @@ const states = async (eventId: string) =>
 describe('Olay kalıcılığı', () => {
   it('FALL → event.event satırı + CREATED, DEVICE_PROMPT geçişleri', async () => {
     const events = h.events();
-    await deliver(sig('FALL', { location: { lat: 41, lng: 29 } }));
+    const fall = sig('FALL', { location: { lat: 41, lng: 29 } });
+    await deliver(fall);
     const [row] = await h.rows<{
       id: string;
       state: string;
@@ -46,7 +47,7 @@ describe('Olay kalıcılığı', () => {
     expect(row).toMatchObject({ state: 'DEVICE_PROMPT', type: 'FALL', priority: 1 });
     expect(row.source_signal_ids).toHaveLength(1);
     expect(await states(row.id)).toEqual(['CREATED', 'DEVICE_PROMPT']);
-    expect((await events.get(row.id)).location).toEqual({ lat: 41, lng: 29 });
+    expect((await events.get(row.id)).location).toEqual({ lat: 41, lng: 29, at: fall.occurredAt });
   });
 
   it('yeni süreç (yeni EventService) aynı olayı görür ve zamanlayıcı onu yükseltir', async () => {

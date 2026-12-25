@@ -219,17 +219,34 @@ describe('İki cihazın düşmesi', () => {
     await gonder('CANCEL', S1);
     expect((await tek()).state).toBe('CLOSED');
   });
-  // ÜRÜN HATASI (S-A-085): pencere yalnız alım anıyla ölçülür (event.service.ts corroborate, fusion.ts corroborates);
-  // saatler önceki ilgisiz düşme "doğrulanmış / 2 cihaz" işareti koyar ve soruyu 30 sn'ye indirir.
-  it.fails.each([{ dakika: 60 }, { dakika: 1440 }])(
+  // Karar H42: iki düşmenin cihazdaki anları da pencere + 2 dk içinde olmalı.
+  it.each([{ dakika: 4 }, { dakika: 60 }, { dakika: 1440 }])(
     'S-A-085: $dakika dk önceki ilgisiz düşme yeni düşmeyi doğrulamaz',
     async ({ dakika }) => {
       await gonder('FALL', S1);
       const eski = new Date(Date.now() - dakika * 60_000).toISOString();
       await gonder('FALL', S2, { occurredAt: eski, receivedAt: new Date().toISOString() });
-      expect((await tek()).corroboratedAt ?? null).toBeNull();
+      const e = await tek();
+      expect(e.corroboratedAt ?? null).toBeNull();
+      expect(e.sourceDeviceIds).toEqual([S1, S2]); // kaynak olarak eklenir
     },
   );
+  it.each([{ dakika: 3 }, { dakika: 60 }])(
+    'S-A-085: iki cihaz da $dakika dk çevrimdışıydı, aynı düşmeyi birlikte getirir → doğrulanır',
+    async ({ dakika }) => {
+      const eski = (sn: number) => new Date(Date.now() - dakika * 60_000 + sn * 1000).toISOString();
+      const receivedAt = new Date().toISOString();
+      await gonder('FALL', S1, { occurredAt: eski(0), receivedAt });
+      await gonder('FALL', S2, { occurredAt: eski(10), receivedAt });
+      expect((await tek()).corroboratedAt).toBeTruthy();
+    },
+  );
+  it('S-A-085: olayı eski düşme açtı, taze düşme sonra geldi → eskisi yenisini doğrulamaz', async () => {
+    const receivedAt = new Date().toISOString();
+    await gonder('FALL', S1, { occurredAt: new Date(Date.now() - 3600_000).toISOString(), receivedAt });
+    await gonder('FALL', S2);
+    expect((await tek()).corroboratedAt ?? null).toBeNull();
+  });
 });
 
 describe('Cihaz sınıfı', () => {

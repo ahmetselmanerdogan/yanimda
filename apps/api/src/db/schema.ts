@@ -562,6 +562,9 @@ export const event = eventSchema.table('event', {
   notes: jsonb('notes').$type<EventNote[]>().notNull().default([]),
   /** 0046 (T-106): acil bildirim için hiçbir aile kanalına ulaşılamadığı ilk an. */
   familyUnreachableAt: timestamptz('family_unreachable_at'),
+  /** 0050: alarm sayısı ve son alarm eklendiğindeki kaynak sayısı. */
+  alarmCount: integer('alarm_count').notNull().default(0),
+  lastAlarmSource: integer('last_alarm_source').notNull().default(0),
 });
 
 export const transition = eventSchema.table('transition', {

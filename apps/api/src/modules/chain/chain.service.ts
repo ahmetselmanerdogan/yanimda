@@ -454,6 +454,7 @@ export class ChainService {
       followUpAfterHours?: unknown;
       notified112?: unknown;
       familySummary?: unknown;
+      seenSources?: unknown;
     };
     const note = text(b.note, NOTE_MAX, 'note');
     if (typeof b.outcome !== 'string') throw fail(BadRequestException, 'O-ERR-OUTCOME-REQUIRED');
@@ -465,10 +466,15 @@ export class ChainService {
       throw fail(BadRequestException, 'A-ERR-FIELD-BOOLEAN', { field: 'notified112' });
     const notified112 = b.notified112 === true;
     const summary = parseSummary(b.familySummary);
+    if (b.seenSources !== undefined && !(Number.isInteger(b.seenSources) && Number(b.seenSources) >= 0))
+      throw fail(BadRequestException, 'A-ERR-FIELD-NUMBER', { field: 'seenSources' });
+    const seen = b.seenSources as number | undefined;
     return this.events.operate(
       id,
       operatorId,
       async (c) => {
+        // Konsolun görmediği bir alarm eklenmiş: operatör ona bakmadan olay kapanmasın.
+        if (seen !== undefined && seen < c.ev.lastAlarmSource) throw fail(ConflictException, 'O-ERR-NEW-ALARM-SINCE');
         const run = await this.repo.run(c.ev.id, c.tx);
         if (summary && !summaryFits(summary.code, { outcome, notified112, ev: c.ev, steps: run?.steps ?? [] }))
           throw fail(BadRequestException, 'O-ERR-SUMMARY-MISMATCH');

@@ -16,7 +16,8 @@ export type IgnoreReason = 'CHARGING_FALL' | 'TIER_C' | 'TIER_B_P1';
 
 export type Decision =
   /** `note`: CREATED geçişinin notu (KAPSAMA BOŞLUĞU'nda neden kodu, ör. NOT_WORN). */
-  | { action: 'create'; type: EventType; note?: string }
+  /** `notes`: olaya düşen, operatöre gösterilen notlar (katalog kodu). */
+  | { action: 'create'; type: EventType; note?: string; notes?: string[] }
   | { action: 'answer' } //   CANCEL / OK: cihaz sorusuna cevap
   | { action: 'on-body' } //  saat takıldı: WATCH_OFF kapanır
   | { action: 'notify'; notices: Notice[] }
@@ -32,6 +33,8 @@ export interface DecideContext {
   inactivityMin?: number | null;
   /** T-086: sinyali gönderen cihaz (sinyal uygulandıktan sonra) şarjda: pil uyarıları susar, "çıkarıldı" açılmaz. */
   charging?: boolean;
+  /** S3.4: sinyali gönderen cihaz (sinyal uygulandıktan sonra) takılı mı; bilinmiyorsa boş. */
+  onBody?: boolean | null;
   /** T-085 (S3.4): sinyal uygulandıktan sonra korumaya sayılan (takılı) bir A sınıfı cihaz var. */
   alarmWorn?: boolean;
   /** Sinyali gönderen cihaz A sınıfı giyilebilir mi; değilse (yüzük, telefon) çıkarılması olay açmaz. */
@@ -70,6 +73,10 @@ export function tierGate(d: Decision, ctx: Pick<DecideContext, 'pack' | 'tier'>)
   return d;
 }
 
+/** S3.4: takılı olmayan cihazın düşmesi de P1'dir; operatör cihazın takılı olmadığını bilsin. */
+const withNotes = (d: Decision, notWorn: boolean): Decision =>
+  notWorn && d.action === 'create' ? { ...d, notes: ['O-NOTE-NOT-WORN'] } : d;
+
 function decideKind(s: Pick<Signal, 'kind' | 'value' | 'device' | 'payload'>, ctx: DecideContext): Decision {
   const create = (type: EventType, note?: string): Decision => {
     const rule = ruleFor(ctx.pack, type);
@@ -100,7 +107,10 @@ function decideKind(s: Pick<Signal, 'kind' | 'value' | 'device' | 'payload'>, ct
       return create('WATCH_OFF');
     case 'FALL':
       if (s.device?.charging === true) return { action: 'ignore', reason: 'CHARGING_FALL' };
-      return create('FALL');
+      return withNotes(
+        create('FALL'),
+        s.device?.onWrist === false || (s.device?.onWrist == null && ctx.onBody === false),
+      );
     case 'CHARGE_START':
       return { action: 'charge-start' };
     case 'CHARGE_END':

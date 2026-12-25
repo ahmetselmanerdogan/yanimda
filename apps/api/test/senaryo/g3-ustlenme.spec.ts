@@ -248,8 +248,7 @@ describe('otomatik atama', () => {
     },
   );
 
-  // Ürün hatası: operate() kabul edilmemiş teklifi sahipli sayar; sahipsiz uyarısını alan amir olayı üstlenemez.
-  it.fails('S-B-035: tek operatör iki teklifi kaçırdı, uyarıyı gören amir "Üstlen" der → olayı alır', async () => {
+  it('S-B-035: tek operatör iki teklifi kaçırdı, uyarıyı gören amir "Üstlen" der → olayı alır', async () => {
     await otomatikAtama(h);
     const id = await kuyrukta(k, 'SOS', 'pp-1');
     const t0 = new Date();
@@ -259,6 +258,53 @@ describe('otomatik atama', () => {
     await k.ladder.sweep(saniye(t0, 101));
     expect(await uyarilar(h, id)).toContain('O-P1-UNCLAIMED');
     expect(await sonuc(k.chain.claim(id, 'amir', saniye(t0, 105)))).toBe('ok');
+    expect(await sahip(id)).toBe('amir');
+    expect(await denetim(h, 'event.taken_over', id)).toMatchObject([
+      { actor_id: 'amir', data: { from: 'op-1', state: 'OPERATOR_ASSIGNED' } },
+    ]);
+    const teklifler = await h.rows<{ outcome: string }>(
+      'SELECT outcome FROM event.assignment WHERE event_id = $1 ORDER BY id',
+      [id],
+    );
+    expect(teklifler.at(-1)!.outcome).toBe('SUPERSEDED');
+    // Teklifi kaybeden operatörün geç "Üstlen"i olayı geri almaz; tarama da olayı amirden almaz.
+    expect(await sonuc(k.chain.claim(id, 'op-1', saniye(t0, 106)))).toBe('409 O-ERR-TAKEN');
+    expect(await atama.run(saniye(t0, 130))).toEqual({ assigned: 0, missed: 0 });
+    expect(await sahip(id)).toBe('amir');
+  });
+
+  it('S-B-035: teklif yinelendi ama operatör bu kez kabul etti → başkası alamaz (409)', async () => {
+    await otomatikAtama(h);
+    const id = await kuyrukta(k, 'SOS', 'pp-1');
+    const t0 = new Date();
+    await operator(h, 'op-1', { now: saniye(t0, 400) });
+    const atama = k.assign(20);
+    for (const s of [0, 20]) await atama.run(saniye(t0, s));
+    await k.chain.claim(id, 'op-1', saniye(t0, 25));
+    expect(await sonuc(k.chain.claim(id, 'amir', saniye(t0, 26)))).toBe('409 O-ERR-TAKEN');
+  });
+
+  it('S-B-035: teklifin süresi doldu, tur henüz çalışmadı → ilk teklif de olsa üstlenilebilir', async () => {
+    await otomatikAtama(h);
+    const id = await kuyrukta(k, 'SOS', 'pp-1');
+    const t0 = new Date();
+    await operator(h, 'op-1', { now: saniye(t0, 60) });
+    await k.assign(20).run(t0);
+    expect(await sonuc(k.chain.claim(id, 'op-2', saniye(t0, 19)))).toBe('409 O-ERR-TAKEN');
+    expect(await sonuc(k.chain.claim(id, 'op-2', saniye(t0, 21)))).toBe('ok');
+  });
+
+  it('S-B-035: kaçırılan tekliften sonra amir olayı bir operatöre verdi → o teklifin süresi içinde 409', async () => {
+    await otomatikAtama(h);
+    const id = await kuyrukta(k, 'SOS', 'pp-1');
+    const t0 = new Date();
+    await operator(h, 'op-1', { now: saniye(t0, 60) });
+    const atama = k.assign(20);
+    for (const s of [0, 20]) await atama.run(saniye(t0, s));
+    await operator(h, 'op-2', { now: saniye(t0, 60) });
+    await k.handover.assign(id, 'op-2', 'amir', saniye(t0, 25));
+    expect(await sahip(id)).toBe('op-2');
+    expect(await sonuc(k.chain.claim(id, 'op-3', saniye(t0, 30)))).toBe('409 O-ERR-TAKEN');
   });
 });
 
@@ -514,17 +560,16 @@ describe('elinde acil olay varken durum değişikliği', () => {
     'S-B-033: %s olayı olan operatör molaya çıkamaz (409)',
     async (durum) => {
       const id = await durumda(durum);
-      expect(await sonuc(gelen.takeBreak('op-1', undefined))).toBe('409 O-ERR-BREAK-OPEN-EVENT');
+      expect(await sonuc(gelen.takeBreak('op-1', undefined))).toBe('409 O-ERR-OPEN-URGENT');
       expect([await durumu(), await sahip(id)]).toEqual(['AVAILABLE', 'op-1']);
     },
   );
 
-  // Ürün hatası: takeBreak yalnız üç duruma bakar; amir yolu (openUrgentCount) DISPATCH ve CONFIRMED_OK'u da sayar.
-  it.fails.each(['DISPATCH', 'CONFIRMED_OK'])(
+  it.each(['DISPATCH', 'CONFIRMED_OK'])(
     'S-B-033: ambulansı bekleyen / kapanmamış %s olayı olan operatör molaya çıkamaz',
     async (durum) => {
       await durumda(durum);
-      expect(await sonuc(gelen.takeBreak('op-1', undefined))).toBe('409 O-ERR-BREAK-OPEN-EVENT');
+      expect(await sonuc(gelen.takeBreak('op-1', undefined))).toBe('409 O-ERR-OPEN-URGENT');
     },
   );
 

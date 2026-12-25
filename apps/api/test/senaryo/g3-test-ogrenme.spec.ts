@@ -434,15 +434,23 @@ describe('açık olayda konum', () => {
     expect(await birlestir(e, eSn, y, ySn)).toBe(degisir);
   });
 
-  // Ürün hatası: olayı açan sinyalin konumu ölçüm anı (`at`) olmadan yazılıyor (event.service.ts create);
-  // betterLocation onu sonsuz eski sayar: taze GPS kaba telefon konumuyla, yeni konum daha eski ölçümle değişir.
-  it.fails.each([
+  it.each([
     ['GPS', 119, 'PHONE', 1],
     ['GPS', 10, 'PHONE', 1],
     ['NETWORK', 60, 'GPS', 119],
     ['GPS', 5, 'GPS', 100],
   ])('S-A-114: SOS konumu %s (%i sn), gelen %s (%i sn) → değişmemeli', async (e, eSn, y, ySn) => {
     expect(await birlestir(e, eSn, y, ySn)).toBe(false);
+  });
+
+  it('S-A-114: olayı açan konum ölçüm anıyla yazılır; aynı yer yeniden ölçülünce an tazelenir', async () => {
+    const olcum = once(90);
+    const id = await ac(h, 'SOS', 'pp-1', { ...yer(41, 'GPS'), occurredAt: olcum });
+    expect(await konum(id)).toMatchObject({ lat: 41, source: 'GPS', at: olcum });
+    expect((await yayin(h, 'event.updated', id)).filter((p) => p.reason === 'LOCATION_FUSED')).toEqual([]);
+    const yeni = once(5);
+    await ver(sig('LOCATION', { ...yer(41, 'GPS'), occurredAt: yeni }));
+    expect(await konum(id)).toMatchObject({ lat: 41, at: yeni });
   });
 
   const SAAT = '0190a0b0-0000-7000-8000-00000000a114';

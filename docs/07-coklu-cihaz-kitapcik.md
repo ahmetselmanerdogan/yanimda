@@ -130,7 +130,7 @@ Gece takılı bir kolye veya saat seviyeyi TAM tutar; bugünkü kod bunu ifade e
 
 **S3.2 — Kapsama ne zaman yeniden hesaplanır?** Her cihaz durumu değişikliğinde ve dakikada bir taramada. A sınıfı cihaz son 15 dk içinde görülmediyse çevrimdışı, B sınıfı 30 dk. Görülme anı sunucunun sinyali aldığı andır: geç gelen eski sinyal cihazı canlı saydırır, cihaz saatinin hatası etkilemez. Cihaz canlılığı 5 dk'da bir üretir, en çok 5 dk bekletir (`coverage.heartbeat`); kural paketi bu toplamın 15 dk'dan en az 5 dk kısa olmasını zorunlu tutar. Sessiz iPhone en geç 9. dakikada, sessiz Android telefon 15. dakikadan sonra uyandırma bildirimi alır. Kapsama satırı ilk cihaz kaydıyla açılır; hiç sinyal göndermeyen cihaz da YOK olarak görünür. Konum yaşı kapsamayı etkilemez (kural paketi v10'dan beri değerlendirilmez; konsol konum yaşını ayrıca gösterir). Kapsama geçmişi tutulur; "uyanık zamanın yüzde kaçı korundu" buradan çıkar.
 
-**S3.3 — Aynı düşmeyi kolye ve saat birlikte bildirirse?** Kişi başına tek açık olay kuralı zaten tekilleştirir; ikinci sinyal olaya kaynak olarak eklenir. Farklı vücut konumundaki iki cihaz 90 sn içinde düşme bildirirse olay **doğrulanmış** sayılır: kişiye soru süresi 60 sn yerine 30 sn olur (daha kısa değil), operatör "2 cihaz" ibaresini görür ve ilk sesli arama doğrulayan cihaza yapılır. Pencere geniş tutuldu çünkü kolye ve saat algoritmaları aynı düşmeyi farklı anlarda bildirir; geniş pencere yalnız yardımı hızlandırır.
+**S3.3 — Aynı düşmeyi kolye ve saat birlikte bildirirse?** Kişi başına tek açık olay kuralı zaten tekilleştirir; ikinci sinyal olaya kaynak olarak eklenir. Farklı vücut konumundaki iki cihaz 90 sn içinde düşme bildirirse olay **doğrulanmış** sayılır: kişiye soru süresi 60 sn yerine 30 sn olur (daha kısa değil), operatör "2 cihaz" ibaresini görür ve ilk sesli arama doğrulayan cihaza yapılır. Pencere geniş tutuldu çünkü kolye ve saat algoritmaları aynı düşmeyi farklı anlarda bildirir; geniş pencere yalnız yardımı hızlandırır. 90 sn sunucuya ulaşma anıyla ölçülür; düşmelerin cihazdaki anları da 90 sn + 2 dk (saat farkı payı) içinde olmalıdır. Tamponda beklemiş daha eski bir düşme kaynak olarak eklenir ama olayı doğrulamaz, soru süresini kısaltmaz.
 
 **S3.4 — Çelişen sinyallerde ne olur?**
 
@@ -146,12 +146,12 @@ Gece takılı bir kolye veya saat seviyeyi TAM tutar; bugünkü kod bunu ifade e
 | --- | --- |
 | SOS | SOS düğmeli A sınıfı cihaz, telefon uygulaması (basılı tut), ev ünitesi |
 | Düşme | Yalnız otomatik düşme algılamalı A sınıfı cihaz |
-| Hareketsizlik | Sunucu hesaplar: hiçbir takılı cihazda eşik süresince hareket yok (cihazın kendi hareketsizlik sinyali yalnız ipucu) |
+| Hareketsizlik | Kendi eşiğini aşan A/B sınıfı cihaz. Sunucu yalnız o cihazın süresini kişinin eşiğiyle karşılaştırır, başka cihazdaki hareketi hesaba katmaz: önce kişiye sorulur, fazladan bir soru kaçırılan bir alarmdan iyidir |
 | Anormal değer | A/B sınıfı, Bölüm 6 kurallarıyla |
 | Rutin sapması | B veya C sınıfı, yalnız aileye |
 | Kapsama boşluğu | Sunucu (saat çıkarıldı, pil bitti, bağlantı yok bunun nedenleri olur) |
 
-**S3.6 — "İyiyim" (iptal) hangi cihazdan kabul edilir?** Alarmı açan cihazdan, takılı herhangi bir A sınıfı cihazdan veya telefonda özel "İyiyim" ekranına dokunulunca; soru penceresi içinde ve soru açıldıktan sonra gelmek şartıyla. Aile uygulamasından ve B/C sınıfından asla. Doğrulanmış bir düşme başka bir cihazdan iptal edildiyse olay kapanır ama aynı gün P4 takip araması planlanır (ucuz sigorta).
+**S3.6 — "İyiyim" (iptal) hangi cihazdan kabul edilir?** Alarmı açan cihazdan, takılı herhangi bir A sınıfı cihazdan veya telefonda özel "İyiyim" ekranına dokunulunca; soru penceresi içinde ve soru açıldıktan sonra gelmek şartıyla. Alarmı veren tek cihaz o değilse ve cevap bu alarma bağlı değilse, sorudan 2 dk'dan fazla önce verilmiş eski cevap (telefonun tamponunda kalmış "İyiyim") yok sayılır. İstisna: çevrimdışı saat düşmeyi ve kendi iptalini birlikte getirirse iptal sorudan önce ulaşmış görünür; aynı cihazdan geliyorsa, bu olayın düşmesini gösteriyorsa (`sourceSignalId`) ve düşmeden sonraki soru süresi + 2 dk içinde verildiyse kabul edilir. Olay yine açılır, yanlış alarm olarak kapanır ve denetime yazılır (`event.answer_accepted`). Aile uygulamasından ve B/C sınıfından asla. Doğrulanmış bir düşme başka bir cihazdan iptal edildiyse olay kapanır ama aynı gün P4 takip araması planlanır (ucuz sigorta).
 
 **S3.7 — Konum hangi cihazdan alınır?** En taze ve en doğru olan: 2 dk'dan yeni GPS önce, telefonun ağ konumu en son. Açık P1/P2 olay süresince konum 60 sn'de bir yeniden birleştirilir.
 

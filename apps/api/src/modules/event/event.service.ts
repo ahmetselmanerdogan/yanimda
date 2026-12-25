@@ -44,7 +44,14 @@ import { type DeviceFact, isAlarmWearable, type LadderAction, onHold, profileOf 
 import { decide, type Notice } from './decide';
 import { type ActorKind, type EventRecord, EventRepository, type TransitionRecord } from './event.repository';
 import { assertTransition } from './event-state-machine';
-import { answerAllowed, betterLocation, corroborates, corroborationPair, type FusedLocation } from './fusion';
+import {
+  answerAllowed,
+  betterLocation,
+  corroborates,
+  corroborationPair,
+  type FusedLocation,
+  sameMoment,
+} from './fusion';
 import { isInWindow } from './night';
 import { type CoverageUpdate, type ProtectionChange, ProtectionService } from './protection.service';
 import {
@@ -66,7 +73,7 @@ export type { EventRecord, QueueItem } from './event.repository';
 interface EventSource {
   protectedPersonId: string;
   sourceId: string;
-  location?: Signal['location'];
+  location?: FusedLocation | null;
   /** CREATED geçişinin notu (ör. T-071 eşik görüşmesi). */
   note?: string;
   /** Açık olay varsa ekleme, açma (düzenli arama: süren olaya karışmasın). */
@@ -94,6 +101,12 @@ interface EventSource {
   asked?: boolean;
   /** T-102: pasif hizmetin olayı (düzenli arama); koruma kapalıyken açılmaz. */
   passive?: boolean;
+  /** Cevapsız kalan ilk alarmın anahtarı (`payload.sourceSignalId`): kaynağı olduğu olayda yeni alarm sayılmaz. */
+  continues?: string;
+  /** Operatöre gösterilecek notlar (katalog kodu): olay açılırken ya da açık olaya eklenirken bir kez yazılır. */
+  notes?: string[];
+  /** `signalAt` gecikmiş görünüyor ama cihaz saatinin doğruluğu bilinmiyor (O-NOTE-CLOCK-UNSURE). */
+  clockUnsure?: boolean;
 }
 
 /** Yan iş adı: sayaç etiketi, denetim ve yeniden hesap satırı. */
@@ -220,9 +233,11 @@ const PASSIVE_TYPES = new Set<EventType>([
 ]);
 /** Olay başına tutulan en çok sistem notu. */
 const MAX_NOTES = 20;
+/** Sahipsiz "iyi" teyitli olayda amir uyarısı aralığı (30 dk; tarama sapması payıyla). */
+const OK_LOST_REPEAT_MS = 30 * 60_000 - 5_000;
 /** T-102: sahipsiz 112 olayında amir uyarısı aralığı (60 sn; tarama sapması payıyla). */
 const LOCK_LOST_REPEAT_MS = 55_000;
-/** Operatör kararını vermiş, yalnız kapatılmayı bekleyen durumlar: yeni gerçek alarm bunlara eklenmez, yeni olay açar. */
+/** Karar verilmiş, yalnız kapatılmayı bekleyen durumlar: yeni tespit bunlara eklenmez, yeni olay açar. */
 const SUPERSEDABLE = new Set<EventState>(['CONFIRMED_OK', 'CANCELLED_BY_USER']);
 const WAIT_TIMERS: TimerKind[] = [
   'prompt-expire',
@@ -262,6 +277,7 @@ const GOOD_OUTCOMES = new Set(['OK', 'FALSE_ALARM']);
 const emergencyConfirmed = (ev: EventRecord) => ev.transitions.some((t) => t.to === 'CONFIRMED_EMERGENCY');
 /** Kişi otomatik aramada yardım istedi (T-102): türü ne olursa olsun olay SOS gibi ele alınır. */
 const HELP_NOTE = 'O-NOTE-HELP-ASKED';
+const CLOCK_UNSURE_NOTE = 'O-NOTE-CLOCK-UNSURE';
 const helpAsked = (ev: EventRecord) => ev.notes.some((n) => n.code === HELP_NOTE);
 /** Sistemin kendiliğinden kapatamayacağı olay: karar operatörün. */
 const operatorOnly = (ev: EventRecord) => emergencyConfirmed(ev) || helpAsked(ev);
@@ -304,6 +320,17 @@ function signalAtOf(s: Signal, lagMs: number | null = null): string | undefined 
  */
 const askedOnDevice = (s: Signal): boolean =>
   (s.kind === 'FALL' && s.payload?.unconfirmed === true) || (s.kind === 'INACTIVITY' && s.payload?.unanswered === true);
+
+/** Sinyalin sunucuya ulaştığı an. */
+const receivedMs = (s: Signal): number => Date.parse(s.receivedAt ?? '') || Date.now();
+/** Son cihaz sorusunun açıldığı an. */
+const promptedAt = (ev: EventRecord): string | undefined =>
+  [...ev.transitions].reverse().find((t) => t.to === 'DEVICE_PROMPT')?.at;
+const payloadText = (s: Signal, key: string): string | undefined =>
+  typeof s.payload?.[key] === 'string' ? s.payload[key] : undefined;
+/** Sinyalin konumu, ölçüm anıyla (betterLocation tazeliği buna bakar). */
+const locationOf = (s: Signal): FusedLocation | undefined =>
+  s.location ? { ...s.location, at: s.occurredAt } : undefined;
 
 const pgCode = (e: unknown) =>
   (e as { code?: string; cause?: { code?: string } })?.cause?.code ?? (e as { code?: string })?.code;
@@ -629,7 +656,14 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     if (u.ev.isTest || helpAsked(u.ev) || u.ev.state === 'CLOSED') return;
     this.note(u, HELP_NOTE);
     u.ev.headOfQueue = true;
-    if (u.ev.priority <= 1) return; // SOS / düşme saati zaten işliyor, aile haberdar
+    if (u.ev.priority <= 1) {
+      // SOS / düşme saati zaten işliyor, aile haberdar; yalnız konsol uyarılır (öncelik değişmediği için ayrıca).
+      u.publishes.push({
+        topic: TOPICS.eventUpdated,
+        payload: { eventId: u.ev.id, priority: u.ev.priority, reason: 'HELP_ASKED' },
+      });
+      return;
+    }
     await this.raisePriority(u, 1, 'HELP_ASKED');
     if (u.ev.state === 'DEVICE_PROMPT') return;
     u.ev.escalatedAt = new Date().toISOString();
@@ -721,20 +755,25 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       protectedPersonId: s.protectedPersonId,
       sourceId: s.idempotencyKey,
       note: 'işlenemeyen alarm',
-      location: s.location,
+      location: locationOf(s),
       deviceId: s.deviceId,
-      signalAt: await this.pressedAt(s),
+      ...(await this.pressedAt(s)),
     });
     alarmDlq.inc({ kind: s.kind }); // açılamayan ham olay 30 sn'de bir denenir: her denemede sayılmaz
   }
 
-  /** Basış anı, cihaz saatinin kayması düşülerek. Kayma okunamazsa cihazın bildirdiği an kullanılır (alarm beklemez). */
-  private async pressedAt(s: Signal): Promise<string | undefined> {
+  /**
+   * Basış anı, cihaz saatinin kayması düşülerek. Kayma bilinmiyorsa ya da okunamazsa cihazın bildirdiği an kullanılır
+   * (alarm beklemez); bu an belirgin eskiyse saat mi yanlış, alarm mı gecikti bilinmez (`clockUnsure`).
+   */
+  private async pressedAt(s: Signal): Promise<Pick<EventSource, 'signalAt' | 'clockUnsure'>> {
     const lagMs = await this.repo.clockLagMs(s).catch((e) => {
       this.log.warn(`Cihaz saati sapması okunamadı: ${safeError(e)}`);
       return null;
     });
-    return signalAtOf(s, lagMs);
+    const signalAt = signalAtOf(s, lagMs);
+    const late = signalAt !== undefined && receivedMs(s) - Date.parse(signalAt) > CLOCK_SKEW_MS;
+    return { signalAt, clockUnsure: lagMs === null && late };
   }
 
   /** Olaya sistem notu (katalog kodu): operatör olay ekranında görür. Kapalı / olmayan olayda etkisizdir. */
@@ -863,6 +902,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       night,
       inactivityMin,
       charging: fact?.charging ?? false,
+      onBody: fact?.onBody,
       alarmWorn: (upd?.coverage.worn.length ?? 0) > 0,
       alarmWearable: fact ? isAlarmWearable(fact) : true,
       tier,
@@ -893,12 +933,14 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
           protectedPersonId: s.protectedPersonId,
           sourceId: s.idempotencyKey,
           note: d.note,
-          location: s.location,
+          notes: d.notes,
+          location: locationOf(s),
           deviceId: s.deviceId,
           deviceRole: s.source?.role,
           at: s.receivedAt ?? s.occurredAt,
-          signalAt: await this.pressedAt(s),
+          ...(await this.pressedAt(s)),
           asked: askedOnDevice(s),
+          continues: askedOnDevice(s) ? payloadText(s, 'sourceSignalId') : undefined,
           chargingDeviceIds: Object.values(facts as Record<string, DeviceFact>)
             .filter((x) => x.charging)
             .map((x) => x.id),
@@ -1068,16 +1110,25 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
 
   /**
    * T-087 (S4.7, S5.4) YERİNDE KONTROL (P2). "Kimse cevap vermiyorsa": `since`'ten (boşluğun / kaçırılan aramanın
-   * başı) beri kişiye ulaşılıp "iyi" denmişse (operatör OK kapattı, sesli ön eleme "iyiyim") açılmaz. Aynı kaynak bir
+   * başı) beri kişiye ulaşılıp "iyi" denmişse (operatör OK teyidi, sesli ön eleme "iyiyim") açılmaz. Teyit anı sayılır,
+   * kapanış anı değil: sistemin sonradan kapattığı bırakılmış olay yeni bir "iyi" değildir. Teyidi `since`'ten sonra
+   * verilmiş, operatörün henüz kapatmadığı olay da aynı "iyi"dir (yerinde kontrol onu kapatıp yenisini açmaz). Aynı kaynak bir
    * kez; kişinin açık olayı varsa ona eklenir (kapsama boşluğu / bekleme olayı YERİNDE KONTROL'e yükseltilir).
    * Yeni olay açıldıysa true.
    */
   async raiseWelfare(protectedPersonId: string, reason: WelfareReason, sourceId: string, since: Date) {
     const r = (await this.db.execute(sql`
-      SELECT 1 FROM event.event
-      WHERE protected_person_id = ${protectedPersonId} AND state = 'CLOSED' AND confirmed_outcome = 'OK'
-        AND closed_at >= ${since.toISOString()}::timestamptz
-        AND close_reason IS DISTINCT FROM ${COVERAGE_BACK}
+      SELECT 1 FROM event.event e
+      WHERE e.protected_person_id = ${protectedPersonId}
+        AND ((e.state = 'CLOSED' AND e.confirmed_outcome = 'OK'
+              AND e.closed_at >= ${since.toISOString()}::timestamptz
+              AND e.close_reason IS DISTINCT FROM ${COVERAGE_BACK}
+              AND coalesce((SELECT max(t.at) FROM event.transition t WHERE t.event_id = e.id
+                            AND t.to_state IN ('CONFIRMED_OK', 'CANCELLED_BY_USER')), e.closed_at)
+                  >= ${since.toISOString()}::timestamptz)
+          OR (e.state = 'CONFIRMED_OK'
+              AND (SELECT max(t.at) FROM event.transition t WHERE t.event_id = e.id AND t.to_state = 'CONFIRMED_OK')
+                  >= ${since.toISOString()}::timestamptz))
       LIMIT 1`)) as unknown as { rows: unknown[] };
     if (r.rows.length) return false;
     return this.create('WELFARE_CHECK', { protectedPersonId, sourceId, note: reason, welfareReason: reason });
@@ -1273,13 +1324,14 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         if (await this.repo.hasSource(tx, s.sourceId)) return;
         const open = await this.repo.findOpenForUpdate(tx, s.protectedPersonId);
         if (open && s.exclusive) return;
-        // Denetim bulgu 1: "iyi" teyit edilmiş (kapatılmayı bekleyen) olay yeni gerçek alarmı yutmaz — sistem eski olayı
-        // kapatır, alarm yeni olay olarak kendi akışına girer (SOS kuyruğa P1, 112 yolu açık).
+        // Denetim bulgu 1: "iyi" teyit edilmiş (kapatılmayı bekleyen) olay yeni tespiti yutmaz — sistem eski olayı
+        // kapatır, tespit yeni olay olarak kendi akışına girer (SOS kuyruğa P1, 112 yolu açık). Türü ne olursa olsun:
+        // bırakılmış olaya kaynak diye eklenen yerinde kontrolü ya da kapsama boşluğunu kimse görmez.
         let superseded: Uow | undefined;
-        if (open && ALARM_TYPES.has(type) && SUPERSEDABLE.has(open.state)) {
+        if (open && SUPERSEDABLE.has(open.state)) {
           superseded = this.uow(tx, open, after);
           superseded.ev.lockUntil = undefined;
-          this.close(superseded, 'OK', `yeni ${type} alarmı geldi; yeni olay açıldı`, 'SYSTEM');
+          this.close(superseded, 'OK', `yeni ${type} geldi; yeni olay açıldı`, 'SYSTEM');
           await this.flush(superseded);
           const id = superseded.ev.id;
           superseded.after.push(() => this.cancelWaitTimers(id));
@@ -1358,8 +1410,15 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
    * hemen operatöre gider, kuyruğa daha önce girmişse aileye alarm bildirimi ayrıca planlanır.
    */
   private async attachToOpen(u: Uow, type: EventType, sourceId: string, src?: EventSource) {
+    const continued = src?.continues !== undefined && u.ev.sourceSignalIds.includes(src.continues);
     u.ev.sourceSignalIds.push(sourceId);
     u.dirty = true;
+    if (ALARM_TYPES.has(type)) {
+      u.ev.lastAlarmSource = u.ev.sourceSignalIds.length;
+      // En az 1: 0050 öncesinde ya da eski sürümün açtığı alarm olayında sayaç 0'dır.
+      if (!continued) u.ev.alarmCount = Math.max(u.ev.alarmCount, ALARM_TYPES.has(u.ev.type) ? 1 : 0) + 1;
+    }
+    for (const code of src?.notes ?? []) this.note(u, code, true);
     // T-088 (S3.3): ikinci sinyal olaya kaynak olarak eklenir; farklı cihazdan pencere içinde düşme → doğrulanmış.
     if (src?.deviceId && !u.ev.sourceDeviceIds.includes(src.deviceId)) {
       u.ev.sourceDeviceIds.push(src.deviceId);
@@ -1388,8 +1447,10 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         : Math.min(u.ev.priority, src?.priority ?? rule?.priority ?? u.ev.priority);
     if (to < u.ev.priority) await this.raisePriority(u, to, type, sourceId);
     // Alarm olmayan olay alarma döndü: operatöre gösterilecek basış anı artık alarmınkidir.
-    if (upgrade && ALARM_TYPES.has(type)) u.ev.signalAt = src?.signalAt ?? null;
-    else if (ALARM_TYPES.has(type) && !u.ev.signalAt) u.ev.signalAt = src?.signalAt ?? null;
+    if (ALARM_TYPES.has(type) && (upgrade || !u.ev.signalAt)) {
+      u.ev.signalAt = src?.signalAt ?? null;
+      if (src?.clockUnsure) this.note(u, CLOCK_UNSURE_NOTE, true);
+    }
     if (upgrade) await this.upgradeType(u, type, sourceId);
     if (welfare && src?.welfareReason) await this.welfareAudit(u, src.welfareReason, sourceId);
     if ((type === 'SOS' || upgrade || src?.direct) && u.ev.state === 'DEVICE_PROMPT') {
@@ -1406,8 +1467,13 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       // T-086: bekleyen "saat çıkarıldı" sürerken kapsama boşluğu süresi doldu → beklemeden operatöre.
       this.escalate(u, 'kapsama boşluğu');
       u.after.push(() => this.cancelWaitTimers(u.ev.id));
-    } else if (ALARM_TYPES.has(type) && !upgrade && OPERATOR_STATES.has(u.ev.state))
-      // Denetim bulgu 9: operatördeki olaya yeni alarm — olay aynı, konsol uyarır (ses + vurgu).
+    } else if (
+      ALARM_TYPES.has(type) &&
+      !upgrade &&
+      (OPERATOR_STATES.has(u.ev.state) || (u.ev.state === 'OPERATOR_QUEUE' && !continued))
+    )
+      // Denetim bulgu 9: operatördeki ya da kuyrukta bekleyen olaya yeni alarm — olay aynı, konsol uyarır (ses + vurgu).
+      // Kuyrukta, cihazın cevapsız sorusu (aynı alarmın devamı) yeniden çalmaz.
       u.publishes.push({
         topic: TOPICS.eventUpdated,
         payload: { eventId: u.ev.id, priority: u.ev.priority, reason: 'NEW_ALARM', alarm: type, sourceId },
@@ -1437,7 +1503,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
    * cevapsız sinyalin anı); cihaz çevrimdışı beklediyse sunucu saati de yeter.
    */
   private askedInFull(ev: EventRecord, src: EventSource): boolean {
-    const askedAt = [...ev.transitions].reverse().find((t) => t.to === 'DEVICE_PROMPT')?.at ?? ev.createdAt;
+    const askedAt = promptedAt(ev) ?? ev.createdAt;
     const windowMs = ev.devicePromptUntil ? Date.parse(ev.devicePromptUntil) - Date.parse(askedAt) : 0;
     const from = Date.parse(ev.signalAt ?? ev.createdAt);
     const to = Math.max(src.signalAt ? Date.parse(src.signalAt) : 0, Date.now());
@@ -1452,7 +1518,10 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
   private async corroborate(u: Uow, src: EventSource) {
     const f = fusionOf(this.pack);
     const now = new Date();
-    if (!corroborates(u.ev.createdAt, src.at ?? now.toISOString(), f.corroborateSec)) return;
+    const received = src.at ?? now.toISOString();
+    if (!corroborates(u.ev.createdAt, received, f.corroborateSec)) return;
+    // Cihazdaki anlar da yakın olmalı: tamponda saatlerce beklemiş ilgisiz düşme "2 cihaz doğruladı" dedirtmesin.
+    if (!sameMoment(u.ev.signalAt ?? u.ev.createdAt, src.signalAt ?? received, f.corroborateSec)) return;
     u.ev.corroboratedAt = now.toISOString();
     await this.repo.insertAudit(u.tx, {
       actorKind: 'SYSTEM',
@@ -1470,7 +1539,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       },
     });
     if (u.ev.state !== 'DEVICE_PROMPT' || !u.ev.devicePromptUntil) return;
-    const askedAt = [...u.ev.transitions].reverse().find((t) => t.to === 'DEVICE_PROMPT')?.at ?? u.ev.createdAt;
+    const askedAt = promptedAt(u.ev) ?? u.ev.createdAt;
     const until = Date.parse(askedAt) + f.corroboratedPromptSec * 1000;
     if (until >= Date.parse(u.ev.devicePromptUntil)) return;
     const id = u.ev.id;
@@ -1497,7 +1566,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     const f = fusionOf(this.pack);
     await this.withOpenEvent(s.protectedPersonId, async (u) => {
       if (!s.location) return;
-      const incoming: FusedLocation = { ...s.location, at: s.occurredAt };
+      const incoming = locationOf(s)!;
       const current = u.ev.location as FusedLocation | undefined;
       // T-089: operatörün "Konum iste" komutunun cevabı (LOCATION, payload {trigger: LOCATE, eventId}) bu olayın
       // konumunu her öncelikte günceller (istenen taze konum; daha eski değilse). Diğer konumlar yalnız açık P1/P2'de.
@@ -1583,19 +1652,23 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
    * Cihaz sorusuna cevap (CANCEL / OK). İnceleme bulgusu 9: cevap soruya bağlanır —
    *  - sunucuya soru açıldıktan SONRA ulaşmış olmalı (receivedAt ≥ DEVICE_PROMPT geçişi; sunucu saati). Geciken veya
    *    outbox'tan yeniden teslim edilen eski bir cevap sonradan açılan yeni olayı iptal etmez;
-   *  - cihaz `payload.eventId` gönderiyorsa açık olayla aynı olmalı.
-   * Uymayan cevap yok sayılır (audit `event.answer_ignored`).
+   *  - cihaz `payload.eventId` gönderiyorsa açık olayla aynı olmalı;
+   *  - cihazda sorudan önce verilmiş olmamalı (answerOutdated).
+   * Uymayan cevap yok sayılır (audit `event.answer_ignored`). Tek istisna, çevrimdışı saatin kendi düşmesine verdiği
+   * iptaldir (offlineCancel): düşmeyle aynı partide, yani sorudan önce ulaşır.
    */
   private async onUserAnswer(s: Signal, fact?: DeviceFact, answeredPrompt = false) {
+    // Transaction dışında okunur: hata cevabı da olayı da bozmasın.
+    const answeredOnDevice = Date.parse((await this.pressedAt(s)).signalAt ?? '') || receivedMs(s);
     await this.withOpenEvent(s.protectedPersonId, async (u) => {
       // Operatörün kendi sorusunun cevabı ayrıca kaydedildi (PROMPT_ANSWERED): "geç cevap" sayılmaz.
-      if (!answeredPrompt && ALARM_TYPES.has(u.ev.type) && (await this.lateAnswer(u, s))) return;
+      if (!answeredPrompt && ALARM_TYPES.has(u.ev.type) && (await this.lateAnswer(u, s, answeredOnDevice))) return;
       // Yalnız cihaz sorusu cevaplanır; WATCH_OFF beklemesi saat takılınca (ON_BODY), KAPSAMA BOŞLUĞU kapsama
       // geri gelince kapanır.
       if (u.ev.state !== 'DEVICE_PROMPT' || NOT_DEVICE_ANSWERABLE.has(u.ev.type)) return;
-      const askedAt = [...u.ev.transitions].reverse().find((t) => t.to === 'DEVICE_PROMPT')?.at;
+      const askedAt = promptedAt(u.ev);
       const answeredAt = s.receivedAt ?? s.occurredAt;
-      const forEvent = typeof s.payload?.eventId === 'string' ? s.payload.eventId : undefined;
+      const forEvent = payloadText(s, 'eventId');
       // T-088 (S3.6): soru penceresi içinde ve yalnız izinli cihazdan (alarmı açan, takılı A sınıfı, telefon "İyiyim").
       // Takılı / şarj / sınıf T-085 kapsama olgusundan (sinyal uygulandıktan sonra: sinyaldeki bilgi, yoksa son bilinen).
       const allowed = answerAllowed(u.ev.sourceDeviceIds, {
@@ -1606,12 +1679,15 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       });
       // Cevap hangi düşmeye ait: saat iptalinde ilk FALL'un anahtarını (`sourceSignalId`) taşır. Tamponda kalmış eski
       // bir düşmenin iptali, yeni düşmenin sorusu açıkken ulaşırsa yeni olayı kapatmamalı.
-      const forSignal = typeof s.payload?.sourceSignalId === 'string' ? s.payload.sourceSignalId : undefined;
+      const forSignal = payloadText(s, 'sourceSignalId');
+      const early = !!askedAt && Date.parse(answeredAt) < Date.parse(askedAt);
+      const outdated = await this.answerOutdated(u, s, answeredOnDevice, askedAt ?? u.ev.createdAt);
+      const offline = early && !outdated && (await this.offlineCancel(u, s, askedAt!));
       const reason =
         (forEvent !== undefined && forEvent !== u.ev.id) ||
         (forEvent === undefined && forSignal !== undefined && !u.ev.sourceSignalIds.includes(forSignal))
           ? 'OTHER_EVENT'
-          : (askedAt && Date.parse(answeredAt) < Date.parse(askedAt)) || (await this.answerOlderThanAlarm(u, s))
+          : outdated || (early && !offline)
             ? 'BEFORE_PROMPT'
             : u.ev.devicePromptUntil && Date.parse(answeredAt) > Date.parse(u.ev.devicePromptUntil)
               ? 'AFTER_PROMPT'
@@ -1628,6 +1704,13 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         this.log.warn(`Cevap yok sayıldı (${reason}) olay=${u.ev.id}`);
         return;
       }
+      if (offline)
+        await this.repo.insertAudit(u.tx, {
+          actorKind: 'SYSTEM',
+          action: 'event.answer_accepted',
+          entityId: u.ev.id,
+          data: { reason: 'OFFLINE_CANCEL', kind: s.kind, idempotencyKey: s.idempotencyKey },
+        });
       u.ev.cancelledByDeviceId = s.deviceId;
       this.transition(u, 'CANCELLED_BY_USER', 'USER', s.deviceId, 'kullanıcı iyiyim dedi');
       this.close(u, 'FALSE_ALARM', 'kullanıcı iptali', 'SYSTEM', undefined, 'USER_CANCEL');
@@ -1657,12 +1740,12 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
    * operatörün); denetime yazılır ve olaya not düşer. Başka alarmın cevabı ve alarmdan önce basılmış eski cevap not
    * düşürmez. Olay operatör yolundaysa true.
    */
-  private async lateAnswer(u: Uow, s: Signal): Promise<boolean> {
+  private async lateAnswer(u: Uow, s: Signal, answeredOnDevice: number): Promise<boolean> {
     if (u.ev.state !== 'OPERATOR_QUEUE' && !OPERATOR_STATES.has(u.ev.state)) return false;
-    const forEvent = typeof s.payload?.eventId === 'string' ? s.payload.eventId : undefined;
-    const forSignal = typeof s.payload?.sourceSignalId === 'string' ? s.payload.sourceSignalId : undefined;
+    const forEvent = payloadText(s, 'eventId');
+    const forSignal = payloadText(s, 'sourceSignalId');
     const other = forEvent ? forEvent !== u.ev.id : !!forSignal && !u.ev.sourceSignalIds.includes(forSignal);
-    if (other || (await this.answerOlderThanAlarm(u, s))) {
+    if (other || (await this.answerOutdated(u, s, answeredOnDevice, u.ev.signalAt ?? u.ev.createdAt))) {
       await this.repo.insertAudit(u.tx, {
         actorKind: 'SYSTEM',
         action: 'event.answer_ignored',
@@ -1683,17 +1766,40 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
   }
 
   /**
-   * Aynı cihazın cevabı, o cihazın bu olaydaki alarmından önce mi verilmiş (iki an da aynı cihaz saatiyle ölçülür;
-   * saat farkı etkilemez). Tamponda kalıp geç ulaşan eski "iyiyim" yeni alarmı kapatmasın.
+   * Tamponda kalıp geç ulaşan eski "iyiyim" yeni alarmı kapatmasın:
+   *  - aynı cihazda bu olayın alarmından önce verilmiş (iki an da aynı cihaz saatiyle ölçülür, saat farkı etkilemez);
+   *  - alarmı başka cihaz da verdiyse ve cevap olayı açan alarma ya da olayın kendisine bağlı değilse (`sourceSignalId`,
+   *    `eventId`): saat kayması düşülmüş anı `since`'ten 2 dk'dan fazla önce.
    */
-  private async answerOlderThanAlarm(u: Uow, s: Signal): Promise<boolean> {
-    const r = (await u.tx.execute(sql`
-      SELECT min(time) > ${new Date(s.occurredAt).toISOString()}::timestamptz AS older FROM signal.signal
-      WHERE device_id = ${s.deviceId} AND idempotency_key IN (${sql.join(
-        u.ev.sourceSignalIds.map((k) => sql`${k}`),
-        sql`, `,
-      )})`)) as unknown as { rows: { older: boolean | null }[] };
-    return r.rows[0]?.older === true;
+  private async answerOutdated(u: Uow, s: Signal, answeredOnDevice: number, since: string): Promise<boolean> {
+    const mine = await this.repo.alarmsOfDevice(u.tx, u.ev.sourceSignalIds, s.deviceId);
+    if (mine.some((a) => a.at > Date.parse(s.occurredAt))) return true;
+    if (payloadText(s, 'eventId') === u.ev.id || payloadText(s, 'sourceSignalId') === u.ev.sourceSignalIds[0])
+      return false;
+    if (this.onlySource(u.ev, s.deviceId)) return false;
+    return answeredOnDevice < Date.parse(since) - ANSWER_CLOCK_SLACK_MS;
+  }
+
+  /** Olayı bildiren tek cihaz bu mu (0031 öncesi listesiz olayda hayır). */
+  private onlySource(ev: EventRecord, deviceId: string): boolean {
+    return ev.sourceDeviceIds.length > 0 && ev.sourceDeviceIds.every((d) => d === deviceId);
+  }
+
+  /**
+   * Karar H12 (docs/07 S3.6): çevrimdışı saat düşmeyi ve kendi iptalini birlikte getirdi; iptal sorudan önce ulaşmış
+   * görünür. Olayı bildiren tek cihaz oysa, iptal bu olayın düşmesini gösteriyorsa ve cihaz saatiyle düşmeden sonraki
+   * soru süresi + 2 dk içindeyse geçerlidir.
+   */
+  private async offlineCancel(u: Uow, s: Signal, askedAt: string): Promise<boolean> {
+    const forSignal = payloadText(s, 'sourceSignalId');
+    if (!forSignal || !u.ev.devicePromptUntil || !this.onlySource(u.ev, s.deviceId)) return false;
+    const fall = (await this.repo.alarmsOfDevice(u.tx, u.ev.sourceSignalIds, s.deviceId)).find(
+      (a) => a.key === forSignal && a.kind === 'FALL',
+    );
+    if (!fall) return false;
+    const after = Date.parse(s.occurredAt) - fall.at;
+    const windowMs = Date.parse(u.ev.devicePromptUntil) - Date.parse(askedAt);
+    return after > 0 && after <= windowMs + ANSWER_CLOCK_SLACK_MS;
   }
 
   /**
@@ -1746,10 +1852,14 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         } else if (
           OPERATOR_STATES.has(u.ev.state) &&
           u.ev.operatorId !== operatorId &&
-          (!u.ev.lockUntil || new Date(u.ev.lockUntil) <= now)
+          (!u.ev.lockUntil ||
+            new Date(u.ev.lockUntil) <= now ||
+            (await this.repo.offerIgnored(u.tx, u.ev.id, u.ev.operatorId, now)))
         ) {
           // Kilidi dolmuş (veya amirce bırakılmış) olay devralınır; teyitli olay (CONFIRMED_*, DISPATCH) dahil —
-          // durum değişmez, zincir yeni operatörle sürer.
+          // durum değişmez, zincir yeni operatörle sürer. Kabul edilmeyen teklifi yinelenen olay da sahipsizdir:
+          // üstlenen alır, teklif geri çekilir.
+          await this.repo.withdrawAssignment(u.tx, u.ev.id, now);
           const previous = u.ev.operatorId ?? null;
           await this.repo.insertAudit(u.tx, {
             actorKind: 'OPERATOR',
@@ -1893,10 +2003,9 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     const op = (to: EventState, n?: string) => this.transition(u, to, 'OPERATOR', operatorId, n);
     const emergency = outcome === 'EMERGENCY';
     // Denetim bulgu 4: ulaşılamayan gerçek olay. 112 arandıysa türü ne olursa olsun acil yolu (DISPATCH, ambulans
-    // takibi). Aranmadıysa 112 sınırı işleyen olay (SOS, düşme, hareketsizlik, yardım istenen) kapanır ama audit +
-    // amir uyarısı: sessiz kapanış olmasın.
+    // takibi). Aranmadıysa P1/P2 olay (türü ne olursa olsun) kapanır ama audit + amir uyarısı: sessiz kapanış olmasın.
     const unreachable = outcome === 'UNREACHABLE' && !u.ev.isTest;
-    const unreachableAlarm = unreachable && (ALARM_TYPES.has(u.ev.type) || helpAsked(u.ev));
+    const unreachableAlarm = unreachable && (u.ev.priority <= 2 || ALARM_TYPES.has(u.ev.type) || helpAsked(u.ev));
     switch (u.ev.state) {
       case 'OPERATOR_ASSIGNED':
       case 'CONTACT_CHAIN':
@@ -2032,7 +2141,8 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
   /**
    * D-04 operatör kilidi: süresi dolan olay kuyruğa döner (OPERATOR_ASSIGNED / CONTACT_CHAIN; T-102: 112 aranmamış
    * CONFIRMED_EMERGENCY kuyruğun başına), CONFIRMED_OK ve DISPATCH operatörde kalır; her durumda amir uyarısı yazılır.
-   * DISPATCH sahipsiz kaldıkça (kilit dolmuş ya da amir bırakmış) uyarı üstlenilene kadar dakikada bir yinelenir.
+   * Sahipsiz kaldıkça (kilit dolmuş ya da amir bırakmış) uyarı üstlenilene kadar yinelenir: DISPATCH dakikada bir,
+   * CONFIRMED_OK (yalnız kapatılmayı bekler; sistem kendisi kapatmaz) 30 dk'da bir.
    */
   async releaseExpiredLocks(now = new Date()): Promise<number> {
     let n = 0;
@@ -2055,14 +2165,19 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       await this.withEvent(id, async (u) => {
         if (u.ev.state === 'CONFIRMED_EMERGENCY' && free(u.ev)) await lost(u);
       });
-    for (const id of await this.repo.unattendedIds('DISPATCH', now))
-      await this.withEvent(id, async (u) => {
-        if (u.ev.state !== 'DISPATCH' || !free(u.ev)) return;
-        const since = new Date(now.getTime() - LOCK_LOST_REPEAT_MS);
-        if (await this.repo.alertedSince(u.tx, u.ev.id, 'O-LOCK-LOST', since)) return;
-        await this.lockLost(u, u.ev.operatorId, now);
-        n++;
-      });
+    const repeats = [
+      ['DISPATCH', LOCK_LOST_REPEAT_MS],
+      ['CONFIRMED_OK', OK_LOST_REPEAT_MS],
+    ] as const;
+    for (const [state, every] of repeats)
+      for (const id of await this.repo.unattendedIds(state, now))
+        await this.withEvent(id, async (u) => {
+          if (u.ev.state !== state || !free(u.ev)) return;
+          const since = new Date(now.getTime() - every);
+          if (await this.repo.alertedSince(u.tx, u.ev.id, 'O-LOCK-LOST', since)) return;
+          await this.lockLost(u, u.ev.operatorId, now);
+          n++;
+        });
     if (n) this.log.warn(`Kilit: ${n} olay sahipsiz (kilit doldu)`);
     return n;
   }
@@ -2110,7 +2225,11 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       isTest: type === 'TEST',
       ...(s.headOfQueue ? { headOfQueue: true } : {}),
       signalAt: s.signalAt ?? null,
-      notes: [],
+      notes: [...(s.notes ?? []), ...(s.clockUnsure && ALARM_TYPES.has(type) ? [CLOCK_UNSURE_NOTE] : [])].map(
+        (code) => ({ code, at: now.toISOString() }),
+      ),
+      alarmCount: ALARM_TYPES.has(type) ? 1 : 0,
+      lastAlarmSource: ALARM_TYPES.has(type) ? 1 : 0,
       transitions: [],
     };
   }
