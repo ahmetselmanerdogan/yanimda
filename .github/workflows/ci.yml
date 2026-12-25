@@ -21,6 +21,12 @@ jobs:
         ports: ['6379:6379']
         options: >-
           --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+      postgres: # iki bağlantılı kilit yarışı (T-104 E2); PGlite tek bağlantılıdır
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: yanimda, POSTGRES_PASSWORD: yanimda, POSTGRES_DB: yanimda }
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U yanimda" --health-interval 2s --health-timeout 2s --health-retries 30
     env:
       REDIS_TEST_URL: redis://localhost:6379
     steps:
@@ -36,6 +42,9 @@ jobs:
       - run: pnpm format:check
       - run: pnpm typecheck
       - run: pnpm test
+      - name: Teklif yarışı, iki API sunucusu ve gerçek Postgres (T-104)
+        run: pnpm --filter @yanimda/api exec vitest run test/assignment-race.spec.ts
+        env: { PG_TEST_URL: 'postgres://yanimda:yanimda@localhost:5432/yanimda' }
       - run: pnpm build
       - run: pnpm --filter @yanimda/family-web exec playwright install --with-deps chromium
       - name: Aile web erişilebilirlik (axe, klavye, 320 px; T-082)
