@@ -2415,11 +2415,11 @@
   },
   "F-WEB-CANCEL-CONFIRM": {
     "channel": "family",
-    "text": "Abonelik iptal edilsin mi? Koruma hemen kapanır; yakınınız artık yardım çağıramaz."
+    "text": "Abonelik iptal edilsin mi? Koruma hemen durur. Yardım düğmesi çalışmaya devam eder."
   },
   "F-WEB-CANCELED": {
     "channel": "family",
-    "text": "Aboneliğiniz iptal edildi. Koruma kapandı."
+    "text": "Aboneliğiniz iptal edildi. Koruma durdu. Yardım düğmesi çalışır."
   },
   "F-WEB-COMPLETE-PAYMENT": {
     "channel": "family",
