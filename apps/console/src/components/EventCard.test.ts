@@ -230,7 +230,7 @@ describe('değerlendirme (Ulaşıldı sonrası)', () => {
     const html = render(detail({}, [step(1, { target: 'WATCH' })]), { mode: 'assess' });
     expect(html).not.toContain(t('O-UI-WITH-PERSON'));
     expect(ok(html)).toBeUndefined();
-    for (const k of ['conscious', 'breathing', 'bleedingOrPain', 'fell']) expect(html).toContain(t(`O-UI-TRIAGE-${k}`));
+    for (const k of ['CONSCIOUS', 'BREATHING', 'BLEEDING', 'FELL']) expect(html).toContain(t(`O-UI-TRIAGE-${k}`));
   });
   it('bilinci ya da nefesi yok denmişse "Kişi iyi" kapalı', () => {
     const w = { mode: 'assess' as const, withPerson: true };

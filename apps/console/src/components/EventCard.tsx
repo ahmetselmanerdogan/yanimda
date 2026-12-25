@@ -378,14 +378,20 @@ const ANSWERS: [TriageAnswer, string][] = [
   ['NO', 'O-UI-NO'],
   ['UNKNOWN', 'O-UI-TRIAGE-UNKNOWN'],
 ];
+const TRIAGE_CODE: Record<(typeof TRIAGE_KEYS)[number], string> = {
+  conscious: 'O-UI-TRIAGE-CONSCIOUS',
+  breathing: 'O-UI-TRIAGE-BREATHING',
+  bleedingOrPain: 'O-UI-TRIAGE-BLEEDING',
+  fell: 'O-UI-TRIAGE-FELL',
+};
 /** T-108 (icerik-9) dört durum sorusu; varsayılan "bilinmiyor" (112 metnine yalnız bilinen yazılır). */
 function Triage({ value, onChange }: { value: StepTriage; onChange(v: StepTriage): void }) {
   return (
     <fieldset className="triage" data-testid="triage">
       <legend>{t('O-UI-TRIAGE')}</legend>
       {TRIAGE_KEYS.map((k) => (
-        <div key={k} className="triage-row" role="radiogroup" aria-label={t(`O-UI-TRIAGE-${k}`)}>
-          <span>{t(`O-UI-TRIAGE-${k}`)}</span>
+        <div key={k} className="triage-row" role="radiogroup" aria-label={t(TRIAGE_CODE[k])}>
+          <span>{t(TRIAGE_CODE[k])}</span>
           {ANSWERS.map(([a, code]) => (
             <label key={a} className="radio">
               <input

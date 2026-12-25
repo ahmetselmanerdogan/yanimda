@@ -900,19 +900,19 @@
     "channel": "console",
     "text": "Durum soruları (112'ye okunur)"
   },
-  "O-UI-TRIAGE-conscious": {
+  "O-UI-TRIAGE-CONSCIOUS": {
     "channel": "console",
     "text": "Bilinci açık mı?"
   },
-  "O-UI-TRIAGE-breathing": {
+  "O-UI-TRIAGE-BREATHING": {
     "channel": "console",
     "text": "Nefes alıyor mu?"
   },
-  "O-UI-TRIAGE-bleedingOrPain": {
+  "O-UI-TRIAGE-BLEEDING": {
     "channel": "console",
     "text": "Kanama ya da şiddetli ağrı var mı?"
   },
-  "O-UI-TRIAGE-fell": {
+  "O-UI-TRIAGE-FELL": {
     "channel": "console",
     "text": "Düştü mü?"
   },
