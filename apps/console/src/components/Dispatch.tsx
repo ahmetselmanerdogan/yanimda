@@ -10,6 +10,7 @@ import {
   type DispatchView,
   errorText,
 } from '../lib/api';
+import { longDay } from '../lib/card';
 import { t } from '../lib/i18n';
 
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
@@ -116,6 +117,11 @@ export function DispatchPanel({
             </li>
           ))}
       </ol>
+      {v.hospitalModeSuggestion && (
+        <p className="flag hold" role="note" data-testid="hospital-mode">
+          {t('O-DISPATCH-HOSPITAL-MODE', { until: longDay(v.hospitalModeSuggestion.until) })}
+        </p>
+      )}
       {v.open && v.arrivalMin === null && v.arrivalLate && (
         <div className="script dispatch-followup" role="note">
           <p>

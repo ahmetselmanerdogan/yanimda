@@ -45,6 +45,7 @@ describe('T-108 uçları', () => {
     await api.setMyStatus('BREAK', 'MEAL');
     await api.setMyStatus('AVAILABLE');
     await api.close('e1', 'OK', undefined, undefined, undefined, { code: 'F-SUM-OK', note: 'iyi' });
+    await api.close('e1', 'UNREACHABLE', undefined, undefined, undefined, undefined, 0); // T-113
     expect(calls.map((c) => [c.path, c.body])).toEqual([
       ['/v1/events/e1/chain/steps/3/reveal-number', { reason: 'CPAAS_DOWN' }],
       ['/v1/events/e1/chain/steps/3/reopen', { reason: 'saat dışı ama yakında' }],
@@ -55,6 +56,7 @@ describe('T-108 uçları', () => {
       ['/v1/operators/me/status', { status: 'BREAK', reason: 'MEAL' }],
       ['/v1/operators/me/status', { status: 'AVAILABLE' }],
       ['/v1/events/e1/close', { outcome: 'OK', familySummary: { code: 'F-SUM-OK', note: 'iyi' } }],
+      ['/v1/events/e1/close', { outcome: 'UNREACHABLE', seenSources: 0 }],
     ]);
   });
 

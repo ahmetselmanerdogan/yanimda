@@ -264,6 +264,20 @@ h3 {
   color: var(--attention);
   font-weight: 600;
 }
+.row-repeat {
+  align-self: start;
+  background: var(--attention);
+  color: #1a1a1a;
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-weight: 600;
+}
+.retry-busy {
+  border-color: var(--attention);
+}
+.step-retry {
+  align-self: start;
+}
 .queue-main {
   display: flex;
   flex-direction: column;

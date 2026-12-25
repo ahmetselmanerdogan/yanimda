@@ -13,7 +13,22 @@ export interface QueueState {
   arrived?: QueueItem;
   /** Mevcut olaya gelen yeni alarmın türü (varsa). */
   alarm?: string;
+  /** T-113: açık olaylara bu oturumda canlı gelen alarmlar (sayı ve son tür); kapanış penceresi bununla uyarır. */
+  alarms?: Record<string, LiveAlarm>;
 }
+export interface LiveAlarm {
+  n: number;
+  type: string;
+}
+/** Canlı alarmın adı ("SOS", "Düşme", "kişi yardım istedi"); konsolun bilmediği neden null. */
+export const liveAlarmLabel = (type: string | undefined): string | null =>
+  type === 'HELP_ASKED' ? t('O-UI-ALARM-HELP') : type && has(`O-TYPE-${type}`) ? t(`O-TYPE-${type}`) : null;
+
+/** Listede kalan olayların alarmları. */
+const alarmsOf = (alarms: QueueState['alarms'], items: QueueItem[]) => {
+  const kept = Object.entries(alarms ?? {}).filter(([id]) => items.some((i) => i.eventId === id));
+  return kept.length ? { alarms: Object.fromEntries(kept) } : {};
+};
 
 /** Üst bardaki geliş metni. `alarm`: sunucunun gönderdiği alarm türü ya da öncelik yükselme nedeni. */
 export function arrivalText(i: QueueItem, alarm: string | undefined, me: string, now: number): string {
@@ -137,7 +152,7 @@ export function queueReducer(s: QueueState, a: QueueAction): QueueState {
         const prev = s.items.find((p) => p.eventId === i.eventId);
         return unowned(i) && (!prev || !unowned(prev) || i.priority < prev.priority);
       });
-      return { items, ...(arrived ? { arrived } : {}) };
+      return { items, ...(arrived ? { arrived } : {}), ...alarmsOf(s.alarms, items) };
     }
     case 'upsert': {
       const prev = s.items.find((i) => i.eventId === a.item.eventId);
@@ -145,10 +160,15 @@ export function queueReducer(s: QueueState, a: QueueAction): QueueState {
       const fresh = unowned(a.item) && (!prev || !unowned(prev)); // yeni, kuyruğa geri dönmüş ya da sahipsiz kalmış
       const raised = !!prev && a.item.priority < prev.priority;
       const arrived = fresh || raised || a.alarm ? a.item : undefined;
-      return { items, arrived, ...(a.alarm && arrived ? { alarm: a.alarm } : {}) };
+      const alarms = a.alarm
+        ? { ...s.alarms, [a.item.eventId]: { n: (s.alarms?.[a.item.eventId]?.n ?? 0) + 1, type: a.alarm } }
+        : s.alarms;
+      return { items, arrived, ...(a.alarm && arrived ? { alarm: a.alarm } : {}), ...alarmsOf(alarms, items) };
     }
-    case 'remove':
-      return { items: s.items.filter((i) => i.eventId !== a.eventId) };
+    case 'remove': {
+      const items = s.items.filter((i) => i.eventId !== a.eventId);
+      return { items, ...alarmsOf(s.alarms, items) };
+    }
   }
 }
 

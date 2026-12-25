@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 import type { EventWithChain, QueueItem, StepView } from '../lib/api';
 import {
   assessBody,
+  busyBefore112,
+  canRetryBusy,
   flagTexts,
   isOutOfHours,
   knowsWithPerson,
@@ -311,5 +313,61 @@ describe('olay düğmeleri', () => {
     const d = detail();
     d.event.state = 'CONFIRMED_OK';
     expect(render(d)).toContain(t('O-UI-112-WORSE'));
+  });
+});
+
+describe('T-113 meşgul yakın', () => {
+  const s112 = step(3, { kind: 'CALL_112', target: 'EMERGENCY', label: 'O-STEP-112', script: 'O-SCRIPT-112' });
+  const busy = step(1, {
+    result: 'BUSY',
+    party: { name: 'Zeynep', relation: 'Kızı', hasKey: false, arrivalMin: null },
+  });
+  const missed = step(2, { contactIndex: 2, result: 'NO_ANSWER' });
+  const plain = (h: string) => h.replaceAll('&#x27;', "'");
+
+  it('yeniden aranabilir: yalnız yakın / komşu / anahtar sahibi, sunucunun kabul ettiği durumda, süren arama yokken', () => {
+    const can = (s: StepView, state = 'CONTACT_CHAIN', rest: StepView[] = [missed, s112]) =>
+      canRetryBusy(s, [s, ...rest], state);
+    for (const target of ['CONTACT', 'NEIGHBOR', 'KEY_HOLDER'] as const) expect(can({ ...busy, target })).toBe(true);
+    expect(can({ ...busy, target: 'WATCH' })).toBe(false);
+    expect(can({ ...busy, target: 'EMERGENCY', kind: 'CALL_112' })).toBe(false);
+    expect(can({ ...busy, result: 'NO_ANSWER' })).toBe(false);
+    expect(can(busy, 'DISPATCH')).toBe(true); // 112 arandı: kapıyı açacak kişi
+    expect(can(busy, 'CONFIRMED_EMERGENCY')).toBe(false); // önce 112
+    expect(can(busy, 'CONFIRMED_OK')).toBe(false);
+    expect(can(busy, 'CONTACT_CHAIN', [{ ...missed, result: undefined, calledAt: item.createdAt }])).toBe(false);
+    expect(can(busy, 'CONTACT_CHAIN', [{ ...missed, result: 'SKIPPED', reason: 'upgraded' }])).toBe(false); // eski plan
+  });
+
+  it('öneri yalnız sıra 112deyken ve bir kez; 112 aranıyorsa ya da sınırı geçtiyse 112 bekletilmez', () => {
+    const at = (steps: StepView[], current: number | null, left?: number) =>
+      busyBefore112({ steps, current }, 'CONTACT_CHAIN', left)?.n ?? null;
+    expect(at([busy, missed, s112], 3)).toBe(1);
+    expect(at([busy, missed, s112], 3, 20)).toBe(1);
+    expect(at([busy, missed, s112], 3, -1)).toBeNull();
+    expect(at([busy, missed, { ...s112, calledAt: item.createdAt }], 3)).toBeNull();
+    expect(at([busy, { ...missed, result: undefined }, s112], 2)).toBeNull(); // önce sıradaki yakın
+    expect(at([{ ...busy, reopenedAt: item.createdAt }, missed, s112], 3)).toBeNull(); // bir kez denendi
+    expect(busyBefore112(null, 'CONTACT_CHAIN', undefined)).toBeNull();
+  });
+
+  it('kart: 112 adımının üstünde kim olduğuyla öneri, satırda düğme; başkasının olayında yok', () => {
+    const d = detail({}, [busy, missed, s112]);
+    const h = plain(render(d));
+    expect(h).toContain("Hattı meşgul çıkan adım: 1. yakını ara · Kızı Zeynep. 112'den önce yeniden arayın.");
+    expect(h.match(/Yeniden ara</g)).toHaveLength(2);
+    expect(h.indexOf('retry-busy')).toBeLessThan(h.indexOf('step-actions'));
+    expect(render(d, { me: 'baskasi' })).not.toContain('Yeniden ara<');
+    const tried = render(detail({}, [{ ...busy, reopenedAt: item.createdAt }, missed, s112]));
+    expect(tried).not.toContain('retry-busy');
+    expect(tried).toContain('Yeniden ara<');
+  });
+});
+
+describe('T-113 yinelenen alarm', () => {
+  it('kartta sayı; 0 ve eski API (alan yok) sessiz', () => {
+    expect(render(detail(), { item: { ...item, repeatCount: 2 } })).toContain('Yinelenen alarm: 2');
+    expect(render(detail(), { item: { ...item, repeatCount: 0 } })).not.toContain('Yinelenen');
+    expect(render(detail())).not.toContain('Yinelenen');
   });
 });

@@ -24,6 +24,10 @@ export function delayedText(
   return min === null ? null : t(x.type === 'SOS' ? 'O-UI-DELAYED' : 'O-UI-DELAYED-DETECTED', { min });
 }
 
+/** T-113: "Yinelenen alarm: 2"; yinelenmediyse (ya da eski API) null. */
+export const repeatText = (x: Pick<QueueItem, 'repeatCount'>): string | null =>
+  x.repeatCount ? t('O-UI-REPEAT', { n: x.repeatCount }) : null;
+
 /** Seçenek kimliği (aria-activedescendant); önek DOM kimliğini harfle başlatır. */
 export const optionId = (eventId: string) => `queue-opt-${eventId}`;
 
@@ -99,6 +103,7 @@ function QueueRow({
   const left112 = deadlineLeftSec(item, now);
   const passed = left112 !== undefined && left112 < 0;
   const delayed = delayedText(item, now);
+  const repeat = repeatText(item);
   return (
     <li
       role="option"
@@ -114,6 +119,7 @@ function QueueRow({
         {item.isTest && <span className="badge-test">{t('O-UI-TEST')}</span>}
         {emergencyWaits(item) && <span className="row-emergency small">{t('O-UI-ROW-EMERGENCY')}</span>}
         <span className="muted small">{item.person?.displayName ?? t('O-UI-PERSON-UNKNOWN')}</span>
+        {repeat && <span className="row-repeat small">{repeat}</span>}
         {delayed && <span className="row-delayed small">{delayed}</span>}
       </span>
       <span className="queue-side small">

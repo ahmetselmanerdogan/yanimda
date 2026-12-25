@@ -19,6 +19,7 @@ import {
 import { type Caller, callerText, isAmbiguous } from '../lib/calls';
 import { type CloseFacts, closeNeedsReason, suggestedSummary, summaryChoices } from '../lib/card';
 import { action, t } from '../lib/i18n';
+import { type LiveAlarm, liveAlarmLabel } from '../lib/queue';
 import { clock } from '../lib/sla';
 import type { DeviceState, PhoneSnapshot } from '../lib/softphone';
 
@@ -290,14 +291,22 @@ export function ClosePanel(p: {
   called112: boolean;
   priority: number;
   isTest: boolean;
-  /** Son denemede sunucunun verdiği hata; O-ERR-CLOSE-REASON not alanını işaretler. */
+  /**
+   * Son denemede sunucunun verdiği hata; O-ERR-CLOSE-REASON not alanını işaretler, O-ERR-NEW-ALARM-SINCE seçilen
+   * sonucu siler.
+   */
   error?: unknown;
+  /** T-113: olayın ekrandaki kaynak sayısı (`sourceSignalIds`); kapanışla gönderilir. Bilinmiyorsa gönderilmez. */
+  sources?: number;
+  /** T-113: bu olaya canlı gelen alarmlar. Pencere açıkken artarsa sonuç silinir, operatör yeniden karar verir. */
+  alarm?: LiveAlarm;
   onSubmit(
     outcome: CloseOutcome,
     note: string,
     followUpAfterHours?: number,
     notified112?: boolean,
     familySummary?: FamilySummary,
+    seenSources?: number,
   ): void;
   onCancel(): void;
 }) {
@@ -322,6 +331,30 @@ export function ClosePanel(p: {
   const [familyNote, setFamilyNote] = useState('');
   const summary =
     picked === '' ? '' : picked && summaries.includes(picked) ? picked : suggestedSummary(outcome, summaryFacts);
+  // T-113: karar, verildiği andaki alarmlara aittir. Yeni alarm (canlı, yenilenen ayrıntıda ya da sunucunun reddiyle
+  // öğrenilen) seçili sonucu siler; gönderilen kaynak sayısı da ancak operatör yeniden seçerken güncel olur.
+  const newAlarm = p.error instanceof ApiError && p.error.code === 'O-ERR-NEW-ALARM-SINCE' ? p.error : null;
+  const [seen, setSeen] = useState({ sources: p.sources, alarms: p.alarm?.n ?? 0, refusal: null as unknown });
+  const [renewed, setRenewed] = useState<'alarm' | 'source' | null>(null);
+  const liveAlarm = (p.alarm?.n ?? 0) > seen.alarms;
+  const newSource = (p.sources ?? 0) > (seen.sources ?? 0);
+  if (liveAlarm || newSource || (newAlarm && newAlarm !== seen.refusal)) {
+    setSeen({
+      sources: newSource ? p.sources : seen.sources,
+      alarms: p.alarm?.n ?? 0,
+      refusal: newAlarm ?? seen.refusal,
+    });
+    setRenewed((was) => (liveAlarm ? 'alarm' : (was ?? 'source')));
+    setOutcome(null);
+    setPicked(null);
+  }
+  // Odak yalnız "Kapat" düğmesindeyse uyarıya geçer. Seçeneğe taşınmaz: not yazan operatörün boşluk tuşu sonuç seçmesin.
+  const submit = useRef<HTMLButtonElement>(null);
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (renewed && document.activeElement === submit.current) alert.current?.focus();
+  }, [seen, renewed]);
+  const alarmLabel = renewed === 'alarm' ? liveAlarmLabel(p.alarm?.type) : null;
   const ready = !!outcome && (!plan || hoursOk) && (!needsReason || !!note.trim()) && !p.busy;
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
@@ -338,17 +371,28 @@ export function ClosePanel(p: {
         aria-labelledby="close-title"
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready)
-            p.onSubmit(
-              outcome,
-              note.trim(),
-              plan ? hours : undefined,
-              asks112 ? notified112 : undefined,
-              summary ? { code: summary, ...(familyNote.trim() ? { note: familyNote.trim() } : {}) } : undefined,
-            );
+          if (!ready) return;
+          setRenewed(null); // karar yeniden verildi
+          p.onSubmit(
+            outcome,
+            note.trim(),
+            plan ? hours : undefined,
+            asks112 ? notified112 : undefined,
+            summary ? { code: summary, ...(familyNote.trim() ? { note: familyNote.trim() } : {}) } : undefined,
+            seen.sources,
+          );
         }}
       >
         <h2 id="close-title">{t('O-UI-CLOSE')}</h2>
+        {renewed && (
+          <p ref={alert} tabIndex={-1} className="error" role="alert" data-testid="close-new-alarm">
+            {newAlarm
+              ? errorText(newAlarm)
+              : alarmLabel
+                ? t('O-UI-CLOSE-NEW-ALARM', { type: alarmLabel })
+                : t('O-UI-CLOSE-NEW-SOURCE')}
+          </p>
+        )}
         <fieldset>
           <legend>{t('O-UI-OUTCOME')}</legend>
           {choices.map((o, i) => (
@@ -382,7 +426,7 @@ export function ClosePanel(p: {
             {t('O-UI-CLOSE-REASON-HINT')}
           </p>
         )}
-        {!!p.error && (
+        {!!p.error && !newAlarm && (
           <p className="error" role="alert">
             {errorText(p.error)}
           </p>
@@ -435,7 +479,7 @@ export function ClosePanel(p: {
           <button type="button" onClick={p.onCancel}>
             {t('O-UI-CANCEL')}
           </button>
-          <button type="submit" className="primary" disabled={!ready}>
+          <button ref={submit} type="submit" className="primary" disabled={!ready}>
             {action('O-UI-CLOSE')}
           </button>
         </div>

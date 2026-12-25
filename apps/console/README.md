@@ -33,6 +33,12 @@ Yakın adımında "ulaşıldı"dan sonra E / H: kişinin yanında mı.
   teyitli olay kuyruğun başına döner; satırda ve kartta "acil teyitli" yazar. "İyi" teyitli ve 112 süreci başlamış olay
   kuyruğa dönmez: müsait operatör varsa hedef zorunlu, yoksa sahipsiz kalacağı açıkça seçilir. Hedefler
   `GET /v1/operators/available`'dan; uç yoksa yalnız amirde, panodan dolar (`lib/handover.ts`).
+- **Kapanırken gelen alarm (T-113):** kapanış isteği ekrandaki kaynak sayısını (`seenSources`) taşır. Pencere açıkken alarm
+  gelirse ya da sunucu `O-ERR-NEW-ALARM-SINCE` (409) dönerse pencere kapanmaz: uyarı çıkar, seçilen sonuç silinir, not
+  kalır, operatör yeniden seçer. Yinelenen alarm sayısı (`repeatCount`) satırda ve kartta yazar.
+- **Meşgul çıkan yakın (T-113):** sıra 112'ye gelince bir kez "Yeniden ara" önerilir, satırındaki düğme kalır
+  (`lib/card.ts` `busyBefore112`). 112 sınırı geçtiyse ya da 112 aranıyorsa önerilmez.
+- **"Hastanede" modu (T-113):** sunucu önerirse (`hospitalModeSuggestion`) 112 sürecinde yazar; modu aile açar.
 - **Kapanış kuralları** (`lib/card.ts`) sunucununkiyle aynıdır; `close-rules.test.ts` sunucu kaynağını çalıştırıp
   karşılaştırır. Yeni amir uyarısı kodu `ALERT_TONE` tablosuna eklenir (`alert-codes.test.ts` sunucuyu tarar).
 
