@@ -98,6 +98,41 @@ async function seedAlice() {
 }
 
 describe('kişisel veri dışa aktarma (8.3.2)', () => {
+  it('aileye bırakılan kapanış özeti verilir; durum soruları, 112’ye söylenen yer, sistem notu ve gelen arama kaydı verilmez', async () => {
+    const p = await seedAlice();
+    const ev = '0190c1d2-0000-7000-8000-00000000e001';
+    await h.rows('UPDATE event.event SET family_summary = $2, notes = $3 WHERE id = $1', [
+      ev,
+      JSON.stringify({ code: 'F-SUM-OK', note: 'Akşam yeniden arayacağız' }),
+      JSON.stringify([{ code: 'O-NOTE-INBOUND-LOST', at: '2026-12-01T10:00:00.000Z' }]),
+    ]);
+    const run = '0190c1d2-0000-7000-8000-00000000a001';
+    await h.rows(
+      'INSERT INTO chain.chain_run (id, event_id, procedure_country, procedure_version, rules_version) VALUES ($1, $2, $3, 1, 1)',
+      [run, ev, 'TR'],
+    );
+    await h.rows(
+      `INSERT INTO chain.chain_step (run_id, n, kind, target, timeout_sec, label_code, required, triage, spoken_place)
+       VALUES ($1, 1, 'CALL_112', 'EMERGENCY', 30, 'O-STEP-112', true, '{"conscious": "NO"}', 'Söylenen Sk. 7')`,
+      [run],
+    );
+    await h.rows(
+      `INSERT INTO event.dispatch (event_id, protected_person_id, notified_at, spoken_place) VALUES ($1, $2, now(), 'Söylenen Sk. 7')`,
+      [ev, p.id],
+    );
+    await h.rows(
+      `INSERT INTO telephony.inbound_call (id, provider, provider_call_id, caller_enc, candidate_ids, caller_expires_at)
+       VALUES (gen_random_uuid(), 'fake', 'CAx', 'sifreli-numara', ARRAY[$1, 'baska-kisi'], now() + interval '1 day')`,
+      [p.id],
+    );
+    const x = await svc.export(ALICE);
+    expect(x.persons[0]!.events[0]!.familySummary).toEqual({ code: 'F-SUM-OK', note: 'Akşam yeniden arayacağız' });
+    const json = JSON.stringify(x);
+    for (const s of ['Söylenen Sk', 'conscious', 'O-NOTE-INBOUND-LOST', 'sifreli-numara', 'baska-kisi'])
+      expect(json, s).not.toContain(s);
+    expect(x.withheld).toEqual(expect.arrayContaining(['OPERATOR_DATA', 'LOCATION_HISTORY']));
+  });
+
   it('OWNER: profil, rehber, cihaz, olay, özet, abonelik, rızalar ve hesap verisi', async () => {
     const p = await seedAlice();
     const x: DataExport = await svc.export(ALICE);

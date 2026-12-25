@@ -105,7 +105,7 @@ export class OpsService {
     const r = (await this.db.execute(sql`
       WITH numbers AS (
         SELECT protected_person_id AS person, phone_e164 AS phone, (role <> 'ELDER')::int AS ord
-        FROM profile.contact WHERE role IN ('ELDER', 'WATCH')
+        FROM profile.contact WHERE role IN ('ELDER', 'WATCH') AND active
         UNION ALL
         SELECT protected_person_id::text, voice_number, 2 FROM device.device
         WHERE voice_number IS NOT NULL AND revoked_at IS NULL AND protected_person_id IS NOT NULL

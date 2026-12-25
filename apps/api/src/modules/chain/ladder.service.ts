@@ -170,7 +170,7 @@ export class LadderService implements OnModuleInit, OnModuleDestroy {
         if (v.enabled && waitedSec >= v.afterSec && !r.reached && (await this.noOperatorNotice(r, now))) n++;
       }
 
-      const deadline = call112DeadlineSecOf(pack, r.type as EventType);
+      const deadline = call112DeadlineSecOf(pack, { type: r.type as EventType, priority: r.priority });
       if (deadline && !r.reached && waitedSec >= deadline) {
         const key = `O-112-DEADLINE:${r.id}:${since.toISOString()}`;
         active.push(key);

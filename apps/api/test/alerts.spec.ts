@@ -2,6 +2,7 @@ import type { KafkaEnvelope, Signal } from '@yanimda/contracts';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { bus } from '../src/common/bus';
+import { raiseSupervisorAlert } from '../src/common/supervisor-alert';
 import { InMemoryTimers } from '../src/common/timers/memory-timers';
 import type { EventService } from '../src/modules/event/event.service';
 import { AlertsService } from '../src/modules/metrics/alerts.service';
@@ -48,6 +49,34 @@ describe('kalıcı amir uyarıları', () => {
     expect(open).toHaveLength(1);
     expect(open[0]).toMatchObject({ code: 'O-QUEUE-UNCLAIMED', eventType: 'SOS' });
     expect(await alerts.sweep(new Date(Date.now() + 11 * 60_000))).toBe(1); // P4 10 dk sonra
+  });
+
+  it('olayı olmayan alarm: listede kişinin adı var; yayında, tabloda ve kişisi bilinmeyen uyarıda yok', async () => {
+    const id = '0190b000-0000-7000-8000-0000000000a1';
+    await h.rows("INSERT INTO profile.protected_person (id, display_name) VALUES ($1, 'Ayşe Y.')", [id]);
+    const raise = (key: string, protectedPersonId?: string) =>
+      h.db.transaction((tx) =>
+        raiseSupervisorAlert(tx, h.outbox, {
+          dedupeKey: key,
+          code: 'O-ALARM-NO-EVENT',
+          eventId: `signal:${key}`,
+          eventType: 'SOS',
+          at: new Date().toISOString(),
+          ...(protectedPersonId ? { protectedPersonId } : {}),
+        }),
+      );
+    await raise('a', id);
+    await raise('b', 'pp-kayitsiz');
+    await raise('c');
+    const names = async () =>
+      Object.fromEntries((await alerts.list({ open: true })).map((a) => [a.protectedPersonId, a.personName]));
+    expect(await names()).toEqual({ [id]: 'Ayşe Y.', 'pp-kayitsiz': null, null: null });
+    const row = (await alerts.list()).find((a) => a.protectedPersonId === id)!;
+    expect(await alerts.ack(row.id, 'sup-1')).toMatchObject({ personName: 'Ayşe Y.' });
+    const stored = await h.rows('SELECT * FROM event.supervisor_alert');
+    const sent = await h.rows("SELECT envelope FROM event.outbox WHERE topic = 'supervisor.alert'");
+    expect(sent).toHaveLength(3);
+    expect(JSON.stringify([stored, sent])).not.toContain('Ayşe');
   });
 
   it('M-20: TEST → SOS yükseltmesi: üstlenme hedefi yükseltme anından (eski kuyruk girişi hemen uyarı vermez)', async () => {

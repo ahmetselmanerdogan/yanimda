@@ -197,7 +197,7 @@ describe('S5.2 / S5.4 süre tablosu (kural paketi)', () => {
       ['CALL_PHONE', 15],
       ['CALL_CONTACT:1', 25],
     ]);
-    expect(call112DeadlineSecOf(pack, type)).toBeNull();
+    expect(call112DeadlineSecOf(pack, { type, priority: ruleFor(pack, type)!.priority })).toBeNull();
   });
 
   it('kişiye yönelik denemeler ≤ 75 sn (S5.2)', () => {
@@ -216,7 +216,13 @@ describe('S5.2 / S5.4 süre tablosu (kural paketi)', () => {
     ['WATCH_OFF', null],
     ['CALLBACK', null],
   ] as const)('%s: 112 son sınırı %s sn', (type, sec) => {
-    expect(call112DeadlineSecOf(pack, type)).toBe(sec);
+    expect(call112DeadlineSecOf(pack, { type, priority: ruleFor(pack, type)!.priority })).toBe(sec);
+  });
+
+  it('P1’e yükseltilen olayın 112 sınırı SOS’unkidir; düşmeninki değişmez', () => {
+    for (const type of ['INACTIVITY', 'WATCH_OFF', 'COVERAGE_GAP'] as const)
+      expect(call112DeadlineSecOf(pack, { type, priority: 1 })).toBe(180);
+    expect(call112DeadlineSecOf(pack, { type: 'FALL', priority: 1 })).toBe(300);
   });
 
   it('merdiven ve birleştirme parametreleri (S5.1, S5.3, S5.5, S3.3)', () => {

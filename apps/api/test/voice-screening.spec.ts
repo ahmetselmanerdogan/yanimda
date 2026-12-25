@@ -10,9 +10,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { bus } from '../src/common/bus';
 import { FieldCipher } from '../src/common/field-cipher';
 import { InMemoryTimers } from '../src/common/timers/memory-timers';
+import { ChainService } from '../src/modules/chain/chain.service';
+import { LadderService } from '../src/modules/chain/ladder.service';
+import { loadProcedures } from '../src/modules/chain/procedures';
 import type { EventService } from '../src/modules/event/event.service';
 import { loadRulePack, type Rule, type RulePack } from '../src/modules/event/rules.loader';
 import { ProfileService } from '../src/modules/profile/profile.service';
+import { queueRows } from '../src/modules/queue/queue-view';
 import { RULES_DIR } from '../src/modules/rules/rules.service';
 import { classifyScreening, type ScreeningConfig } from '../src/modules/screening/classify';
 import { ScreeningWebhookController } from '../src/modules/screening/screening.controller';
@@ -594,6 +598,111 @@ describe('Webhook ucu ve Twilio', () => {
     expect(b.getAll('StatusCallbackEvent')).toEqual(['initiated', 'ringing', 'answered', 'completed']);
     expect(b.get('Timeout')).toBe('25');
     expect(b.get('Twiml')).toContain('<Gather ');
+  });
+});
+
+describe('T-102: kişi otomatik aramada yardım istedi → P1, kuyruğun başı, 112 süresi SOS gibi', () => {
+  const raised = (id: string) =>
+    h.rows<{ data: Record<string, unknown> }>(
+      "SELECT data FROM audit.log WHERE entity_id = $1 AND action = 'event.priority_raised'",
+      [id],
+    );
+  const queue = async () => queueRows((await events.queuePage({ limit: 50, offset: 0 })).items, BASE);
+  /** WATCH_OFF beklemesi dolar, ön eleme araması başlar. */
+  async function watchOff(last: string, person = PERSON) {
+    await contacts(person, [{ role: 'ELDER', phone: phone(last) }]);
+    await deliver(sig('OFF_BODY', { protectedPersonId: person, occurredAt: '2026-11-10T09:00:00.000Z' }));
+    const ev = (await events.all()).find((e) => e.protectedPersonId === person)!;
+    await timers.fire(ev.id, 'watch-off-operator');
+    return ev.id;
+  }
+
+  it('hareketsizlik (P2): öncelik 1, neden HELP_ASKED, not operatöre görünür; 112 sınırı kuyruğa düşüşten 180 sn', async () => {
+    const id = await inactivityUnanswered('7');
+    await settle();
+    const ev = await events.get(id);
+    expect(ev).toMatchObject({ state: 'OPERATOR_QUEUE', priority: 1, headOfQueue: true, type: 'INACTIVITY' });
+    expect(ev.notes.map((n) => n.code)).toEqual(['O-NOTE-HELP-ASKED']);
+    expect((await raised(id)).map((r) => r.data)).toEqual([{ from: 2, to: 1, reason: 'HELP_ASKED' }]);
+    const [row] = await queue();
+    expect(Date.parse(row!.call112DeadlineAt!) - Date.parse(ev.escalatedAt!)).toBe(180_000);
+  });
+
+  it('kapsama ve saat olayında zincire 112 adımı ve otomatik cevap girer; "iyi" ve anlaşılmayan cevapta öncelik aynı', async () => {
+    const id = await watchOff('7');
+    await settle();
+    expect(await events.get(id)).toMatchObject({ type: 'WATCH_OFF', priority: 1, state: 'OPERATOR_QUEUE' });
+    const chain = new ChainService(h.db, events, loadProcedures());
+    const r = await chain.claim(id, 'op-1');
+    expect(r.chain!.steps.map((s) => s.kind)).toEqual(['CALL_PHONE', 'CALL_CONTACT', 'CALL_112']);
+    expect(r.chain!.steps[0]!.autoAnswerSec).toBe(10);
+    expect(r.ladder.call112DeadlineSec).toBe(180);
+
+    const other = await watchOff('6', 'pp-other');
+    await settle();
+    expect(await events.get(other)).toMatchObject({ priority: 3, state: 'OPERATOR_QUEUE', notes: [] });
+  });
+
+  it('kuyrukta daha önce bekleyen SOS’un önünde; amir 112 uyarısı 180 sn sonra', async () => {
+    await deliver(sig('SOS', { protectedPersonId: 'pp-sos' }));
+    const id = await watchOff('7');
+    await settle();
+    expect((await queue())[0]!.eventId).toBe(id);
+    const ladder = new LadderService(h.db, h.outbox);
+    const codes = async () =>
+      (
+        await h.rows<{ code: string }>('SELECT code FROM event.supervisor_alert WHERE event_id = $1 ORDER BY code', [
+          id,
+        ])
+      ).map((x) => x.code);
+    const at = Date.parse((await events.get(id)).escalatedAt!);
+    await ladder.sweep(new Date(at + 60_000));
+    expect(await codes()).toEqual([]);
+    await ladder.sweep(new Date(at + 181_000));
+    expect(await codes()).toEqual(expect.arrayContaining(['O-112-DEADLINE', 'O-P1-UNCLAIMED']));
+  });
+
+  it('yardım istenen olay kendiliğinden kapanmaz: saat takıldı, sistem geri çekmesi', async () => {
+    const id = await watchOff('7');
+    await settle();
+    await deliver(sig('ON_BODY', { protectedPersonId: PERSON }));
+    expect(await events.closeBySystem(id, 'OK', 'kapsama geri geldi')).toBe(false);
+    expect((await events.get(id)).state).toBe('OPERATOR_QUEUE');
+  });
+
+  it('ulaşılamadı diye 112 aranmadan kapatılırsa amir haberdar olur', async () => {
+    const id = await watchOff('7');
+    await settle();
+    await events.claim(id, 'op-1');
+    await events.closeByOperator(id, 'op-1', 'UNREACHABLE', 'açmadı');
+    const alerts = await h.rows<{ envelope: { payload: { code: string } } }>(
+      "SELECT envelope FROM event.outbox WHERE topic = 'supervisor.alert'",
+    );
+    expect(alerts.map((a) => a.envelope.payload.code)).toContain('O-CLOSE-UNREACHABLE-NO-112');
+  });
+
+  it('süre dolup olay kuyruğa düştükten sonra gelen "yardım" da yükseltir; saat o andan başlar, aileye acil bildirim', async () => {
+    transport = 'drop';
+    const id = await inactivityUnanswered('2');
+    await timers.fire(id, 'voice-screen-expire');
+    const old = new Date(Date.now() - 600_000);
+    await h.rows('UPDATE event.event SET escalated_at = $2 WHERE id = $1', [id, old]);
+    const [{ id: sid }] = await h.rows<{ id: string }>('SELECT id FROM event.voice_screening WHERE event_id = $1', [
+      id,
+    ]);
+    for (let i = 0; i < 2; i++) await screening.webhook('gather', sid, { Digits: '2' });
+    const ev = await events.get(id);
+    expect(ev).toMatchObject({ priority: 1, headOfQueue: true });
+    expect(Date.parse(ev.escalatedAt!)).toBeGreaterThan(old.getTime() + 500_000);
+    expect(ev.notes).toHaveLength(1);
+    expect(await raised(id)).toHaveLength(1);
+    const notices = await h.rows<{ envelope: { payload: { code: string } } }>(
+      "SELECT envelope FROM event.outbox WHERE topic = 'notify.requested'",
+    );
+    expect(notices.map((n) => n.envelope.payload.code)).toEqual(['F-EVT-SOS']);
+    // SOS sonradan gelse de işleyen 112 süresi baştan başlamaz.
+    await deliver(sig('SOS', { protectedPersonId: PERSON }));
+    expect(await events.get(id)).toMatchObject({ type: 'SOS', escalatedAt: ev.escalatedAt });
   });
 });
 

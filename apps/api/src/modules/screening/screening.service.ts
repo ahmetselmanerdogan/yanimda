@@ -109,7 +109,12 @@ export class ScreeningService implements VoiceScreener, OnModuleInit {
       const [row] = await this.db.select().from(voiceScreening).where(eq(voiceScreening.eventId, eventId));
       if (!row || row.status !== 'PENDING' || row.providerCallId) return;
       if (!provider) throw new Error('Telefoni kapalı');
-      const [c] = row.contactId ? await this.db.select().from(contact).where(eq(contact.id, row.contactId)) : [];
+      const [c] = row.contactId
+        ? await this.db
+            .select()
+            .from(contact)
+            .where(and(eq(contact.id, row.contactId), eq(contact.active, true)))
+        : [];
       if (!c) throw new Error('Numara bulunamadı');
       const cfg = row.config as StoredConfig;
       const { providerCallId } = await provider.screenCall({
@@ -262,7 +267,7 @@ export class ScreeningService implements VoiceScreener, OnModuleInit {
       const [c] = await tx
         .select({ id: contact.id })
         .from(contact)
-        .where(and(eq(contact.protectedPersonId, personId), eq(contact.role, role)))
+        .where(and(eq(contact.protectedPersonId, personId), eq(contact.role, role), eq(contact.active, true)))
         .orderBy(asc(contact.priority))
         .limit(1);
       if (c) return c.id;

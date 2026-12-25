@@ -409,7 +409,7 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
         .where(eq(checkCall.id, id));
       const alert: SupervisorAlert = {
         code: 'O-WELLNESS-MISSED',
-        eventId: row.eventId ?? row.id,
+        eventId: row.eventId, // arama hiç başlamadıysa olay yok (null)
         eventType: 'CALLBACK',
         at: now.toISOString(),
       };

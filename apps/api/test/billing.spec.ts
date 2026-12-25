@@ -1,5 +1,6 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 
+import { t } from '@yanimda/messages';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { FieldCipher } from '../src/common/field-cipher';
@@ -16,6 +17,8 @@ import {
   onSweep,
   type PaymentEvent,
   type SubscriptionFacts,
+  TRIAL_DAYS,
+  TRIAL_ENDING_TYPES,
 } from '../src/modules/billing/lifecycle';
 import { FakePaymentProvider } from '../src/modules/billing/providers/fake';
 import { iyzicoAuth, IyzicoProvider, iyzicoWebhookSignature } from '../src/modules/billing/providers/iyzico';
@@ -737,6 +740,20 @@ describe('ödeme ve webhook', () => {
       countries: ['TR'],
       legal: { precontract: { hash: CONSENTS.precontractHash }, contract: { hash: CONSENTS.contractHash } },
     });
+  });
+
+  it('GET /plans aydınlatma ve açık rıza metninin sürümünü ve özetini de verir (aile uygulaması gösterdiği metni karşılaştırır)', () => {
+    const { legal, kvkkNoticeVersion } = billing.plans('TR');
+    const sha = (code: string) => createHash('sha256').update(t(code), 'utf8').digest('hex');
+    expect(legal.kvkkNotice).toEqual({ version: kvkkNoticeVersion, hash: sha('F-WEB-KVKK-BODY') });
+    expect(legal.explicitConsent).toEqual({ version: kvkkNoticeVersion, hash: sha('F-WEB-CONSENT-BODY') });
+  });
+
+  it('F-WEB-TRIAL denemeyi yalnız kodun bitirdiği olayları sayar (SOS ve düşme)', () => {
+    expect(TRIAL_ENDING_TYPES).toEqual(['SOS', 'FALL']);
+    const text = t('F-WEB-TRIAL', 'tr', { days: TRIAL_DAYS });
+    expect(text).toContain('yardım çağrısı ya da düşme');
+    expect(text).not.toMatch(/hareketsizlik/i);
   });
 
   it('giriş yapmış sahip telefonunu sonradan doğrular ve ödemeye geçer; üye doğrulayamaz', async () => {

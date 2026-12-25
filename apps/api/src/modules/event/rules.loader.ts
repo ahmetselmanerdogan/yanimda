@@ -266,8 +266,16 @@ export const DEFAULT_FUSION: FusionParams = {
 export const ladderOf = (pack: RulePack): LadderParams => ({ ...DEFAULT_LADDER, ...pack.ladder });
 export const fusionOf = (pack: RulePack): FusionParams => ({ ...DEFAULT_FUSION, ...pack.fusion });
 /** T-087: olayın 112 son sınırı (sn); türün sınırı yoksa null. */
-export const call112DeadlineSecOf = (pack: RulePack, type: EventType): number | null =>
-  pack.call112DeadlineSec?.[type] ?? null;
+/**
+ * Kuyruğa düşüşten 112 son sınırına süre (sn); sınırı yoksa null. Kuralı P1 olmayan olay P1'e yükseldiyse (kişi otomatik
+ * aramada yardım istedi, acil teyidi verilip bırakıldı) sınır SOS'unkidir.
+ */
+export function call112DeadlineSecOf(pack: RulePack, ev: { type: EventType; priority: number }): number | null {
+  const own = pack.call112DeadlineSec?.[ev.type] ?? null;
+  const sos = pack.call112DeadlineSec?.SOS;
+  if (ev.priority !== 1 || !sos || ruleFor(pack, ev.type)?.priority === 1) return own;
+  return Math.min(own ?? sos, sos);
+}
 export const DEFAULT_HEARTBEAT: HeartbeatParams = { everySec: 300, maxHoldSec: 300 };
 export const DEFAULT_PHONE_WAKE: PhoneWakeParams = { iosStaleMin: 7, androidStaleMin: 15, retryMin: 15, minGapMin: 7 };
 export const DEFAULT_COVERAGE: CoverageParams = { onlineMin: { A: 15, B: 30 }, heartbeat: DEFAULT_HEARTBEAT };

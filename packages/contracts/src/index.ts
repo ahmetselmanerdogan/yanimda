@@ -574,6 +574,14 @@ export type DispatchReason = (typeof DISPATCH_REASONS)[number];
 export const FAMILY_SUMMARY_CODES = ['F-SUM-OK', 'F-SUM-112', 'F-SUM-FALSE', 'F-SUM-UNREACHABLE'] as const;
 export type FamilySummaryCode = (typeof FAMILY_SUMMARY_CODES)[number];
 
+/** T-104 devir hedefi (`GET /v1/operators/available`): müsait, bağlı, bekleyen teklifi yok. */
+export interface AvailableOperator {
+  subject: string;
+  name: string | null;
+  /** Elindeki kapanmamış olay sayısı (test hariç). */
+  openEvents: number;
+}
+
 export interface ChainView {
   procedureVersion: number;
   steps: ChainStep[];
@@ -624,7 +632,7 @@ export interface SupervisorAlert {
   code: string;
   /**
    * Olay kimliği; T-085 OEM ortak uyarısında (O-OEM-LATENCY) `partner:<kod>`, T-103 sistem uyarısında
-   * `system:<ad>`; olaysız uyarıda (O-NO-OPERATOR) null.
+   * `system:<ad>`; olaysız uyarıda (O-NO-OPERATOR; araması hiç başlamamış O-WELLNESS-MISSED) null.
    */
   eventId: string | null;
   /** Olay türü; ortak uyarısında PARTNER, olaysız / sistem uyarısında SYSTEM (konsol O-TYPE-*). */
@@ -853,7 +861,7 @@ export interface DataExportPerson {
     revokedAt: string | null;
     retiredAt: string | null;
   }[];
-  /** Olay özeti (en yeni önce, en çok 1000): konum, operatör ve notlar yok. */
+  /** Olay özeti (en yeni önce, en çok 1000): konum, operatör ve operatör notları yok. */
   events: {
     id: string;
     type: EventType;
@@ -863,6 +871,8 @@ export interface DataExportPerson {
     createdAt: string;
     closedAt: string | null;
     outcome: string | null;
+    /** Operatörün aileye bıraktığı kapanış özeti (katalog kodu ve isteğe bağlı not). */
+    familySummary: { code: string; note: string | null } | null;
   }[];
   /** Günlük özet (saklama süresi içindeki günler). */
   dailySummaries: {

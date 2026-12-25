@@ -1076,7 +1076,7 @@
   },
   "O-DISPATCH-REMIND": {
     "channel": "console",
-    "text": "Önce yakını ya da anahtar sahibini arayıp durumu sorun; ulaşamazsanız 112'ye sorun."
+    "text": "112 ekibi henüz ulaşmadı ({type}). Önce yakını ya da anahtar sahibini arayıp durumu sorun; ulaşamazsanız 112'ye sorun."
   },
   "O-DISPATCH-OPEN": {
     "channel": "console",
@@ -1174,6 +1174,10 @@
   "O-NOTE-LATE-OK": {
     "channel": "console",
     "text": "Olay kuyruğa düştükten sonra kişi cihazdan \"İyiyim\" dedi. Yine de arayın."
+  },
+  "O-NOTE-HELP-ASKED": {
+    "channel": "console",
+    "text": "Kişi otomatik aramada yardım istedi."
   },
   "O-NOTE-INBOUND-LOST": {
     "channel": "console",
@@ -3286,7 +3290,7 @@
   },
   "F-WEB-TRIAL": {
     "channel": "family",
-    "text": "İlk {days} gün ücretsiz deneme. Deneme, ilk gerçek acil durumda (yardım çağrısı, düşme, hareketsizlik) ya da {days}. günde biter. Koruma kesilmez; ödeme için 7 gün süreniz olur."
+    "text": "İlk {days} gün ücretsiz deneme. Operatörümüze gerçek bir yardım çağrısı ya da düşme ulaşırsa deneme daha erken biter, bitince size haber veririz. Koruma kesilmez; ödeme için 7 gün süreniz olur."
   },
   "F-WEB-PRICE-PLACEHOLDER": {
     "channel": "family",
@@ -3484,10 +3488,6 @@
   "F-WEB-BILLING-ADDRESS": {
     "channel": "family",
     "text": "Adres"
-  },
-  "F-WEB-PAY": {
-    "channel": "family",
-    "text": "Ödemeye geç"
   },
   "F-WEB-PAY-CONFIRM": {
     "channel": "family",
@@ -6693,10 +6693,6 @@
   "O-ERR-LAST-OPERATOR": {
     "channel": "console",
     "text": "Şu an tek müsait operatörsünüz. Molaya çıkmak için amire haber verin."
-  },
-  "O-ERR-BREAK-OPEN-EVENT": {
-    "channel": "console",
-    "text": "Elinizde açık acil olay var. Molaya çıkmadan önce olayı kapatın ya da devredin."
   },
   "O-ERR-SEARCH-REASON": {
     "channel": "console",

@@ -42,7 +42,7 @@ import { REDIS } from '../signal/idempotency.store';
 import type { CpaasProvider } from '../telephony/cpaas';
 import type { ConsumerAccounts } from './consumer-accounts';
 import { assertLaunchOpen, launchBlockers, signupCountries } from './launch-gate';
-import { legalTexts } from './legal-texts';
+import { type LegalText, legalTexts } from './legal-texts';
 import {
   CANCEL_NOTICE_DAYS,
   dueReminder,
@@ -174,6 +174,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const E164 = /^\+[1-9]\d{6,14}$/;
 export const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
 /** Sağlayıcıya aynı abonelik için en sık bu aralıkla sorulur. */
+const versionAndHash = ({ version, hash }: LegalText) => ({ version, hash });
+
 const RECONCILE_EVERY_MS = 6 * 3_600_000;
 const OTP_TTL_SEC = 600;
 const OTP_MAX_FAIL = 5;
@@ -253,9 +255,12 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       countries,
       trialDays: TRIAL_DAYS,
       kvkkNoticeVersion: this.cfg.kvkkNoticeVersion,
+      // Aile uygulaması gömülü metnin özetini kvkkNotice / explicitConsent ile karşılaştırır; ayrılırsa onay almaz.
       legal: {
-        precontract: { version: texts.precontract.version, hash: texts.precontract.hash },
-        contract: { version: texts.contract.version, hash: texts.contract.hash },
+        kvkkNotice: versionAndHash(texts.kvkkNotice),
+        explicitConsent: versionAndHash(texts.explicitConsent),
+        precontract: versionAndHash(texts.precontract),
+        contract: versionAndHash(texts.contract),
       },
       plans: publicPlans(c),
     };

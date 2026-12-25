@@ -704,6 +704,12 @@ describe('hesabı kapatma', () => {
        VALUES ($1, '2026-11-01', 'HR', 'REST', 70, 60, 80, 5)`,
       [p.id],
     );
+    await h.pg.query(
+      `INSERT INTO event.supervisor_alert (id, dedupe_key, code, event_type, at, protected_person_id)
+       VALUES (gen_random_uuid(), 'a-own', 'O-ALARM-NO-EVENT', 'SOS', now(), $1),
+              (gen_random_uuid(), 'a-other', 'O-ALARM-NO-EVENT', 'SOS', now(), 'baska-kisi')`,
+      [p.id],
+    );
     await termination.terminate(ALICE, p.id, { reason: 'CARE_HOME' });
     expect(await termination.sweep(plus(29, new Date()))).toEqual({ completed: 0, purged: 0 });
     expect(await termination.sweep(plus(31, new Date()))).toEqual({ completed: 0, purged: 1 });
@@ -728,6 +734,15 @@ describe('hesabı kapatma', () => {
       { status: 'CANCELED' },
     ]);
     expect((await h.rows(`SELECT 1 FROM profile.consent WHERE person_id = $1`, [p.id])).length).toBeGreaterThan(0);
+    // Uyarı satırı (vardiya geçmişi) kalır, kişi bağı kalkar; başka kişinin uyarısına dokunulmaz.
+    expect(
+      await h.rows(
+        `SELECT dedupe_key, protected_person_id FROM event.supervisor_alert WHERE dedupe_key LIKE 'a-%' ORDER BY 1`,
+      ),
+    ).toEqual([
+      { dedupe_key: 'a-other', protected_person_id: 'baska-kisi' },
+      { dedupe_key: 'a-own', protected_person_id: null },
+    ]);
     expect(await code(profile.get(ALICE, p.id))).toMatch(/^404/);
     expect(await code(billing.restart(ADMIN, p.id))).toBe('409 F-ERR-ACCOUNT-CLOSED');
   });

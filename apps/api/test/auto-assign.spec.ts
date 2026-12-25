@@ -1,3 +1,6 @@
+import type { ExecutionContext } from '@nestjs/common';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { Reflector } from '@nestjs/core';
 import type { KafkaEnvelope, Signal } from '@yanimda/contracts';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -6,9 +9,13 @@ import { InMemoryTimers } from '../src/common/timers/memory-timers';
 import { ChainService } from '../src/modules/chain/chain.service';
 import { loadProcedures } from '../src/modules/chain/procedures';
 import type { EventService } from '../src/modules/event/event.service';
+import { OidcGuard, ROLES_KEY } from '../src/modules/identity/oidc.guard';
+import { oidcConfigFromEnv, OidcVerifier } from '../src/modules/identity/oidc-verifier';
 import { SupervisorService } from '../src/modules/metrics/supervisor.service';
 import { AssignmentService } from '../src/modules/queue/assignment.service';
 import { HandoverService } from '../src/modules/queue/handover.service';
+import { QueueController } from '../src/modules/queue/queue.controller';
+import { startFakeOidc } from './support/fake-oidc';
 import { createHarness, type Harness, sig } from './support/harness';
 
 /**
@@ -417,6 +424,64 @@ describe('elle atama ve devir (T-104, operasyon-9, operasyon-11)', () => {
     expect(await audit(id, 'event.handover')).toEqual([{ by: 'op-1', to: null, state: 'OPERATOR_ASSIGNED' }]);
     const log = await h.rows('SELECT data FROM audit.log WHERE entity_id = $1', [id]);
     expect(JSON.stringify(log)).not.toContain('Zeynep');
+  });
+
+  it('devir hedefleri: müsait ve bağlı, bekleyen teklifi olmayan operatörler; kendisi yok, boş olan önce', async () => {
+    await h.rows('DELETE FROM identity.operator');
+    for (const s of ['op-1', 'op-2', 'op-3', 'op-offered']) await operator(s);
+    await operator('op-break', { status: 'BREAK' });
+    await operator('op-stale', { seenSecAgo: 600 });
+    await operator('sup-1', { kind: 'SUPERVISOR' });
+    await h.rows("UPDATE identity.operator SET display_name = NULL WHERE subject = 'op-3'");
+    await raise('TEST', 'pp-t');
+    await events.claim((await events.all()).find((e) => e.isTest)!.id, 'op-3'); // test olayı sayılmaz
+    const held = await raise('SOS', 'pp-busy');
+    await events.claim(held, 'op-2');
+    await ho.assign(await raise('SOS', 'pp-offer'), 'op-offered', 'sup-1', at(1));
+    expect(await ho.targets('op-1', at(2))).toEqual([
+      { subject: 'op-3', name: null, openEvents: 0 },
+      { subject: 'op-2', name: 'op-2', openEvents: 1 },
+    ]);
+    // Listedeki her hedef devri kabul eder (aynı koşul).
+    await ho.handover(held, 'op-2', 'op-3', 'mola', at(3));
+    expect((await events.get(held)).operatorId).toBe('op-3');
+  });
+
+  it('GET /v1/operators/available: OPERATOR ve SUPERVISOR; yanıt kişi verisi ve durum taşımaz', async () => {
+    expect(Reflect.getMetadata(GUARDS_METADATA, QueueController)).toContain(OidcGuard);
+    expect(Reflect.getMetadata(ROLES_KEY, QueueController.prototype.available)).toBeUndefined();
+    expect(Reflect.getMetadata(ROLES_KEY, QueueController)).toEqual(['OPERATOR', 'SUPERVISOR']);
+    const idp = await startFakeOidc();
+    try {
+      const guard = new OidcGuard(new OidcVerifier(oidcConfigFromEnv(idp.env)), new Reflector());
+      const allowed = (token: string) =>
+        guard
+          .canActivate({
+            switchToHttp: () => ({
+              getRequest: () => ({ method: 'GET', headers: { authorization: `Bearer ${token}` } }),
+            }),
+            getHandler: () => QueueController.prototype.available,
+            getClass: () => QueueController,
+          } as unknown as ExecutionContext)
+          .then(
+            () => 200,
+            (e: { status?: number }) => e.status,
+          );
+      expect(await allowed(idp.token({ roles: ['OPERATOR'] }))).toBe(200);
+      expect(await allowed(idp.token({ roles: ['SUPERVISOR'] }))).toBe(200);
+      expect(await allowed(idp.token({ roles: ['ADMIN'] }))).toBe(403);
+      expect(await allowed(idp.token({ realm: 'consumers', roles: ['FAMILY'] }))).toBe(403);
+    } finally {
+      await idp.close();
+    }
+    await h.rows('DELETE FROM identity.operator');
+    await h.rows(
+      "INSERT INTO identity.operator (subject, display_name, last_seen_at) VALUES ('op-1', 'Ada', now()), ('op-2', 'Can', now())",
+    );
+    const res = await new QueueController(events, ho).available({
+      user: { sub: 'op-1', roles: ['OPERATOR'] },
+    } as never);
+    expect(res).toEqual({ items: [{ subject: 'op-2', name: 'Can', openEvents: 0 }] });
   });
 
   it('devir hedefe teklif olur; kabul edilmezse kuyruğa döner; hedef müsait değilse olay devredende kalır', async () => {

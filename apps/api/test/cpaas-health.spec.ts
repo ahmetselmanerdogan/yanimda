@@ -133,8 +133,10 @@ describe('yedek sağlayıcı (CPAAS_PROVIDER_FALLBACK)', () => {
     const tts = vi.spyOn(b, 'ttsCall');
     await expect(chain.sendSms('+905550000001', 'y', 'https://cb')).resolves.toHaveProperty('providerId');
     expect(b.sms).toEqual([{ to: '+905550000001', body: 'y' }]);
-    await expect(chain.ttsCall('+905550000001', 'z')).resolves.toHaveProperty('providerCallId');
-    expect(tts).toHaveBeenCalledWith('+905550000001', 'z');
+    // Durum webhook'u ve tuş onayı da taşınır: yoksa açılan arama "ulaşmadı" sayılır (T-106).
+    const opts = { statusUrl: 'https://cb/voice', ask: { prompt: '1', url: 'https://cb/key' } };
+    await expect(chain.ttsCall('+905550000001', 'z', opts)).resolves.toHaveProperty('providerCallId');
+    expect(tts).toHaveBeenCalledWith('+905550000001', 'z', opts);
   });
 
   it('ikisi de başarısızsa birincilin hatası; operatör araması yalnız birincilden; imza ikisiyle de geçerli', async () => {

@@ -20,6 +20,7 @@ import {
   memberInvite,
   protectedPerson,
   subscription,
+  supervisorAlert,
   vendorLink,
   vitalAlert,
   vitalProfile,
@@ -305,6 +306,11 @@ export class TerminationService {
         await tx.delete(x).where(eq(x.protectedPersonId, id));
       for (const t of ['vital_daily', 'vital_baseline', 'vital_silence'])
         await tx.execute(sql`DELETE FROM health.${sql.identifier(t)} WHERE protected_person_id = ${id}`);
+      // Uyarı vardiya geçmişidir, kalır; kişi kimliği yalnız o anda aramak içindi.
+      await tx
+        .update(supervisorAlert)
+        .set({ protectedPersonId: null })
+        .where(eq(supervisorAlert.protectedPersonId, id));
       await tx
         .update(vendorLink)
         .set({ vendorAccountEnc: null, tokenEnc: null })

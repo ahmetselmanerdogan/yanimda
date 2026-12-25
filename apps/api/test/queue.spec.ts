@@ -121,8 +121,25 @@ describe('112 son sınırı ve sıra (T-104, operasyon-1)', () => {
     expect(rows.map((r) => r.eventId)).toEqual(['late', 'sos', 'fall', 'p2b', 'p2a']);
     expect(rows[1]!.call112DeadlineAt).toBe(new Date(T0 + 180_000).toISOString());
   });
+  it('kuyruğun başına alınan P1 (acil teyidi verilip bırakılan) sınırı daha yakın olandan da önce; P1 olan her türün sınırı var', () => {
+    const rows = queueRows(
+      [
+        row({ eventId: 'sos' }),
+        row({ eventId: 'fall', type: 'FALL', headOfQueue: true }),
+        row({ eventId: 'gap', type: 'COVERAGE_GAP', escalatedAt: new Date(T0 - 60_000).toISOString() }),
+      ],
+      pack,
+    );
+    expect(rows.map((r) => r.eventId)).toEqual(['fall', 'gap', 'sos']);
+    expect(rows[1]!.call112DeadlineAt).toBe(new Date(T0 + 120_000).toISOString());
+  });
   it('test, sınırsız tür, 112 bildirilmiş ya da "iyi" olayda sınır yok; signalAt olduğu gibi geçer', () => {
-    for (const o of [{ isTest: true }, { type: 'CALLBACK' }, { state: 'DISPATCH' }, { state: 'CONFIRMED_OK' }])
+    for (const o of [
+      { isTest: true },
+      { type: 'CALLBACK', priority: 4 },
+      { state: 'DISPATCH' },
+      { state: 'CONFIRMED_OK' },
+    ])
       expect(queueRow(row(o as Partial<QueueItem>), pack).call112DeadlineAt).toBeNull();
     expect(queueRow({ ...row({}), signalAt: 'x' } as QueueItem, pack)).toMatchObject({ signalAt: 'x' });
   });

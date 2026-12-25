@@ -59,8 +59,8 @@ const inputOf = (r: Row): ContactInput & { relation: string | null } => ({
 });
 
 /**
- * Üretimde yalnız açıkça `CONTACT_NOTICE=on` ile: SMS "çıkarsanız sizi aramayız" sözünü taşır; rehberi okuyan bütün
- * sorgular (olay SMS'i dahil) `active` süzene kadar açılmaz. Üretim dışında varsayılan açık.
+ * Üretimde yalnız açıkça `CONTACT_NOTICE=on` ile: SMS "çıkarsanız sizi aramayız" sözünü taşır. Rehberi okuyan bütün
+ * sorgular `active` süzer (test: contact-active.spec.ts). Üretim dışında varsayılan açık.
  */
 export const contactNoticeEnabled = (env: NodeJS.ProcessEnv = process.env) =>
   env.CONTACT_NOTICE ? env.CONTACT_NOTICE === 'on' : (env.NODE_ENV ?? process.env.NODE_ENV) !== 'production';
@@ -91,8 +91,9 @@ async function write(
   before: Row[],
 ) {
   const inactive = before.filter((r) => !r.active);
-  // Çıkmış kişi eski uygulamanın listesinde yeniden gelirse etkinleşmez.
-  const kept = input.filter((x) => !inactive.some((r) => r.phoneE164 === x?.phone));
+  // Çıkmış kişi eski uygulamanın listesinde yeniden gelirse etkinleşmez. ELDER / WATCH kişinin kendi hattıdır: ortak ev
+  // telefonunda yakın çıktı diye yaşlının numarası silinmez.
+  const kept = input.filter((x) => !(NOTICE_ROLES.includes(x?.role) && inactive.some((r) => r.phoneE164 === x?.phone)));
   if (kept.length !== input.length) parseContacts(input); // sıra yeniden verilmeden önce biçim denetlensin
   const wanted = kept.length === input.length ? input : ordered(kept);
   const res = await replaceContacts(tx as unknown as Db, personId, wanted, actor);

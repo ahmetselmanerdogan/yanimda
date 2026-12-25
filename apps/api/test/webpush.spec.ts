@@ -76,6 +76,9 @@ describe('web push', () => {
     expect(await tag({ code: 'O-P1-UNCLAIMED', at: at(0) })).toBe(first);
     const quiet = await tag({ code: 'O-ASSIGN-MISSED', at: at(0) });
     expect(await tag({ code: 'O-ASSIGN-MISSED', at: at(20) })).toBe(quiet);
+    // Olaysız uyarı: başka kişinin kaçan araması öncekini silmez.
+    const missed = await tag({ code: 'O-WELLNESS-MISSED', eventId: null, at: at(0) });
+    expect(await tag({ code: 'O-WELLNESS-MISSED', eventId: null, at: at(20) })).not.toBe(missed);
   });
 
   it('T-105: "ekip varmadı" uyarıları acil; başlık durumu ve olay türünü söyler', async () => {
@@ -85,6 +88,7 @@ describe('web push', () => {
       const p = JSON.parse(sent.at(-1)!.payload) as { title: string; body: string; urgent: boolean };
       expect(p).toMatchObject({ title: '112 süreci: Varış gecikti (Düşme)', urgent: true });
       expect(p.body).toBe(t(code, 'tr', { type: 'Düşme' }));
+      expect(p.body).toMatch(/^112 ekibi .*\(Düşme\)\./);
     }
     await push.onAlert({ ...alert, code: 'O-DISPATCH-OPEN' });
     expect(JSON.parse(sent.at(-1)!.payload)).toMatchObject({ title: t('O-UI-SUP-TITLE'), urgent: false });

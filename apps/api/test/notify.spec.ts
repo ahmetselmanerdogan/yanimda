@@ -373,6 +373,52 @@ const addEvent = () =>
 const unreachable = async () =>
   (await h.rows<{ f: Date | null }>('SELECT family_unreachable_at AS f FROM event.event WHERE id = $1', [EV]))[0]!.f;
 
+describe('aileye ulaşılamadı işareti olay kartında ve kuyrukta', () => {
+  it('familyUnreachableAt: yoksa null, konunca an, ulaşınca yine null', async () => {
+    await addEvent();
+    const events = h.events(new InMemoryTimers());
+    const seen = async () => {
+      const [row] = (await events.queuePage({ limit: 10, offset: 0 })).items;
+      return [(await events.get(EV)).familyUnreachableAt, row!.familyUnreachableAt];
+    };
+    expect(await seen()).toEqual([null, null]);
+    const at = '2026-12-01T10:00:00.000Z';
+    await h.rows('UPDATE event.event SET family_unreachable_at = $2 WHERE id = $1', [EV, at]);
+    expect(await seen()).toEqual([at, at]);
+    // Olayın başka bir yazımı işareti silmez.
+    await events.claim(EV, 'op-1');
+    expect(await seen()).toEqual([at, at]);
+  });
+});
+
+describe('aileye ulaşılamadı işaretinin yayını', () => {
+  it('konunca FAMILY_UNREACHABLE, geç ulaşınca FAMILY_REACHED; her değişimde bir event.updated', async () => {
+    await addEvent();
+    cpaas = new FakeProvider({ stepMs: 1, transport: async () => undefined });
+    withOwner();
+    const t0 = new Date();
+    const updates = async () =>
+      (
+        await h.rows<{ envelope: { payload: Record<string, unknown> } }>(
+          "SELECT envelope FROM event.outbox WHERE topic = 'event.updated' ORDER BY id",
+        )
+      ).map((r) => r.envelope.payload);
+    await notify.plan({ ...req('F-EVT-SOS'), eventId: EV }, t0);
+    await notify.settled();
+    expect(await updates()).toEqual([]);
+    for (const s of [600, 700]) await notify.drain(new Date(t0.getTime() + s * 1000));
+    const at = await unreachable();
+    expect(at).not.toBeNull();
+    const down = { eventId: EV, reason: 'FAMILY_UNREACHABLE', familyUnreachableAt: at!.toISOString() };
+    expect(await updates()).toEqual([down]);
+    const [sms] = await h.rows<{ id: string }>("SELECT id FROM notify.notification WHERE channel = 'SMS' LIMIT 1");
+    await notify.smsStatus(sms!.id, { MessageStatus: 'delivered' });
+    await notify.smsStatus(sms!.id, { MessageStatus: 'delivered' });
+    expect(await unreachable()).toBeNull();
+    expect(await updates()).toEqual([down, { eventId: EV, reason: 'FAMILY_REACHED', familyUnreachableAt: null }]);
+  });
+});
+
 describe('T-106 üstlenilmeyen acil durum (F-NO-OPERATOR)', () => {
   it('üç yakın: push + 3 SMS + 1. yakına 1 arama; eski ad V-NO-OPERATOR aynı metni ve sınıfı kullanır', async () => {
     await addThird();

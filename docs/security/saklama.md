@@ -30,16 +30,29 @@ Yeni tablo / veri türü ekleyen görev bu tabloya satır ekler.
 | Personel web push aboneliği | `identity.web_push_subscription` | sağlayıcı hata verdikçe | — | `webpush.service.ts` | |
 | İdempotency anahtarı | Redis | 24 saat | — | `IDEM_TTL_SEC` | |
 | Hız sınırı sayaçları | Redis | pencere süresi | — | `rate-limit.ts` | |
-| **Olay kaydı** (olay, geçiş, zincir, arama, 112 süreci, ön eleme, cihaz sorusu, düzenli arama) | `event.*`, `chain.*`, `telephony.call`, `telephony.inbound_call` | **silinmez** (önerilen: 10 yıl) | — | yok | **Hukuk kararı bekliyor.** Acil müdahale delil kaydı; TBK m.146 genel zamanaşımı 10 yıl. Karar sonrası: kapanıştan N yıl sonra anonimleştirme işi (konum, not, operatör kimliği boşaltılır, sayımlar kalır) |
+| **Olay kaydı** (olay, geçiş, zincir, arama, 112 süreci, ön eleme, cihaz sorusu, düzenli arama) | `event.*`, `chain.*`, `telephony.call`, `telephony.inbound_call` | **silinmez** (önerilen: 10 yıl) | — | yok | **Hukuk kararı bekliyor.** Acil müdahale delil kaydı; TBK m.146 genel zamanaşımı 10 yıl. Karar sonrası: kapanıştan N yıl sonra anonimleştirme işi (konum, not, operatör kimliği boşaltılır, sayımlar kalır; alan listesi aşağıda) |
 | **Denetim kaydı** | `audit.log` | **silinmez** (önerilen: 10 yıl) | — | append-only tetikleyici (`0002_event_persistence/up.sql`) | Uygulama silemez (UPDATE/DELETE/TRUNCATE tetikleyiciyle reddedilir, süper kullanıcı dahil). Arşivleme yalnız DB sahibinin değişiklik kaydıyla (tetikleyiciyi kaldırma, dışa aktarma, geri koyma) — **hukuk kararı bekliyor**. Saklama turu kendi özetini (`privacy.retention_purged`, yalnız sayılar) buraya yazar. Serbest metin kopyalanmaz: geçiş notu yalnız `event.transition`'da (audit'te `noted`), kayıt dinleme gerekçesi `redactPii` ile maskeli |
-| Profil, rehber, aile üyeliği, tıbbi özet, cihaz, kapsama, plan | `profile.*`, `health.medical_summary`, `device.*`, `event.coverage_*` | hizmet süresince; hesap kapatılınca + 30 gün | `ACCOUNT_PURGE_DAYS` (0) | `TerminationService.sweep` (T-107) | Hesap kapatma (`POST /protected-persons/{id}/terminate`: vefat, bakım evi, diğer) 30 gün sonra rehberi, aile bağını, davetleri, tıbbi özeti, değer ve günlük özetleri siler, kişi satırını kimliksizleştirir (ad, adres, kapı notu, konum), üretici hesap bağını siler. **Kalan:** abonelik, ödeme, rıza, olay, denetim (S-1); cihaz satırı (takma ad ve numara boş); ham sinyal kendi süresinde. Keycloak hesabı silinmez (aile hesabı başka kişileri de koruyabilir). **Açık:** yalnız abonelik iptalinde (hesap kapatılmadan) silme yok. Tek tek: `DELETE …/medical`, `DELETE /devices/{id}`, `DELETE …/members/{id}` |
+| Profil, rehber, aile üyeliği, tıbbi özet, cihaz, kapsama, plan | `profile.*`, `health.medical_summary`, `device.*`, `event.coverage_*` | hizmet süresince; hesap kapatılınca + 30 gün | `ACCOUNT_PURGE_DAYS` (0) | `TerminationService.sweep` (T-107) | Hesap kapatma (`POST /protected-persons/{id}/terminate`: vefat, bakım evi, diğer) 30 gün sonra rehberi, aile bağını, davetleri, tıbbi özeti, değer ve günlük özetleri siler, kişi satırını kimliksizleştirir (ad, adres, kapı notu, konum), üretici hesap bağını ve amir uyarısındaki kişi kimliğini siler. **Kalan:** abonelik, ödeme, rıza, olay, denetim (S-1); cihaz satırı (takma ad ve numara boş); ham sinyal kendi süresinde. Keycloak hesabı silinmez (aile hesabı başka kişileri de koruyabilir). **Açık:** yalnız abonelik iptalinde (hesap kapatılmadan) silme yok. Tek tek: `DELETE …/medical`, `DELETE /devices/{id}`, `DELETE …/members/{id}` |
 | Rıza ve sözleşme onayı (sürüm + sha256, sunucu saati) | `profile.consent` | silinmez | — | yok | İspat yükü bizde (KVKK m.5, mesafeli sözleşme). Ad, telefon, e-posta yok; `subject_id` OIDC `sub` ya da cihaz kimliği. **Hukuk kararı bekliyor** |
 | Hesap kapatma kaydı | `profile.account_termination` | silinmez | — | yok | Neden kodu, istek ve silme anı; ad yok |
 | Abonelik, ödeme sayfası, ödeme webhook kaydı | `profile.subscription`, `profile.checkout_session`, `profile.provider_cancel`, `profile.payment_webhook` | silinmez | — | yok | **Hukuk kararı bekliyor** (VUK m.253 / TTK m.82 muhasebe saklama). Kart verisi hiç tutulmaz (sağlayıcıda) |
 | Keycloak olayları | Keycloak DB | 90 gün | realm `eventsExpiration` | Keycloak | `infra/keycloak/realm-*.json` |
+| Gelen aramada arayan numarası (şifreli) ve aday kişi kimlikleri | `telephony.inbound_call.caller_enc`, `candidate_ids` | görüşme bağlanınca / olaya bağlanınca; en çok 24 saat | — | `InboundService.sweepCallers` | T-102. Hesap silmede ayrı adım gerekmez: 30 günden çok önce boşalmıştır |
+| Amirin nöbet telefonu (şifreli) | `identity.operator.oncall_phone` | amir silene kadar | — | yok (`PUT /v1/supervisor/oncall`, `phone: null`) | T-104. Süreyle silinmez: sessizce silinen numara gece alarmında kimsenin aranmaması demektir. **Personel ayrılırken** hesabı kapatılmadan önce numara kaldırılır |
 | Uygulama log'u | Loki | 14 gün | `infra/monitoring/loki-config.yml` | Loki | Log'da PII yok (CI denetimi) |
 | Metrikler | Prometheus | 30 gün / 20 GB | `docker-compose.monitoring.yml` | Prometheus | |
 | Veritabanı yedeği | OBS `backups` (`pg/`), RDS otomatik yedek | 35 gün (staging 14), PITR penceresi | `BACKUP_RETENTION_DAYS`, `backup_retention_days` | Kova yaşam döngüsü + `pg-backup.sh` | Silinen veri yedekte en çok bu kadar kalır; geri yüklemede silme kayıtları (audit) yeniden uygulanır |
+
+### Olay kaydında kalan kişisel alanlar (S-4 anonimleştirme kapsamı)
+
+Hesap silinince olay kaydı S-1 kararına kadar olduğu gibi kalır: 112'ye ne söylendiği ve kişinin durumu, acil
+müdahalenin kanıtıdır ve geri getirilemez. Karar çıkınca şu alanlar birlikte boşaltılır:
+
+- `event.event`: `location`, `close_reason`, `family_summary.note` (`notes` yalnız katalog kodudur, kalabilir)
+- `event.transition.note`; `event.dispatch`: `spoken_place` (açık adres olabilir), `hospital`, `case_ref`;
+  `event.dispatch_update.note`
+- `chain.chain_step`: `spoken_place` (açık adres olabilir), `triage` (bilinç, solunum, kanama ya da ağrı, düşme: sağlık
+  verisi), `note`, `reason`
 
 ### Temizlik işi (`apps/api/src/modules/privacy/retention.service.ts`)
 
@@ -72,6 +85,9 @@ Yeni tablo / veri türü ekleyen görev bu tabloya satır ekler.
   tek seferlik verilir (çözüm `audit.log`'a yazılır).
 - **Bilerek verilmeyenler** (`withheld`): tam rehber numarası (aile ekranı son 2 hane; numara üçüncü kişinin), değer
   (health) verisi, görüşme kaydı, denetim kaydı, operatör kimliği / notları, ham konum geçmişi (olay konumu dahil).
+  Durum soruları (`triage`) ve sistem notları (`event.notes`) `OPERATOR_DATA`, 112'ye söylenen yer `LOCATION_HISTORY`
+  kapsamındadır; gelen aramada arayanın numarası ve adaylar başka kişileri de gösterebilir (24 saatte silinir). Aileye
+  bırakılan kapanış özeti (`family_summary`) verilir: aile onu zaten okur.
   Push token'ı, cihaz numarası, davet kodu, üretici hesap kimliği de yoktur.
 - **Hesap kimlik bilgileri** (ad, e-posta, telefon) DB'de değil, Keycloak `consumers` realm'inde; dosyada yalnız
   `sub`. Kullanıcı Keycloak hesap konsolunda görür.
@@ -103,5 +119,5 @@ Uygulamada self-servis olmayan talepler (hesabın tamamen silinmesi, korunan ki�
 | S-1 | Olay kaydı, denetim kaydı, görüşme kaydı, muhasebe süreleri için hukuk görüşü | hukuk |
 | S-2 | Görüşme kaydı kovasına `RECORDING_RETENTION_DAYS` + 1 gün yaşam döngüsü kuralı | altyapı |
 | S-3 | ~~Kişi verisini silen / anonimleştiren iş~~ T-107'de hesap kapatma için yapıldı (`TerminationService`). Kalan: abonelik iptal edilip hesap kapatılmayan kişide süre (S-1 sonrası) | backend |
-| S-4 | Olay anonimleştirme işi (S-1 sonrası) | backend |
+| S-4 | Olay anonimleştirme işi (S-1 sonrası); alanlar §1 "Olay kaydında kalan kişisel alanlar" | backend |
 | S-5 | `event.coverage_history`, `device.partner_latency`, `event.supervisor_alert` için süre (önerilen 13 ay) | backend |
