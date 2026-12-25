@@ -872,8 +872,9 @@ paths:
                     Acil teyitli ama zincirde 112 adımı ulaşılmamışsa: 112 zincir dışında (masa hattı vb.) arandı mı.
                     true → DISPATCH ve 112 süreci açılır; false / yok → doğrudan CLOSED, audit event.closed_without_112,
                     amire O-CLOSE-NO-112 (sahte 112 süreci ve aileye "ambulans yolda" gitmez).
-                    Gerçek SOS / FALL UNREACHABLE ile kapanırken de sorulur: true → CONFIRMED_EMERGENCY → DISPATCH
-                    (sonuç UNREACHABLE kalır); false → CLOSED + audit + amire O-CLOSE-UNREACHABLE-NO-112.
+                    Gerçek SOS / FALL / INACTIVITY (ve otomatik aramada yardım istenen olay) UNREACHABLE ile kapanırken
+                    de sorulur: true → her türde CONFIRMED_EMERGENCY → DISPATCH (sonuç UNREACHABLE kalır); false → CLOSED
+                    + audit + amire O-CLOSE-UNREACHABLE-NO-112.
                 familySummary:
                   description: |
                     T-105 aileye bırakılan özet (olay ekranında). Olayda olanla uyuşmazsa 400 (O-ERR-SUMMARY-MISMATCH):

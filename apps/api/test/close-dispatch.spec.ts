@@ -232,6 +232,27 @@ describe('ulaşılamayan alarm ve 112 (denetim bulgu 4)', () => {
     expect(await states(id)).not.toContain('DISPATCH');
   });
 
+  it('112 sınırı olan hareketsizlik de uyarısız kapanmaz; sınırı olmayan P3’te uyarı yok', async () => {
+    const quiet = await claimed('pp-u5', 'SOS');
+    await h.rows("UPDATE event.event SET type = 'INACTIVITY', priority = 2 WHERE id = $1", [quiet]);
+    await chain.close(quiet, 'op-1', { outcome: 'UNREACHABLE' });
+    expect(await alerts()).toContainEqual(
+      expect.objectContaining({ code: 'O-CLOSE-UNREACHABLE-NO-112', eventId: quiet }),
+    );
+
+    const low = await claimed('pp-u7', 'SOS');
+    await h.rows("UPDATE event.event SET type = 'WATCH_OFF', priority = 3 WHERE id = $1", [low]);
+    await chain.close(low, 'op-1', { outcome: 'UNREACHABLE' });
+    expect((await alerts()).filter((a) => a.eventId === low)).toEqual([]);
+  });
+
+  it('tür ne olursa olsun 112 arandıysa süreç açılır: hareketsizlik ulaşılamadı + notified112 → DISPATCH', async () => {
+    const id = await claimed('pp-u8', 'SOS');
+    await h.rows("UPDATE event.event SET type = 'INACTIVITY', priority = 2 WHERE id = $1", [id]);
+    await chain.close(id, 'op-1', { outcome: 'UNREACHABLE', notified112: true, familySummary: { code: 'F-SUM-112' } });
+    expect(await states(id)).toEqual(expect.arrayContaining(['CONFIRMED_EMERGENCY', 'DISPATCH', 'CLOSED']));
+  });
+
   it('FALL ulaşılamadı, 112 zincir dışında arandı → DISPATCH (ambulans takibi), sonuç UNREACHABLE, amir uyarısı yok', async () => {
     const id = await claimed('pp-u2', 'FALL');
     await chain.close(id, 'op-1', { outcome: 'UNREACHABLE', notified112: true });

@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 
 import { safeError } from '../../common/safe-error';
-import type { ConferenceOp, CpaasProvider, DialRequest, ScreenRequest } from './cpaas';
+import type { ConferenceOp, CpaasProvider, DialRequest, ScreenRequest, TtsOptions } from './cpaas';
 
 /**
  * T-102 (sistem-10) yedek telefon sağlayıcısı (`CPAAS_PROVIDER_FALLBACK`). Birincil hata verirse SMS ve sesli bildirim
@@ -27,8 +27,8 @@ export class ProviderChain implements CpaasProvider {
   sendSms(to: string, body: string, statusCallback?: string) {
     return this.either('SMS', (p) => p.sendSms(to, body, statusCallback));
   }
-  ttsCall(to: string, text: string) {
-    return this.either('sesli bildirim', (p) => p.ttsCall(to, text));
+  ttsCall(to: string, text: string, opts?: TtsOptions) {
+    return this.either('sesli bildirim', (p) => p.ttsCall(to, text, opts));
   }
 
   /** İkisi de başarısızsa birincilin hatası (çağıranın yeniden deneme kuralı ona göre yazılı). */

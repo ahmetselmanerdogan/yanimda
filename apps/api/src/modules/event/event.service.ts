@@ -1887,15 +1887,16 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       throw fail(BadRequestException, 'O-ERR-FOLLOW-UP-RANGE', { max: MAX_FOLLOW_UP_HOURS });
     const op = (to: EventState, n?: string) => this.transition(u, to, 'OPERATOR', operatorId, n);
     const emergency = outcome === 'EMERGENCY';
-    // Denetim bulgu 4: ulaşılamayan gerçek SOS / düşme (ya da otomatik aramada yardım isteyen kişi). 112 arandıysa acil yolu (DISPATCH, ambulans takibi); aranmadıysa
-    // kapanır ama audit + amir uyarısı (sessiz kapanış olmasın).
-    const unreachableAlarm =
-      outcome === 'UNREACHABLE' && !u.ev.isTest && (u.ev.type === 'SOS' || u.ev.type === 'FALL' || helpAsked(u.ev));
+    // Denetim bulgu 4: ulaşılamayan gerçek olay. 112 arandıysa türü ne olursa olsun acil yolu (DISPATCH, ambulans
+    // takibi). Aranmadıysa 112 sınırı işleyen olay (SOS, düşme, hareketsizlik, yardım istenen) kapanır ama audit +
+    // amir uyarısı: sessiz kapanış olmasın.
+    const unreachable = outcome === 'UNREACHABLE' && !u.ev.isTest;
+    const unreachableAlarm = unreachable && (ALARM_TYPES.has(u.ev.type) || helpAsked(u.ev));
     switch (u.ev.state) {
       case 'OPERATOR_ASSIGNED':
       case 'CONTACT_CHAIN':
         if (emergency) op('CONFIRMED_EMERGENCY', note);
-        else if (unreachableAlarm && notified112) op('CONFIRMED_EMERGENCY', 'ulaşılamadı; 112 arandı');
+        else if (unreachable && notified112) op('CONFIRMED_EMERGENCY', 'ulaşılamadı; 112 arandı');
         else if (outcome === 'UNREACHABLE') {
           if (u.ev.state === 'OPERATOR_ASSIGNED') op('CONTACT_CHAIN');
         } else op('CONFIRMED_OK', note);
