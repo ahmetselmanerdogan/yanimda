@@ -316,6 +316,7 @@ paths:
     get:
       summary: Operatör kuyruğu (öncelik → yaş, sayfalı). E-02, T-022
       description: |
+        P1'ler kendi aralarında 112 son sınırına kalan süreye göre sıralanır (T-104).
         Bekleyen (OPERATOR_QUEUE) ve operatördeki (lockedBy dolu) açık olaylar. Canlı değişiklikler için WebSocket
         `/v1/ws/queue`: bağlanınca ilk mesaj `{"type":"auth","token":"<operatör erişim token'ı>"}` (5 sn içinde; token
         yenilenince tekrar). Sunucu `ready`, `snapshot` (tam liste), ardından `upsert {item}`, `remove {eventId}`,
@@ -364,6 +365,37 @@ paths:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '200': { description: Kuyrukta }
         '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /events/{id}/handover:
+    post:
+      summary: Operatör — kendi olayını devret ya da kuyruğa bırak. T-104
+      description: |
+        Yalnız olayın operatörü (değilse 409 O-ERR-NOT-YOURS). toOperatorId null: olay hemen kuyruğa döner; değilse
+        hedefe sesli teklif gider, ASSIGN_ACCEPT_SEC (20) içinde kabul edilmezse kuyruğa döner. Hedef müsait değilse 409
+        (O-ERR-OPERATOR-UNAVAILABLE), olay yerinde kalır. Not zorunludur, olay geçmişine yazılır. Teyitli olay
+        (CONFIRMED_*, DISPATCH) kuyruğa dönmez, durumu korunur: null ile sahipsiz bırakılır ve herkese O-LOCK-LOST
+        gider; hedefe teklif yazılamazsa 409 döner, olay devredende kalır. Audit `event.handover`.
+      operationId: handoverEvent
+      security: [{ operatorToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/EventId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [toOperatorId, note]
+              additionalProperties: false
+              properties:
+                toOperatorId: { type: [string, 'null'], minLength: 1, maxLength: 200 }
+                note: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '204': { description: Devredildi }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
   /events/{id}:
     get:
@@ -1324,6 +1356,10 @@ paths:
                             person: { type: [string, 'null'], description: Eşleşen kişinin görünen adı }
                             operatorId: { type: [string, 'null'] }
                             waitSec: { type: integer }
+                  oncall:
+                    type: object
+                    description: T-104 nöbet numarası girilmiş amir sayısı (numara dönmez)
+                    properties: { phones: { type: integer } }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
   /supervisor/alerts:
@@ -1334,14 +1370,23 @@ paths:
         O-CLOSE-UNREACHABLE-NO-112, O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED,
         O-WELLNESS-MISSED, T-085 O-OEM-LATENCY — eventId `partner:<kod>`, eventType PARTNER) çekirdek şeritten kaydedilir; tekrar teslim tekilleştirilir. O-QUEUE-UNCLAIMED: kuyrukta
         önceliğin üstlenme hedefi (P1 10 sn, P2 30 sn, P3 120 sn, P4 600 sn) aşılınca kuyruğa her girişte bir kez.
-        O-P1-UNCLAIMED (T-087, docs/07 S5.3): gerçek P1 kuyruğa girişten ladder.unclaimedSupervisorSec (90 sn) sonra
-        hâlâ üstlenilmemiş → amir çağrılır (web push), kuyruğa her girişte bir kez.
-        WS `alert` yalnız SUPERVISOR/ADMIN'e (O-QUEUE-UNCLAIMED ve O-P1-UNCLAIMED herkese).
+        O-P1-UNCLAIMED (T-087, docs/07 S5.3): gerçek P1 ladder.unclaimedSupervisorSec (90 sn) sonra hâlâ
+        üstlenilmemiş → amir çağrılır (web push, nöbetçi telefonu), üstlenilene kadar 60 sn'de bir. Bekleme süreleri
+        kuyruğa ilk girişten (yükseltmede escalatedAt) sayılır; kuyruğa geri dönüş sıfırlamaz.
+        T-104 kalıcı uyarılar (persistent): O-112-DEADLINE, O-FIRST-CALL-LATE, O-EMERGENCY-NO-112, O-NO-OPERATOR.
+        "Gördüm" bunları kapatmaz; koşul bitince resolvedAt dolar ve açık listeden çıkar. O-OPERATOR-OVERLOAD: bir
+        operatörde ladder.maxOpenPerOperator (2) üstünde açık P1/P2.
+        WS `alert` SUPERVISOR/ADMIN'e; sahipsiz iş ve servis durumu (O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED, O-NO-OPERATOR …)
+        herkese; kalıcı olay uyarıları olayın operatörüne de.
       operationId: listSupervisorAlerts
       security: [{ operatorToken: [] }]
       parameters: [{ name: open, in: query, schema: { type: string, enum: ['1', 'true'] } }]
       responses:
-        '200': { description: Uyarılar }
+        '200':
+          description: Uyarılar
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/SupervisorAlertView' } }
   /supervisor/alerts/{id}/ack:
     post:
       summary: '"Gördüm" — kim, ne zaman (audit supervisor.alert_acked); zaten görüldüyse 409'
@@ -1357,7 +1402,8 @@ paths:
       summary: Amir — operatör durumunu değiştir (audit). E-11, T-074
       description: |
         Gelen SOS yönlendirmesi bunu kullanır (yalnız AVAILABLE ve bağlı operatör çalar); olay kilidini değiştirmez
-        (unclaim ayrı). Operatör kendi durumunu `PUT /v1/operators/me/status` ile seçer.
+        (unclaim ayrı). Operatör kendi durumunu `PUT /v1/operators/me/status` ile seçer. Elinde gerçek açık P1/P2 olan
+        operatör BREAK ya da OFFLINE yapılamaz: 409 O-ERR-OPEN-URGENT, önce olay devredilir (T-104).
       operationId: setOperatorStatus
       security: [{ operatorToken: [] }]
       parameters: [{ name: sub, in: path, required: true, schema: { type: string, maxLength: 200 } }]
@@ -1385,12 +1431,13 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /supervisor/auto-assign:
     put:
       summary: >-
         Amir — otomatik atama bayrağı (0039). Açıkken kuyruktaki olay öncelik ve yaş sırasıyla, en uzun boşta kalan
-        müsait ve konsolu bağlı operatöre atanır; ASSIGN_ACCEPT_SEC (20) içinde açılmazsa kuyruğa döner, operatör
-        molaya alınır (O-ASSIGN-MISSED).
+        müsait ve konsolu bağlı operatöre atanır; ASSIGN_ACCEPT_SEC (20) içinde açılmazsa kuyruğa döner
+        (O-ASSIGN-MISSED); operatör yalnız başka müsait operatör varsa molaya alınır (T-104).
       operationId: setAutoAssign
       security: [{ operatorToken: [] }]
       requestBody:
@@ -1408,6 +1455,99 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /supervisor/oncall:
+    put:
+      summary: Amir — kendi nöbet telefonu (şifreli saklanır, hiçbir yanıtta dönmez); null kaldırır. T-104
+      description: |
+        O-P1-UNCLAIMED (ilk), O-112-DEADLINE ve O-NO-OPERATOR uyarısında numarası olan amirler CPaaS ile aranır
+        (V-ONCALL, V-ONCALL-112, V-ONCALL-NO-OPERATOR; olay ve kod başına bir). Push aboneliğine bağlı değildir. CPaaS ya da numara yoksa arama atlanır,
+        denetime `oncall.skipped` yazılır.
+      operationId: setOncallPhone
+      security: [{ operatorToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              additionalProperties: false
+              properties: { phone: { type: [string, 'null'], maxLength: 30 } }
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '204': { description: Kaydedildi }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /supervisor/events/{id}/assign:
+    post:
+      summary: Amir — olayı seçilen operatöre ver (sesli teklif). T-104
+      description: |
+        Olay başkasındaysa ondan alınır. Hedef operatör ASSIGN_ACCEPT_SEC (20) içinde açmazsa olay kuyruğa döner
+        (O-ASSIGN-MISSED). Hedef müsait ve konsolu bağlı değilse 409 (O-ERR-OPERATOR-UNAVAILABLE). Audit `event.assigned`.
+      operationId: assignEvent
+      security: [{ operatorToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/EventId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operatorId]
+              additionalProperties: false
+              properties: { operatorId: { type: string, minLength: 1, maxLength: 200 } }
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '204': { description: Teklif edildi }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /ops/status:
+    get:
+      summary: Servis durumu — konsolun kalıcı bantları (5 sn'de bir okunur). T-104
+      description: |
+        operatorsAvailable: AVAILABLE, konsolu bağlı ve son iki teklifi art arda kaçırmamış operatör. waitingP1:
+        üstlenilmemiş gerçek P1 (kuyrukta ya da kabul edilmemiş teklifte). cpaas: telefoni
+        yoklaması kurulu değilse unknown. auth: `grace` = kimlik sunucusuna ulaşılamıyor; süresi dolan operatör
+        token'ı AUTH_GRACE_SEC (en çok 900 sn) boyunca yalnız `/v1/events/**`, `/v1/queue`, `/v1/telephony/token`,
+        `/v1/telephony/calls/**`, `/v1/ops/status` ve `/v1/ws/queue` için geçerli (audit `auth.grace`).
+      operationId: getOpsStatus
+      security: [{ operatorToken: [] }]
+      responses:
+        '200':
+          description: Durum
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpsStatus' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /ops/synthetic/{key}:
+    get:
+      summary: Sentetik sonda — kendi TEST sinyalinin sonucu. T-104
+      description: |
+        Yalnız SYNTHETIC_PERSON_IDS'teki kişinin cihaz token'ı (değilse 404). key: sinyalin idempotencyKey'i. Bu kişilerin
+        TEST olayı operatör kuyruğunda ve otomatik atamada görünmez, kuyruğa girince sistem kapatır; gerçek alarm türleri
+        etkilenmez. Olay henüz oluşmadıysa alanlar null.
+      operationId: getSyntheticStatus
+      security: [{ deviceToken: [] }]
+      parameters: [{ name: key, in: path, required: true, schema: { type: string, minLength: 8, maxLength: 200 } }]
+      responses:
+        '200':
+          description: Durum
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [eventId, queuedAt, closedAt]
+                properties:
+                  eventId: { type: [string, 'null'], format: uuid }
+                  queuedAt: { type: [string, 'null'], format: date-time }
+                  closedAt: { type: [string, 'null'], format: date-time }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /supervisor/overflow:
     put:
       summary: Amir — yedek merkeze taşma bayrağı (v1.0'da yalnız işaret; yönlendirme v2.0). E-11, T-074
@@ -4473,6 +4613,28 @@ components:
         createdAt: { type: string, format: date-time }
         resolvedAt: { type: [string, 'null'], format: date-time }
         resolvedBy: { type: [string, 'null'] }
+    OpsStatus:
+      type: object
+      required: [operatorsAvailable, waitingP1, cpaas, auth]
+      properties:
+        operatorsAvailable: { type: integer }
+        waitingP1: { type: integer }
+        cpaas: { type: string, enum: [up, down, unknown] }
+        auth: { type: string, enum: [ok, grace] }
+    SupervisorAlertView:
+      type: object
+      required: [id, code, eventId, eventType, operatorId, at, ackedAt, ackedBy, persistent, resolvedAt]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        eventId: { type: [string, 'null'], format: uuid, description: Olaya bağlı olmayan uyarıda null }
+        eventType: { type: string, description: Olay türü; PARTNER ya da SYSTEM (olaysız) }
+        operatorId: { type: [string, 'null'] }
+        at: { type: string, format: date-time }
+        ackedAt: { type: [string, 'null'], format: date-time }
+        ackedBy: { type: [string, 'null'] }
+        persistent: { type: boolean, description: '"Gördüm" kapatmaz' }
+        resolvedAt: { type: [string, 'null'], format: date-time }
     QueueItem:
       type: object
       required: [eventId, type, priority, state, createdAt, lockedBy, isTest, person]
@@ -4491,6 +4653,10 @@ components:
           type: [string, 'null']
           format: date-time
           description: '0039 otomatik atama: lockedBy bu ana kadar kabul etmezse (üstlen / herhangi bir işlem) olay kuyruğa döner'
+        call112DeadlineAt:
+          type: [string, 'null']
+          format: date-time
+          description: 'T-104: 112 son sınırı (escalatedAt + call112DeadlineSec); sınırı olmayan türde, testte ve 112 bildirildikten sonra null'
         person:
           oneOf:
             - type: 'null'

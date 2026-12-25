@@ -26,9 +26,15 @@ yönergedir; bu repoda yalnız pin üretme betiği vardır: `scripts/security/sp
 - **Kök CA pin'i:** Aynı CA'dan sertifika alabilen herkese karşı korumaz; CA değişikliği yine sürüm gerektirir.
 - **Kendi yaprak anahtarımız:** Rotasyonu biz yönetiriz. Koşul: sertifika yenilenirken **anahtar korunmalı**:
   - cert-manager: `Certificate.spec.privateKey.rotationPolicy: Never` (yeni sürümlerde varsayılan `Always`).
+  - Caddy (bizim VPS vekilimiz): `tls { reuse_private_keys }`; `infra/caddy/Caddyfile` `tls_policy` parçacığında açık.
+    Varsayılan her yenilemede yeni anahtar üretir ve pin'li uygulamaları koparır.
   - certbot: `--reuse-key`; elle CSR: `openssl req -new -key k1.key …`.
   - CDN/WAF sertifikayı kendi anahtarıyla yönetiyorsa (ör. otomatik "universal" sertifika) kendi anahtarımızı
     pin'leyemeyiz: özel sertifika yükleme (anahtar bizde) seçilmeli. Bu, altyapı kararıdır; pin'den önce netleşmeli.
+- **Açma koşulu:** yedek anahtar pini (K2, K3) ve staging'de yenileme provası olmadan sabitleme açılmaz. Prova: staging
+  sertifikası zorla yenilenir (Caddy deposundaki sertifika silinir, özel anahtar bırakılır), `scripts/security/spki-pin.sh`
+  çıktısı yenilemeden önce ve sonra aynı olmalıdır; ayrıca K2 ile sertifika alınıp pin'li test sürümünün bağlandığı
+  görülür. Prova henüz yapılmadı.
 - Anahtar türü: ECDSA P-256 önerilir (küçük, hızlı). Yedekler aynı ya da farklı türde olabilir; iOS kodu her iki
   türü destekler (§4.3).
 

@@ -11,6 +11,8 @@ import { ChainService } from '../src/modules/chain/chain.service';
 import { loadProcedures } from '../src/modules/chain/procedures';
 import type { EventService } from '../src/modules/event/event.service';
 import { oidcConfigFromEnv, OidcVerifier } from '../src/modules/identity/oidc-verifier';
+import { MetricsService } from '../src/modules/metrics/metrics.service';
+import { OpsStatusService } from '../src/modules/metrics/ops-status.service';
 import { SupervisorService } from '../src/modules/metrics/supervisor.service';
 import { QUEUE_WS_PATH, QueueGateway, type QueueMessage } from '../src/modules/queue/queue.gateway';
 import { type FakeOidc, startFakeOidc } from './support/fake-oidc';
@@ -180,6 +182,44 @@ describe('eylemler', () => {
     // Bağlanınca durum değişmez (amirin kararı kalır), ad güncellenir.
     await sup.seen('op-9', 'Mehmet');
     expect((await sup.dashboard()).operators[0]).toMatchObject({ subject: 'op-9', status: 'OFFLINE', name: 'Mehmet' });
+  });
+
+  it('T-104 (E3): elinde gerçek açık P1/P2 olan operatör molaya ya da çevrim dışına alınamaz (409); test olayı serbest', async () => {
+    await deliver(sig('SOS', { protectedPersonId: 'pp-e3' }));
+    const id = (await events.all())[0]!.id;
+    await events.claim(id, 'op-1');
+    for (const s of ['BREAK', 'OFFLINE'])
+      await expect(sup.setStatus('op-1', s, 'sup-1')).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'O-ERR-OPEN-URGENT' },
+      });
+    expect(await sup.setStatus('op-1', 'AVAILABLE', 'sup-1')).toMatchObject({ status: 'AVAILABLE' });
+    await events.unclaim(id, 'sup-1');
+    expect(await sup.setStatus('op-1', 'OFFLINE', 'sup-1')).toMatchObject({ status: 'OFFLINE' });
+    expect(await sup.setStatus('op-1', 'BREAK', 'sup-1')).toMatchObject({ status: 'BREAK' });
+    await deliver(sig('TEST', { protectedPersonId: 'pp-e3t' }));
+    const test = (await events.all()).find((e) => e.isTest)!.id;
+    await events.claim(test, 'op-2');
+    expect(await sup.setStatus('op-2', 'BREAK', 'sup-1')).toMatchObject({ status: 'BREAK' });
+  });
+
+  it('T-104: servis durumu — müsait operatör, bekleyen P1, telefoni, kimlik; gösterge aynı sayı', async () => {
+    const ops = (cpaas?: 'up' | 'down', auth?: 'ok' | 'grace') =>
+      new OpsStatusService(
+        h.db,
+        cpaas ? { status: () => cpaas } : undefined,
+        auth ? { authState: () => auth } : undefined,
+      ).status();
+    expect(await ops()).toEqual({ operatorsAvailable: 0, waitingP1: 0, cpaas: 'unknown', auth: 'ok' });
+    await sup.seen('op-1');
+    await sup.seen('op-2');
+    await sup.seen('sup-1', null, 'SUPERVISOR');
+    await sup.setStatus('op-2', 'BREAK', 'sup-1');
+    await deliver(sig('SOS', { protectedPersonId: 'pp-o1' }));
+    await deliver(sig('TEST', { protectedPersonId: 'pp-o2' }));
+    expect(await ops('down', 'grace')).toEqual({ operatorsAvailable: 1, waitingP1: 1, cpaas: 'down', auth: 'grace' });
+    const text = await new MetricsService(h.db, events).registry.getSingleMetricAsString('yanimda_operators_available');
+    expect(text).toContain('yanimda_operators_available 1');
   });
 
   it('yedek merkeze taşma bayrağı: kapalı başlar, açılır, audit', async () => {

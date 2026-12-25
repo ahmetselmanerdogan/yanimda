@@ -2,7 +2,7 @@
 # Eşikler başlangıç değeridir; staging'de 7 gün gözlemden sonra ayarlanır.
 groups:
   # Ölü adam anahtarı: HER ZAMAN ateşler. Alertmanager yalnız "heartbeat" alıcısına (dış deadman servisi, ör.
-  # Healthchecks.io) dakikada bir iletir; sinyal kesilirse DIŞ servis sayfalar → Prometheus, Alertmanager, VPS veya
+  # Healthchecks.io; süre 1 dk + tolerans 1 dk) dakikada bir iletir; sinyal kesilirse DIŞ servis sayfalar → Prometheus, Alertmanager, VPS veya
   # ağ ölümü sessiz kalmaz. Alıcı: monitoring/alertmanager.yml "heartbeat", URL secrets/heartbeat_url (README).
   - name: yanimda-meta
     rules:
@@ -40,6 +40,15 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: Üstlenme p95 {{ $value | humanize }} sn (hedef 10 sn)
+      # T-104: müsait (AVAILABLE, konsolu bağlı, son iki teklifi kaçırmamış) operatör yok. Uygulama ayrıca
+      # 30 sn'de O-NO-OPERATOR üretir ve nöbetçi amiri arar; bu kural uygulamanın telefoni/push yolu da bozuksa devreye giren ikinci yoldur.
+      - alert: NoOperatorAvailable
+        expr: max(yanimda_operators_available) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: Müsait operatör yok; gelen SOS sahipsiz kalır
+          runbook: infra/README.md (İzleme)
 
   - name: yanimda-outbox
     rules:
@@ -79,10 +88,17 @@ groups:
         for: 1m
         labels: { severity: critical }
         annotations:
-          summary: Outbox işçisi kazınamıyor (API_OUTBOX_WORKER=off ise olaylar ilerlemez)
+          summary: Outbox işçisi kazınamıyor (kirayı API kopyası devralır; API_OUTBOX_WORKER=off ise olaylar ilerlemez)
 
   - name: yanimda-cpaas
     rules:
+      # T-104: uygulamanın telefoni yoklaması (yanimda_cpaas_up, api). Yoklama kurulu değilse metrik yoktur, kural susar.
+      - alert: CpaasDown
+        expr: min(yanimda_cpaas_up) == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: Telefoni sağlayıcısına ulaşılamıyor; operatör araması ve nöbetçi araması çalışmaz
       - alert: CpaasErrorRateHigh
         expr: yanimda_cpaas_failed_15m / clamp_min(yanimda_cpaas_calls_15m, 1) > 0.2 and yanimda_cpaas_calls_15m >= 5
         for: 5m
@@ -212,28 +228,27 @@ groups:
 
   - name: yanimda-synthetic
     rules:
-      # Kabul: staging'de 7 gün kesintisiz sentetik. 3 ardışık tur (15 dk) başarısız → sayfa.
+      # Kabul: staging'de 7 gün kesintisiz sentetik. 2 ardışık tur başarısız → sayfa: tur 5 dk'da bir
+      # (SYNTHETIC_INTERVAL_SEC) + en çok 2 dk sürer; ilk başarısızlıktan 8 dk sonra hâlâ 0 ise ikinci tur da başarısızdır.
+      # cleanup=0: TEST olayı kapanmıyor (kuyrukta gizli kalır, ama sonraki ölçümler geçersizdir).
       - alert: SyntheticFailing
         expr: synthetic_success == 0
-        for: 15m
+        for: 8m
         labels: { severity: critical }
         annotations:
-          summary: Sentetik TEST SOS turu başarısız (oidc/api/token/test_sos alt kontrollerine bakın)
+          summary: Sentetik TEST sinyali turu iki kez başarısız (oidc/api/token/signal/cleanup alt kontrollerine bakın)
+      # Eşik sondanın bildirdiği aralıktan: iki tur kaçtı + tur süresi payı.
       - alert: SyntheticStale
-        expr: time() - synthetic_last_run_timestamp > 900 or absent(synthetic_last_run_timestamp)
-        for: 5m
+        expr: >-
+          time() - synthetic_last_run_timestamp > 2 * synthetic_interval_seconds + 120
+          or absent(synthetic_last_run_timestamp)
+        for: 1m
         labels: { severity: critical }
         annotations:
-          summary: Sentetik sonda 15 dk'dır çalışmadı
-      - alert: SyntheticBlocked
-        expr: synthetic_blocked == 1
-        for: 30m
-        labels: { severity: warning }
-        annotations:
-          summary: Tüm sentetik kişilerde açık TEST olayı var (operatör kapatmıyor; README "Sentetik")
+          summary: Sentetik sonda en az iki turdur çalışmadı
       - alert: SyntheticSlow
         expr: synthetic_signal_to_queue_seconds > 10
-        for: 15m
+        for: 8m
         labels: { severity: warning }
         annotations:
           summary: Sentetik test → kuyruk {{ $value | humanize }} sn

@@ -63,19 +63,21 @@ services:
       resources:
         limits: { cpus: '0.5', memory: 512m }
 
-  # Genel HTTP API (2 kopya). Outbox işçisi kapalı: ayrı "worker" süreci kirayı tutar. Sıcak yedek isteniyorsa
-  # API_OUTBOX_WORKER=on → kopyalar da kirayı bekler (event.outbox_lease), işçi ölürse 30 sn'de devralır.
+  # Genel HTTP API (2 kopya). Outbox işçisi sıcak yedek (T-104): kopyalar da kirayı bekler (event.outbox_lease; tek
+  # etkin işçi), "worker" ölürse en geç 30 sn'de devralır. API_OUTBOX_WORKER=off → yalnız "worker" işler (yedeksiz).
   api:
     <<: *api
     environment:
       NODE_ENV: production
       PORT: '3000'
       METRICS_PORT: '9464'
-      OUTBOX_WORKER: ${API_OUTBOX_WORKER:-off}
+      OUTBOX_WORKER: ${API_OUTBOX_WORKER:-on}
       # Migration yalnız "migrate" servisinde (env dosyasındaki değeri ezer)
       DB_MIGRATE_ON_START: 'false'
       # T-081: Caddy arkasında gerçek istemci IP'si (hız sınırı, IP başına anahtar).
       TRUST_PROXY: '1'
+      # E5 (T-104): bu kişilerin TEST olayı operatör kuyruğunda görünmez, kendiliğinden kapanır (sentetik sonda).
+      SYNTHETIC_PERSON_IDS: ${SYNTHETIC_PERSON_IDS:?SYNTHETIC_PERSON_IDS gerekli}
       # T-081: URL'de sslmode olmasa da Postgres TLS + sunucu doğrulaması; rediss:// için aynı CA.
       PGSSLMODE: verify-full
       NODE_EXTRA_CA_CERTS: /etc/yanimda/tls/ca.pem
@@ -95,6 +97,7 @@ services:
       PORT: '3000'
       METRICS_PORT: '9464'
       OUTBOX_WORKER: 'on'
+      SYNTHETIC_PERSON_IDS: ${SYNTHETIC_PERSON_IDS:?SYNTHETIC_PERSON_IDS gerekli}
       DB_MIGRATE_ON_START: 'false'
       PGSSLMODE: verify-full
       NODE_EXTRA_CA_CERTS: /etc/yanimda/tls/ca.pem
@@ -221,7 +224,7 @@ services:
       api: { condition: service_started }
       console: { condition: service_started }
 
-  # Sentetik izleme (T-083 §5): 5 dk'da bir TEST SOS'u + sağlık uçları. Ayrıntı: infra/README.md "Sentetik".
+  # Sentetik izleme (T-083 §5, T-104): 5 dk'da bir cihaz token'ıyla TEST sinyali + sağlık uçları. Ayrıntı: infra/README.md "Sentetik".
   # Uygulama sırları bu kaba verilmez; yalnız sondanın değişkenleri (sır: .env.prod.synthetic).
   synthetic:
     image: node:26-alpine
@@ -236,6 +239,7 @@ services:
       SYNTHETIC_OIDC_ISSUER: ${SYNTHETIC_OIDC_ISSUER:-https://auth.${DOMAIN}/realms/consumers}
       SYNTHETIC_CLIENT_ID: ${SYNTHETIC_CLIENT_ID:-yanimda-synthetic}
       SYNTHETIC_PERSON_IDS: ${SYNTHETIC_PERSON_IDS:?SYNTHETIC_PERSON_IDS gerekli}
+      SYNTHETIC_DEVICE_ID: ${SYNTHETIC_DEVICE_ID:-}
       SYNTHETIC_TIMEOUT_SEC: ${SYNTHETIC_TIMEOUT_SEC:-60}
       SYNTHETIC_ENV: ${ENVIRONMENT:-staging}
       PUSHGATEWAY_URL: ${PUSHGATEWAY_URL:-http://pushgateway:9091}

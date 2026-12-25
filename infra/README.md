@@ -8,13 +8,13 @@ hesabında **çalıştırılmadı**; yalnız statik doğrulama yapıldı (aşağ
                  Internet ── DNS (api|console|auth|aile|status).<domain>
                                    │ 80/443 (tcp+udp)
  ┌──────────────── VPS 4 vCPU / 8 GB (ECS, tr-west-1) ─────────────────────────────────────────┐
- │ caddy (ACME TLS) ─┬─ api ×2 (OUTBOX_WORKER=off) ─┐        izleme (ayrı compose, aynı ağ):  │
+ │ caddy (ACME TLS) ─┬─ api ×2 (outbox yedeği) ─────┐        izleme (ayrı compose, aynı ağ):  │
  │                   ├─ console (statik)            │        prometheus · alertmanager ·      │
  │                   ├─ family-web (profil, kapalı) │        grafana · loki/promtail ·        │
  │                   ├─ keycloak                    │        pushgateway · uptime-kuma ·      │
  │                   └─ uptime-kuma (status.)       │        node/pg/redis/blackbox exporter  │
  │ worker (OUTBOX_WORKER=on, kira) ─────────────────┤                                          │
- │ synthetic (5 dk TEST SOS) · backup (günlük pg_dump → OBS)                                   │
+ │ synthetic (5 dk TEST)     · backup (günlük pg_dump → OBS)                                   │
  └──────────────────────────────────────────────────┼──────────────────────────────────────────┘
           VPC iç ağ                                  │
    RDS PostgreSQL 16 HA (2 AZ, PITR) · DCS Redis HA · OBS: recordings (WORM) + backups (yaşam döngüsü)
@@ -97,8 +97,9 @@ cosign verify "$API_IMAGE" --certificate-identity-regexp 'https://github.com/ahm
 
 - **Sağlık**: kimliksiz `GET /v1/health` (canlılık, bağımlılığa bakmaz) ve `GET /v1/ready` (veritabanı yoksa 503;
   Redis yoksa 200 "degraded"). Kap sağlık kontrolü, Helm yoklamaları ve sentetik izleme `/v1/ready` kullanır. Caddy iki API kopyasını Docker DNS'ten dinamik çözer, yanıt vermeyeni 30 sn dışarıda tutar.
-- **Outbox işçisi**: `worker` servisi (`OUTBOX_WORKER=on`); API kopyaları `off`. Sıra garantisi `event.outbox_lease`
-  kirasıyla (tek aktif işçi). `API_OUTBOX_WORKER=on` ile kopyalar sıcak yedek olur (işçi ölürse ≤ 30 sn'de devralır).
+- **Outbox işçisi**: `worker` servisi (`OUTBOX_WORKER=on`) ve sıcak yedek olarak API kopyaları
+  (`API_OUTBOX_WORKER`, varsayılan `on`, T-104). `event.outbox_lease` kirası bölüm başına tek etkin işçi seçer; biri
+  ölürse öteki ≤ 30 sn'de devralır. `off` yalnız `worker`'ı bırakır: o ölürse SOS kuyruğa düşmez.
   `signal_to_screen_seconds` vb. geçiş metrikleri yalnız kirayı tutan süreçte ölçülür (Prometheus `api` ve `worker`'ı
   kazır).
 - **İmajlar**: API ve konsol imajları `release-image.yml`'de **bir kez** kurulur ve etiketsiz digest olarak itilir;
@@ -230,12 +231,22 @@ dosya bir PVC/imaj katmanıyla bağlanır.
 
 ## Sentetik izleme
 
-`synthetic/probe.mjs` (compose'da 5 dk döngü, Helm'de `*/5` CronJob) her turda: Keycloak well-known → API
-erişilebilirliği → client-credentials token → `POST /v1/protected-persons/{id}/test-sos` → durum `OPERATOR_QUEUE`
-(veya sonrası) olana kadar yoklama. Metrikler Pushgateway'e (`synthetic_success`, `synthetic_blocked`,
-`synthetic_signal_to_queue_seconds`, `synthetic_last_run_timestamp`, `synthetic_check_success{check}`) ve isteğe
-bağlı Uptime Kuma push izleyicisine. Token/sır/kişi verisi log'a yazılmaz. `node probe.mjs --dry` ağsız yapılandırma
-denetimi.
+`synthetic/probe.mjs` (compose'da 5 dk döngü, Helm'de `*/5` CronJob) her turda **gerçek cihaz yolunu** ölçer (T-104):
+Keycloak well-known → `/v1/ready` → client-credentials token → sentetik telefonun cihaz token'ıyla
+`POST /v1/signals` (`kind: TEST`, olay `isTest`) → `GET /v1/ops/synthetic/{idempotencyKey}` ile kuyruğa giriş → olayın
+kendiliğinden kapandığının doğrulanması. Metrikler Pushgateway'e (`synthetic_success`,
+`synthetic_signal_to_queue_seconds`, `synthetic_last_run_timestamp`, `synthetic_interval_seconds`,
+`synthetic_check_success{check="oidc|api|token|signal|cleanup"}`) ve isteğe bağlı Uptime Kuma push izleyicisine.
+Token/sır/kişi verisi log'a yazılmaz. `node probe.mjs --dry` ağsız yapılandırma denetimi.
+
+**Operatör kuyruğu dolmaz:** API `SYNTHETIC_PERSON_IDS` kişilerinin TEST olayını kuyruk görünümünden (REST + WS) ve
+otomatik atamadan düşürür, kuyruğa girdikten ~1 sn sonra `system:synthetic` adıyla `TEST` sonucuyla kapatır. Yalnız
+`isTest` olaylar: listeye yanlışlıkla gerçek bir kişi yazılsa bile SOS / düşme görünür kalır ve kapatılmaz. Kişi API'nin
+listesinde değilse sonda 404 alır ve sinyal **göndermez**.
+
+Uyarılar: `SyntheticFailing` 2 ardışık turda (8 dk), `SyntheticStale` iki tur kaçınca (eşik sondanın bildirdiği
+aralıktan: `2 × SYNTHETIC_INTERVAL_SEC + 120 sn`). Aralığı değiştirirseniz
+`SyntheticFailing` `for` süresini de "aralık + 3 dk" yapın.
 
 Kurulum (bir kez, ortam başına):
 
@@ -246,18 +257,18 @@ Kurulum (bir kez, ortam başına):
    `synthetic.existingSecret`). Realm zaten varsa
    istemci içe aktarılmaz: yönetici API'si `partialImport` (`ifResourceExists: SKIP`) veya bakım penceresinde
    `kc.sh import --override true` ile ekleyin.
-2. Bu istemcinin token'ıyla 3 kişi oluşturun (servis hesabı OWNER olur):
+2. Bu istemcinin token'ıyla kişiyi oluşturun (servis hesabı OWNER olur):
    `curl -X POST https://api.$DOMAIN/v1/protected-persons -H "authorization: Bearer $T" -H 'content-type: application/json' -d '{"displayName":"SENTETIK 1"}'`
-   → dönen `id`'ler `SYNTHETIC_PERSON_IDS`.
+   → dönen `id` `SYNTHETIC_PERSON_IDS`. Kişiye telefon numarası ve yakın **eklemeyin**: hiçbir bildirim gerçek kişiye gitmesin.
+3. Sentetik telefonu eşleyin: `POST /v1/protected-persons/{id}/invite` (aynı token) → 6 haneli kod →
+   `POST /v1/devices/enroll` (`kind: ANDROID_PHONE`, `deviceId`: `uuidgen | tr A-Z a-z`). `deviceId` →
+   `SYNTHETIC_DEVICE_ID`, dönen token → `.env.prod.synthetic` `SYNTHETIC_DEVICE_TOKEN` (Helm: aynı Secret). Token 1 yıl
+   geçerlidir; bitişe 30 gün kala `POST /v1/devices/{id}/token` ile yenileyin (süresi dolarsa `SyntheticFailing` yanar).
+4. API ve `worker`'ı yeniden başlatın (listeyi açılışta okurlar).
 
-**Bilinen ödünleşim (dürüst not):** `test-sos` gerçek bir TEST olayı açar ve olay **operatör kuyruğuna düşer**; 5 dk'da
-bir staging operatörlerinin önüne iş çıkar. API kişi başına 10 dk bekleme ve "açık olay varken yeni test yok" kuralı
-uygular; sonda bu yüzden ≥ 3 kişiyi döndürür, ama TEST olayları kapatılmazsa 3 tur sonra hepsi meşgul olur
-(`synthetic_blocked=1`, `SyntheticBlocked` uyarısı). "7 gün kesintisiz sentetik" kabulü için uygulamada **sentetik
-bayrağı + otomatik kapatma** (kuyruğa düşünce ölç, operatöre göstermeden kapat) özelliği önerilir (Takip). Ayrıca
-uygulamanın `signal_to_screen_seconds`'ı test olaylarını bilerek dışlar; sentetik süre ayrı metriktir ve "ekrana
-yayın"ı (WS) değil "kuyruğa düşüş"ü ölçer (operatör realm'i OTP istediği için servis hesabı WS'e bağlanamaz).
-Görevdeki "simülatör TEST sinyali" yerine `test-sos` kullanıldı: üretimde `SIMULATOR_ENABLED=false`.
+Sınırlar: sonda VPS içinden çalışır (dış erişimi blackbox ve dış deadman izler) ve kuyruğa girişi ölçer, WS ile ekrana
+yayını değil (operatör realm'i OTP ister). Sonda uzun süre durursa sentetik telefon da susmuş sayılır ve kişide kapsama
+olayı açılabilir; bu olay gizlenmez, operatör kapatır.
 
 ## Yedek ve geri yükleme tatbikatı
 
@@ -274,9 +285,48 @@ Görevdeki "simülatör TEST sinyali" yerine `test-sos` kullanıldı: üretimde 
   `RestoreDrillStale` (8 gün) ve `PushgatewayDown` yakalar.
 - PITR tatbikatı (RDS'te yeni örneğe zamana geri dönüş) çeyrekte bir elle; RTO hedefi < 1 saat.
 
+## VPS kaybı: ikinci makinede açılış (T-104)
+
+Uygulamanın tamamı tek VPS'tedir; veri (RDS, DCS, OBS) VPS dışındadır. VPS gidince durum kaybolmaz, hizmet durur.
+**Hedef: RTO ≤ 30 dk** (karar 5 dk, açılış 15 dk, DNS 5 dk, doğrulama 5 dk), **RPO ≈ 0** (aynı veritabanı). Kesinti
+boyunca hizmet yoktur: cihazlar sinyali tamponlar ve bağlanınca gönderir (P-SOS-QUEUED); sistem 112'yi kendisi aramaz.
+
+Önceden hazır tutulacaklar (yoksa RTO tutmaz):
+
+- İkinci ECS (tercihen başka AZ), Docker kurulu, **kapalı** bekler; RDS / DCS güvenlik grupları bu makineye de açık.
+- Depo kopyası (`infra/`, `scripts/`), `.env.prod*` dosyaları sır yöneticisinden yazılmış (0600), `INTERNAL_CA_FILE`,
+  imajlar önceden çekilmiş (aynı digest).
+- DNS kayıtları TTL ≤ 60 sn (bugün Terraform'da 300: geçiş en az 5 dk).
+- Caddy veri birimi kopyası (`caddy_data`: sertifika + özel anahtar). Yoksa Let's Encrypt yeni sertifika verir (anahtar
+  değişir: SPKI sabitlemesi açıksa uygulamalar bağlanamaz, `docs/security/sertifika-sabitleme.md`).
+
+Adımlar:
+
+1. **Karar** (nöbetçi): dış deadman + `api.$DOMAIN/v1/ready` dışarıdan yok, sağlayıcı konsolunda makine açılmıyor. Eski
+   makine geri gelirse diye önce onu **durdurun** (sağlayıcı konsolu).
+2. İkinci makinede: `scripts/prod-preflight.sh`, sonra
+   `docker compose --env-file infra/.env.prod -f infra/docker-compose.prod.yml up -d --build`. Aynı `DATABASE_URL` ve
+   `REDIS_URL`; `migrate` değişiklik bulmaz. Eski işçinin outbox kirası ≤ 30 sn'de düşer, bekleyen sinyaller sırayla
+   işlenir. İki makine kısa süre birlikte çalışsa da kira tek etkin işçi seçer.
+3. DNS: `api`, `console`, `auth`, `aile`, `status` A kayıtlarını yeni IP'ye çevirin (EIP taşınabiliyorsa EIP'yi yeni
+   makineye bağlayın: DNS beklemeden biter).
+4. İzleme compose'unu açın; `heartbeat` ping'i ve dış izleyicinin yeşile döndüğünü görün.
+5. **Doğrulama**: `curl https://api.$DOMAIN/v1/ready` 200 · operatör konsola girer, `GET /v1/ops/status`
+   `operatorsAvailable ≥ 1`, `cpaas: up` · sentetik tur başarılı · kuyrukta bekleyen olayların hepsi üstlenildi ·
+   Twilio webhook'ları (`CPAAS_WEBHOOK_BASE`, aynı alan adı) çalışıyor.
+6. Kesinti süresince kuyruğa giren her P1'i amir tek tek gözden geçirir. İkinci makine artık birincildir; yenisini hazırlayın.
+
+Tatbikat: staging'de çeyrekte bir, süre ölçülür. **Henüz yapılmadı**; hedef ölçülmüş bir değer değildir.
+
+## TLS anahtarı (Caddy)
+
+`tls_policy` içindeki `reuse_private_keys` yenilemede anahtarı korur (SPKI sabitlemesinin ön koşulu). Anahtar sızıntısı
+ya da planlı rotasyonda: `caddy_data` biriminde ilgili alan adının `.crt`, `.key`, `.json` dosyalarını silip Caddy'yi
+yeniden başlatın; sabitleme açıksa önce `docs/security/sertifika-sabitleme.md` §5.
+
 ## İzleme
 
-`monitoring/alerts.yml` (promtool ile doğrulandı): kuyruk gecikmesi (`QueueWaitTooLong` gerçek olay > 20 sn,
+`monitoring/alerts.yml` (promtool ile doğrulandı): müsait operatör yok (`NoOperatorAvailable`, 1 dk, critical), telefoni yok (`CpaasDown`, 2 dk, critical), kuyruk gecikmesi (`QueueWaitTooLong` gerçek olay > 20 sn,
 `SignalToScreenSlow`, `OperatorClaimSlow`), outbox birikimi (`OutboxBacklog`, `OutboxStalled`, `OutboxDeadLetters`,
 `OutboxWorkerDown`; kritik olmayan abone şeridi `OutboxSideStalled`, `OutboxSideDeadLetters`), CPaaS/bildirim hata oranı, disk (%15/%5, 24 saatte dolma), Postgres/Redis/API/Keycloak/Pushgateway/dış uç/TLS, sentetik,
 yedek/tatbikat. critical → PagerDuty + Telegram + e-posta, warning → Telegram + e-posta (`monitoring/alertmanager.yml`;
@@ -284,7 +334,7 @@ sırlar `monitoring/secrets/` dosyaları).
 
 - **Ölü adam anahtarı**: `Watchdog` her zaman ateşler; Alertmanager onu yalnız `heartbeat` alıcısına (webhook,
   `secrets/heartbeat_url`) dakikada bir iletir. Alıcı **VPS dışındaki** bir deadman servisidir (ör. Healthchecks.io
-  "period 5 dk, grace 5 dk", bildirim kanalı PagerDuty + Telegram). Prometheus, Alertmanager, VPS veya ağ düşerse
+  "period 1 dk, grace 1 dk" (T-104), bildirim kanalı PagerDuty + Telegram). Prometheus, Alertmanager, VPS veya ağ düşerse
   ping kesilir ve dış servis sayfalar — yığının kendi kendini izleyememe açığı kapanır. Kurulum:
   `monitoring/secrets/README.md`. K8s'te kube-prometheus-stack kendi `Watchdog`'unu da getirir; aynı yönlendirme.
 - **`KeycloakDown`** (critical): `up{job="keycloak"}` (compose: `keycloak:9000`; Helm: ServiceMonitor `management`
@@ -407,8 +457,8 @@ Açık:
 
 - Uygulama metrikleri: **outbox birikimi/yaşı, DLQ, işçi kirası sahibi**, **CPaaS istek/hata sayaçları** (sağlayıcı ve
   durum etiketiyle), bildirim kanal hataları — şimdilik postgres_exporter sorgularıyla.
-- **Sentetik bayrağı + otomatik kapatma** (TEST olayı operatöre gösterilmeden ölçülüp kapatılır) — 7 gün kabulünün ön
-  koşulu; uygulanmadı.
+- **İkinci makine tatbikatı** ("VPS kaybı" adımları) yapılmadı; RTO hedefi ölçülmedi. DNS TTL'i Terraform'da 300 sn, 60'a
+  indirilmesi gerekir (`terraform/modules/yanimda-env/main.tf`).
 - Küme içi mTLS (servis ağı) ve Prometheus→metrik TLS; çıkışta sağlayıcı bazlı (FQDN) izin listesi (Cilium/Calico
   FQDN politikası) — bugün dış HTTPS 443'e CIDR ile açık.
 - `terraform/envs/prod` yok; Terraform hiçbir ortamda uygulanmadı. Vault kurulumu ve ESO `SecretSynced` doğrulaması.

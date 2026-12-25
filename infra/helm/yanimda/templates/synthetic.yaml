@@ -62,6 +62,13 @@ spec:
                   value: {{ .Values.synthetic.clientId | quote }}
                 - name: SYNTHETIC_PERSON_IDS
                   value: {{ .Values.synthetic.personIds | quote }}
+                - name: SYNTHETIC_DEVICE_ID
+                  value: {{ .Values.synthetic.deviceId | quote }}
+                - name: SYNTHETIC_DEVICE_TOKEN
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Values.synthetic.existingSecret }}
+                      key: SYNTHETIC_DEVICE_TOKEN
                 - name: SYNTHETIC_TIMEOUT_SEC
                   value: {{ .Values.synthetic.timeoutSec | quote }}
                 - name: SYNTHETIC_ENV

@@ -42,6 +42,8 @@ export async function startFakeOidc(): Promise<FakeOidc> {
 
   const jwk = (k: KeyObject, id: string, alg: string) => ({ ...k.export({ format: 'jwk' }), kid: id, use: 'sig', alg });
   const server: Server = createServer((req, res) => {
+    // Beklemede kalan bağlantıyı sunucu 5 sn'de kapatır; istemci tam o an yeniden kullanırsa "fetch failed" (kararsız test).
+    res.setHeader('connection', 'close');
     const m = /^\/realms\/([^/]+)\/(\.well-known\/openid-configuration|certs)$/.exec(req.url ?? '');
     if (!m) {
       res.writeHead(404).end();

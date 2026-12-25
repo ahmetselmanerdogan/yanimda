@@ -522,12 +522,14 @@ export interface DevicePromptView {
 
 export interface SupervisorAlert {
   code: string;
-  /** Olay kimliği; T-085 OEM ortak uyarısında (O-OEM-LATENCY) `partner:<kod>`. */
-  eventId: string;
-  /** Olay türü; ortak uyarısında PARTNER (konsol O-TYPE-PARTNER). */
-  eventType: EventType | 'PARTNER';
+  /** Olay kimliği; T-085 OEM ortak uyarısında (O-OEM-LATENCY) `partner:<kod>`; olaysız uyarıda (O-NO-OPERATOR) null. */
+  eventId: string | null;
+  /** Olay türü; ortak uyarısında PARTNER, olaysız uyarıda SYSTEM (konsol O-TYPE-*). */
+  eventType: EventType | 'PARTNER' | 'SYSTEM';
   operatorId?: string;
   at: string;
+  /** T-104: "Gördüm" kapatmaz; koşul bitince sistem kapatır (resolvedAt). */
+  persistent?: boolean;
 }
 
 // ---- T-071 yanlış alarm (D-07, C-12) ----

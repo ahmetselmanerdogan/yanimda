@@ -1,35 +1,47 @@
 import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit, Optional } from '@nestjs/common';
-import {
-  type EventState,
-  type KafkaEnvelope,
-  type NotifyRequest,
-  type SupervisorAlert,
-  TOPICS,
-} from '@yanimda/contracts';
-import { and, eq, sql } from 'drizzle-orm';
+import { type EventState, type EventType, type KafkaEnvelope, type NotifyRequest, TOPICS } from '@yanimda/contracts';
+import { and, eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { bus as globalBus, type LocalBus } from '../../common/bus';
 import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db } from '../../db/client';
-import { auditLog, event, supervisorAlert } from '../../db/schema';
+import { auditLog, event } from '../../db/schema';
 import { DeviceService } from '../device/device.service';
 import { delivered } from '../device/push.port';
 import { deviceSummaries } from '../event/coverage.service';
-import { ladderOf, loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
+import {
+  call112DeadlineSecOf,
+  ladderOf,
+  loadRulePack,
+  RULES,
+  type RulesProvider,
+  staticRules,
+} from '../event/rules.loader';
+import { raiseAlert, resolveAlerts } from '../metrics/alert-writer';
 import { ringTargets } from './ladder';
+import { type SweepRow, sweepRows } from './ladder-sweep.sql';
 
-type Rows<T> = { rows: T[] };
+/** Üstlenilmeyen P1 uyarısı ilkinden sonra bu aralıkla yinelenir (sn). */
+const UNCLAIMED_REPEAT_SEC = 60;
+/** Üstlenme → ilk arama (hedef 20 sn, sla.ts); bu süre dolunca amire uyarı. */
+const FIRST_CALL_LATE_SEC = 45;
+/** Acil teyidi → 112 bildirimi. */
+const EMERGENCY_112_SEC = 60;
+/** Operatör 112 adımını başlattıysa sonuç için tanınan süre: 112 ile konuşurken "112'yi arayın" denmez. */
+const CALLING_112_MS = 120_000;
+const PERSISTENT_CODES = ['O-112-DEADLINE', 'O-FIRST-CALL-LATE', 'O-EMERGENCY-NO-112'] as const;
+const NO_OPERATOR_CODE = 'F-NO-OPERATOR';
 
 /**
  * T-087 (docs/07 S5.2, S5.3) merdivenin sistem adımları — operatör beklenmeden:
  *  - T+0 (P1 kuyruğa ilk düştüğünde): çevrimiçi, şarjda olmayan, çıkarılmamış A sınıfı giyilebilirler ve yaşlının
  *    telefonu çaldırılır (yüksek öncelikli push; telefona kritik bildirim). Cihaz durumu T-085 kapsama olgularından.
  *    Aile bildirimi (F-EVT + SMS) notify modülünde zaten bu geçişte.
- *  - 90 sn üstlenilmeyen P1 → amir çağrılır (O-P1-UNCLAIMED; amir web push + konsol).
- *  - 180 sn üstlenilmeyen P1 → 1. yakına sesli mesaj (V-NO-OPERATOR) — yalnız kural paketi bayrağı açıksa
- *    (sahip kararı, varsayılan kapalı).
+ *  - 90 sn üstlenilmeyen P1 → amir çağrılır (O-P1-UNCLAIMED; konsol, web push, nöbetçi telefonu), 60 sn'de bir yinelenir.
+ *  - 180 sn üstlenilmeyen P1 → aileye F-NO-OPERATOR (kural paketi bayrağı; T-104'te açıldı).
+ *  - Üstlenilmiş ama ilerlemeyen olay (112 süresi, ilk arama, acil teyidi) → kalıcı amir uyarısı.
  * Sistem 112'yi, komşuyu veya anahtar sahibini asla aramaz, P1'i kapatmaz (S5.8).
  */
 @Injectable()
@@ -107,62 +119,97 @@ export class LadderService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Kuyrukta bekleyen gerçek P1'ler: kuyruğa girişten `unclaimedSupervisorSec` sonra amir uyarısı (girişe bir kez),
-   * bayrak açıksa `unclaimedVoiceContact.afterSec` sonra 1. yakına sesli mesaj (olaya bir kez). Yapılan iş sayısı.
-   * M-20 (sahip kararı): TEST / geri arama gibi olay gerçek alarma yükseltildiyse saat yükseltme anından başlar —
-   * giriş zamanı (ve tekilleştirme anahtarı) max(kuyruğa son giriş, escalated_at).
+   * Gecikme taraması (T-104). Gerçek (test olmayan) olaylarda, süre başına bir uyarı:
+   *  - O-P1-UNCLAIMED: üstlenilmemiş (kuyrukta ya da kabul edilmemiş teklifte) P1 `unclaimedSupervisorSec`'te (90 sn),
+   *    sonra üstlenilene kadar 60 sn'de bir.
+   *  - O-112-DEADLINE (kalıcı): `call112DeadlineSec` doldu, kişinin durumu öğrenilemedi, 112 bildirimi yok. P2 dahil.
+   *  - O-FIRST-CALL-LATE (kalıcı): üstlenilen P1'de 45 sn içinde hiçbir arama başlamadı.
+   *  - O-EMERGENCY-NO-112 (kalıcı): acil teyidinden 60 sn sonra 112 bildirimi yok. Olay türüne bakmaz: yerinde kontrol
+   *    veya kapsama olayında "acil" diyen yakın da aynı şeyi söylüyor.
+   *  - 180 sn üstlenilmeyen, kişiye ulaşılmamış P1 → aileye F-NO-OPERATOR (olay başına bir).
+   * Saatler max(kuyruğa İLK giriş, escalated_at)'ten işler: kilit düşmesi ya da cevapsız teklif süreyi sıfırlamaz, TEST →
+   * alarm yükseltmesi (M-20) sıfırlar. Kalıcı uyarı koşulu bitince (112 bildirildi, ulaşıldı, arandı, kapandı) kapanır.
+   * Sistem yalnız insanı uyarır; 112'yi kendisi aramaz.
    */
   async sweep(now = new Date()): Promise<number> {
-    const p = ladderOf(this.rules.current());
+    const pack = this.rules.current();
+    const p = ladderOf(pack);
     const rows = (
-      (await this.db.execute(sql`
-        SELECT e.id::text AS id, e.type, e.protected_person_id AS person,
-               greatest((SELECT max(t.at) FROM event.transition t
-                         WHERE t.event_id = e.id AND t.to_state = 'OPERATOR_QUEUE'), e.escalated_at) AS queued
-        FROM event.event e
-        WHERE e.state = 'OPERATOR_QUEUE' AND e.priority = 1 AND NOT e.is_test`)) as unknown as Rows<{
-        id: string;
-        type: string;
-        person: string;
-        queued: Date | string | null;
-      }>
+      (await this.db.execute(sweepRows(now, new Date(now.getTime() - CALLING_112_MS)))) as unknown as {
+        rows: SweepRow[];
+      }
     ).rows;
+    const passed = (from: Date | string | null, sec: number) =>
+      !!from && now.getTime() - new Date(from).getTime() >= sec * 1000;
+    const active: string[] = [];
     let n = 0;
+    let failed = false;
+    const alert = async (r: SweepRow, code: string, key: string, persistent: boolean) => {
+      const a = {
+        dedupeKey: key,
+        code,
+        eventId: r.id,
+        eventType: r.type as EventType,
+        // Teklifi kabul etmemiş operatör olayın sahibi değildir: sahipsiz olay uyarısı herkese gider.
+        operatorId: r.unclaimed ? null : r.operator_id,
+        persistent,
+      };
+      if (await raiseAlert(this.db, this.outbox, a, now, pack.country)) n++;
+    };
+    const check = async (r: SweepRow) => {
+      if (!r.since) return;
+      const since = new Date(r.since);
+      const waitedSec = (now.getTime() - since.getTime()) / 1000;
+
+      if (r.unclaimed && r.priority === 1) {
+        if (waitedSec >= p.unclaimedSupervisorSec) {
+          const slice = Math.floor((waitedSec - p.unclaimedSupervisorSec) / UNCLAIMED_REPEAT_SEC);
+          await alert(r, 'O-P1-UNCLAIMED', `p1-unclaimed:${r.id}:${since.toISOString()}:${slice}`, false);
+        }
+        const v = p.unclaimedVoiceContact;
+        if (v.enabled && waitedSec >= v.afterSec && !r.reached && (await this.noOperatorNotice(r, now))) n++;
+      }
+
+      const deadline = call112DeadlineSecOf(pack, r.type as EventType);
+      if (deadline && !r.reached && waitedSec >= deadline) {
+        const key = `O-112-DEADLINE:${r.id}:${since.toISOString()}`;
+        active.push(key);
+        // Teyitli acilde yeni uyarı O-EMERGENCY-NO-112'dir; açık olan 112 bildirilene kadar kapanmaz.
+        if (r.state !== 'CONFIRMED_EMERGENCY' && !r.calling_112) await alert(r, 'O-112-DEADLINE', key, true);
+      }
+      if (
+        r.priority === 1 &&
+        (r.state === 'OPERATOR_ASSIGNED' || r.state === 'CONTACT_CHAIN') &&
+        !r.called &&
+        passed(r.claimed_at, FIRST_CALL_LATE_SEC)
+      ) {
+        const key = `O-FIRST-CALL-LATE:${r.id}:${new Date(r.claimed_at!).toISOString()}`;
+        active.push(key);
+        await alert(r, 'O-FIRST-CALL-LATE', key, true);
+      }
+      if (passed(r.emergency_at, EMERGENCY_112_SEC)) {
+        const key = `O-EMERGENCY-NO-112:${r.id}:${new Date(r.emergency_at!).toISOString()}`;
+        active.push(key);
+        if (!r.calling_112) await alert(r, 'O-EMERGENCY-NO-112', key, true);
+      }
+    };
     for (const r of rows) {
-      if (!r.queued) continue;
-      const entered = new Date(r.queued);
-      const waitedSec = (now.getTime() - entered.getTime()) / 1000;
-      if (waitedSec >= p.unclaimedSupervisorSec && (await this.alertSupervisor(r, entered, now))) n++;
-      const v = p.unclaimedVoiceContact;
-      if (v.enabled && waitedSec >= v.afterSec && (await this.voiceContact(r, v.phrase, now))) n++;
+      try {
+        await check(r);
+      } catch (e) {
+        // Bir olayın hatası öbür olayların uyarısını düşürmesin.
+        failed = true;
+        this.log.error(`Gecikme taraması (olay=${r.id}): ${safeError(e)}`);
+      }
     }
+    if (!failed) await resolveAlerts(this.db, PERSISTENT_CODES, active, now);
     if (n) this.outbox.notifyCommitted();
     return n;
   }
 
-  private async alertSupervisor(r: { id: string; type: string }, entered: Date, now: Date): Promise<boolean> {
-    const dedupeKey = `p1-unclaimed:${r.id}:${entered.toISOString()}`;
-    const alert: SupervisorAlert & { dedupeKey: string } = {
-      code: 'O-P1-UNCLAIMED',
-      eventId: r.id,
-      eventType: r.type as SupervisorAlert['eventType'],
-      at: now.toISOString(),
-      dedupeKey,
-    };
-    return this.db.transaction(async (tx) => {
-      // Önce kalıcı kayıt (tekilleştirme); yalnız ilk kez yazılırsa yayınlanır.
-      const ins = await tx
-        .insert(supervisorAlert)
-        .values({ id: uuidv7(), dedupeKey, code: alert.code, eventId: r.id, eventType: r.type, at: now })
-        .onConflictDoNothing()
-        .returning({ id: supervisorAlert.id });
-      if (!ins.length) return false;
-      await this.outbox.publish(TOPICS.supervisorAlert, this.envelope(TOPICS.supervisorAlert, r.id, alert, now), tx);
-      return true;
-    });
-  }
-
-  private async voiceContact(r: { id: string; person: string }, code: string, now: Date): Promise<boolean> {
+  /** S5.3: kural paketindeki `phrase` eski yalnız-ses metnidir; aileye giden kod F-NO-OPERATOR (kanalı notify seçer). */
+  private async noOperatorNotice(r: { id: string; person: string }, now: Date): Promise<boolean> {
+    const code = NO_OPERATOR_CODE;
     const dedupeKey = `no-operator:${r.id}`;
     return this.db.transaction(async (tx) => {
       const [seen] = await tx

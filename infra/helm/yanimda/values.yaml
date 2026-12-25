@@ -87,8 +87,8 @@ api:
     VAPID_SUBJECT: mailto:destek@yanimda.app
     # T-092 değer kuralları bayrağı: yazılı mevzuat görüşü olmadan 'true' yapılmaz
     VITALS_ENABLED: 'false'
-  # API kopyalarında outbox işçisi: worker.enabled iken "off"; "on" = sıcak yedek (kira ile tek aktif).
-  outboxWorker: 'off'
+  # API kopyalarında outbox işçisi: "on" = sıcak yedek (kira ile tek aktif, T-104); "off" = yalnız worker işler.
+  outboxWorker: 'on'
   port: 3000
   metricsPort: 9464
   resources:
@@ -258,7 +258,7 @@ minio:
     requests: { cpu: 50m, memory: 256Mi }
     limits: { cpu: 500m, memory: 1Gi }
 
-# Sentetik izleme: 5 dk'da bir TEST SOS'u (infra/synthetic/probe.mjs, ConfigMap ile).
+# Sentetik izleme: 5 dk'da bir cihaz token'ıyla TEST sinyali (infra/synthetic/probe.mjs, ConfigMap ile).
 synthetic:
   # personIds ve Secret hazır olunca açılır (values-staging.yaml)
   enabled: false
@@ -267,11 +267,13 @@ synthetic:
     repository: node
     tag: 26-alpine
     pullPolicy: IfNotPresent
-  # Secret anahtarları: SYNTHETIC_CLIENT_SECRET (zorunlu), UPTIME_KUMA_PUSH_URL (isteğe bağlı)
+  # Secret anahtarları: SYNTHETIC_CLIENT_SECRET, SYNTHETIC_DEVICE_TOKEN (zorunlu), UPTIME_KUMA_PUSH_URL (isteğe bağlı)
   existingSecret: yanimda-synthetic
   clientId: yanimda-synthetic
-  # Virgüllü, en az 3 sentetik kişi kimliği (README "Sentetik")
+  # Virgüllü sentetik kişi kimlikleri; sonda ilkini kullanır, API hepsinin TEST olayını gizler (README "Sentetik")
   personIds: ''
+  # İlk kişiye eşlenmiş sentetik telefonun UUID'si
+  deviceId: ''
   # Boşsa https://api.<domain> ve https://auth.<domain>/realms/consumers (uçtan uca, Ingress + TLS dahil)
   apiUrl: ''
   oidcIssuer: ''

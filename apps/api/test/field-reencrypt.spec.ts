@@ -75,7 +75,7 @@ describe('alan yeniden şifreleme (FIELD_ENC_KEYS döndürme)', () => {
   it('tüm şifreli sütunlar kapsamda (yeni şifreli alan eklenirse liste güncellenmeli)', async () => {
     const cols = await h.rows<{ name: string }>(
       `SELECT table_schema || '.' || table_name || '.' || column_name AS name FROM information_schema.columns
-        WHERE (column_name LIKE '%\\_enc' OR column_name = 'ciphertext') AND table_schema NOT IN ('pg_catalog')
+        WHERE (column_name LIKE '%\\_enc' OR column_name IN ('ciphertext', 'oncall_phone')) AND table_schema NOT IN ('pg_catalog')
         ORDER BY 1`,
     );
     // token_enc: T-085 bulut ortakları için ayrılmış, bugün hiçbir kod yazmıyor (yalnız iptalde NULL'lanır).
@@ -83,6 +83,22 @@ describe('alan yeniden şifreleme (FIELD_ENC_KEYS döndürme)', () => {
     expect(cols.map((c) => c.name).filter((n) => !notYetWritten.includes(n))).toEqual(
       ENCRYPTED_FIELDS.map((f) => f.name).sort(),
     );
+  });
+
+  it('metin birincil anahtarlı tablo (nöbet numarası, T-104) da yeniden yazılır', async () => {
+    const field = ENCRYPTED_FIELDS.find((f) => f.name === 'identity.operator.oncall_phone')!;
+    for (const s of ['sup-1', 'sup-2'])
+      await h.pg.query('INSERT INTO identity.operator (subject, oncall_phone) VALUES ($1, $2)', [
+        s,
+        old.encrypt('+905320000001', `oncall:${s}`),
+      ]);
+    const [r] = await reencryptFields(h.exec, rotated, { fields: [field], batch: 1 });
+    expect(r).toMatchObject({ stale: 2, updated: 2, failed: 0 });
+    for (const x of await h.rows<{ s: string; v: string }>(
+      'SELECT subject AS s, oncall_phone AS v FROM identity.operator',
+    ))
+      expect(onlyNew.decrypt(x.v, `oncall:${x.s}`)).toBe('+905320000001');
+    await h.pg.exec('TRUNCATE identity.operator');
   });
 
   it('deneme (dry-run): sayar, yazmaz', async () => {

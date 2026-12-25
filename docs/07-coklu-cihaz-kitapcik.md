@@ -224,7 +224,7 @@ Kişiye yönelik denemeler en fazla \~75 sn sürer; ardından yakınlar ve anaht
 
 "Aile yolda" demek 112'yi durdurmaz; aile kişiye bizzat ulaştıysa durur. 112'ye anahtar sahibinin varma süresi ve kapı notu okunur; kapıyı kırma kararı 112'nindir. Mevcut kural sürer: 112 aranmadan "ulaşılamadı" kapanış amire uyarı üretir.
 
-**S5.3 — Operatör olayı hiç üstlenmezse?** 90 sn'de amir çağrılır. 180 sn'de hâlâ üstlenilmemişse (öneri, kararı sizde) sistem 1. yakını sesli mesajla arar: "Acil durum; lütfen 112'yi arayın." Üstlenilmemiş bir P1 hizmet hatasıdır ve sessizlik bu mesajdan kötüdür.
+**S5.3 — Operatör olayı hiç üstlenmezse?** 90 sn'de amir çağrılır. 180 sn'de hâlâ üstlenilmemişse (öneri, kararı sizde) sistem 1. yakını sesli mesajla arar: "Acil durum; lütfen 112'yi arayın." Üstlenilmemiş bir P1 hizmet hatasıdır ve sessizlik bu mesajdan kötüdür. _Uygulama (T-104):_ ilk sahip kararı kapalıydı, kurul açtı (`ladder.unclaimedVoiceContact.enabled: true`). Amir uyarısı üstlenilene kadar 60 sn'de bir yinelenir, nöbetçi telefonu aranır; 180 sn'de aileye `F-NO-OPERATOR` gider (kişiye bu arada ulaşıldıysa gitmez).
 
 **S5.4 — Olay türüne göre merdiven nasıl değişir?**
 

@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Optional } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 
 import { fail } from '../../common/catalog-error';
@@ -6,6 +6,7 @@ import { DB, type Db } from '../../db/client';
 import { auditLog, operator, supervisorFlag } from '../../db/schema';
 import { falseAlarmOf, loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { type FalseAlarmStats, falseAlarmStats } from '../false-alarm/stats';
+import { ONLINE_WINDOW_SEC, openUrgentCount } from './operators';
 import { CLAIM_SLA_BY_PRIORITY, CLAIM_SLA_SEC, claimSlaSec, FIRST_CALL_SLA_SEC } from './sla';
 
 type Rows<T> = { rows: T[] };
@@ -13,8 +14,7 @@ type Rows<T> = { rows: T[] };
 export const OPERATOR_STATUSES = ['AVAILABLE', 'BREAK', 'OFFLINE'] as const;
 export type OperatorStatus = (typeof OPERATOR_STATUSES)[number];
 
-/** "Görüldü" bu süreden yeniyse operatör bağlı sayılır (WS ping 30 sn). */
-export const ONLINE_WINDOW_SEC = 90;
+export { ONLINE_WINDOW_SEC };
 const BREACH_LIMIT = 50;
 
 export interface QueueDepthPoint {
@@ -92,6 +92,8 @@ export interface SupervisorDashboard {
   autoAssign: AutoAssignState;
   /** İnceleme bulgusu 8: bekleyen gelen SOS aramaları (kuyrukta / çalıyor / yönlendiriliyor). */
   inbound: InboundSummary;
+  /** T-104: nöbet numarası girilmiş amir sayısı (0 = kimse telefonla aranmaz). Numara dönmez. */
+  oncall: { phones: number };
 }
 
 export interface InboundCallView {
@@ -183,6 +185,7 @@ export class SupervisorService {
       overflow: await this.overflow(),
       autoAssign: await this.autoAssign(now),
       inbound: await this.inbound(now),
+      oncall: await this.oncall(),
     };
   }
 
@@ -246,7 +249,11 @@ export class SupervisorService {
       });
   }
 
-  /** PUT /v1/supervisor/operators/{sub}/status — amir operatör durumunu değiştirir (audit). */
+  /**
+   * PUT /v1/supervisor/operators/{sub}/status — amir operatör durumunu değiştirir (audit). Elinde gerçek açık P1/P2
+   * olan operatör molaya ya da çevrim dışına alınamaz (S-B-033, 409): önce olay devredilir ya da kuyruğa bırakılır.
+   * Bilgisayarı kapanan operatöre zaten teklif ve arama gitmez (son görülme 90 sn).
+   */
   async setStatus(subject: string, status: unknown, by: string, now = new Date()) {
     if (typeof subject !== 'string' || !subject || subject.length > 200)
       throw fail(BadRequestException, 'O-ERR-OPERATOR-NOT-FOUND');
@@ -254,10 +261,19 @@ export class SupervisorService {
       throw fail(BadRequestException, 'A-ERR-FIELD-ENUM', { field: 'status', values: OPERATOR_STATUSES.join(' | ') });
     const s = status as OperatorStatus;
     return this.db.transaction(async (tx) => {
+      if (s !== 'AVAILABLE') {
+        // Operatör satırı kilidi: aynı anda yazılan teklif (AssignmentService.reserve) ya önce görünür ya da sonra gelir.
+        await tx.execute(sql`SELECT 1 FROM identity.operator WHERE subject = ${subject} FOR UPDATE`);
+        const r = (await tx.execute(sql`SELECT ${openUrgentCount(subject)} AS n`)) as unknown as Rows<{ n: number }>;
+        if (Number(r.rows[0]?.n ?? 0) > 0) throw fail(ConflictException, 'O-ERR-OPEN-URGENT');
+      }
       const [row] = await tx
         .insert(operator)
         .values({ subject, status: s, statusAt: now, statusBy: by })
-        .onConflictDoUpdate({ target: operator.subject, set: { status: s, statusAt: now, statusBy: by } })
+        .onConflictDoUpdate({
+          target: operator.subject,
+          set: { status: s, statusAt: now, statusBy: by, statusReason: null },
+        })
         .returning();
       await tx.insert(auditLog).values({
         actorKind: 'OPERATOR',
@@ -312,6 +328,13 @@ export class SupervisorService {
   }
 
   // ---- iç ----
+
+  private async oncall() {
+    const [r] = await this.q<{ n: number }>(
+      sql`SELECT count(*)::int AS n FROM identity.operator WHERE oncall_phone IS NOT NULL`,
+    );
+    return { phones: r?.n ?? 0 };
+  }
 
   /** Son 24 saatte kuyruktan üstlenmeler (test dahil değil): olay, operatör, süre, an. */
   private claims(now: Date) {
