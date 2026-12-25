@@ -60,6 +60,12 @@ const PATH: Record<string, string> = { 'O-WELLNESS-MISSED': '/yonetim' };
 const pathOf = (a: SupervisorAlert) =>
   PATH[a.code] ?? (a.eventId && isUuid(a.eventId) ? `/konsol?event=${a.eventId}` : '/supervisor');
 
+/**
+ * Aynı etiketli bildirim telefonda öncekini sessizce değiştirir (`renotify` her tarayıcıda yok). Acil uyarının her
+ * yinelemesi ses çıkarmalı: etikete uyarı anı girer. Tekrar teslim aynı anı taşır, ikinci kez çalmaz.
+ */
+const tagOf = (a: SupervisorAlert) => [a.code, a.eventId ?? '', ...(URGENT.has(a.code) ? [a.at] : [])].join(':');
+
 @Injectable()
 export class WebPushService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('WebPush');
@@ -133,7 +139,7 @@ export class WebPushService implements OnModuleInit, OnModuleDestroy {
     const payload = JSON.stringify({
       title: t('O-UI-SUP-TITLE'),
       body: t(a.code, 'tr', { type: t(`O-TYPE-${a.eventType}`) }),
-      tag: `${a.code}:${a.eventId ?? ''}`,
+      tag: tagOf(a),
       url: pathOf(a),
       urgent: URGENT.has(a.code),
     });

@@ -63,6 +63,20 @@ describe('web push', () => {
     expect(last().url).toBe('/yonetim');
   });
 
+  it('acil uyarının yinelemesi yeni bildirimdir (sessizce değişmez); tekrar teslim aynı etiket; acil olmayan sabit', async () => {
+    await push.register('sup-1', ['SUPERVISOR'], { endpoint: 'https://push.example/s1', keys });
+    const tag = async (a: Partial<SupervisorAlert>) => {
+      await push.onAlert({ ...alert, ...a });
+      return (JSON.parse(sent.at(-1)!.payload) as { tag: string }).tag;
+    };
+    const at = (s: number) => new Date(Date.UTC(2026, 11, 1, 2, 0, s)).toISOString();
+    const first = await tag({ code: 'O-P1-UNCLAIMED', at: at(0) });
+    expect(await tag({ code: 'O-P1-UNCLAIMED', at: at(60) })).not.toBe(first);
+    expect(await tag({ code: 'O-P1-UNCLAIMED', at: at(0) })).toBe(first);
+    const quiet = await tag({ code: 'O-ASSIGN-MISSED', at: at(0) });
+    expect(await tag({ code: 'O-ASSIGN-MISSED', at: at(20) })).toBe(quiet);
+  });
+
   it('410 dönen abonelik silinir; geçersiz endpoint 400; bırakma', async () => {
     await push.register('sup-1', ['SUPERVISOR'], { endpoint: 'https://push.example/gone', keys });
     fail['https://push.example/gone'] = 410;
