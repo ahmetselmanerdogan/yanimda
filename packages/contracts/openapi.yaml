@@ -2801,11 +2801,15 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [protectedPersonId, memberId, role]
+                required: [protectedPersonId, memberId, role, consentPending]
                 properties:
                   protectedPersonId: { type: string, format: uuid }
                   memberId: { type: string, format: uuid }
                   role: { const: MEMBER }
+                  consentPending:
+                    type: boolean
+                    description: >-
+                      `kvkkVersion` gönderilmedi: üyelik açıldı, rıza kaydı yazılmadı. Uygulama aydınlatma metnini gösterir
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }

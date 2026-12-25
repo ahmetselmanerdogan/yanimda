@@ -223,7 +223,12 @@ export async function acceptMemberInvite(
       inviteId: inv.id,
       role: 'MEMBER',
     });
-    return { protectedPersonId: inv.protectedPersonId, memberId, role: 'MEMBER' as const };
+    return {
+      protectedPersonId: inv.protectedPersonId,
+      memberId,
+      role: 'MEMBER' as const,
+      consentPending: !consent,
+    };
   });
 }
 
