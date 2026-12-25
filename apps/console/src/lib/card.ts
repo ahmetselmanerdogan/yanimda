@@ -262,7 +262,7 @@ export const summaryChoices = (outcome: CloseOutcome | null, x: SummaryFacts): S
 
 /**
  * Seçili gelen özet; olmamış bir şey kendiliğinden söylenmesin: "doğruladık" yalnız kişiyle ya da yanındaki yakınıyla
- * görüşüldüyse, "yakınlarına haber verdik" yalnız birine ulaşıldıysa. Hiçbiri uymuyorsa '' (özet gönderme).
+ * görüşüldüyse, "ulaşamadık" bir yakına ulaşıldıysa (kimseye ulaşılmadıysa operatör seçer). Hiçbiri uymuyorsa '' (özet gönderme).
  */
 export function suggestedSummary(outcome: CloseOutcome | null, x: SummaryFacts): SummaryCode | '' {
   const on112 = x.dispatched || x.notified112 ? 'F-SUM-112' : '';

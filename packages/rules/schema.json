@@ -75,7 +75,11 @@
           "properties": {
             "enabled": { "type": "boolean" },
             "afterSec": { "type": "integer", "minimum": 60, "maximum": 1800 },
-            "phrase": { "type": "string", "pattern": "^V-[A-Z0-9-]+$" }
+            "phrase": {
+              "type": "string",
+              "pattern": "^V-[A-Z0-9-]+$",
+              "description": "Eski ad (V-NO-OPERATOR); okunmaz, aileye F-NO-OPERATOR gider. Saklı paketler ve geri dönüş için zorunlu kalır"
+            }
           },
           "additionalProperties": false
         },

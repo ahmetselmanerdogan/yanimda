@@ -45,7 +45,7 @@ import {
 import { asks112For, assessBody, canSayOk, closeFacts, knowsWithPerson, NO_TRIAGE } from './lib/card';
 import { promptPending, welfareReasonCode } from './lib/devices';
 import { type HandoverTarget, handoverTargets } from './lib/handover';
-import { t } from './lib/i18n';
+import { action, t } from './lib/i18n';
 import { commandFor, isEditing, type Mode } from './lib/keys';
 import { isDeviceStep } from './lib/ladder';
 import { bannersOf, useMissedCalls, useOpsStatus } from './lib/ops';
@@ -93,6 +93,8 @@ export function Console({
   operator,
   backend,
   training = false,
+  hidden = false,
+  onShow,
   onLogout,
   onSupervisor,
   onAdmin,
@@ -100,6 +102,10 @@ export function Console({
   operator: Operator;
   backend: Backend;
   training?: boolean;
+  /** T-113: pano önde, konsol arkada bağlı (kilit, telefon, alarm ve teklif sürer). */
+  hidden?: boolean;
+  /** Arkadaki konsolu öne getir. */
+  onShow?(): void;
   onLogout(): void;
   /** T-074: amir ise panoya geçiş. */
   onSupervisor?(): void;
@@ -140,6 +146,9 @@ export function Console({
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const skipRef = useRef<HTMLInputElement>(null);
   const prevItems = useRef(queue.items);
+  /** Arkadayken konsolu öne getirir; öndeyken bir şey yapmaz. */
+  const showRef = useRef<() => void>(() => undefined);
+  showRef.current = () => hidden && onShow?.();
 
   /** Ekrandaki sıra: 112 sınırı geçen olaylar en üstte (T-108). Ok tuşları da bu sırayı izler. */
   const rows = byUrgency(queue.items, now);
@@ -256,6 +265,7 @@ export function Console({
       setSelected(offered.eventId);
       setDialog(null); // teklif beklemez: Enter "Kabul et" olsun
       setPane('event');
+      showRef.current(); // teklifin süresi kısa: pano öndeyse konsol öne gelir
       alertSound(offered.type, offered.priority);
       ringer.heard(offered.eventId, Date.now());
       setFlash(t('O-UI-ASSIGNED', { type: t(`O-TYPE-${offered.type}`) }));
@@ -380,6 +390,11 @@ export function Console({
       phoneRef.current = null;
     };
   }, [api, training]);
+  // Çalan aramayı yalnız konsolun telefon çubuğu açar: pano öndeyse konsol öne gelir.
+  const ringing = !!phoneState.incoming;
+  useEffect(() => {
+    if (ringing) showRef.current();
+  }, [ringing]);
   const present = !!wanted && queue.items.some((i) => i.eventId === wanted.id);
   useEffect(() => {
     if (!wanted) return;
@@ -688,6 +703,7 @@ export function Console({
   // ---- klavye (E-10) ----
   const handlers = useRef<(e: KeyboardEvent) => void>(() => undefined);
   handlers.current = (e: KeyboardEvent) => {
+    if (hidden) return; // tuşlar öndeki panonun
     const cmd = commandFor(
       {
         key: e.key,
@@ -765,10 +781,12 @@ export function Console({
     type: item ? t(`O-TYPE-${item.type}`) : undefined,
   };
 
-  return (
+  const layout = (
     <div
       className={`layout v-${viewport} pane-${pane}${personOpen ? ' person-open' : ''}${training ? ' training' : ''}`}
       data-viewport={viewport}
+      hidden={hidden}
+      inert={hidden}
     >
       <TopBar
         training={training}
@@ -860,7 +878,6 @@ export function Console({
             onSent={() => {
               if (selected) void load(selected);
             }}
-            onError={(m) => setError(m)}
           />
         )}
         {ev && ev.state !== 'CLOSED' && <VitalsPanel key={`vitals-${ev.id}`} api={api} event={ev} />}
@@ -1030,5 +1047,22 @@ export function Console({
         <EscalateDialog busy={busy} onSubmit={(r) => void escalate(r)} onCancel={() => setMode('normal')} />
       )}
     </div>
+  );
+  return (
+    <>
+      {hidden && (held.length > 0 || waiting.length > 0 || talking || flash) && (
+        <section className="behind" aria-label={t('O-UI-TITLE')} data-testid="console-behind">
+          <p role="status">
+            {flash && <strong>{flash} </strong>}
+            {talking && `${t('O-UI-PHONE-CONNECTED')}. `}
+            {t('O-UI-CONSOLE-BEHIND', { held: held.length, waiting: waiting.length })}
+          </p>
+          <button type="button" className="primary" onClick={onShow}>
+            {action('O-UI-CONSOLE-BEHIND')}
+          </button>
+        </section>
+      )}
+      {layout}
+    </>
   );
 }

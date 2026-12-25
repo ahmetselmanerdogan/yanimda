@@ -8,6 +8,7 @@ import { t } from './i18n';
 import {
   arrivalText,
   byUrgency,
+  canTakeOver,
   deadlineLeftSec,
   order,
   overdueMine,
@@ -178,6 +179,21 @@ describe('sahipsiz bırakılan olay (inceleme)', () => {
     expect(queueReducer(s, { type: 'upsert', item: left }).arrived).toBeUndefined();
     expect(queueReducer(s, { type: 'upsert', item: held({ lockedBy: 'me' }) }).arrived).toBeUndefined();
   });
+  it.each(['DISPATCH', 'CONFIRMED_OK'] as const)(
+    '%s: sunucu düşen kilitte eski operatörü bırakır (lockUntil null): sahipsizdir, çalar, devralınır',
+    (state) => {
+      const before = held({ state });
+      const swept = held({ state, lockUntil: null });
+      expect(ids(waitingAlarms([swept], 'me', now))).toEqual(['acil']);
+      expect(canTakeOver(swept, 'me', now)).toBe(true);
+      expect(render([swept])).toContain(t('O-UI-ROW-ORPHAN'));
+      expect(arrivalText(swept, undefined, 'me', now)).toBe(t('O-UI-ORPHAN', { type: t('O-TYPE-SOS') }));
+      expect(queueReducer({ items: [before] }, { type: 'upsert', item: swept }).arrived?.eventId).toBe('acil');
+      const s = queueReducer({ items: [before] }, { type: 'snapshot', items: [swept] });
+      expect(s.arrived?.eventId).toBe('acil');
+      expect(queueReducer(s, { type: 'snapshot', items: [swept] }).arrived).toBeUndefined();
+    },
+  );
   it('satır "Sahipsiz" der; işlenen olay gibi görünmez', () => {
     const left = render([held({ lockedBy: null, lockUntil: null })]);
     expect(left).toContain('orphan');

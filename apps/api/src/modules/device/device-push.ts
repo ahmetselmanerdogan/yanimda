@@ -211,7 +211,17 @@ export class DevicePush implements PushPort {
       case 'TEST':
         return background({ ...d });
       case 'NOTICE':
-        return d.code ? alert(t(d.code), { type: 'NOTICE', code: d.code }, d.code) : null;
+        return d.code
+          ? alert(
+              t(d.code),
+              {
+                type: 'NOTICE',
+                code: d.code,
+                ...(d.notificationId ? { notificationId: d.notificationId } : {}), // teslim onayı bununla gelir
+              },
+              d.code,
+            )
+          : null;
       case 'RING':
         return alert(t('P-RING'), { type: 'RING', eventId: d.eventId }, d.eventId, {
           sound: IOS_RING_SOUND,

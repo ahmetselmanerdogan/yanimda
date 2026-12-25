@@ -261,6 +261,7 @@ Yanınızdayız aramasında pencere (`windowMin`, varsayılan 120 dk) uzamaz: ai
 | İyi | SOS, düşme, yardım istenen her tür | F-EVT-RESOLVED | Uygulama; alarmı SMS ya da aramayla öğrenene SMS |
 | Yanlış alarm | aynı | F-EVT-FALSE | aynı |
 | İyi ya da yanlış alarm | hareketsizlik, yalnız aileye F-EVT-INACTIVITY gittiyse | F-EVT-RESOLVED / F-EVT-FALSE | aynı |
+| Her sonuç | saat takılı değil, yalnız aileye F-WATCH-OFF-4H ("operatörümüz arayacak") gittiyse | Sonuca göre F-EVT-RESOLVED / F-EVT-FALSE / F-EVT-UNREACHABLE / F-EVT-EMERGENCY | Sonucun kendi teslimi |
 | Ulaşılamadı, 112 yok | aynı + hareketsizlik, yerinde kontrol | F-EVT-UNREACHABLE: "hemen arayın ya da yanına gidin; ulaşamazsanız 112'yi arayın" | Acil: uygulama, bütün yakınlara SMS, 1. yakına arama |
 | Acil, 112 yok | aynı + hareketsizlik, yerinde kontrol | F-EVT-EMERGENCY | Acil |
 | 112 arandı | hepsi | Yeni bildirim yok | F-EVT-112 ve 112 süreci bildirimleri anlatır |
@@ -404,7 +405,7 @@ vitals: { learnDays: 14, minValidDays: 7, sustainedMin: 10, comboMin: 5, cooldow
 - Telefon: P-CHARGE-COVER, P-CHARGE-DONE, P-WEAR-REMIND, P-CHARGE-NOW, P-COVERAGE-\*
 - Aile: F-CHARGE-GAP, F-COVERAGE-NONE, F-COVERAGE-BACK, F-PENDANT-BATTERY, F-DEVICE-LIMIT, F-VITAL-TREND, F-UI-COVERAGE-\*, F-UI-NIGHT-CHARGE-WARN, F-UI-DEVICES
 - Operatör: O-TYPE-COVERAGE\_GAP, O-TYPE-WELFARE\_CHECK, O-SCRIPT-COVERAGE, O-SCRIPT-VITALS, O-SCRIPT-APPLE-112, O-UI-DEVICES, O-UI-112-DEADLINE, O-RES-SKIPPED\_OFFLINE, O-OEM-LATENCY, O-OEM-STALE, O-SERVICE-BATTERY
-- Sesli: V-VITAL-ASK, V-NO-OPERATOR (T-106: aileye F-NO-OPERATOR olarak push + SMS + sesli arama; aranan 1'e basmazsa sıradaki yakın)
+- Sesli: V-VITAL-ASK (V-NO-OPERATOR'ın yerine T-106'dan beri aileye F-NO-OPERATOR, push + SMS + sesli arama; aranan 1'e basmazsa sıradaki yakın)
 
 ## 9. Güvenlik, KVKK, tıbbi cihaz mevzuatı ve OEM sözleşmeleri
 

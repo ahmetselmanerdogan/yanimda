@@ -8,6 +8,7 @@ import type {
   WelfareReason,
 } from '@yanimda/contracts';
 
+import { type Api, type DeviceCommandType, errorText } from './api';
 import { has, t } from './i18n';
 
 /**
@@ -123,6 +124,33 @@ export const promptPending = (prompts: DevicePromptView[] | undefined, now: numb
 /** Komut sonucunun satırı: ulaştı, cihaz desteklemiyor veya ulaştırılamadı (token yok, sağlayıcı hatası …). */
 export const commandResultCode = (r: { sent: boolean; outcome: string }) =>
   r.sent ? 'O-UI-DEV-SENT' : r.outcome === 'unsupported' ? 'O-UI-DEV-UNSUPPORTED' : 'O-UI-DEV-NOT-DELIVERED';
+
+export interface CommandLine {
+  id: string;
+  ok: boolean;
+  text: string;
+}
+/**
+ * Komutu bütün cihazlara birlikte gönderir: birinin hatası ya da yavaşlığı ötekileri bekletmez. Sonuç cihaz başına
+ * bir satır; hiç reddetmez.
+ */
+export const sendCommands = (
+  api: Pick<Api, 'deviceCommand'>,
+  targets: Pick<DeviceSummary, 'id' | 'nickname' | 'category'>[],
+  type: DeviceCommandType,
+  eventId: string,
+): Promise<CommandLine[]> =>
+  Promise.all(
+    targets.map(async (d) => {
+      const device = deviceLabel(d);
+      try {
+        const r = await api.deviceCommand(d.id, type, eventId);
+        return { id: d.id, ok: r.sent, text: t(commandResultCode(r), { device }) };
+      } catch (e) {
+        return { id: d.id, ok: false, text: t('O-UI-DEV-FAILED', { device, detail: errorText(e) }) };
+      }
+    }),
+  );
 
 // ---- T-089 Kalan (S7.1): vücut konumu simgesi, konum yaşı satırı, kronik boşluk takibi ----
 

@@ -99,17 +99,22 @@ describe('kural paketi ve bayrak (S6 giriş, S8.4)', () => {
     }
   });
   it('aile "iyi" olmayan değer sonucunu görür (F-VITAL-RESULT); "iyi" sonuç ve kuyruk bildirimi yok', () => {
+    const closed = { to: 'CLOSED' as const, actorKind: 'OPERATOR' };
     const ev = (type: 'HEART_ANOMALY' | 'SPO2_LOW', outcome: string | null) => ({
       id: 'e',
       type,
       isTest: false,
       confirmedOutcome: outcome,
     });
-    expect(familyNoticeFor(ev('HEART_ANOMALY', 'UNREACHABLE'), { from: 'CONTACT_CHAIN', to: 'CLOSED' })).toBe(
+    expect(familyNoticeFor(ev('HEART_ANOMALY', 'UNREACHABLE'), { from: 'CONTACT_CHAIN', ...closed })).toBe(
       'F-VITAL-RESULT',
     );
-    expect(familyNoticeFor(ev('SPO2_LOW', 'EMERGENCY'), { from: 'DISPATCH', to: 'CLOSED' })).toBe('F-VITAL-RESULT');
-    expect(familyNoticeFor(ev('HEART_ANOMALY', 'OK'), { from: 'CONFIRMED_OK', to: 'CLOSED' })).toBeNull();
+    expect(familyNoticeFor(ev('SPO2_LOW', 'EMERGENCY'), { from: 'CONFIRMED_EMERGENCY', ...closed })).toBe(
+      'F-VITAL-RESULT',
+    );
+    // T-113: 112 süreci açıldıysa aile 112 bildirimlerini alır; "lütfen kendisini arayın" denmez.
+    expect(familyNoticeFor(ev('SPO2_LOW', 'EMERGENCY'), { from: 'DISPATCH', ...closed })).toBeNull();
+    expect(familyNoticeFor(ev('HEART_ANOMALY', 'OK'), { from: 'CONFIRMED_OK', ...closed })).toBeNull();
     expect(familyNoticeFor(ev('HEART_ANOMALY', null), { to: 'OPERATOR_QUEUE' })).toBeNull();
     expect(deliveryFor('F-VITAL-TREND')).toMatchObject({ urgency: 'INFO', smsFallbackSec: null });
   });

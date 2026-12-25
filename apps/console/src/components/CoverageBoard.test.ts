@@ -61,7 +61,6 @@ const strip = (event: Parameters<typeof DeviceStrip>[0]['event'], followUp: stri
       now: NOW,
       mine: false,
       busy: false,
-      note: null,
       gap: null,
       followUp,
       onCommand: () => undefined,

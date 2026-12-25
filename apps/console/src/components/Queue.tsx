@@ -130,7 +130,7 @@ function QueueRow({
           </span>
         )}
         <span className={orphan ? 'row-orphan' : 'muted'}>
-          {(!isOffered(item, now) && lock) || t(stateLabel(item, now))}
+          {isOffered(item, now) ? t('O-UI-STATE-OFFERED') : (lock ?? t(stateLabel(item, now)))}
         </span>
       </span>
     </li>

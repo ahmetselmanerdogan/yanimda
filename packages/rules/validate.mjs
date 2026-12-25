@@ -49,10 +49,9 @@ for (const f of yamls.filter((f) => !f.startsWith('procedures.'))) {
       if (phrase && catalog[phrase]?.channel !== 'voice')
         fail(`${f}: ${r.type} → ${phrase} mesaj kataloğunda voice kanalında yok`);
     }
-  // T-087: üstlenilmeyen P1 sesli mesajı katalogda voice kanalında olmalı.
-  const noOperator = doc.ladder?.unclaimedVoiceContact?.phrase;
-  if (noOperator && catalog[noOperator]?.channel !== 'voice')
-    fail(`${f}: ladder.unclaimedVoiceContact → ${noOperator} mesaj kataloğunda voice kanalında yok`);
+  // T-087: üstlenilmeyen P1'de aileye giden bildirimin sesli metni katalogda olmalı. `phrase` eski addır, okunmaz.
+  if (doc.ladder?.unclaimedVoiceContact && !catalog['F-NO-OPERATOR']?.voice)
+    fail(`${f}: ladder.unclaimedVoiceContact → F-NO-OPERATOR sesli metni mesaj kataloğunda yok`);
   // T-089: operatörün "Soru gönder" metni saat kanalında olmalı (cihaz katalogdan okur).
   const opPrompt = doc.ladder?.operatorPrompt?.tts;
   if (opPrompt && catalog[opPrompt]?.channel !== 'watch')

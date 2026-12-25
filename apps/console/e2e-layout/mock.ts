@@ -80,7 +80,8 @@ export type Handler = (body: unknown) => Reply;
 /** Anahtar: "GET /v1/yol". Tanımsız uç eski NestJS gibi 404 "Cannot GET …" döner. */
 export async function open(page: Page, path: string, routes: Record<string, Handler>, items: unknown[]) {
   const calls: string[] = [];
-  let send: (m: unknown) => void = () => undefined;
+  // Amir panosu açıkken konsolun bağlantısı da sürer (T-113): yayın bütün bağlantılara gider.
+  const sockets = new Set<(m: unknown) => void>();
   const claims = btoa(JSON.stringify({ realm_access: { roles: ['OPERATOR', 'SUPERVISOR'] } }));
   const user = JSON.stringify({
     access_token: `x.${claims}.x`,
@@ -95,8 +96,10 @@ export async function open(page: Page, path: string, routes: Record<string, Hand
   );
   await page.route('**/realms/**', (r) => r.abort());
   await page.routeWebSocket(/\/v1\/ws\/queue/, (ws) => {
-    send = (m) => ws.send(JSON.stringify(m));
+    const send = (m: unknown) => ws.send(JSON.stringify(m));
+    ws.onClose(() => void sockets.delete(send));
     ws.onMessage(() => {
+      sockets.add(send);
       ws.send(JSON.stringify({ type: 'ready', user: { sub: 'op-1', roles: [] } }));
       ws.send(JSON.stringify({ type: 'snapshot', items, total: items.length }));
     });
@@ -122,9 +125,9 @@ export async function open(page: Page, path: string, routes: Record<string, Hand
   const push = (x: { eventId: string } & Record<string, unknown>, alarm?: string) => {
     const i = items.findIndex((y) => (y as { eventId?: string }).eventId === x.eventId);
     items.splice(i < 0 ? items.length : i, 1, x);
-    send({ type: 'upsert', item: x, ...(alarm ? { alarm } : {}) });
+    for (const send of sockets) send({ type: 'upsert', item: x, ...(alarm ? { alarm } : {}) });
   };
-  return { calls, errors, push };
+  return { calls, errors, push, connections: () => sockets.size };
 }
 export const passSound = async (page: Page) => {
   const dlg = page.getByRole('dialog', { name: 'Alarm sesini duydunuz mu?' });

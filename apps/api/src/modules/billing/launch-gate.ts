@@ -16,6 +16,7 @@ export const LEGAL_BODY_CODES = [
   'F-WEB-CONSENT-BODY',
   'F-WEB-PRECONTRACT-BODY',
   'F-WEB-CONTRACT-BODY',
+  'P-CONSENT-BODY', // telefondaki bilgilendirme ekranı
 ] as const;
 const PLACEHOLDER = '[YER TUTUCU]';
 const draft = (version: string) => version.startsWith('taslak-');

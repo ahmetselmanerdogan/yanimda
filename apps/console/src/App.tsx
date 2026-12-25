@@ -13,7 +13,7 @@ import {
   signIn,
   userManager,
 } from './lib/auth';
-import { realBackend } from './lib/backend';
+import { type Backend, realBackend } from './lib/backend';
 import { action, t } from './lib/i18n';
 import { onNotificationOpen } from './lib/push';
 import { clearSoundCheck } from './lib/sound';
@@ -141,35 +141,63 @@ function LiveApp() {
         </button>
       </main>
     );
-  const p = phase.user.profile;
+  return <Workspace user={phase.user} backend={backend} view={view} go={go} onLogout={logout} />;
+}
+
+/**
+ * Konsol, amir panosu ve yönetim. Konsol bir kez açıldıysa panoya geçince sökülmez, arkada gizli kalır (T-113): süren
+ * görüşme kopmaz, elindeki olayların kilidi yenilenir, alarm ve teklif gelir. Doğrudan açılan pano konsolu kurmaz
+ * (mikrofon izni ve hoparlör testi istenmesin).
+ */
+function Workspace({
+  user,
+  backend,
+  view,
+  go,
+  onLogout,
+}: {
+  user: User;
+  backend: Backend;
+  view: View;
+  go(v: View): void;
+  onLogout(): void;
+}) {
+  const p = user.profile;
   const name = String(p.name ?? p.preferred_username ?? '');
-  const roles = rolesOf(phase.user);
+  const roles = rolesOf(user);
   const supervisor = roles.includes('SUPERVISOR');
   const manager = roles.some((r) => MANAGEMENT_ROLES.includes(r));
-  if (manager && view === 'admin')
-    return (
-      <AdminBoard backend={backend} operatorName={name} me={p.sub} onBack={() => go('console')} onLogout={logout} />
-    );
-  if (supervisor && view === 'board')
-    return (
-      <SupervisorBoard
-        backend={backend}
-        operatorName={name}
-        onBack={() => go('console')}
-        onLogout={logout}
-        onAdmin={() => go('admin')}
-        me={p.sub}
-        onOpenEvent={(id) => openPath(`${CONSOLE_PATH}?event=${encodeURIComponent(id)}`)}
-        onMissed={() => openPath(`${CONSOLE_PATH}?missed=1`)}
-      />
-    );
+  const board = manager && view === 'admin' ? 'admin' : supervisor && view === 'board' ? 'board' : null;
+  const [opened, setOpened] = useState(!board);
+  if (!board && !opened) setOpened(true);
   return (
-    <Console
-      operator={{ sub: p.sub, name, ...(typeof p.sid === 'string' ? { session: p.sid } : {}) }}
-      backend={backend}
-      onLogout={logout}
-      {...(supervisor ? { onSupervisor: () => go('board') } : {})}
-      {...(manager ? { onAdmin: () => go('admin') } : {})}
-    />
+    <>
+      {(opened || !board) && (
+        <Console
+          operator={{ sub: p.sub, name, ...(typeof p.sid === 'string' ? { session: p.sid } : {}) }}
+          backend={backend}
+          hidden={!!board}
+          onShow={() => go('console')}
+          onLogout={onLogout}
+          {...(supervisor ? { onSupervisor: () => go('board') } : {})}
+          {...(manager ? { onAdmin: () => go('admin') } : {})}
+        />
+      )}
+      {board === 'admin' && (
+        <AdminBoard backend={backend} operatorName={name} me={p.sub} onBack={() => go('console')} onLogout={onLogout} />
+      )}
+      {board === 'board' && (
+        <SupervisorBoard
+          backend={backend}
+          operatorName={name}
+          onBack={() => go('console')}
+          onLogout={onLogout}
+          onAdmin={() => go('admin')}
+          me={p.sub}
+          onOpenEvent={(id) => openPath(`${CONSOLE_PATH}?event=${encodeURIComponent(id)}`)}
+          onMissed={() => openPath(`${CONSOLE_PATH}?missed=1`)}
+        />
+      )}
+    </>
   );
 }

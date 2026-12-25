@@ -29,6 +29,10 @@ Yakın adımında "ulaşıldı"dan sonra E / H: kişinin yanında mı.
   Reddedilen yenileme (`invalid_grant`) uzatılmaz.
 - **`/konsol?event=<id>`:** olayı seçer; bildirim ve amir panosu bu adresi açar (`?missed=1` cevapsız aramaları). Açık sekmede sayfa yenilenmez: yenileme
   süren görüşmeyi koparırdı.
+- **Pano öndeyken konsol (T-113):** konsoldan amir panosuna ya da yönetime geçince konsol sökülmez, arkada gizli kalır
+  (`App.tsx` `Workspace`): kilit yenilenir, görüşme kopmaz, alarm çalar. Üstteki şerit eldeki ve bekleyen olayı söyler;
+  teklif ve gelen arama konsolu öne getirir. Doğrudan açılan pano konsolu kurmaz.
+- **Cihaz komutları (T-113):** "Çaldır / Sor / Konum iste" bütün cihazlara gider; sonuç cihaz başına yazar.
 - **Devir ve çıkış:** elde açık olay varken önce devir (konsol, amir panosu ve yönetim panelinde aynı). Acil
   teyitli olay kuyruğun başına döner; satırda ve kartta "acil teyitli" yazar. "İyi" teyitli ve 112 süreci başlamış olay
   kuyruğa dönmez: müsait operatör varsa hedef zorunlu, yoksa sahipsiz kalacağı açıkça seçilir. Hedefler

@@ -108,13 +108,12 @@ export const releasesTo = (state: string): ReleasesTo =>
   state === 'CONFIRMED_EMERGENCY' ? 'front' : state === 'CONFIRMED_OK' || state === 'DISPATCH' ? 'ownerless' : 'queue';
 
 /**
- * Yürütülüyor görünen ama kimsede olmayan olay: bırakılmış ya da kilidi düşmüş. Bağlantı kopukken kilitler
- * yenilenmiş olabilir: `now` yerine kopma anı verilir ki başkasının olayı sahipsiz görünmesin.
+ * Yürütülüyor görünen ama kimsede olmayan olay: bırakılmış ya da kilidi düşmüş. "İyi" teyitli ve 112 süreci başlamış
+ * olay kuyruğa dönmez; sunucu kilidi siler (`lockUntil` null) ama `lockedBy` eski operatörde kalır. Bağlantı kopukken
+ * kilitler yenilenmiş olabilir: `now` yerine kopma anı verilir ki başkasının olayı sahipsiz görünmesin.
  */
 export const isOrphan = (i: QueueItem, me: string, now: number) =>
-  HELD.includes(i.state) &&
-  i.lockedBy !== me &&
-  (!i.lockedBy || (!!i.lockUntil && new Date(i.lockUntil).getTime() <= now));
+  HELD.includes(i.state) && i.lockedBy !== me && (unowned(i) || new Date(i.lockUntil!).getTime() <= now);
 
 /** Bendeki açık olaylar (kabulümü bekleyen teklif hariç). */
 export const heldBy = (items: QueueItem[], me: string, now: number) =>
@@ -140,8 +139,11 @@ export const waitingAlarms = (items: QueueItem[], me: string, now: number, lockN
 export const overdueMine = (items: QueueItem[], me: string, now: number): QueueItem[] =>
   byUrgency(heldBy(items, me, now), now).filter((i) => !i.isTest && deadlinePassed(i, now));
 
-/** Kimsenin yürütmediği olay (sunucu verisiyle; kilit süresi `isOrphan`da). */
-const unowned = (i: QueueItem) => isWaiting(i) || (HELD.includes(i.state) && !i.lockedBy);
+/**
+ * Kimsenin yürütmediği olay, sunucu verisiyle: geliş sesi sunucu kilidi düşürdüğünde bir kez çalar. Süresi dolup henüz
+ * düşürülmemiş kilit `isOrphan`dadır (tekrar çalan alarm).
+ */
+const unowned = (i: QueueItem) => isWaiting(i) || (HELD.includes(i.state) && (!i.lockedBy || !i.lockUntil));
 
 export function queueReducer(s: QueueState, a: QueueAction): QueueState {
   switch (a.type) {
@@ -180,13 +182,16 @@ export function keepSelection(prev: QueueItem[], next: QueueItem[], selected: st
   return next[Math.min(Math.max(idx, 0), next.length - 1)]!.eventId;
 }
 
-/** 0039: olay bir operatöre otomatik atandı ve kabulü bekleniyor (süre dolmadı). */
+/**
+ * 0039: olay bir operatöre atandı ya da devredildi ve kabulü bekleniyor (süre dolmadı). Teyitli ve 112'deki olayın
+ * devrinde durum değişmez, yalnız teklif süresi gelir.
+ */
 export const isOffered = (x: { state: string; offerUntil?: string | null }, now: number) =>
-  x.state === 'OPERATOR_ASSIGNED' && !!x.offerUntil && new Date(x.offerUntil).getTime() > now;
+  HELD.includes(x.state) && !!x.offerUntil && new Date(x.offerUntil).getTime() > now;
 
-/** Durum rozeti: kabul bekleyen teklif "Üstlenildi" değil "Teklif edildi" görünür. */
+/** Durum rozeti: kabul bekleyen teklif "Üstlenildi" değil "Teklif edildi" görünür; teyit ve 112 durumu gizlenmez. */
 export const stateLabel = (x: { state: string; offerUntil?: string | null }, now: number) =>
-  isOffered(x, now) ? 'O-UI-STATE-OFFERED' : `O-STATE-${x.state}`;
+  x.state === 'OPERATOR_ASSIGNED' && isOffered(x, now) ? 'O-UI-STATE-OFFERED' : `O-STATE-${x.state}`;
 
 /** 0039: olay bana otomatik atandı ve kabulümü bekliyor (süre dolmadı). */
 export const offerFor = (item: QueueItem, me: string, now: number) => item.lockedBy === me && isOffered(item, now);
@@ -196,11 +201,7 @@ export function newOffer(prev: QueueItem[], next: QueueItem[], me: string): Queu
   const was = new Set(prev.filter((i) => i.lockedBy === me && i.offerUntil).map((i) => `${i.eventId}:${i.offerUntil}`));
   return (
     next.find(
-      (i) =>
-        i.lockedBy === me &&
-        i.state === 'OPERATOR_ASSIGNED' &&
-        i.offerUntil &&
-        !was.has(`${i.eventId}:${i.offerUntil}`),
+      (i) => i.lockedBy === me && HELD.includes(i.state) && i.offerUntil && !was.has(`${i.eventId}:${i.offerUntil}`),
     ) ?? null
   );
 }

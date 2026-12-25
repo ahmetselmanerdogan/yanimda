@@ -11,12 +11,14 @@ import type { EventState, EventType } from '@yanimda/contracts';
  *  - Kişi saatten iptal etti (CANCELLED_BY_USER → CLOSED), FALL/SOS → F-EVT-OK
  *  - Operatör kapattı (docs/07 S5.10): alarm (SOS, FALL ya da yardım istenen her tür) iyi → F-EVT-RESOLVED, yanlış alarm →
  *    F-EVT-FALSE; alarm, hareketsizlik ya da yerinde kontrol ulaşılamadı → F-EVT-UNREACHABLE, 112'siz acil →
- *    F-EVT-EMERGENCY. Hareketsizliğin iyi sonucu yalnız aileye F-EVT-INACTIVITY gittiyse (T-113). 112 süreci
- *    açıldıysa yinelenmez (F-EVT-112 ve F-112-* zaten anlatır). Sistemin kapattığı olayda (yeni alarm eskisinin yerine
+ *    F-EVT-EMERGENCY. Hareketsizliğin iyi sonucu ve "saat takılı değil"in her sonucu yalnız aileye kuyruk haberi
+ *    (F-EVT-INACTIVITY, F-WATCH-OFF-4H) gittiyse (T-113). 112 süreci açıldıysa yinelenmez (F-EVT-112 ve F-112-* zaten
+ *    anlatır). Sistemin kapattığı olayda (yeni alarm eskisinin yerine
  *    geçti) sonuç gitmez: "durum iyi" yeni alarmı gölgelemesin.
- *  - Takip araması iyi kapandı (FOLLOW_UP, OK) → F-FOLLOWUP
- *  - T-092 (S6.8): değer olayı (HEART_ANOMALY / SPO2_LOW) "iyi" olmayan sonuçla kapandı (EMERGENCY, UNREACHABLE) →
- *    F-VITAL-RESULT. "İyi" sonuç aileye gitmez (değer kuralları bayrakla kapalıyken bu olaylar hiç açılmaz).
+ *  - Operatör takip aramasını iyi kapattı (FOLLOW_UP, OK) → F-FOLLOWUP
+ *  - T-092 (S6.8): operatör değer olayını (HEART_ANOMALY / SPO2_LOW) 112 süreci açılmadan "iyi" olmayan sonuçla
+ *    kapattı (EMERGENCY, UNREACHABLE) → F-VITAL-RESULT. "İyi" sonuç aileye gitmez (değer kuralları bayrakla
+ *    kapalıyken bu olaylar hiç açılmaz).
  * Test olayları (T-063) yalnız "test" kodlarıyla: kuyruğa düşünce F-TEST-QUEUED; kapanınca sonuç TEST (konsolun
  * başarılı test sonucu) veya OK ise F-TEST-DONE, değilse F-TEST-FAILED — ulaşılamayan testte "tamamlandı" denmez.
  */
@@ -27,8 +29,8 @@ export interface EventFacts {
   confirmedOutcome: string | null;
   /** Sesli ön elemede yardım istedi ("düştüm", "yardım" ya da 2 tuşu). */
   helpAsked?: boolean;
-  /** Aileye bu olay için "hareketsiz, yanıt vermedi" (F-EVT-INACTIVITY) gitti: iyi sonucu da öğrenir. */
-  inactivityTold?: boolean;
+  /** Aileye bu olay için "operatörümüz arayacak" haberi (`queueNotice`) gitti: sonucu da öğrenir. */
+  told?: boolean;
 }
 export interface TransitionFacts {
   from?: EventState;
@@ -43,6 +45,8 @@ const QUEUE_CODE: Partial<Record<EventType, string>> = {
   INACTIVITY: 'F-EVT-INACTIVITY',
   WATCH_OFF: 'F-WATCH-OFF-4H',
 };
+/** Olay kuyruğa düşünce aileye giden haberin kodu; tür haber vermiyorsa null. */
+export const queueNotice = (type: EventType): string | null => QUEUE_CODE[type] ?? null;
 /** Test araması başarılı sayılan sonuçlar. */
 const TEST_GOOD = new Set(['TEST', 'OK']);
 /** T-092 değer olayları ve "iyi" olmayan sonuçları (S6.8). */
@@ -50,7 +54,7 @@ const VITAL_TYPES = new Set<EventType>(['HEART_ANOMALY', 'SPO2_LOW']);
 const NOT_GOOD = new Set(['EMERGENCY', 'UNREACHABLE']);
 /**
  * Ailenin sonucunu beklediği olaylar: alarmın her sonucu; hareketsizlik ve yerinde kontrolün kötü sonucu (haberi
- * verilmiş hareketsizliğin iyi sonucu da, bkz. `inactivityTold`).
+ * verilmiş olayın her sonucu da, bkz. `told`).
  */
 const ALARM_TYPES = new Set<EventType>(['SOS', 'FALL']);
 const CHECK_TYPES = new Set<EventType>(['INACTIVITY', 'WELFARE_CHECK']);
@@ -72,26 +76,28 @@ export function familyNoticeFor(ev: EventFacts, t: TransitionFacts): string | nu
     return TEST_GOOD.has(ev.confirmedOutcome ?? '') ? 'F-TEST-DONE' : 'F-TEST-FAILED';
   }
   if (t.to === 'OPERATOR_QUEUE' && !(t.from && REQUEUE_FROM.has(t.from)))
-    return ev.helpAsked ? 'F-EVT-SOS' : (QUEUE_CODE[ev.type] ?? null);
+    return ev.helpAsked ? 'F-EVT-SOS' : queueNotice(ev.type);
   if (t.to === 'DISPATCH') return 'F-EVT-112';
   if (t.to === 'CLOSED' && t.from === 'CANCELLED_BY_USER' && (ev.type === 'FALL' || ev.type === 'SOS'))
     return 'F-EVT-OK';
   const result = resultCode(ev, t);
   if (result) return result;
-  if (t.to === 'CLOSED' && ev.type === 'FOLLOW_UP' && ev.confirmedOutcome === 'OK') return 'F-FOLLOWUP';
-  if (t.to === 'CLOSED' && VITAL_TYPES.has(ev.type) && NOT_GOOD.has(ev.confirmedOutcome ?? '')) return 'F-VITAL-RESULT';
+  if (!closedByOperator(t)) return null;
+  if (ev.type === 'FOLLOW_UP' && ev.confirmedOutcome === 'OK') return 'F-FOLLOWUP';
+  if (VITAL_TYPES.has(ev.type) && NOT_GOOD.has(ev.confirmedOutcome ?? '')) return 'F-VITAL-RESULT';
   return null;
 }
 
+/** Operatör, 112 süreci açılmadan kapattı: sonucu aileye yalnız bu bildirim söyler. */
+const closedByOperator = (t: TransitionFacts) =>
+  t.to === 'CLOSED' && t.actorKind === 'OPERATOR' && !(t.from && DISPATCHED.has(t.from));
+
 /** Operatörün kapattığı alarmın aileye giden sonucu. */
 function resultCode(ev: EventFacts, t: TransitionFacts): string | null {
-  if (t.to !== 'CLOSED' || t.actorKind !== 'OPERATOR' || (t.from && DISPATCHED.has(t.from))) return null;
+  if (!closedByOperator(t)) return null;
   const outcome = ev.confirmedOutcome ?? '';
   const told =
-    ALARM_TYPES.has(ev.type) ||
-    ev.helpAsked ||
-    ev.inactivityTold ||
-    (CHECK_TYPES.has(ev.type) && NOT_GOOD.has(outcome));
+    ALARM_TYPES.has(ev.type) || ev.helpAsked || ev.told || (CHECK_TYPES.has(ev.type) && NOT_GOOD.has(outcome));
   return told ? (RESULT_CODE[outcome] ?? null) : null;
 }
 
@@ -199,7 +205,7 @@ const DELIVERY: Record<string, Delivery> = {
 /** Hesap sahibini ilgilendiren kodlar: ödeme ve üyelik bilgisi diğer yakınlara gitmez (aile-9). */
 const OWNER_ONLY = /^(F-SUB-|F-CANCEL-CONFIRM|F-CANCEL-UNDONE$|F-CONTACT-OPTOUT$|F-NUMBER-WRONG-|F-SETUP-INCOMPLETE$)/;
 
-/** Eski kod adları: metin ve teslim yeni koddan. */
+/** Eski kod adları (saklı kural paketi, eski outbox kaydı): metin ve teslim yeni koddan. */
 const ALIAS: Record<string, string> = { 'V-NO-OPERATOR': 'F-NO-OPERATOR' };
 export const notifyCode = (code: string): string => ALIAS[code] ?? code;
 

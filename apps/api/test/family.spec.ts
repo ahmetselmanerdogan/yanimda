@@ -159,7 +159,7 @@ describe('T-105 aile olay görünümü', () => {
     await chain.stepResult(id, 1, 'op-1', { result: 'REACHED', assessment: 'OK' });
     await chain.close(id, 'op-1', { outcome: 'OK', familySummary: { code: 'F-SUM-OK', note: 'Çay içiyordu' } });
     expect((await family.event(ALICE, p, id)).familySummary).toEqual({
-      text: 'Kendisiyle görüştük, iyi olduğunu söyledi.',
+      text: 'Durumun iyi olduğunu öğrendik.',
       note: 'Çay içiyordu',
     });
   });
