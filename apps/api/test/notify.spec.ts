@@ -731,6 +731,24 @@ describe('T-106 sesli bildirim TwiML’i ve Twilio isteği', () => {
 });
 
 describe('T-106 hesap sahibi', () => {
+  it('kademeli geçiş: eski sürümün "no-contact" diye düşürdüğü sahip satırı yeniden gönderilir; eskisi ve gerçek hata kalır', async () => {
+    withOwner();
+    await notify.plan(req('F-EVT-FALL'));
+    await notify.settled();
+    const oldRelease = (extra: string) =>
+      h.rows(`UPDATE notify.notification SET status = 'failed', ${extra} WHERE recipient_kind = 'OWNER'`);
+    const sent = () => cpaas.sms.filter((x) => x.to === OWNER_PHONE).length;
+    expect(sent()).toBe(1);
+    await oldRelease("error = 'no-contact'");
+    await notify.drain();
+    expect(sent()).toBe(2);
+    await oldRelease("error = 'no-owner-phone'");
+    await notify.drain();
+    await oldRelease("error = 'no-contact', created_at = now() - interval '20 minutes'");
+    await notify.drain();
+    expect(sent()).toBe(2);
+  });
+
   it('E2 acil SMS: rehberde olmayan sahip ek alıcı; rehberdeyse tekrar gitmez', async () => {
     withOwner();
     await notify.plan(req('F-EVT-FALL'));

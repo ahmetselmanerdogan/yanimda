@@ -92,6 +92,8 @@ mutate() { # ad dosya sed-ifadesi | ad dosya --append satır | ad dosya --chmod 
 }
 mutate "kısa DEVICE_TOKEN_SECRET" .env.prod.api 's/^DEVICE_TOKEN_SECRET=.*/DEVICE_TOKEN_SECRET=kisa/'
 mutate "eşleşmeyen sonda sırrı" .env.prod.synthetic "s/^SYNTHETIC_CLIENT_SECRET=.*/SYNTHETIC_CLIENT_SECRET=$(hex 32)/"
+mutate "boş sentetik cihaz kimliği" .env.prod "s/^SYNTHETIC_DEVICE_ID=.*/SYNTHETIC_DEVICE_ID=/"
+mutate "boş sentetik cihaz token'ı" .env.prod.synthetic "s/^SYNTHETIC_DEVICE_TOKEN=.*/SYNTHETIC_DEVICE_TOKEN=/"
 mutate "eşleşmeyen kayıt istemci sırrı" .env.prod.keycloak "s/^YANIMDA_SIGNUP_CLIENT_SECRET=.*/YANIMDA_SIGNUP_CLIENT_SECRET=$(hex 32)/"
 mutate "API dosyasında Keycloak sırrı" .env.prod.api --append "KC_BOOTSTRAP_ADMIN_PASSWORD=$(hex 16)"
 mutate "API dosyasında yedek sırrı" .env.prod.api --append "AWS_SECRET_ACCESS_KEY=$(hex 16)"

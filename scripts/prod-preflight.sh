@@ -148,7 +148,7 @@ isfile() {
 # 2) Dağıtım dosyası: sır yok, alan adı ve imajlar
 if isfile .env.prod; then
   f=.env.prod
-  require "$f" ENVIRONMENT DOMAIN ACME_EMAIL API_IMAGE CONSOLE_IMAGE KEYCLOAK_IMAGE INTERNAL_CA_FILE SYNTHETIC_PERSON_IDS
+  require "$f" ENVIRONMENT DOMAIN ACME_EMAIL API_IMAGE CONSOLE_IMAGE KEYCLOAK_IMAGE INTERNAL_CA_FILE SYNTHETIC_PERSON_IDS SYNTHETIC_DEVICE_ID
   case "$(get "$DIR/$f" ENVIRONMENT)" in
   staging | production) ;;
   *) err "$f" "ENVIRONMENT staging veya production olmalı" ;;
@@ -265,6 +265,7 @@ fi
 # 5) Sentetik sonda, yedek, izleme
 if isfile .env.prod.synthetic; then
   minlen .env.prod.synthetic SYNTHETIC_CLIENT_SECRET 32
+  require .env.prod.synthetic SYNTHETIC_DEVICE_TOKEN
 fi
 if isfile .env.prod.backup; then
   f=.env.prod.backup

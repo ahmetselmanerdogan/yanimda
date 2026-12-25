@@ -9,6 +9,8 @@ import type { SqlExecutor } from './client';
  */
 export const MIGRATIONS_DIR = join(__dirname, '../../drizzle/migrations');
 const LOCK_KEY = 4_200_101; // sabit, uygulamaya özgü advisory lock anahtarı
+/** Tablo kilidi bu sürede alınamazsa migration geri sarılır ve dağıtım durur; bekleyen kilit alarm yazımını bloklamasın. */
+const LOCK_TIMEOUT = '15s';
 const NAME = /^\d{4}_[a-z0-9_]+$/;
 
 interface Migration {
@@ -33,7 +35,7 @@ export function loadMigrations(dir = MIGRATIONS_DIR): Migration[] {
 
 async function runTx(db: SqlExecutor, body: string): Promise<void> {
   try {
-    await db.exec(`BEGIN;\n${body}\nCOMMIT;`);
+    await db.exec(`BEGIN;\nSET LOCAL lock_timeout = '${LOCK_TIMEOUT}';\n${body}\nCOMMIT;`);
   } catch (e) {
     await db.exec('ROLLBACK').catch(() => undefined); // bağlantı "aborted transaction" durumunda kalmasın
     throw e;

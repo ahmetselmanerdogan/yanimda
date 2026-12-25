@@ -36,7 +36,8 @@ jobs:
             for v in values.yaml values-staging.yaml values-production.yaml; do
               docker run --rm -v "$PWD/infra:/infra" -w /infra/helm alpine/helm:3.16.2 \
                 template yanimda yanimda -f "yanimda/$v" --set timescaledb.enabled=true --set redis.enabled=true \
-                --set minio.enabled=true --set synthetic.enabled=true --set global.environment=staging 2>/dev/null \
+                --set minio.enabled=true --set synthetic.enabled=true --set synthetic.personIds=tarama \
+                --set synthetic.deviceId=tarama --set global.environment=staging 2>/dev/null \
                 | sed -nE 's/^[[:space:]]*image:[[:space:]]*"?([^"[:space:]]+)"?.*/\1/p'
             done
           } | grep -vE '^(ghcr\.io/example/|yanimda/family-web:|yanimda-[a-z]+:local$)' | sort -u > images.txt

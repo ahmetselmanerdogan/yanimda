@@ -212,6 +212,12 @@ biri API'yi açılışta durdurur; yeni sürümü dağıtmadan önce ortam dosya
 | `SIGNUP_TOKEN_SECRET` | yoksa ya da 32 karakterden kısaysa                                             | bütün kopyalarda aynı, en az 32 karakter     |
 | `BILLING_SWEEP_MS`    | `0`, sayı değil ya da 1000–3600000 dışındaysa (sayı olmayan değer her ortamda) | `60000`                                      |
 
+Bunlara ek olarak `DEVICE_TOKEN_SECRET` yoksa ve telefoni açıkken `CPAAS_WEBHOOK_BASE` boşsa API açılmaz.
+
+**Geri alma veri siler**: `0040` geri alınırsa olaya bağlı olmayan amir uyarıları, `0046` geri alınırsa hesap sahibine
+yazılmış bildirim satırları silinir. Geri almadan önce yedek al. Migration, tablo kilidini 15 saniyede alamazsa geri
+sarılır ve dağıtım durur; yoğun olmayan saatte yeniden dene.
+
 Staging'de `PAYMENT_PROVIDER=fake` kullanılıyorsa `FAKE_PAYMENT_SECRET` de zorunludur (depodaki varsayılan kabul edilmez).
 
 **Üretici ortaklara duyuru**: `POST /v1/webhooks/partners/{ortak}` çağrısının her yeniden denemesinde zaman damgası,

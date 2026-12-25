@@ -360,6 +360,24 @@ describe('üstlenilmeyen P1: yineleme, aile, nöbetçi', () => {
     expect(row!.oncall_phone).toMatch(/^v1:k1:/);
   });
 
+  it('45 gündür konsola girmeyen amir, giren amir varken aranmaz; başka kimse yoksa aranır', async () => {
+    const p = tts();
+    const oncall = new OncallService(h.db, p, cipher);
+    await oncall.setPhone('sup-eski', '+905320000009');
+    await oncall.setPhone('sup-1', '+905320000001');
+    await h.rows(`UPDATE identity.operator SET last_seen_at = now() - interval '46 days'`);
+    await alerts.sweepOperators();
+    await oncall.dial();
+    expect(p.tts.map((c) => c.to).sort()).toEqual(['+905320000001', '+905320000009']);
+    p.tts.length = 0;
+    await h.rows(`UPDATE identity.operator SET last_seen_at = now() WHERE subject = 'sup-1'`);
+    const id = await queued('SOS');
+    const at = await clock(id);
+    await ladder.sweep(at(90));
+    await oncall.dial(at(91));
+    expect(p.tts.map((c) => c.to)).toEqual(['+905320000001']);
+  });
+
   it('müsait operatör yokken okunan metin olaydan söz etmez', async () => {
     const p = tts();
     const oncall = new OncallService(h.db, p, cipher);

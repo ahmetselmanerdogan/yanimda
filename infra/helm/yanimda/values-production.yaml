@@ -63,6 +63,8 @@ minio:
 synthetic:
   enabled: true
   personIds: '00000000-0000-7000-8000-000000000001,00000000-0000-7000-8000-000000000002,00000000-0000-7000-8000-000000000003'
+  # İlk kişiye eşlenmiş sentetik telefon; token'ı yanimda-synthetic Secret'ında SYNTHETIC_DEVICE_TOKEN
+  deviceId: 00000000-0000-7000-8000-0000000000d1
   pushgatewayUrl: http://prometheus-pushgateway.monitoring:9091
 
 networkPolicy:

@@ -22,7 +22,7 @@ import {
 
 import { fail } from '../../common/catalog-error';
 import { OpenApiBody } from '../../common/openapi-body';
-import { RateLimit } from '../../common/rate-limit';
+import { RateLimit, type RateLimitOptions } from '../../common/rate-limit';
 import { authenticate, type UserRequest } from '../identity/oidc.guard';
 import { OidcVerifier } from '../identity/oidc-verifier';
 import { adminTokenEnabled, AdminTokenGuard } from '../rules/admin-token.guard';
@@ -33,6 +33,8 @@ interface ActorRequest extends UserRequest {
   actor?: Actor;
 }
 const actorOf = (req: ActorRequest) => req.actor!;
+/** Yeni numara bilgi SMS'i alabilir (CONTACT_NOTICE): ekle-sil döngüsü yabancı numaralara SMS'e dönüşmesin. */
+const CONTACT_LIMIT: RateLimitOptions = { name: 'contacts', limit: 30, windowSec: 3600, by: 'user' };
 
 /**
  * Profil uçları: aile (consumers realm, FAMILY) kendi kişileri için; yönetici (OIDC ADMIN veya betikler için
@@ -128,6 +130,7 @@ export class ProfileController {
   }
 
   @Post(':id/contacts')
+  @RateLimit(CONTACT_LIMIT)
   addContact(@Param('id') id: string, @Body(new OpenApiBody('addContact')) body: unknown, @Req() req: ActorRequest) {
     return this.profile.addContact(actorOf(req), id, body);
   }
@@ -143,6 +146,7 @@ export class ProfileController {
   }
 
   @Patch(':id/contacts/:contactId')
+  @RateLimit(CONTACT_LIMIT)
   patchContact(
     @Param('id') id: string,
     @Param('contactId') contactId: string,

@@ -25,6 +25,8 @@ const MAX_ATTEMPTS = 3;
 const RETRY_MS = 60_000;
 /** Bu kadar eski kayıt aranmaz (API uzun süre kapalıydı): geç gelen "sahipsiz olay" araması yanıltır. */
 const STALE_MS = 15 * 60_000;
+/** Bu süredir konsola girmeyen amir, giren başka amir varken aranmaz. */
+const AWAY_MS = 45 * 24 * 3600_000;
 /** Okunan metin uyarıya göre: O-NO-OPERATOR'da ortada olay, O-112-DEADLINE'da "sahipsiz" olay olmayabilir. */
 const SPEECH: Record<string, string> = {
   'O-NO-OPERATOR': 'V-ONCALL-NO-OPERATOR',
@@ -112,7 +114,7 @@ export class OncallService implements OnModuleInit, OnModuleDestroy {
         await this.finish(r, 'SKIPPED', { reason: 'NO_CPAAS' }, now);
         continue;
       }
-      const phones = await this.phones();
+      const phones = await this.phones(now);
       if (!phones.length) {
         await this.finish(r, 'SKIPPED', { reason: 'NO_PHONE' }, now);
         continue;
@@ -132,12 +134,17 @@ export class OncallService implements OnModuleInit, OnModuleDestroy {
     return called;
   }
 
-  /** Numarası olan amirler; çözülemeyen (anahtarı kaldırılmış) numara atlanır. */
-  private async phones(): Promise<string[]> {
-    const rows = await this.db
-      .select({ subject: operator.subject, phone: operator.oncallPhone })
+  /**
+   * Numarası olan amirler; çözülemeyen (anahtarı kaldırılmış) numara atlanır. Uzun süredir konsola girmeyen amir
+   * (işten ayrılmış olabilir) aranmaz; başka kimse yoksa yine aranır: susmak, gereksiz aramadan kötüdür.
+   */
+  private async phones(now: Date): Promise<string[]> {
+    const all = await this.db
+      .select({ subject: operator.subject, phone: operator.oncallPhone, lastSeenAt: operator.lastSeenAt })
       .from(operator)
       .where(sql`${operator.oncallPhone} IS NOT NULL`);
+    const active = all.filter((r) => r.lastSeenAt && now.getTime() - r.lastSeenAt.getTime() < AWAY_MS);
+    const rows = active.length ? active : all;
     const out = new Set<string>();
     for (const r of rows) {
       try {

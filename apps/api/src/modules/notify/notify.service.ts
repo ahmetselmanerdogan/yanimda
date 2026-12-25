@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { type EventState, type KafkaEnvelope, type NotifyRequest, TOPICS } from '@yanimda/contracts';
 import { catalogs, t } from '@yanimda/messages';
-import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { bus as globalBus, type LocalBus } from '../../common/bus';
@@ -52,6 +52,8 @@ type Outcome =
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_ATTEMPTS = 5;
 const LEASE_MS = 30_000;
+/** Önceki sürümün düşürdüğü sahip satırı bu süre içinde yeniden denenir; daha eskisi artık yanıltır. */
+const OWNER_RESCUE_MS = 15 * 60_000;
 const BATCH = 20;
 const PUSH_TTL_SEC = 3600;
 /** Acil bildirim bu sürede (sn) aileden kimseye ulaşmadıysa olay işaretlenir. */
@@ -305,6 +307,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
    */
   private async pass(lane: LaneName, clock: () => Date): Promise<number> {
     let n = 0;
+    if (lane === 'owner') await this.rescueOwner(clock());
     for (;;) {
       const batch = await this.claim(clock(), lane);
       if (lane === 'owner') await Promise.all(batch.map((row) => this.dispatch(row, clock)));
@@ -323,6 +326,24 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       }
     }
     return n;
+  }
+
+  /**
+   * Kademeli geçiş: OWNER satırını tanımayan önceki sürümün dağıtıcısı satırı alıp `no-contact` ile düşürebilir (bu
+   * sürüm sahibe bu hatayı yazmaz). Yeni düşenler yeniden kuyruğa alınır; acil SMS sessizce kaybolmaz.
+   */
+  private async rescueOwner(now: Date): Promise<void> {
+    await this.db
+      .update(notification)
+      .set({ status: 'queued', error: null, leaseUntil: null, nextAttemptAt: now })
+      .where(
+        and(
+          eq(notification.recipientKind, 'OWNER'),
+          eq(notification.status, 'failed'),
+          eq(notification.error, 'no-contact'),
+          gt(notification.createdAt, new Date(now.getTime() - OWNER_RESCUE_MS)),
+        ),
+      );
   }
 
   private async dispatch(row: Row, clock: () => Date) {
