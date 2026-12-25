@@ -360,7 +360,7 @@ yeniden başlatın; sabitleme açıksa önce `docs/security/sertifika-sabitleme.
 `monitoring/alerts.yml` (promtool ile doğrulandı): müsait operatör yok (`NoOperatorAvailable`, 1 dk, critical), telefoni yok (`CpaasDown`, 2 dk, critical), kuyruk gecikmesi (`QueueWaitTooLong` gerçek olay > 20 sn,
 `SignalToScreenSlow`, `OperatorClaimSlow`), outbox birikimi (`OutboxBacklog`, `OutboxStalled`, `OutboxDeadLetters`,
 `OutboxWorkerDown`; kritik olmayan abone şeridi `OutboxSideStalled`, `OutboxSideDeadLetters`), CPaaS/bildirim hata oranı, disk (%15/%5, 24 saatte dolma), Postgres/Redis/API/Keycloak/Pushgateway/dış uç/TLS, sentetik,
-yedek/tatbikat. critical → PagerDuty + Telegram + e-posta, warning → Telegram + e-posta (`monitoring/alertmanager.yml`;
+yedek/tatbikat, duran abonelik taraması (`BillingSweepStalled`, warning). critical → PagerDuty + Telegram + e-posta, warning → Telegram + e-posta (`monitoring/alertmanager.yml`;
 sırlar `monitoring/secrets/` dosyaları).
 
 - **Ölü adam anahtarı**: `Watchdog` her zaman ateşler; Alertmanager onu yalnız `heartbeat` alıcısına (webhook,
