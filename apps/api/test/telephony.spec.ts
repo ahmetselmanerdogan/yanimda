@@ -227,6 +227,85 @@ describe('sahte CPaaS ile tam akış', () => {
     await stuck.settled;
   });
 
+  describe("T-105: webhook'u kaybolmuş arama operatörü kilitlemez", () => {
+    /** 1. adımda görüşme bağlandı, `completed` bildirimi hiç gelmedi: satır "in-progress" kalır. */
+    const lost = async () => {
+      const id = await claimed();
+      const silent = new FakeProvider({ stepMs: 1, talkMs: 1, transport: async () => undefined });
+      tel = new TelephonyService(h.db, h.outbox, silent, store, ENV);
+      chain = new ChainService(h.db, h.events(new InMemoryTimers()), loadProcedures(), tel);
+      await chain.call(id, 1, 'op-1');
+      await silent.settled;
+      const [c] = await callsOf(id);
+      await tel.webhook('status', c!.id, { CallSid: 'CA-leg', CallStatus: 'in-progress' });
+      await tel.setContacts('pp-diger', [{ role: 'WATCH', phone: '+905550000006' }]);
+      return { id, callId: c!.id, other: await claimed('pp-diger') };
+    };
+    const calls = async (id: string) => (await chain.call(id, 1, 'op-1')).calls;
+
+    it.each([{ result: 'REACHED' }, { result: 'SILENT' }])(
+      'adımına $result yazılmış arama engel sayılmaz',
+      async (body) => {
+        const { id, other } = await lost();
+        await expect(chain.call(other, 1, 'op-1')).rejects.toMatchObject({ status: 409 });
+        await chain.stepResult(id, 1, 'op-1', body);
+        expect(await calls(other)).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      ['kapanmış', "state = 'CLOSED'"],
+      ['başka operatöre geçmiş', "operator_id = 'op-2'"],
+    ])('olayı %s arama engel sayılmaz', async (_, set) => {
+      const { id, other } = await lost();
+      await h.pg.query(`UPDATE event.event SET ${set} WHERE id = $1`, [id]);
+      expect(await calls(other)).toHaveLength(1);
+    });
+
+    it('sonuç yazılmasa da 15 dakikadan eski görüşme engel sayılmaz', async () => {
+      const { callId, other } = await lost();
+      const age = (min: number) =>
+        h.pg.query('UPDATE telephony.call SET created_at = now() - make_interval(mins => $2) WHERE id = $1', [
+          callId,
+          min,
+        ]);
+      await age(14);
+      await expect(chain.call(other, 1, 'op-1')).rejects.toMatchObject({ status: 409 });
+      await age(16);
+      expect(await calls(other)).toHaveLength(1);
+    });
+
+    it('"Kapat" satırı hemen bitirir; geç gelen bildirim yalnız süreyi tamamlar', async () => {
+      const { id, callId, other } = await lost();
+      expect(await tel.hangup(callId, 'op-1')).toMatchObject({ status: 'completed', suggestedResult: 'REACHED' });
+      expect(await calls(other)).toHaveLength(1);
+      await tel.webhook('status', callId, { CallStatus: 'completed', CallDuration: '42' });
+      expect((await callsOf(id))[0]).toMatchObject({ status: 'completed', durationSec: 42 });
+      await tel.webhook('status', callId, { CallStatus: 'completed', CallDuration: '99' });
+      expect((await callsOf(id))[0]!.durationSec).toBe(42);
+    });
+
+    it('sağlayıcıda çoktan bitmiş arama (HTTP 400/404) da kapanır; başka hatada satır sürer', async () => {
+      const { callId } = await lost();
+      const down = (msg: string) => {
+        tel.provider!.hangup = () => Promise.reject(new Error(msg));
+      };
+      down('Twilio HTTP 503');
+      await expect(tel.hangup(callId, 'op-1')).rejects.toMatchObject({ status: 502 });
+      down('Twilio HTTP 400');
+      expect((await tel.hangup(callId, 'op-1')).status).toBe('completed');
+    });
+
+    it('geri açılan adım eski aramaya takılmaz: yeniden aranır', async () => {
+      const { id, callId } = await lost();
+      await chain.stepResult(id, 1, 'op-1', { result: 'SKIPPED', reason: 'yanlış tuş' });
+      await chain.reopen(id, 1, 'op-1', { reason: 'saat geri geldi' });
+      const list = (await chain.call(id, 1, 'op-1')).calls;
+      expect(list).toHaveLength(2);
+      expect(list.find((c) => c.id === callId)).toMatchObject({ status: 'failed', error: 'stale' });
+    });
+  });
+
   it('T-105 numarayı göster: yalnız yürüten operatöre, gerekçeyle; 112 adımında kişinin numarası; denetimde numara yok', async () => {
     const id = await claimed();
     const show = (n: number, body: unknown, op = 'op-1') => chain.revealNumber(id, n, op, body);

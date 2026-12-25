@@ -83,6 +83,13 @@ const RANK: Record<CallStatus, number> = {
   canceled: 3,
 };
 const ACTIVE: CallStatus[] = ['queued', 'ringing', 'in-progress'];
+/**
+ * T-105: "Ara"yı engelleyen görüşme en çok bu kadar eski olabilir (sn). Bitiş bildirimi kaybolmuş satır, asılı arama
+ * eşiği (CALL_MAX_DURATION_SEC, 2 saat) boyunca operatörü acil olayda aramasız bırakmasın.
+ */
+export const BUSY_MAX_SEC = 15 * 60;
+/** Sağlayıcı "bu arama sürmüyor" diyor (Twilio: bitmiş arama 400, bilinmeyen 404): kapatma amacına ulaşmıştır. */
+const callIsGone = (e: unknown) => /\bHTTP (400|404)\b/.test((e as Error | undefined)?.message ?? '');
 
 const int = (v: string | undefined, d: number) =>
   v !== undefined && v !== '' && Number.isFinite(+v) && +v > 0 ? +v : d;
@@ -386,7 +393,10 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
     return this.view(r.id);
   }
 
-  /** Konsol "Kapat": operatör bacağı kapatılır (konferansta oda da kapanır). Bitmiş aramada etkisiz. */
+  /**
+   * Konsol "Kapat": operatör bacağı kapatılır (konferansta oda da kapanır). Bitmiş aramada etkisiz. T-105: satır
+   * sağlayıcının bildirimi beklenmeden bitirilir (bildirim kaybolursa operatör meşgul kalıyordu).
+   */
   async hangup(callId: string, operatorId: string): Promise<CallView> {
     const r = await this.own(callId, operatorId);
     if (!ACTIVE.includes(r.status as CallStatus) || !r.providerCallId) return this.view(r.id);
@@ -394,9 +404,14 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
       await this.provider!.hangup(r.providerCallId);
     } catch (e) {
       this.log.warn(`Arama kapatılamadı (call=${r.id}): ${safeError(e)}`);
-      throw fail(BadGatewayException, 'O-ERR-HANGUP-FAILED');
+      if (!callIsGone(e)) throw fail(BadGatewayException, 'O-ERR-HANGUP-FAILED');
     }
     await this.audit(r, 'telephony.call.hangup', {}, operatorId);
+    await this.update(r.id, (x) => {
+      if (RANK[x.status as CallStatus] === 3) return x; // bildirim daha önce geldi
+      const status: CallStatus = x.answered ? 'completed' : 'canceled';
+      return { ...x, status, suggestedResult: suggestionFor(status, x.answered) };
+    });
     return this.view(r.id);
   }
 
@@ -478,19 +493,22 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * T-105: operatörün süren başka araması (bu adımınki değil). Webhook'u gelmemiş asılı arama sayılmaz; adımına
-   * "cevap yok / meşgul / yanlış numara / atlandı" yazılmış arama da bitmiş sayılır: geciken durum bildirimi acil
-   * zinciri bekletmesin.
+   * T-105: operatörün süren başka araması (bu adımınki değil). Bitiş bildirimi gecikebilir ya da hiç gelmeyebilir; bu
+   * yüzden yalnız gerçekten sürüyor olabilecek arama sayılır: olayı hâlâ bu operatörde ve açık, adımına (aramadan
+   * sonra) hiçbir sonuç yazılmamış, en çok BUSY_MAX_SEC eski. Kaybolan bildirim acil zinciri bekletmesin.
    */
   private async busyWithOther(tx: Tx, operatorId: string, eventId: string, stepN: number): Promise<boolean> {
+    const { setupSec, maxSec } = this.staleness;
+    const live = liveCallSql(new Date(), { setupSec, maxSec: Math.min(maxSec, BUSY_MAX_SEC) });
     const r = (await tx.execute(sql`
-      SELECT 1 FROM telephony.call c
-      WHERE c.operator_id = ${operatorId} AND ${liveCallSql(new Date(), this.staleness)}
+      SELECT 1 FROM telephony.call c JOIN event.event e ON e.id = c.event_id
+      WHERE c.operator_id = ${operatorId} AND ${live}
         AND NOT (c.event_id = ${eventId}::uuid AND c.step_n = ${stepN})
+        AND e.operator_id = ${operatorId} AND e.state NOT IN ('CLOSED', 'CANCELLED_BY_USER')
         AND NOT EXISTS (
           SELECT 1 FROM chain.chain_run r JOIN chain.chain_step s ON s.run_id = r.id
-          WHERE r.event_id = c.event_id AND s.n = c.step_n AND s.result IS NOT NULL
-            AND s.result NOT IN ('REACHED', 'SILENT'))
+          WHERE r.event_id = c.event_id AND s.n = c.step_n
+            AND (s.result IS NOT NULL OR s.reopened_at > c.created_at))
       LIMIT 1`)) as unknown as { rows: unknown[] };
     return r.rows.length > 0;
   }
@@ -535,7 +553,9 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
       .orderBy(desc(call.createdAt))
       .limit(1);
     if (last && ACTIVE.includes(last.status as CallStatus)) {
-      if (!isStaleCall(last, new Date(), this.staleness)) return { callId: last.id, fresh: false };
+      // Adım aramadan sonra geri açıldıysa (T-105) eski arama o denemeye aittir.
+      const old = !!p.step.reopenedAt && last.createdAt < new Date(p.step.reopenedAt);
+      if (!old && !isStaleCall(last, new Date(), this.staleness)) return { callId: last.id, fresh: false };
       // Asılı satır (arama öncesi çökme / webhook gelmedi): kapatılır, yeniden aranır.
       await tx
         .update(call)
@@ -646,6 +666,10 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
     const leg = kind === 'status' ? p.CallSid : undefined;
     const dur = Number(kind === 'dial' ? p.DialCallDuration : p.CallDuration);
     await this.update(callId, (r) => {
+      const seconds = Number.isFinite(dur) && dur >= 0 ? dur : r.durationSec;
+      // "Kapat" satırı bildirimden önce bitirir: geç gelen bitiş yalnız eksik süreyi tamamlar.
+      if (r.status === 'completed' && status === 'completed' && r.durationSec === null && seconds !== null)
+        return { ...r, durationSec: seconds };
       if (RANK[status] < RANK[r.status as CallStatus] || RANK[r.status as CallStatus] === 3) return r; // geri gitmez
       if (leg && !r.providerLegId) r = { ...r, providerLegId: leg };
       const answered = r.answered || status === 'in-progress' || (kind === 'dial' && status === 'completed');
@@ -654,7 +678,7 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
         status,
         answered,
         suggestedResult: suggestionFor(status, answered),
-        durationSec: Number.isFinite(dur) && dur >= 0 ? dur : r.durationSec,
+        durationSec: seconds,
       };
     });
     return EMPTY_TWIML;

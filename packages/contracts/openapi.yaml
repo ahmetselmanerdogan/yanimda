@@ -556,6 +556,8 @@ paths:
         aranan; iki kanallı kayıt, arananın duyduğu kayıt anonsu). Operatör ucu yazılım telefonu açıksa
         `client:<sub>` (konsol, T-051), değilse masa hattı (CPAAS_AGENT_NUMBER). 112 adımı masa hattından elle (T-052). Süren aramada
         tekrar çağrı yeni arama açmaz; operatörün başka bir adımda süren araması varsa 409 (O-ERR-CALL-IN-PROGRESS).
+        Süren sayılmaz: adımına sonuç yazılmış, olayı kapanmış ya da başka operatöre geçmiş, 15 dk'dan eski arama
+        (sağlayıcının bitiş bildirimi kaybolabilir).
         Durum `calls[]`'ta; son durumda `suggestedResult` operatöre önerilir.
       operationId: callStep
       security: [{ operatorToken: [] }]
