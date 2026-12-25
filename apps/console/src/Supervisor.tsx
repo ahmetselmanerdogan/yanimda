@@ -5,6 +5,7 @@ import { AlertList, OncallTile } from './components/Alerts';
 import { Banners } from './components/Banners';
 import { CoverageBoardView } from './components/CoverageBoard';
 import { DispatchPanel } from './components/Dispatch';
+import { useLogoutGuard } from './components/LogoutGuard';
 import { PartnerOpsPanel } from './components/PartnerOps';
 import { VitalReviewsPanel } from './components/VitalReviews';
 import type { DispatchView, SupervisorAlertView } from './lib/api';
@@ -145,11 +146,7 @@ export function SupervisorBoard({
     }
   };
 
-  // Amir de olay üstlenebilir: elinde açık olay varken çıkılmaz (devir konsolda).
-  const logout = () =>
-    d?.operators.find((o) => o.subject === me)?.open.some((x) => !x.offerUntil)
-      ? setError(t('O-UI-LOGOUT-HELD'))
-      : onLogout();
+  const guard = useLogoutGuard({ api, me, onLogout }); // amir de olay üstlenebilir
   const banners = bannersOf({ status: useOpsStatus(api), authGrace: backend.authGrace?.() ?? false });
   const waiting = d?.queue.reduce((a, q) => a + q.waiting, 0) ?? 0;
   return (
@@ -176,11 +173,12 @@ export function SupervisorBoard({
           {t('O-UI-SUP-BACK')}
         </button>
         <span className="operator">{operatorName}</span>
-        <button type="button" onClick={logout}>
+        <button type="button" onClick={guard.logout}>
           {t('O-UI-LOGOUT')}
         </button>
       </header>
       <Banners items={banners} />
+      {guard.dialog}
       {error && (
         <p className="error pad" role="alert">
           {error}

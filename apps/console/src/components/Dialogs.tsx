@@ -121,30 +121,47 @@ export interface HandoverTarget {
   name: string;
 }
 
+const ORPHAN = '__orphan';
 /**
  * Olayı devret: kuyruğa (varsayılan) ya da seçilen operatöre; not zorunlu. Operatör listesi yalnız amirde vardır
- * (operatör rolüne açık liste ucu yok).
+ * (operatör rolüne açık liste ucu yok). Teyitli olay kuyruğa dönmez: müsait operatör varsa hedef zorunludur; yoksa
+ * "sahipsiz bırak" açıkça seçilir ve ne olacağı yazılır.
  */
 export function HandoverDialog(p: {
   busy: boolean;
   targets: HandoverTarget[];
+  /** Olay teyitli (CONFIRMED_*, DISPATCH): kuyruğa dönemez. */
+  confirmed?: boolean;
   error?: string | null;
   onSubmit(toOperatorId: string | null, note: string): void;
   onCancel(): void;
 }) {
-  const [to, setTo] = useState('');
+  const [picked, setTo] = useState('');
   const [note, setNote] = useState('');
+  const canOrphan = !!p.confirmed && !p.targets.length;
+  // Liste sonradan gelirse artık sunulmayan seçim geçersizdir.
+  const to = p.targets.some((x) => x.id === picked) || (canOrphan && picked === ORPHAN) ? picked : '';
+  const ready = !!note.trim() && !p.busy && (!p.confirmed || !!to);
   return (
-    <Dialog title={t('O-UI-HANDOVER')} onSubmit={() => note.trim() && !p.busy && p.onSubmit(to || null, note.trim())}>
+    <Dialog
+      title={t('O-UI-HANDOVER')}
+      onSubmit={() => ready && p.onSubmit(to && to !== ORPHAN ? to : null, note.trim())}
+    >
       <label htmlFor="handover-to">{t('O-UI-HANDOVER-TO')}</label>
       <select id="handover-to" value={to} onChange={(e) => setTo(e.target.value)}>
-        <option value="">{t('O-UI-HANDOVER-QUEUE')}</option>
+        <option value="">{t(p.confirmed ? 'O-UI-HANDOVER-PICK' : 'O-UI-HANDOVER-QUEUE')}</option>
+        {canOrphan && <option value={ORPHAN}>{t('O-UI-HANDOVER-ORPHAN')}</option>}
         {p.targets.map((x) => (
           <option key={x.id} value={x.id}>
             {x.name}
           </option>
         ))}
       </select>
+      {p.confirmed && (
+        <p className="warn" role="note">
+          {t('O-UI-HANDOVER-ORPHAN-WARN')}
+        </p>
+      )}
       <HandoverNote value={note} onChange={setNote} />
       {p.error && (
         <p className="error" role="alert">
@@ -155,7 +172,7 @@ export function HandoverDialog(p: {
         <button type="button" onClick={p.onCancel}>
           {t('O-UI-CANCEL')}
         </button>
-        <button type="submit" className="primary" disabled={!note.trim() || p.busy}>
+        <button type="submit" className="primary" disabled={!ready}>
           {action('O-UI-HANDOVER')}
         </button>
       </div>
@@ -172,23 +189,43 @@ function HandoverNote({ value, onChange }: { value: string; onChange(v: string):
   );
 }
 
-/** Çıkışta elde açık olay: önce devir. Tek notla hepsi kuyruğa bırakılır ya da vazgeçilip tek tek devredilir. */
+/**
+ * Çıkışta elde açık olay: önce devir. Tek notla hepsi kuyruğa bırakılır ya da vazgeçilip tek tek devredilir. Teyitli
+ * olay kuyruğa dönmez: sahipsiz kalacağı ayrıca onaylanmadan çıkılamaz.
+ */
 export function LogoutDialog(p: {
   busy: boolean;
-  events: { id: string; label: string }[];
+  events: { id: string; label: string; confirmed?: boolean }[];
   error?: string | null;
   onRelease(note: string): void;
   onCancel(): void;
 }) {
   const [note, setNote] = useState('');
+  const [accepted, setAccepted] = useState(false);
+  const orphans = p.events.some((e) => e.confirmed);
+  const ready = !!note.trim() && !p.busy && (!orphans || accepted);
   return (
-    <Dialog title={t('O-UI-LOGOUT')} onSubmit={() => note.trim() && !p.busy && p.onRelease(note.trim())}>
+    <Dialog title={t('O-UI-LOGOUT')} onSubmit={() => ready && p.onRelease(note.trim())}>
       <p>{t('O-UI-LOGOUT-HELD')}</p>
       <ul>
         {p.events.map((e) => (
-          <li key={e.id}>{e.label}</li>
+          <li key={e.id}>
+            {e.label}
+            {e.confirmed && <strong className="row-orphan"> · {t('O-UI-LOGOUT-ORPHAN')}</strong>}
+          </li>
         ))}
       </ul>
+      {orphans && (
+        <>
+          <p className="warn" role="note">
+            {t('O-UI-HANDOVER-ORPHAN-WARN')}
+          </p>
+          <label className="radio">
+            <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
+            {t('O-UI-LOGOUT-ORPHAN-ACK')}
+          </label>
+        </>
+      )}
       <HandoverNote value={note} onChange={setNote} />
       {p.error && (
         <p className="error" role="alert">
@@ -199,8 +236,8 @@ export function LogoutDialog(p: {
         <button type="button" onClick={p.onCancel}>
           {t('O-UI-CANCEL')}
         </button>
-        <button type="submit" className="danger" disabled={!note.trim() || p.busy}>
-          {t('O-UI-LOGOUT-RELEASE')}
+        <button type="submit" className="danger" disabled={!ready}>
+          {t(orphans ? 'O-UI-LOGOUT-RELEASE-ORPHAN' : 'O-UI-LOGOUT-RELEASE')}
         </button>
       </div>
     </Dialog>

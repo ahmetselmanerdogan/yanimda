@@ -1974,6 +1974,18 @@
     "channel": "console",
     "text": "Kuyruğa bırak"
   },
+  "O-UI-HANDOVER-PICK": {
+    "channel": "console",
+    "text": "Operatör seçin"
+  },
+  "O-UI-HANDOVER-ORPHAN": {
+    "channel": "console",
+    "text": "Sahipsiz bırak"
+  },
+  "O-UI-HANDOVER-ORPHAN-WARN": {
+    "channel": "console",
+    "text": "Teyitli olay kuyruğa dönmez: biri devralana kadar kimse ilgilenmez. 112 aranmadıysa önce 112'yi arayın."
+  },
   "O-UI-HANDOVER-NOTE": {
     "channel": "console",
     "text": "Devir notu (zorunlu): ne yapıldı, sırada ne var?"
@@ -1985,6 +1997,18 @@
   "O-UI-LOGOUT-RELEASE": {
     "channel": "console",
     "text": "Kuyruğa bırak ve çık"
+  },
+  "O-UI-LOGOUT-RELEASE-ORPHAN": {
+    "channel": "console",
+    "text": "Sahipsiz bırak ve çık"
+  },
+  "O-UI-LOGOUT-ORPHAN": {
+    "channel": "console",
+    "text": "sahipsiz kalacak"
+  },
+  "O-UI-LOGOUT-ORPHAN-ACK": {
+    "channel": "console",
+    "text": "Teyitli olayın sahipsiz kalacağını biliyorum."
   },
   "O-UI-CLOSE-REASON": {
     "channel": "console",

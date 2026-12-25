@@ -147,7 +147,9 @@ function LiveApp() {
   const supervisor = roles.includes('SUPERVISOR');
   const manager = roles.some((r) => MANAGEMENT_ROLES.includes(r));
   if (manager && view === 'admin')
-    return <AdminBoard backend={backend} operatorName={name} onBack={() => go('console')} onLogout={logout} />;
+    return (
+      <AdminBoard backend={backend} operatorName={name} me={p.sub} onBack={() => go('console')} onLogout={logout} />
+    );
   if (supervisor && view === 'board')
     return (
       <SupervisorBoard

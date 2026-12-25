@@ -8,12 +8,12 @@ import {
   EscalateDialog,
   HandoverDialog,
   type HandoverTarget,
-  LogoutDialog,
   SoundCheckDialog,
 } from './components/Dialogs';
 import { DispatchPanel } from './components/Dispatch';
 import { EventCard, type OperatorResult } from './components/EventCard';
 import { MissedCallsDialog, PersonSearchDialog } from './components/Inbound';
+import { useLogoutGuard } from './components/LogoutGuard';
 import { ClosePanel, PersonPanel, PhoneBar, TopBar } from './components/Panels';
 import { QueueList } from './components/Queue';
 import { VitalsPanel } from './components/Vitals';
@@ -27,7 +27,6 @@ import {
   type EscalateReason,
   type EventWithChain,
   type FamilySummary,
-  isUnsupported,
   type OperatorStatus,
   type PersonCard,
   type SelfStatus,
@@ -47,6 +46,7 @@ import {
   canTakeOver,
   HELD,
   heldBy,
+  isConfirmed,
   isOrphan,
   keepSelection,
   newOffer,
@@ -107,7 +107,7 @@ export function Console({
   const [withPerson, setWithPerson] = useState<boolean | null>(null);
   const [triage, setTriage] = useState(NO_TRIAGE);
   const [soundOk, setSoundOk] = useState(() => training || soundConfirmed(me));
-  const [dialog, setDialog] = useState<'sound' | 'break' | 'search' | 'missed' | 'handover' | 'logout' | null>(() =>
+  const [dialog, setDialog] = useState<'sound' | 'break' | 'search' | 'missed' | 'handover' | null>(() =>
     soundOk ? null : 'sound',
   );
   const [note, setNote] = useState('');
@@ -608,26 +608,7 @@ export function Console({
       setBusy(false);
     }
   };
-  /** Elinde açık olay varken çıkılmaz: olay kilit düşene kadar sahipsiz kalırdı. */
-  const logout = () => {
-    if (!held.length) return onLogout();
-    setDialogError(null);
-    setDialog('logout');
-  };
-  const releaseAndLogout = async (handoverNote: string) => {
-    setBusy(true);
-    setDialogError(null);
-    try {
-      for (const i of held) await api.handover(i.eventId, null, handoverNote);
-      onLogout();
-    } catch (e) {
-      if (isUnsupported(e))
-        onLogout(); // eski API: devir ucu yok, kilit süresi dolunca olay kuyruğa döner
-      else setDialogError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const guard = useLogoutGuard({ api, me, onLogout, known: held });
 
   // ---- klavye (E-10) ----
   const handlers = useRef<(e: KeyboardEvent) => void>(() => undefined);
@@ -640,7 +621,7 @@ export function Console({
         altKey: e.altKey,
         editing: isEditing(document.activeElement),
       },
-      dialog ? 'dialog' : mode,
+      dialog || guard.open ? 'dialog' : mode,
     );
     if (!cmd) return;
     const idx = rows.findIndex((i) => i.eventId === selected);
@@ -649,6 +630,7 @@ export function Console({
         if (isEditing(document.activeElement)) (document.activeElement as HTMLElement).blur();
         setMode('normal');
         setDialog(null);
+        guard.close();
         return;
       case 'up':
       case 'down': {
@@ -688,6 +670,7 @@ export function Console({
       case 'escalate':
         if (mine) {
           setDialog(null);
+          guard.close();
           setMode('escalate');
         }
         break;
@@ -719,7 +702,7 @@ export function Console({
         count={queue.items.length}
         flash={flash}
         inbound={inbound}
-        onLogout={logout}
+        onLogout={guard.logout}
         myStatus={myStatus}
         onMyStatus={changeMyStatus}
         {...(onSupervisor ? { onSupervisor } : {})}
@@ -923,23 +906,13 @@ export function Console({
         <HandoverDialog
           busy={busy}
           targets={targets}
+          confirmed={!!ev && isConfirmed(ev.state)}
           error={dialogError}
           onSubmit={(to, n) => void handover(to, n)}
           onCancel={() => setDialog(null)}
         />
       )}
-      {dialog === 'logout' && (
-        <LogoutDialog
-          busy={busy}
-          events={held.map((i) => ({
-            id: i.eventId,
-            label: [t(`O-TYPE-${i.type}`), i.person?.displayName].filter(Boolean).join(' · '),
-          }))}
-          error={dialogError}
-          onRelease={(n) => void releaseAndLogout(n)}
-          onCancel={() => setDialog(null)}
-        />
-      )}
+      {guard.dialog}
       {dialog === 'break' && (
         <BreakDialog
           busy={busy}

@@ -73,6 +73,34 @@ describe('devir ve çıkış', () => {
     expect(html).toContain(t('O-UI-LOGOUT-HELD'));
     expect(html).toContain('SOS · Ayşe K.');
   });
+  it('teyitli olay kuyruğa dönmez: müsait operatör varsa hedef zorunlu, yoksa sahipsiz bırakmak açıkça seçilir', () => {
+    const html = (targets: { id: string; name: string }[]) =>
+      renderToStaticMarkup(
+        createElement(HandoverDialog, { busy: false, targets, confirmed: true, onSubmit: noop, onCancel: noop }),
+      );
+    for (const h of [html([]), html([{ id: 'o2', name: 'Zehra' }])]) {
+      expect(h).not.toContain(t('O-UI-HANDOVER-QUEUE'));
+      expect(h).toContain(t('O-UI-HANDOVER-PICK'));
+      expect(h.replaceAll('&#x27;', "'")).toContain(t('O-UI-HANDOVER-ORPHAN-WARN'));
+    }
+    expect(html([])).toContain(`>${t('O-UI-HANDOVER-ORPHAN')}<`);
+    expect(html([{ id: 'o2', name: 'Zehra' }])).not.toContain(`>${t('O-UI-HANDOVER-ORPHAN')}<`);
+  });
+  it('çıkışta teyitli olay: sahipsiz kalacağı yazar ve ayrıca onay ister', () => {
+    const html = (confirmed: boolean) =>
+      renderToStaticMarkup(
+        createElement(LogoutDialog, {
+          busy: false,
+          events: [{ id: 'e1', label: 'SOS', confirmed }],
+          onRelease: noop,
+          onCancel: noop,
+        }),
+      );
+    expect(html(true)).toContain(t('O-UI-LOGOUT-ORPHAN-ACK'));
+    expect(html(true)).toContain(t('O-UI-LOGOUT-RELEASE-ORPHAN'));
+    expect(html(false)).not.toContain('checkbox');
+    expect(html(false)).toContain(t('O-UI-LOGOUT-RELEASE'));
+  });
   it('kısayollar: D devret, değerlendirmede E / H', () => {
     const k = (key: string) => ({ key, ctrlKey: false, metaKey: false, altKey: false, editing: false });
     expect(commandFor(k('d'), 'normal')).toEqual({ kind: 'handover' });
