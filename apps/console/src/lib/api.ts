@@ -644,7 +644,7 @@ export function createApi(token: TokenSource, base: string = runtimeConfig().api
     scriptRead: (id: string, n: number) => req<EventWithChain>('POST', `${ev(id)}/chain/steps/${n}/script-read`),
     result: (id: string, n: number, b: StepResultBody) =>
       req<EventWithChain>('POST', `${ev(id)}/chain/steps/${n}/result`, b),
-    escalate: (id: string, reason: string) => req<EventWithChain>('POST', `${ev(id)}/escalate-112`, { reason }),
+    escalate: (id: string, reason: EscalateReason) => req<EventWithChain>('POST', `${ev(id)}/escalate-112`, { reason }),
     dispatchScript: (id: string) => req<DispatchScript>('GET', `${ev(id)}/script?kind=dispatch112`),
     personCard: (id: string) => req<PersonCard | null>('GET', `${ev(id)}/person`),
     close: (

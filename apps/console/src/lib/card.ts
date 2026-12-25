@@ -1,4 +1,15 @@
-import type { EventLocation, EventWithChain, PersonFlags, StepParty, TimelineItem } from './api';
+import {
+  type CloseOutcome,
+  type EventLocation,
+  type EventWithChain,
+  type PersonFlags,
+  type StepParty,
+  type StepTriage,
+  type StepView,
+  type SummaryCode,
+  type TimelineItem,
+  TRIAGE_KEYS,
+} from './api';
 import { has, t } from './i18n';
 import { isDeviceStep } from './ladder';
 
@@ -112,3 +123,46 @@ export const personReached = (d: Pick<EventWithChain, 'chain' | 'ladder'> | null
 /** Saat dışı diye sistemin atladığı adım: operatör gerekçeyle geri açabilir. */
 export const isOutOfHours = (s: { result?: string; reason?: string }) =>
   s.result === 'SKIPPED' && /^O-SKIP-OUT-OF-HOURS$/.test(s.reason ?? '');
+
+/** Yakın / komşu / anahtar sahibi adımı: "Kişinin yanında mı?" sorulur (cihaz adımında konuşan kişinin kendisidir). */
+export const asksWithPerson = (s: Pick<StepView, 'kind' | 'target'>) => s.kind !== 'CALL_112' && !isDeviceStep(s);
+
+export const NO_TRIAGE: StepTriage = Object.fromEntries(TRIAGE_KEYS.map((k) => [k, 'UNKNOWN'])) as StepTriage;
+/** Hiç soru cevaplanmadıysa gönderilmez. */
+export const triageAnswered = (x: StepTriage) => TRIAGE_KEYS.some((k) => x[k] !== 'UNKNOWN');
+
+/**
+ * "Kişi iyi" denebilir mi: yakın adımında önce yanında olup olmadığı sorulur; bilinci ya da nefesi yok denmişse "iyi"
+ * çelişkidir (yanlış tuş acil olayı kapatmasın).
+ */
+export const canSayOk = (s: Pick<StepView, 'kind' | 'target'>, withPerson: boolean | null, x: StepTriage) =>
+  (!asksWithPerson(s) || withPerson !== null) && x.conscious !== 'NO' && x.breathing !== 'NO';
+
+/** Kapanış gerekçesi zorunlu mu (sunucu kuralı): gerçek P1/P2, kişiyle görüşülmeden "iyi" ya da "yanlış alarm". */
+export const closeNeedsReason = (
+  outcome: CloseOutcome | null,
+  x: { reached: boolean; priority: number; isTest: boolean },
+) => (outcome === 'OK' || outcome === 'FALSE_ALARM') && x.priority <= 2 && !x.isTest && !x.reached;
+
+/**
+ * Aileye bırakılabilecek özetler, ilki önerilen; yanlış bir şey söylenemesin: "görüştük, iyi" yalnız kişiyle
+ * görüşüldüyse, "112 yönlendirildi" yalnız 112 arandıysa. Önerilen yoksa (liste boş) özet gönderilmez.
+ */
+export function summaryChoices(
+  outcome: CloseOutcome | null,
+  x: { reached: boolean; notified112: boolean },
+): SummaryCode[] {
+  const on112: SummaryCode[] = x.notified112 ? ['F-SUM-112'] : [];
+  switch (outcome) {
+    case 'OK':
+      return x.reached ? ['F-SUM-OK', 'F-SUM-FALSE'] : [];
+    case 'FALSE_ALARM':
+      return x.reached ? ['F-SUM-FALSE', 'F-SUM-OK'] : ['F-SUM-FALSE'];
+    case 'UNREACHABLE':
+      return [...on112, 'F-SUM-UNREACHABLE'];
+    case 'EMERGENCY':
+      return on112;
+    default:
+      return [];
+  }
+}

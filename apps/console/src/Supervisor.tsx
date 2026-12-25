@@ -45,6 +45,7 @@ export function SupervisorBoard({
   onLogout,
   onAdmin,
   onOpenEvent,
+  me,
 }: {
   backend: Backend;
   operatorName: string;
@@ -54,6 +55,7 @@ export function SupervisorBoard({
   onAdmin?(): void;
   /** Olayı operatör konsolunda aç (`/konsol?event=<id>`). */
   onOpenEvent(eventId: string): void;
+  me: string;
 }) {
   const api = backend.api;
   const [d, setD] = useState<SupervisorDashboard | null>(null);
@@ -143,6 +145,11 @@ export function SupervisorBoard({
     }
   };
 
+  // Amir de olay üstlenebilir: elinde açık olay varken çıkılmaz (devir konsolda).
+  const logout = () =>
+    d?.operators.find((o) => o.subject === me)?.open.some((x) => !x.offerUntil)
+      ? setError(t('O-UI-LOGOUT-HELD'))
+      : onLogout();
   const banners = bannersOf({ status: useOpsStatus(api), authGrace: backend.authGrace?.() ?? false });
   const waiting = d?.queue.reduce((a, q) => a + q.waiting, 0) ?? 0;
   return (
@@ -169,7 +176,7 @@ export function SupervisorBoard({
           {t('O-UI-SUP-BACK')}
         </button>
         <span className="operator">{operatorName}</span>
-        <button type="button" onClick={onLogout}>
+        <button type="button" onClick={logout}>
           {t('O-UI-LOGOUT')}
         </button>
       </header>

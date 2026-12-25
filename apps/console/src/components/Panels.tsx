@@ -5,14 +5,17 @@ import {
   type CallView,
   type CloseOutcome,
   type DispatchScript,
+  type FamilySummary,
   type OperatorStatus,
   type PersonCard,
   type QueueItem,
   SELF_STATUSES,
   type SelfStatus,
   type StepView,
+  type SummaryCode,
 } from '../lib/api';
 import { callerText } from '../lib/calls';
+import { closeNeedsReason, summaryChoices } from '../lib/card';
 import { action, t } from '../lib/i18n';
 import { clock } from '../lib/sla';
 import type { DeviceState, IncomingSos, PhoneSnapshot } from '../lib/softphone';
@@ -221,7 +224,8 @@ export function PersonPanel({
 
 /**
  * 05 konuşma metni (katalog O-SCRIPT-*); eksik alan "bilinmiyor". 112 adımında metin sunucudan doldurulur (T-024:
- * kişi, yaş, konum, tıbbi alanlar); kopyala ve "okundu" zaman damgası adıma yazılır.
+ * kişi, yaş, konum, tıbbi alanlar) ve okuma sırasıyla satır satır gelir (T-108; eski API'de tek metin). Metin kişi
+ * bilgisi taşır: kopyala düğmesi yoktur. "Okundu" zaman damgası adıma yazılır.
  */
 export function ScriptPanel(p: {
   step: StepView;
@@ -229,26 +233,22 @@ export function ScriptPanel(p: {
   dispatch?: DispatchScript | null;
   onRead(): void;
 }) {
-  const [copied, setCopied] = useState(false);
   const is112 = p.step.kind === 'CALL_112';
-  const text = is112 && p.dispatch ? p.dispatch.text : t(p.step.script!, p.vars);
+  const lines = is112 ? p.dispatch?.lines : undefined;
   return (
-    <section className="script" aria-labelledby="script-title">
+    <section className="script no-copy" aria-labelledby="script-title">
       <h3 id="script-title">{t('O-UI-SCRIPT')}</h3>
-      <p>{text}</p>
+      {lines?.length ? (
+        <ol className="script-lines" data-testid="script-lines">
+          {lines.map((l) => (
+            <li key={l.key}>{l.text}</li>
+          ))}
+        </ol>
+      ) : (
+        <p>{is112 && p.dispatch ? p.dispatch.text : t(p.step.script!, p.vars)}</p>
+      )}
       {is112 && (
         <div className="row">
-          <button
-            type="button"
-            onClick={() =>
-              void navigator.clipboard?.writeText(text).then(() => {
-                setCopied(true);
-                if (!p.step.scriptReadAt) p.onRead();
-              })
-            }
-          >
-            {copied ? t('O-UI-COPIED') : t('O-UI-COPY')}
-          </button>
           <button type="button" onClick={p.onRead} disabled={!!p.step.scriptReadAt}>
             {t('O-UI-SCRIPT-READ')}
           </button>
@@ -260,11 +260,18 @@ export function ScriptPanel(p: {
 
 const OUTCOMES: CloseOutcome[] = ['OK', 'FALSE_ALARM', 'UNREACHABLE', 'TEST', 'EMERGENCY'];
 
+const SUMMARY_LABEL: Record<SummaryCode, string> = {
+  'F-SUM-OK': 'O-UI-SUM-OK',
+  'F-SUM-112': 'O-UI-SUM-112',
+  'F-SUM-FALSE': 'O-UI-SUM-FALSE',
+  'F-SUM-UNREACHABLE': 'O-UI-SUM-UNREACHABLE',
+};
+
 export const DEFAULT_FOLLOW_UP_HOURS = 24;
 
 /**
  * E-07 kapatma: sonuç zorunlu, not ≤ 2000, takip araması (varsayılan 24 saat; EMERGENCY'de zorunlu). Acil teyitli
- * olay yalnız EMERGENCY ile.
+ * olay yalnız EMERGENCY ile. T-108: kişiyle görüşülmeden "iyi" kapanışta not zorunlu gerekçedir; aileye özet bırakılır.
  */
 export function ClosePanel(p: {
   allowed: CloseOutcome[];
@@ -275,7 +282,19 @@ export function ClosePanel(p: {
    * acil kapanış ve ulaşılamayan SOS / düşme (denetim bulgu 4–5).
    */
   ask112For?: CloseOutcome[];
-  onSubmit(outcome: CloseOutcome, note: string, followUpAfterHours?: number, notified112?: boolean): void;
+  /** T-108: kişinin kendisiyle görüşüldü mü; gerekçe zorunluluğu ve özet seçenekleri buna bağlı. */
+  reached: boolean;
+  /** 112 zincirde arandı (kapanış penceresinde sorulmadan bilinen). */
+  called112: boolean;
+  priority: number;
+  isTest: boolean;
+  onSubmit(
+    outcome: CloseOutcome,
+    note: string,
+    followUpAfterHours?: number,
+    notified112?: boolean,
+    familySummary?: FamilySummary,
+  ): void;
   onCancel(): void;
 }) {
   const choices = OUTCOMES.filter((o) => p.allowed.includes(o));
@@ -287,6 +306,15 @@ export function ClosePanel(p: {
   const forced = outcome === 'EMERGENCY';
   const plan = forced || followUp;
   const hoursOk = Number.isInteger(hours) && hours >= 1 && hours <= 168;
+  const needsReason = closeNeedsReason(outcome, p);
+  const asks112 = !!outcome && !!p.ask112For?.includes(outcome);
+  const summaries = p.isTest
+    ? []
+    : summaryChoices(outcome, { reached: p.reached, notified112: p.called112 || (asks112 && notified112) });
+  const [picked, setPicked] = useState<SummaryCode | '' | null>(null); // null: önerilen, '': gönderme
+  const [familyNote, setFamilyNote] = useState('');
+  const summary = picked === '' ? '' : picked && summaries.includes(picked) ? picked : (summaries[0] ?? '');
+  const ready = !!outcome && (!plan || hoursOk) && (!needsReason || !!note.trim()) && !p.busy;
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
   return (
@@ -298,12 +326,13 @@ export function ClosePanel(p: {
         aria-labelledby="close-title"
         onSubmit={(e) => {
           e.preventDefault();
-          if (outcome && (!plan || hoursOk))
+          if (ready)
             p.onSubmit(
               outcome,
               note.trim(),
               plan ? hours : undefined,
-              outcome && p.ask112For?.includes(outcome) ? notified112 : undefined,
+              asks112 ? notified112 : undefined,
+              summary ? { code: summary, ...(familyNote.trim() ? { note: familyNote.trim() } : {}) } : undefined,
             );
         }}
       >
@@ -324,8 +353,15 @@ export function ClosePanel(p: {
             </label>
           ))}
         </fieldset>
-        <label htmlFor="close-note">{t('O-UI-NOTE')}</label>
-        <textarea id="close-note" value={note} maxLength={2000} rows={3} onChange={(e) => setNote(e.target.value)} />
+        <label htmlFor="close-note">{t(needsReason ? 'O-UI-CLOSE-REASON' : 'O-UI-NOTE')}</label>
+        <textarea
+          id="close-note"
+          value={note}
+          required={needsReason}
+          maxLength={2000}
+          rows={3}
+          onChange={(e) => setNote(e.target.value)}
+        />
         <div className="row">
           <label className="radio">
             <input type="checkbox" checked={plan} disabled={forced} onChange={(e) => setFollowUp(e.target.checked)} />
@@ -339,65 +375,43 @@ export function ClosePanel(p: {
           )}
         </div>
         {forced && <p className="muted small">{t('O-UI-FOLLOWUP-REQUIRED')}</p>}
-        {outcome && p.ask112For?.includes(outcome) && (
+        {asks112 && (
           <label className="radio">
             <input type="checkbox" checked={notified112} onChange={(e) => setNotified112(e.target.checked)} />
             {t('O-UI-CLOSE-NOTIFIED-112')}
           </label>
+        )}
+        {summaries.length > 0 && (
+          <div className="family-summary" data-testid="family-summary">
+            <label htmlFor="close-summary">{t('O-UI-SUM')}</label>
+            <select id="close-summary" value={summary} onChange={(e) => setPicked(e.target.value as SummaryCode | '')}>
+              {summaries.map((c) => (
+                <option key={c} value={c}>
+                  {t(SUMMARY_LABEL[c])}
+                </option>
+              ))}
+              <option value="">{t('O-UI-SUM-NONE')}</option>
+            </select>
+            {summary && (
+              <>
+                <label htmlFor="close-summary-note">{t('O-UI-SUM-NOTE')}</label>
+                <input
+                  id="close-summary-note"
+                  value={familyNote}
+                  maxLength={200}
+                  onChange={(e) => setFamilyNote(e.target.value)}
+                />
+              </>
+            )}
+          </div>
         )}
         {plan && hoursOk && <p className="muted small">{t('O-UI-FOLLOWUP', { hours })}</p>}
         <div className="row end">
           <button type="button" onClick={p.onCancel}>
             {t('O-UI-CANCEL')}
           </button>
-          <button type="submit" className="primary" disabled={!outcome || (plan && !hoursOk) || p.busy}>
+          <button type="submit" className="primary" disabled={!ready}>
             {action('O-UI-CLOSE')}
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-/** Ctrl+1 doğrudan 112: gerekçe zorunlu. */
-export function EscalateDialog(p: { busy: boolean; onSubmit(reason: string): void; onCancel(): void }) {
-  const [reason, setReason] = useState('');
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => ref.current?.focus(), []);
-  return (
-    <div className="dialog-backdrop">
-      <form
-        className="dialog danger-border"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="esc-title"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (reason.trim()) p.onSubmit(reason.trim());
-        }}
-      >
-        <h2 id="esc-title">{t('O-UI-112')}</h2>
-        <label htmlFor="esc-reason">{t('O-UI-112-REASON')}</label>
-        <textarea
-          id="esc-reason"
-          ref={ref}
-          value={reason}
-          maxLength={500}
-          rows={2}
-          onChange={(e) => setReason(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              if (reason.trim()) p.onSubmit(reason.trim());
-            }
-          }}
-        />
-        <div className="row end">
-          <button type="button" onClick={p.onCancel}>
-            {t('O-UI-CANCEL')}
-          </button>
-          <button type="submit" className="danger" disabled={!reason.trim() || p.busy}>
-            {action('O-UI-112')}
           </button>
         </div>
       </form>

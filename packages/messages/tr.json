@@ -880,6 +880,46 @@
     "channel": "console",
     "text": "Zincire devam"
   },
+  "O-UI-WITH-PERSON": {
+    "channel": "console",
+    "text": "Kişinin yanında mı?"
+  },
+  "O-UI-WITH-PERSON-NO-HINT": {
+    "channel": "console",
+    "text": "Yanında değilse \"iyi\" teyit sayılmaz; sıradaki adıma geçilir."
+  },
+  "O-UI-YES": {
+    "channel": "console",
+    "text": "Evet"
+  },
+  "O-UI-NO": {
+    "channel": "console",
+    "text": "Hayır"
+  },
+  "O-UI-TRIAGE": {
+    "channel": "console",
+    "text": "Durum soruları (112'ye okunur)"
+  },
+  "O-UI-TRIAGE-conscious": {
+    "channel": "console",
+    "text": "Bilinci açık mı?"
+  },
+  "O-UI-TRIAGE-breathing": {
+    "channel": "console",
+    "text": "Nefes alıyor mu?"
+  },
+  "O-UI-TRIAGE-bleedingOrPain": {
+    "channel": "console",
+    "text": "Kanama ya da şiddetli ağrı var mı?"
+  },
+  "O-UI-TRIAGE-fell": {
+    "channel": "console",
+    "text": "Düştü mü?"
+  },
+  "O-UI-TRIAGE-UNKNOWN": {
+    "channel": "console",
+    "text": "Bilinmiyor"
+  },
   "O-UI-CHAIN-DONE": {
     "channel": "console",
     "text": "Tüm adımlar tamamlandı. Olayı kapatın."
@@ -1072,6 +1112,10 @@
   "O-UI-DISPATCH-SAVE": {
     "channel": "console",
     "text": "Kaydet"
+  },
+  "O-UI-DISPATCH-OTHER": {
+    "channel": "console",
+    "text": "Diğer aşamalar"
   },
   "O-UI-DISPATCH-ARRIVAL": {
     "channel": "console",
@@ -1905,6 +1949,63 @@
     "text": "Olayı kapat",
     "action": "Kapat"
   },
+  "O-UI-HANDOVER": {
+    "channel": "console",
+    "text": "Olayı devret",
+    "action": "Devret"
+  },
+  "O-UI-HANDOVER-TO": {
+    "channel": "console",
+    "text": "Kime?"
+  },
+  "O-UI-HANDOVER-QUEUE": {
+    "channel": "console",
+    "text": "Kuyruğa bırak"
+  },
+  "O-UI-HANDOVER-NOTE": {
+    "channel": "console",
+    "text": "Devir notu (zorunlu): ne yapıldı, sırada ne var?"
+  },
+  "O-UI-LOGOUT-HELD": {
+    "channel": "console",
+    "text": "Elinizde açık olay var. Çıkmadan önce devredin ya da kuyruğa bırakın."
+  },
+  "O-UI-LOGOUT-RELEASE": {
+    "channel": "console",
+    "text": "Kuyruğa bırak ve çık"
+  },
+  "O-UI-CLOSE-REASON": {
+    "channel": "console",
+    "text": "Gerekçe (zorunlu): kişinin kendisiyle görüşülmedi"
+  },
+  "O-UI-SUM": {
+    "channel": "console",
+    "text": "Aileye özet"
+  },
+  "O-UI-SUM-NONE": {
+    "channel": "console",
+    "text": "Özet gönderme"
+  },
+  "O-UI-SUM-OK": {
+    "channel": "console",
+    "text": "Görüştük, iyi"
+  },
+  "O-UI-SUM-112": {
+    "channel": "console",
+    "text": "112 yönlendirildi"
+  },
+  "O-UI-SUM-FALSE": {
+    "channel": "console",
+    "text": "Yanlış alarm"
+  },
+  "O-UI-SUM-UNREACHABLE": {
+    "channel": "console",
+    "text": "Ulaşılamadı, yakınlarına haber verildi"
+  },
+  "O-UI-SUM-NOTE": {
+    "channel": "console",
+    "text": "Aileye ek not (isteğe bağlı, sağlık bilgisi yazmayın)"
+  },
   "O-UI-OUTCOME": {
     "channel": "console",
     "text": "Sonuç"
@@ -1925,6 +2026,22 @@
   "O-UI-112-REASON": {
     "channel": "console",
     "text": "Gerekçe (zorunlu)"
+  },
+  "O-UI-112-REASON-UNREACHABLE": {
+    "channel": "console",
+    "text": "Kişiye ulaşılamadı"
+  },
+  "O-UI-112-REASON-EMERGENCY_CONFIRMED": {
+    "channel": "console",
+    "text": "Acil durum doğrulandı"
+  },
+  "O-UI-112-REASON-CONTACT_REQUESTED": {
+    "channel": "console",
+    "text": "Yakını 112 istedi"
+  },
+  "O-UI-112-WORSE": {
+    "channel": "console",
+    "text": "Durum kötüleşti: 112"
   },
   "O-UI-112-DEADLINE": {
     "channel": "console",
@@ -2113,14 +2230,6 @@
   "O-UI-FOLLOWUP-REQUIRED": {
     "channel": "console",
     "text": "Acil durumda takip araması zorunludur."
-  },
-  "O-UI-COPY": {
-    "channel": "console",
-    "text": "Kopyala"
-  },
-  "O-UI-COPIED": {
-    "channel": "console",
-    "text": "Kopyalandı"
   },
   "O-UI-TRAINING": {
     "channel": "console",

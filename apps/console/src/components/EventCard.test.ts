@@ -3,8 +3,17 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import type { EventWithChain, QueueItem, StepView } from '../lib/api';
-import { flagTexts, isOutOfHours, locationText, mapUrl, partyText, personReached, timelineRows } from '../lib/card';
-import { t } from '../lib/i18n';
+import {
+  flagTexts,
+  isOutOfHours,
+  locationText,
+  mapUrl,
+  NO_TRIAGE,
+  partyText,
+  personReached,
+  timelineRows,
+} from '../lib/card';
+import { action, t } from '../lib/i18n';
 import { LocationRow } from './CardFacts';
 import { EventCard, type EventCardProps } from './EventCard';
 
@@ -76,6 +85,11 @@ const render = (d: EventWithChain | null, x: Partial<EventCardProps> = {}) =>
       onScriptRead: noop,
       onClose: noop,
       onEscalate: noop,
+      onHandover: noop,
+      withPerson: null,
+      triage: NO_TRIAGE,
+      onWithPerson: noop,
+      onTriage: noop,
       onReopen: noop,
       ...x,
     } as EventCardProps),
@@ -200,5 +214,39 @@ describe('kişiyle görüşüldü mü', () => {
     expect(personReached(detail({}, [step(1, { result: 'REACHED' })]))).toBe(false);
     expect(personReached(detail({}, [step(1, { target: 'WATCH', result: 'REACHED' })]))).toBe(true);
     expect(personReached(null)).toBe(false);
+  });
+});
+
+describe('değerlendirme (Ulaşıldı sonrası)', () => {
+  const ok = (html: string) => new RegExp(`class="ok"( disabled="")?[^>]*>${t('O-ASSESS-OK')}`).exec(html)?.[1];
+  it('yakın adımında "Kişinin yanında mı?" cevaplanmadan "Kişi iyi" denemez', () => {
+    const html = render(detail(), { mode: 'assess' });
+    expect(html).toContain(t('O-UI-WITH-PERSON'));
+    expect(ok(html)).toBeTruthy();
+    expect(ok(render(detail(), { mode: 'assess', withPerson: true }))).toBeUndefined();
+    expect(render(detail(), { mode: 'assess', withPerson: false })).toContain('teyit sayılmaz');
+  });
+  it('cihaz adımında sorulmaz (konuşan kişinin kendisi); dört durum sorusu her görüşmede', () => {
+    const html = render(detail({}, [step(1, { target: 'WATCH' })]), { mode: 'assess' });
+    expect(html).not.toContain(t('O-UI-WITH-PERSON'));
+    expect(ok(html)).toBeUndefined();
+    for (const k of ['conscious', 'breathing', 'bleedingOrPain', 'fell']) expect(html).toContain(t(`O-UI-TRIAGE-${k}`));
+  });
+  it('bilinci ya da nefesi yok denmişse "Kişi iyi" kapalı', () => {
+    const w = { mode: 'assess' as const, withPerson: true };
+    expect(ok(render(detail(), { ...w, triage: { ...NO_TRIAGE, breathing: 'NO' } }))).toBeTruthy();
+    expect(ok(render(detail(), { ...w, triage: { ...NO_TRIAGE, conscious: 'NO' } }))).toBeTruthy();
+    expect(ok(render(detail(), { ...w, triage: { ...NO_TRIAGE, fell: 'YES' } }))).toBeUndefined();
+  });
+});
+
+describe('olay düğmeleri', () => {
+  it('"Devret" yalnız olay bendeyken; iyi teyitli olayda "Durum kötüleşti: 112"', () => {
+    expect(render(detail())).toContain(`>${action('O-UI-HANDOVER')} `);
+    expect(render(detail(), { me: 'other' })).not.toContain(`>${action('O-UI-HANDOVER')} `);
+    expect(render(detail())).not.toContain(t('O-UI-112-WORSE'));
+    const d = detail();
+    d.event.state = 'CONFIRMED_OK';
+    expect(render(d)).toContain(t('O-UI-112-WORSE'));
   });
 });

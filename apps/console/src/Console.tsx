@@ -3,11 +3,18 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { alertText } from './components/Alerts';
 import { Banners } from './components/Banners';
 import { DevicePanel } from './components/Devices';
-import { BreakDialog, SoundCheckDialog } from './components/Dialogs';
+import {
+  BreakDialog,
+  EscalateDialog,
+  HandoverDialog,
+  type HandoverTarget,
+  LogoutDialog,
+  SoundCheckDialog,
+} from './components/Dialogs';
 import { DispatchPanel } from './components/Dispatch';
 import { EventCard, type OperatorResult } from './components/EventCard';
 import { MissedCallsDialog, PersonSearchDialog } from './components/Inbound';
-import { ClosePanel, EscalateDialog, PersonPanel, PhoneBar, TopBar } from './components/Panels';
+import { ClosePanel, PersonPanel, PhoneBar, TopBar } from './components/Panels';
 import { QueueList } from './components/Queue';
 import { VitalsPanel } from './components/Vitals';
 import {
@@ -17,7 +24,10 @@ import {
   type CloseOutcome,
   type DispatchScript,
   errorText,
+  type EscalateReason,
   type EventWithChain,
+  type FamilySummary,
+  isUnsupported,
   type OperatorStatus,
   type PersonCard,
   type SelfStatus,
@@ -26,6 +36,7 @@ import {
 } from './lib/api';
 import type { Backend } from './lib/backend';
 import { clearEventParam, eventParam, useLiveCall } from './lib/calls';
+import { asksWithPerson, canSayOk, NO_TRIAGE, personReached, triageAnswered } from './lib/card';
 import { promptPending, welfareReasonCode } from './lib/devices';
 import { t } from './lib/i18n';
 import { commandFor, isEditing, type Mode } from './lib/keys';
@@ -76,8 +87,10 @@ export function Console({
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<EventWithChain | null>(null);
   const [mode, setMode] = useState<Mode>('normal');
+  const [withPerson, setWithPerson] = useState<boolean | null>(null);
+  const [triage, setTriage] = useState(NO_TRIAGE);
   const [soundOk, setSoundOk] = useState(() => training || soundConfirmed(me));
-  const [dialog, setDialog] = useState<'sound' | 'break' | 'search' | 'missed' | null>(() =>
+  const [dialog, setDialog] = useState<'sound' | 'break' | 'search' | 'missed' | 'handover' | 'logout' | null>(() =>
     soundOk ? null : 'sound',
   );
   const [note, setNote] = useState('');
@@ -467,9 +480,18 @@ export function Console({
     if (r === 'SILENT' && !isDeviceStep(current)) return; // T-087: yalnız sesli cihaz aramasında
     if (r === 'REACHED' && current.kind !== 'CALL_112') setMode('assess');
     else void send({ result: r });
+    setWithPerson(null);
+    setTriage(NO_TRIAGE);
   };
-  const assess = (a: 'OK' | 'EMERGENCY' | 'CONTINUE') =>
-    void send(a === 'CONTINUE' ? { result: 'REACHED' } : { result: 'REACHED', assessment: a });
+  const assess = (a: 'OK' | 'EMERGENCY' | 'CONTINUE') => {
+    if (!current || (a === 'OK' && !canSayOk(current, withPerson, triage))) return;
+    void send({
+      result: 'REACHED',
+      ...(a === 'CONTINUE' ? {} : { assessment: a }),
+      ...(asksWithPerson(current) && withPerson !== null ? { withPerson } : {}),
+      ...(triageAnswered(triage) ? { triage } : {}),
+    });
+  };
   const skip = () => {
     if (!mine || !current) return;
     setMode('skip');
@@ -478,19 +500,29 @@ export function Console({
   const skipSubmit = () => skipReason.trim() && void send({ result: 'SKIPPED', reason: skipReason.trim() });
   /** Gerçek SOS / düşme: ulaşılamadıysa da 112 sorulur (sunucu aranmadıysa amire uyarır). */
   const alarm = !!ev && !ev.isTest && (ev.type === 'SOS' || ev.type === 'FALL');
+  // Gerçek olay "test" diye kapatılamaz (sunucu da reddeder).
+  const isTest = !!ev && (ev.isTest || ev.type === 'TEST');
+  const testOutcome: CloseOutcome[] = isTest ? ['TEST'] : [];
   const allowedOutcomes = (): CloseOutcome[] =>
     ev?.state === 'CONFIRMED_EMERGENCY' || ev?.state === 'DISPATCH'
       ? ['EMERGENCY']
       : ev?.state === 'CONFIRMED_OK'
-        ? ['OK', 'FALSE_ALARM', 'TEST']
-        : ['OK', 'FALSE_ALARM', 'UNREACHABLE', 'TEST', 'EMERGENCY'];
-  const close = async (outcome: CloseOutcome, closeNote: string, followUp?: number, notified112?: boolean) => {
-    const ok = await run(() => api.close(selected!, outcome, closeNote || undefined, followUp, notified112));
+        ? ['OK', 'FALSE_ALARM', ...testOutcome]
+        : ['OK', 'FALSE_ALARM', 'UNREACHABLE', ...testOutcome, 'EMERGENCY'];
+  const close = async (
+    outcome: CloseOutcome,
+    closeNote: string,
+    followUp?: number,
+    notified112?: boolean,
+    summary?: FamilySummary,
+  ) => {
+    const ok = await run(() => api.close(selected!, outcome, closeNote || undefined, followUp, notified112, summary));
     if (ok) {
       setMode('normal');
       setNote('');
     }
   };
+  const chain112 = detail?.chain?.steps.some((s) => s.kind === 'CALL_112' && s.result === 'REACHED');
   const phoneAction = (fn: (callId: string) => Promise<unknown>) => {
     if (!live) return;
     void run(async () => {
@@ -500,8 +532,64 @@ export function Console({
       if (selectedRef.current === live.eventId) return d;
     });
   };
-  const escalate = async (reason: string) => {
+  const escalate = async (reason: EscalateReason) => {
     if (await run(() => api.escalate(selected!, reason))) setMode('normal');
+  };
+
+  // ---- T-108 devir ve çıkış ----
+  const [targets, setTargets] = useState<HandoverTarget[]>([]);
+  const [dialogError, setDialogError] = useState<string | null>(null);
+  const openHandover = () => {
+    if (!mine) return;
+    setDialogError(null);
+    setTargets([]);
+    setDialog('handover');
+    // Operatör listesi amir panosundadır; operatör yalnız kuyruğa bırakır.
+    if (onSupervisor)
+      void api.dashboard().then(
+        (d) =>
+          setTargets(
+            d.operators
+              .filter((o) => o.subject !== me && o.online && o.status === 'AVAILABLE')
+              .map((o) => ({ id: o.subject, name: o.name ?? o.subject })),
+          ),
+        () => undefined,
+      );
+  };
+  const handover = async (to: string | null, handoverNote: string) => {
+    if (!selected) return;
+    setBusy(true);
+    setDialogError(null);
+    try {
+      await api.handover(selected, to, handoverNote);
+      setDialog(null);
+      void load(selected);
+    } catch (e) {
+      setDialogError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const held = heldKey ? queue.items.filter((i) => heldKey.split(',').includes(i.eventId)) : [];
+  /** Elinde açık olay varken çıkılmaz: olay kilit düşene kadar sahipsiz kalırdı. */
+  const logout = () => {
+    if (!held.length) return onLogout();
+    setDialogError(null);
+    setDialog('logout');
+  };
+  const releaseAndLogout = async (handoverNote: string) => {
+    setBusy(true);
+    setDialogError(null);
+    try {
+      for (const i of held) await api.handover(i.eventId, null, handoverNote);
+      onLogout();
+    } catch (e) {
+      if (isUnsupported(e))
+        onLogout(); // eski API: devir ucu yok, kilit süresi dolunca olay kuyruğa döner
+      else setDialogError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
   };
 
   // ---- klavye (E-10) ----
@@ -543,6 +631,12 @@ export function Console({
         break;
       case 'assess':
         assess(cmd.assessment);
+        break;
+      case 'withPerson':
+        setWithPerson(cmd.value);
+        break;
+      case 'handover':
+        openHandover();
         break;
       case 'skip':
         skip();
@@ -588,7 +682,7 @@ export function Console({
         count={queue.items.length}
         flash={flash}
         inbound={inbound}
-        onLogout={onLogout}
+        onLogout={logout}
         myStatus={myStatus}
         onMyStatus={changeMyStatus}
         {...(onSupervisor ? { onSupervisor } : {})}
@@ -634,6 +728,11 @@ export function Console({
             onCall={call}
             onResult={result}
             onAssess={assess}
+            withPerson={withPerson}
+            triage={triage}
+            onWithPerson={setWithPerson}
+            onTriage={setTriage}
+            onHandover={openHandover}
             onSkip={skip}
             onSkipSubmit={skipSubmit}
             onScriptRead={(n) => void run(() => api.scriptRead(selected!, n))}
@@ -782,6 +881,27 @@ export function Console({
           onClose={() => setDialog(null)}
         />
       )}
+      {dialog === 'handover' && mine && (
+        <HandoverDialog
+          busy={busy}
+          targets={targets}
+          error={dialogError}
+          onSubmit={(to, n) => void handover(to, n)}
+          onCancel={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'logout' && (
+        <LogoutDialog
+          busy={busy}
+          events={held.map((i) => ({
+            id: i.eventId,
+            label: [t(`O-TYPE-${i.type}`), i.person?.displayName].filter(Boolean).join(' · '),
+          }))}
+          error={dialogError}
+          onRelease={(n) => void releaseAndLogout(n)}
+          onCancel={() => setDialog(null)}
+        />
+      )}
       {dialog === 'break' && (
         <BreakDialog
           busy={busy}
@@ -798,7 +918,11 @@ export function Console({
           initialNote={note}
           busy={busy}
           ask112For={ev?.state === 'DISPATCH' ? [] : alarm ? ['EMERGENCY', 'UNREACHABLE'] : ['EMERGENCY']}
-          onSubmit={(o, n, f, x) => void close(o, n, f, x)}
+          reached={personReached(detail)}
+          called112={ev?.state === 'DISPATCH' || !!chain112}
+          priority={ev?.priority ?? item?.priority ?? 1}
+          isTest={isTest}
+          onSubmit={(o, n, f, x, s) => void close(o, n, f, x, s)}
           onCancel={() => setMode('normal')}
         />
       )}

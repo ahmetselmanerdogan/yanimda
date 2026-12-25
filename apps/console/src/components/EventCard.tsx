@@ -7,9 +7,12 @@ import {
   type DispatchScript,
   type EventWithChain,
   type QueueItem,
+  type StepTriage,
   type StepView,
+  TRIAGE_KEYS,
+  type TriageAnswer,
 } from '../lib/api';
-import { isOutOfHours, partyText } from '../lib/card';
+import { asksWithPerson, canSayOk, isOutOfHours, partyText } from '../lib/card';
 import { action, t } from '../lib/i18n';
 import { isEditing, type Mode } from '../lib/keys';
 import { deadline112LeftSec, isDeviceStep, resultCode, systemReason } from '../lib/ladder';
@@ -43,11 +46,17 @@ export interface EventCardProps {
   onCall(): void;
   onResult(r: OperatorResult): void;
   onAssess(a: 'OK' | 'EMERGENCY' | 'CONTINUE'): void;
+  /** T-108: yakın kişinin yanında mı (null: henüz sorulmadı) ve durum soruları. */
+  withPerson: boolean | null;
+  triage: StepTriage;
+  onWithPerson(v: boolean): void;
+  onTriage(t: StepTriage): void;
   onSkip(): void;
   onSkipSubmit(): void;
   onScriptRead(n: number): void;
   onClose(): void;
   onEscalate(): void;
+  onHandover(): void;
   /** Saat dışı diye atlanan adımı geri aç. */
   onReopen(n: number, reason: string): void;
 }
@@ -267,8 +276,31 @@ export function EventCard(p: EventCardProps) {
           )}
           {p.mode === 'assess' && (
             <div className="row assess" role="group" aria-label={t('O-UI-ASSESS')}>
+              {asksWithPerson(current) && (
+                <fieldset className="with-person">
+                  <legend>{t('O-UI-WITH-PERSON')}</legend>
+                  {([true, false] as const).map((v) => (
+                    <label key={String(v)} className="radio">
+                      <input
+                        type="radio"
+                        name="with-person"
+                        checked={p.withPerson === v}
+                        onChange={() => p.onWithPerson(v)}
+                      />
+                      {t(v ? 'O-UI-YES' : 'O-UI-NO')} <kbd>{v ? 'E' : 'H'}</kbd>
+                    </label>
+                  ))}
+                  {p.withPerson === false && <p className="muted small">{t('O-UI-WITH-PERSON-NO-HINT')}</p>}
+                </fieldset>
+              )}
+              <Triage value={p.triage} onChange={p.onTriage} />
               <span>{t('O-UI-ASSESS')}</span>
-              <button type="button" className="ok" onClick={() => p.onAssess('OK')}>
+              <button
+                type="button"
+                className="ok"
+                disabled={!canSayOk(current, p.withPerson, p.triage)}
+                onClick={() => p.onAssess('OK')}
+              >
                 {t('O-ASSESS-OK')} <kbd>1</kbd>
               </button>
               <button type="button" className="danger" onClick={() => p.onAssess('EMERGENCY')}>
@@ -327,7 +359,10 @@ export function EventCard(p: EventCardProps) {
       {mine && open && (
         <div className="row end">
           <button type="button" className="danger" onClick={p.onEscalate} disabled={p.busy}>
-            {action('O-UI-112')} <kbd>Ctrl+1</kbd>
+            {state === 'CONFIRMED_OK' ? t('O-UI-112-WORSE') : action('O-UI-112')} <kbd>Ctrl+1</kbd>
+          </button>
+          <button type="button" onClick={p.onHandover} disabled={p.busy}>
+            {action('O-UI-HANDOVER')} <kbd>D</kbd>
           </button>
           <button type="button" className="primary" onClick={p.onClose} disabled={p.busy}>
             {action('O-UI-CLOSE')} <kbd>C</kbd>
@@ -335,6 +370,36 @@ export function EventCard(p: EventCardProps) {
         </div>
       )}
     </section>
+  );
+}
+
+const ANSWERS: [TriageAnswer, string][] = [
+  ['YES', 'O-UI-YES'],
+  ['NO', 'O-UI-NO'],
+  ['UNKNOWN', 'O-UI-TRIAGE-UNKNOWN'],
+];
+/** T-108 (icerik-9) dört durum sorusu; varsayılan "bilinmiyor" (112 metnine yalnız bilinen yazılır). */
+function Triage({ value, onChange }: { value: StepTriage; onChange(v: StepTriage): void }) {
+  return (
+    <fieldset className="triage" data-testid="triage">
+      <legend>{t('O-UI-TRIAGE')}</legend>
+      {TRIAGE_KEYS.map((k) => (
+        <div key={k} className="triage-row" role="radiogroup" aria-label={t(`O-UI-TRIAGE-${k}`)}>
+          <span>{t(`O-UI-TRIAGE-${k}`)}</span>
+          {ANSWERS.map(([a, code]) => (
+            <label key={a} className="radio">
+              <input
+                type="radio"
+                name={`triage-${k}`}
+                checked={value[k] === a}
+                onChange={() => onChange({ ...value, [k]: a })}
+              />
+              {t(code)}
+            </label>
+          ))}
+        </div>
+      ))}
+    </fieldset>
   );
 }
 

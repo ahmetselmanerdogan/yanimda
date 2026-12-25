@@ -18,11 +18,22 @@ async function claimNew(page: Page, before: string[]) {
   return id;
 }
 
-async function closeWith(page: Page, outcome: string) {
+/** T-108: doğrudan 112'de gerekçe seçilir (1 ulaşılamadı, 2 acil doğrulandı, 3 yakını istedi). */
+async function escalate(page: Page, key: '1' | '2' | '3') {
+  await page.keyboard.press('Control+1');
+  const dlg = page.getByRole('dialog', { name: "Doğrudan 112'ye aktar" });
+  await expect(dlg).toBeVisible();
+  await page.keyboard.press(key);
+  await dlg.getByRole('button', { name: /112/ }).click();
+  await expect(dlg).toHaveCount(0);
+}
+
+async function closeWith(page: Page, outcome: string, note?: string) {
   await page.keyboard.press('c');
   const dialog = page.getByRole('dialog', { name: 'Olayı kapat' });
   const choice = dialog.getByLabel(outcome);
   if (!(await choice.isChecked())) await choice.check();
+  if (note) await dialog.getByLabel('Gerekçe (zorunlu)').fill(note);
   await dialog.getByRole('button', { name: 'Kapat' }).click();
   await expect(dialog).toHaveCount(0);
 }
@@ -48,6 +59,8 @@ test.describe('senaryolar', () => {
     await page.keyboard.press('2'); // telefon: cevap yok
     await expect(page.locator('.step.current .step-n')).toHaveText('3');
     await page.keyboard.press('1'); // 1. yakın: ulaşıldı
+    await expect(page.getByText('Kişinin yanında mı?')).toBeVisible();
+    await page.keyboard.press('e'); // T-108: yakını kişinin yanında
     await page.keyboard.press('2'); // → acil
     await expect(page.locator('.state')).toHaveText('Acil');
     await expect(page.locator('.step.current')).toContainText("112'yi ara");
@@ -108,10 +121,7 @@ test.describe('senaryolar', () => {
     await sendSignal(page, 'SOS');
     const id = await claimNew(page, before);
     await page.keyboard.press('a');
-    await page.keyboard.press('Control+1');
-    const dlg = page.getByRole('dialog', { name: "Doğrudan 112'ye aktar" });
-    await dlg.getByLabel('Gerekçe (zorunlu)').fill('sessiz hat, nefes sesi');
-    await dlg.getByLabel('Gerekçe (zorunlu)').press('Enter');
+    await escalate(page, '2');
     await expect(page.locator('.state')).toHaveText('Acil');
     await expect(page.locator('.step').nth(1)).toContainText('Atla');
     const read = page.getByRole('button', { name: 'Okundu olarak işaretle' });
@@ -170,7 +180,7 @@ test.describe('senaryolar', () => {
     await expect(medical).toContainText('A+');
     await expect(panel).toContainText('Bağdat Cd. No:1, Kadıköy, İstanbul');
     await expect(panel).toContainText('Anahtar saksıda');
-    await closeWith(page, 'Yanlış alarm');
+    await closeWith(page, 'Yanlış alarm', 'test: kişiyle görüşülmedi');
     await expect(page.locator(`.queue-row[data-event-id="${id}"]`)).toHaveCount(0);
   });
 });
@@ -189,9 +199,7 @@ test('eğitim modu: giriş ve ağ isteği yok, sahte olaylar yürütülür', asy
   await expect(page.locator('.state')).toHaveText('Üstlenildi');
   await page.keyboard.press('2');
   await expect(page.locator('.step.current .step-n')).toHaveText('2');
-  await page.keyboard.press('Control+1');
-  await page.getByLabel('Gerekçe (zorunlu)').fill('tatbikat');
-  await page.getByLabel('Gerekçe (zorunlu)').press('Enter');
+  await escalate(page, '1');
   await expect(page.locator('.script')).toContainText('Tatbikat kişisi');
   await page.locator('main').click({ position: { x: 5, y: 5 } });
   await page.keyboard.press('1');
@@ -236,9 +244,7 @@ test('T-052 112 adımı (eğitim modu): masa sabit hattı uyarısı, MANUEL etik
   await page.locator('main').click({ position: { x: 5, y: 5 } });
   await page.keyboard.press('Enter');
   await expect(page.locator('.state')).toHaveText('Üstlenildi');
-  await page.keyboard.press('Control+1');
-  await page.getByLabel('Gerekçe (zorunlu)').fill('tatbikat');
-  await page.getByLabel('Gerekçe (zorunlu)').press('Enter');
+  await escalate(page, '1');
   await expect(page.locator('.step.current')).toContainText("112'yi ara");
   await expect(page.locator('.step.current .badge-manual')).toHaveText('MANUEL');
   const desk = page.getByTestId('desk-112');
@@ -259,6 +265,10 @@ test('operatör durumu (eğitim modu): üst barda Müsait / Molada', async ({ pa
   const group = page.getByRole('group', { name: 'Durumum' });
   await expect(group.getByRole('button', { name: 'Müsait' })).toHaveAttribute('aria-pressed', 'true');
   await group.getByRole('button', { name: 'Molada' }).click();
+  const reason = page.getByRole('dialog', { name: 'Mola nedeni' });
+  await expect(reason.getByRole('button', { name: 'Molaya çık' })).toBeDisabled();
+  await reason.getByRole('radio').first().check();
+  await reason.getByRole('button', { name: 'Molaya çık' }).click();
   await expect(group.getByRole('button', { name: 'Molada' })).toHaveAttribute('aria-pressed', 'true');
   await expect(group.getByRole('button', { name: 'Müsait' })).toHaveAttribute('aria-pressed', 'false');
 });

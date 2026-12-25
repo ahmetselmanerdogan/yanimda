@@ -10,11 +10,29 @@ pnpm --filter @yanimda/console dev                      # http://localhost:5173
 ```
 
 Klavye: ↑ ↓ seç · Enter üstlen · A ara · 1 ulaşıldı (sonra 1 iyi / 2 acil / 3 devam) · 2 cevap yok · 3 meşgul ·
-4 yanlış numara · 5 atla (gerekçe) · N not · C kapat · Ctrl+1 doğrudan 112 · Esc vazgeç.
+4 yanlış numara · 5 atla (gerekçe) · N not · C kapat · D devret · Ctrl+1 doğrudan 112 (1/2/3 gerekçe) · Esc vazgeç.
+Yakın adımında "ulaşıldı"dan sonra E / H: kişinin yanında mı.
+
+## Kesinti ve vardiya davranışı (T-108)
+
+- **Bantlar:** `GET /v1/ops/status` 5 sn'de bir. Operatör yok, telefon yok, kimlik sunucusu yok, elde olay varken
+  bekleyen acil olay. Kapatılamaz; neden düzelince kalkar. Uç yoksa (eski API) çizilmez.
+- **Hoparlör testi:** oturumda bir kez, "Müsait" olmadan önce. Yapılmazsa 30 sn sonra mola (son müsait operatörse
+  sunucu Müsait tutar). Tarayıcı sesi askıya aldıysa "Sesi aç" bandı; sayfadaki ilk dokunuş ya da tuş sesi açar.
+- **Kimlik sunucusu yok:** ağ hatasında oturum 15 dk korunur (`lib/auth.ts`, API'nin `AUTH_GRACE_SEC` süresiyle aynı).
+  Reddedilen yenileme (`invalid_grant`) uzatılmaz.
+- **`/konsol?event=<id>`:** olayı seçer; bildirim ve amir panosu bu adresi açar. Açık sekmede sayfa yenilenmez: yenileme
+  süren görüşmeyi koparırdı.
+- **Çıkış:** elde açık olay varken önce devir ("Kuyruğa bırak ve çık").
 
 ## Eğitim modu (T-026)
 
 `http://localhost:5173/?training=1`: giriş yok, ağ isteği yok, yerel sahte olaylarla tatbikat. Üretim derlemesinde yoktur.
+
+## Tarayıcı testleri (yığın gerekmez)
+
+`PW_CHANNEL=chrome pnpm --filter @yanimda/console test:layout`: eğitim modunda düzen ve akış, taklit API ile eski ve yeni
+sunucu yanıtları (`e2e-layout/api.spec.ts`).
 
 ## Uçtan uca testler
 

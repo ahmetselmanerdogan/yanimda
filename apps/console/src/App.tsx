@@ -156,6 +156,7 @@ function LiveApp() {
         onBack={() => go('console')}
         onLogout={logout}
         onAdmin={() => go('admin')}
+        me={p.sub}
         onOpenEvent={(id) => openPath(`${CONSOLE_PATH}?event=${encodeURIComponent(id)}`)}
       />
     );

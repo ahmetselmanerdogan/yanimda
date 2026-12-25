@@ -40,6 +40,9 @@ test('operatör kendi durumunu seçer (PUT /v1/operators/me/status); yenileyince
     (r) => r.url().endsWith('/v1/operators/me/status') && r.request().method() === 'PUT',
   );
   await group.getByRole('button', { name: 'Molada' }).click();
+  const reason = page.getByRole('dialog', { name: 'Mola nedeni' });
+  await reason.getByRole('radio').first().check(); // T-108: molada neden zorunlu
+  await reason.getByRole('button', { name: 'Molaya çık' }).click();
   expect((await put).status()).toBe(200);
   await expect(group.getByRole('button', { name: 'Molada' })).toHaveAttribute('aria-pressed', 'true');
   await page.reload();
