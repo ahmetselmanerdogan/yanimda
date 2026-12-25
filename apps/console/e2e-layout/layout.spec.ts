@@ -105,3 +105,65 @@ test('PWA: manifest, simge ve service worker yayınlanır; API önbellek dışı
   const sw = await (await request.get('/sw.js')).text();
   expect(sw).toContain('/^\\/v1\\//');
 });
+
+test('T-108: değerlendirme, 112 gerekçesi, devir ve kapanış gerekçesi her boyutta sığar ve erişilebilir', async ({
+  page,
+}, info) => {
+  if (info.project.name === 'telefon') await page.locator('.queue-row').first().tap();
+  else await page.locator('.queue-row').first().click();
+  await page.getByRole('button', { name: /Üstlen/ }).click();
+  await expect(page.locator('.state')).toHaveText('Üstlenildi');
+
+  // Cihaz adımında konuşan kişinin kendisidir: "yanında mı" sorulmaz; yakın adımında sorulmadan "Kişi iyi" denemez.
+  const steps = page.locator('.step-actions');
+  await steps.getByRole('button', { name: /^Ulaşıldı/ }).click();
+  const assess = page.getByRole('group', { name: 'Ulaşıldı. Kişinin durumu?' });
+  await expect(assess).toBeVisible();
+  await expect(assess.getByText('Kişinin yanında mı?')).toHaveCount(0);
+  await expect(assess.getByRole('radiogroup', { name: 'Nefes alıyor mu?' })).toBeVisible();
+  expect(await noHorizontalScroll(page)).toBeLessThanOrEqual(0);
+  await axe(page);
+  await page.keyboard.press('Escape');
+  while (!(await page.locator('.step.current').innerText()).includes('yakını ara')) {
+    const n = await page.locator('.step.current .step-n').innerText();
+    await steps.getByRole('button', { name: /^Cevap yok/ }).click();
+    await expect(page.locator('.step.current .step-n')).not.toHaveText(n);
+  }
+  await steps.getByRole('button', { name: /^Ulaşıldı/ }).click();
+  await expect(assess.getByRole('button', { name: /Kişi iyi/ })).toBeDisabled();
+  await assess
+    .getByRole('group', { name: 'Kişinin yanında mı?' })
+    .getByRole('radio', { name: /^Hayır/ })
+    .check();
+  await expect(assess.getByRole('button', { name: /Kişi iyi/ })).toBeEnabled();
+  await page.keyboard.press('Escape');
+
+  for (const [button, name] of [
+    [/^Devret/, 'Olayı devret'],
+    [/^112'ye aktar/, "Doğrudan 112'ye aktar"],
+  ] as const) {
+    await page.getByRole('button', { name: button }).click();
+    await expect(page.getByRole('dialog', { name })).toBeVisible();
+    await expect(page.getByRole('dialog', { name }).locator('button[type="submit"]')).toBeDisabled();
+    await axe(page);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+
+  // Kişiyle görüşülmeden "yanlış alarm": gerekçe olmadan kapatılamaz.
+  await page.getByRole('button', { name: /^Kapat/ }).click();
+  const close = page.getByRole('dialog', { name: 'Olayı kapat' });
+  await close.getByRole('radio', { name: 'Yanlış alarm' }).check();
+  await expect(close.getByRole('button', { name: 'Kapat' })).toBeDisabled();
+  await axe(page);
+  await close.getByLabel(/^Gerekçe/).fill('tatbikat');
+  await close.getByRole('button', { name: 'Kapat' }).click();
+  await expect(close).toHaveCount(0);
+});
+
+test('T-108: bildirimden gelen ?event= olayı seçer ve adres temizlenir', async ({ page }) => {
+  const id = await page.locator('.queue-row').nth(1).getAttribute('data-event-id');
+  await page.goto(`/?training=1&event=${id}`);
+  await expect(page.locator(`.queue-row[data-event-id="${id}"]`)).toHaveClass(/active/);
+  await expect(page).toHaveURL(/\?training=1$/);
+});

@@ -56,19 +56,40 @@ self.addEventListener('push', (e) => {
       tag: d.tag || 'yanimda',
       icon: '/icon.svg',
       badge: '/icon.svg',
+      // Acil: operatör kapatana dek ekranda kalır, aynı etiketle gelen yeni uyarı yeniden ses çıkarır.
       requireInteraction: !!d.urgent,
+      renotify: !!d.urgent,
       data: { url: d.url || '/supervisor' },
     }),
   );
 });
+/** Yalnız kendi adresimiz; yoksa pano. */
+const ownUrl = (raw) => {
+  try {
+    const u = new URL(raw || '/', self.location.origin);
+    return u.origin === self.location.origin ? u.pathname + u.search : '/';
+  } catch {
+    return '/';
+  }
+};
+/** Açık sekme adresi kendisi açar (yenileme süren görüşmeyi koparır); 1 sn'de yanıt yoksa sekme yönlendirilir. */
+const openIn = (w, url) =>
+  new Promise((done) => {
+    const ch = new MessageChannel();
+    const timer = setTimeout(() => done(w.navigate(url).then((x) => x && x.focus())), 1000);
+    ch.port1.onmessage = () => {
+      clearTimeout(timer);
+      done(w.focus());
+    };
+    w.postMessage({ type: 'open', url }, [ch.port2]);
+  });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const url = (e.notification.data && e.notification.data.url) || '/';
+  const url = ownUrl(e.notification.data && e.notification.data.url);
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((ws) => {
-      const w = ws.find((x) => 'focus' in x);
-      if (w) return w.navigate(url).then((x) => x && x.focus());
-      return self.clients.openWindow(url);
+      const w = ws.find((x) => x.focused) || ws.find((x) => 'focus' in x);
+      return w ? openIn(w, url) : self.clients.openWindow(url);
     }),
   );
 });

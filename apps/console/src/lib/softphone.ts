@@ -1,4 +1,4 @@
-import { ApiError, type VoiceToken } from './api';
+import { ApiError, type CallerRole, type VoiceToken } from './api';
 
 /**
  * T-051 konsol yazılım telefonu. Model tıkla-ara köprüsü (T-050): operatör "Ara"ya basınca sunucu önce operatörün
@@ -24,7 +24,10 @@ export interface IncomingSos {
   inboundId: string;
   /** Arayanın açık olayı (rehberdeki saat/telefon numarasıyla eşleştiyse). */
   eventId: string | null;
+  /** T-108: rehberde eşleşen arayanın rolü; eşleşmediyse (ya da eski sunucuda) null. */
+  callerRole: CallerRole | null;
 }
+const CALLER_ROLES: readonly CallerRole[] = ['ELDER', 'CONTACT', 'NEIGHBOR', 'KEY_HOLDER'];
 
 export interface PhoneSnapshot {
   device: DeviceState;
@@ -34,6 +37,8 @@ export interface PhoneSnapshot {
   incoming?: IncomingSos | null;
   /** Süren bağlantı gelen SOS araması. */
   inbound?: boolean;
+  /** O aramanın kaydı; görüşme bitince düşer (cevapsız biten zilin kaydı burada hiç durmaz). */
+  caller?: IncomingSos | null;
 }
 
 export interface Softphone {
@@ -134,7 +139,7 @@ class Phone implements Softphone {
     this.ringing = undefined;
     this.call = c;
     c.accept();
-    this.set({ incoming: null, connected: true, inbound: true });
+    this.set({ incoming: null, connected: true, inbound: true, caller: this.state.incoming ?? null });
   }
   reject() {
     const c = this.ringing;
@@ -185,7 +190,7 @@ class Phone implements Softphone {
           }
           if (this.call === call) {
             this.call = undefined;
-            this.set({ connected: false, inbound: false });
+            this.set({ connected: false, inbound: false, caller: null });
           }
         };
         call.on('disconnect', end);
@@ -194,12 +199,19 @@ class Phone implements Softphone {
         call.on('error', end);
         if (inboundId) {
           this.ringing = call;
-          this.set({ incoming: { inboundId, eventId: call.customParameters?.get('eventId') ?? null } });
+          const role = call.customParameters?.get('callerRole');
+          this.set({
+            incoming: {
+              inboundId,
+              eventId: call.customParameters?.get('eventId') || null,
+              callerRole: CALLER_ROLES.find((r) => r === role) ?? null,
+            },
+          });
           return;
         }
         this.call = call;
         call.accept();
-        this.set({ connected: true, inbound: false });
+        this.set({ connected: true, inbound: false, caller: null });
       });
       await dev.register();
     } catch {

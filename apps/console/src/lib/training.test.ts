@@ -26,7 +26,7 @@ describe('eğitim modu (T-026)', () => {
     await expect(sim.api.result(id, 3, { result: 'NO_ANSWER' })).rejects.toMatchObject({ status: 409 });
     await expect(sim.api.result(id, 1, { result: 'SKIPPED' })).rejects.toMatchObject({ status: 400 });
     expect((await sim.api.result(id, 1, { result: 'NO_ANSWER' })).chain!.current).toBe(2);
-    const e = await sim.api.escalate(id, 'sessiz hat');
+    const e = await sim.api.escalate(id, 'EMERGENCY_CONFIRMED');
     expect(e.event.state).toBe('CONFIRMED_EMERGENCY');
     expect(e.chain!.current).toBe(4);
     expect((await sim.api.dispatchScript(id)).text).toContain('Tatbikat kişisi 1');

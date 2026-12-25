@@ -37,6 +37,15 @@ export function slaOf(
   return s;
 }
 
+/** Alarmın cihazdan geç geldiği sınır (sn): basılma / algılanma ile alım arası bundan uzunsa söylenir. */
+const DELAYED_SEC = 60;
+
+/** T-108: alarm geç geldiyse kaç dakika önce basıldığı / algılandığı (şimdiye göre); zamanında geldiyse null. */
+export function delayedMin(x: { createdAt: string; signalAt?: string | null }, now: number): number | null {
+  if (!x.signalAt || (Date.parse(x.createdAt) - Date.parse(x.signalAt)) / 1000 <= DELAYED_SEC) return null;
+  return Math.max(1, Math.floor((now - Date.parse(x.signalAt)) / 60_000));
+}
+
 /** 75 sn → "1:15"; negatif değer için başta "−". */
 export function clock(totalSec: number): string {
   const neg = totalSec < 0;

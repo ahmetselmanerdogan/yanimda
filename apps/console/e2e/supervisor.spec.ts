@@ -16,7 +16,7 @@ const tokenOf = (page: Page) =>
     return k ? (JSON.parse(sessionStorage.getItem(k)!) as { access_token: string }).access_token : '';
   });
 
-test('ihlal 5 sn içinde listede; taşma bayrağı aç/kapat', async ({ page }) => {
+test('ihlal 5 sn içinde listede; uyarılar en üstte', async ({ page }) => {
   test.setTimeout(150_000);
   await login(page, 'supervisor1');
   await page.getByRole('button', { name: 'Amir panosu' }).click();
@@ -56,16 +56,18 @@ test('ihlal 5 sn içinde listede; taşma bayrağı aç/kapat', async ({ page }) 
   await expect(row).toContainText('Üstlenme > 10 sn');
   await expect(row).toContainText('Sürüyor');
 
-  const overflow = page.getByTestId('overflow');
-  await overflow.getByRole('button', { name: 'Aç' }).click();
-  await expect(overflow).toContainText('Açık');
-  await overflow.getByRole('button', { name: 'Kapat' }).click();
-  await expect(overflow).toContainText('Kapalı');
+  // T-108: uyarılar panonun en üstünde; çalışmayan taşma döşemesi gösterilmez.
+  await expect(page.locator('main.sup-grid > section').first()).toHaveAttribute('data-testid', 'alerts');
+  await expect(page.getByTestId('overflow')).toHaveCount(0);
 
   // Temizlik: olayı üstlenip yanlış alarm olarak kapat (sonraki senaryolar boş kuyrukla başlasın).
   const ev = `/v1/events/${item!.eventId}`;
   expect((await page.request.post(`${ev}/claim`, { headers })).status()).toBe(200);
-  expect((await page.request.post(`${ev}/close`, { headers, data: { outcome: 'FALSE_ALARM' } })).status()).toBe(204);
+  expect(
+    (
+      await page.request.post(`${ev}/close`, { headers, data: { outcome: 'FALSE_ALARM', note: 'e2e temizlik' } })
+    ).status(),
+  ).toBe(204);
   await expect(row).not.toContainText('Sürüyor', { timeout: 10_000 });
 
   await page.getByRole('button', { name: 'Konsola dön' }).click();
@@ -97,7 +99,10 @@ test('otomatik atama: amir açar; SOS konsolu açık operatöre atanır, geri sa
       if (i.state !== 'OPERATOR_QUEUE' && !mine) continue;
       const ev = `/v1/events/${i.eventId}`;
       if (!mine) expect((await op.request.post(`${ev}/claim`, { headers: opHeaders })).status()).toBe(200);
-      const r = await op.request.post(`${ev}/close`, { headers: opHeaders, data: { outcome: 'FALSE_ALARM' } });
+      const r = await op.request.post(`${ev}/close`, {
+        headers: opHeaders,
+        data: { outcome: 'FALSE_ALARM', note: 'e2e temizlik' },
+      });
       expect(r.status()).toBe(204);
     }
 
@@ -133,7 +138,10 @@ test('otomatik atama: amir açar; SOS konsolu açık operatöre atanır, geri sa
     await expect.poll(accepted, { timeout: 10_000 }).toBe(acceptedBefore + 1);
 
     // Temizlik: operatör olayı yanlış alarm olarak kapatır.
-    const r = await op.request.post(`/v1/events/${id}/close`, { headers: opHeaders, data: { outcome: 'FALSE_ALARM' } });
+    const r = await op.request.post(`/v1/events/${id}/close`, {
+      headers: opHeaders,
+      data: { outcome: 'FALSE_ALARM', note: 'e2e temizlik' },
+    });
     expect(r.status()).toBe(204);
     await expect(op.locator(`.queue-row[data-event-id="${id}"]`)).toHaveCount(0);
   } finally {

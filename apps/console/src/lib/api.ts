@@ -1,5 +1,6 @@
 import type {
   AdminCoverageMetrics,
+  ChainStep,
   ChainView,
   CoverageView,
   EventState,
@@ -39,6 +40,10 @@ export interface QueueItem {
   headOfQueue?: boolean;
   /** 0039 otomatik atama: `lockedBy` bu ana kadar kabul etmezse olay kuyruğa döner. */
   offerUntil?: string | null;
+  /** T-108: 112 son sınırı (kuyruk satırında geri sayım); eski API'de yok. */
+  call112DeadlineAt?: string | null;
+  /** T-108: alarmın cihazdaki anı; alım (createdAt) gecikmişse satırda gösterilir. */
+  signalAt?: string | null;
   person: { displayName: string; age: number | null } | null;
 }
 
@@ -76,6 +81,10 @@ export interface EventRecord {
   sourceDeviceIds?: string[];
   cancelledByDeviceId?: string;
   transitions: Transition[];
+  /** T-108: alarmın cihazdaki anı. */
+  signalAt?: string | null;
+  /** T-108: sunucunun olaya düştüğü notlar (katalog kodu, ör. geç gelen "İyiyim"). */
+  notes?: { code: string; at: string }[] | null;
 }
 
 /** T-040 olay anında kişi kartı: yalnız olayı yürüten operatöre; tıbbi özet burada çözülür (sunucu audit'e yazar). */
@@ -124,12 +133,63 @@ export interface VoiceToken {
 }
 export const CALL_ACTIVE: CallStatus[] = ['queued', 'ringing', 'in-progress'];
 
+/** T-108: dört soru ("beni duyuyor musunuz" …) cevabı. */
+export type TriageAnswer = 'YES' | 'NO' | 'UNKNOWN';
+export const TRIAGE_KEYS = ['conscious', 'breathing', 'bleedingOrPain', 'fell'] as const;
+export type StepTriage = Record<(typeof TRIAGE_KEYS)[number], TriageAnswer>;
+/** T-108: adımda aranacak kişi (numarasız); yalnız olayı yürüten operatöre. */
+export interface StepParty {
+  name: string | null;
+  relation: string | null;
+  hasKey: boolean;
+  arrivalMin: number | null;
+}
+/** Sözleşmedeki adım + T-108 alanları (hepsi isteğe bağlı: eski API vermez). */
+interface StepExtra {
+  party?: StepParty | null;
+  withPerson?: boolean;
+  reopenedAt?: string;
+  triage?: StepTriage;
+}
+export type StepView = Omit<ChainStep, keyof StepExtra> & StepExtra;
+export type ChainViewX = Omit<ChainView, 'steps'> & { steps: StepView[] };
+
+export interface EventLocation {
+  state: 'HOME' | 'AWAY' | 'UNKNOWN';
+  distanceM: number | null;
+  accuracyM: number | null;
+  ageMin: number | null;
+  lat: number;
+  lon: number;
+}
+export interface PersonFlags {
+  noAddress: boolean;
+  noContacts: boolean;
+  outOfProvince: boolean;
+  city: string | null;
+  directNumber: string | null;
+}
+export interface TimelineItem {
+  at: string;
+  from: EventState | null;
+  to: EventState;
+  /** SYSTEM, USER, FAMILY ya da operatör kimliği. */
+  actor: string;
+  note: string | null;
+}
+
 export interface EventWithChain {
   event: EventRecord;
-  chain: ChainView | null;
+  chain: ChainViewX | null;
   calls?: CallView[];
   /** T-087/T-088: 112 son sınırı, "2 cihaz", olası acil durum, Apple akışı. */
   ladder?: LadderView;
+  // T-108 operatör kartı; eski API'de yok, ekran o bölümü çizmez.
+  location?: EventLocation | null;
+  personFlags?: PersonFlags;
+  hold?: { reason: 'TRAVEL' | 'HOSPITAL'; until: string } | null;
+  subscription?: { status: string | null; protectionActive: boolean } | null;
+  timeline?: TimelineItem[];
 }
 
 export type CloseOutcome = 'OK' | 'EMERGENCY' | 'FALSE_ALARM' | 'TEST' | 'UNREACHABLE';
@@ -138,6 +198,23 @@ export interface StepResultBody {
   assessment?: StepAssessment;
   note?: string;
   reason?: string;
+  /** T-108: yakın / komşu / anahtar sahibi kişinin yanında; "iyi" ancak o zaman teyittir. */
+  withPerson?: boolean;
+  triage?: StepTriage;
+}
+
+/** T-108: 112'ye doğrudan aktarma gerekçesi (zorunlu). */
+export const ESCALATE_REASONS = ['UNREACHABLE', 'EMERGENCY_CONFIRMED', 'CONTACT_REQUESTED'] as const;
+export type EscalateReason = (typeof ESCALATE_REASONS)[number];
+/** T-108: numara gösterme gerekçesi (denetlenir). */
+export const REVEAL_REASONS = ['CPAAS_DOWN', 'ASKED_BY_112', 'CALL_FAILED', 'OTHER'] as const;
+export type RevealReason = (typeof REVEAL_REASONS)[number];
+/** T-108: kapanışta aileye bırakılan özet. */
+export const SUMMARY_CODES = ['F-SUM-OK', 'F-SUM-112', 'F-SUM-FALSE', 'F-SUM-UNREACHABLE'] as const;
+export type SummaryCode = (typeof SUMMARY_CODES)[number];
+export interface FamilySummary {
+  code: SummaryCode;
+  note?: string;
 }
 
 export interface DispatchScript {
@@ -145,6 +222,31 @@ export interface DispatchScript {
   code: string;
   fields: Record<string, string>;
   text: string;
+  /** T-108: söylenecek sırayla satırlar; eski API'de yok (`text` gösterilir). */
+  lines?: { key: string; text: string }[];
+}
+
+/** T-108 `GET /v1/ops/status`: kalıcı bantlar (5 sn'de bir). */
+export interface OpsStatus {
+  operatorsAvailable: number;
+  waitingP1: number;
+  cpaas: 'up' | 'down' | 'unknown';
+  auth: 'ok' | 'grace';
+}
+export const BREAK_REASONS = ['MEAL', 'TRAINING', 'TECH'] as const;
+export type BreakReason = (typeof BREAK_REASONS)[number];
+/** T-108: gelen aramanın sahibi (rehberde eşleştiyse). */
+export type CallerRole = 'ELDER' | 'CONTACT' | 'NEIGHBOR' | 'KEY_HOLDER';
+export interface PersonHit {
+  personId: string;
+  name: string;
+  district: string | null;
+  phoneMasked: string | null;
+}
+export interface MissedCall {
+  id: string;
+  at: string;
+  waitedSec: number;
 }
 
 /** T-074 amir panosu (`GET /v1/supervisor/dashboard`; canlıda WS `dashboard` mesajı, 5 sn). */
@@ -220,6 +322,8 @@ export interface SupervisorDashboard {
   sla: { claimSec: number; firstCallSec: number };
   overflow: { enabled: boolean; changedAt: string | null; changedBy: string | null };
   autoAssign: AutoAssignState;
+  /** T-108: kayıtlı nöbetçi numarası sayısı (numara hiç dönmez); eski API'de yok. */
+  oncall?: { phones: number };
   inbound: {
     queued: number;
     ringing: number;
@@ -230,6 +334,7 @@ export interface SupervisorDashboard {
       eventId: string | null;
       person: string | null;
       operatorId: string | null;
+      callerRole?: CallerRole | null;
       waitSec: number;
     }[];
   };
@@ -380,12 +485,16 @@ export interface WellnessCheck {
 export interface SupervisorAlertView {
   id: string;
   code: string;
-  eventId: string;
+  /** Olaya bağlı olmayan uyarıda null; ortak uyarısında `partner:<kod>`. */
+  eventId: string | null;
   eventType: string;
   operatorId: string | null;
   at: string;
   ackedAt: string | null;
   ackedBy: string | null;
+  /** T-108: neden düzelene kadar açık kalır, "Gördüm" ile kapanmaz. */
+  persistent?: boolean;
+  resolvedAt?: string | null;
 }
 
 export interface AdminCase {
@@ -493,8 +602,13 @@ export class ApiError extends Error {
  * O-UI-NETWORK.
  */
 export function errorText(e: unknown): string {
+  if (isUnsupported(e)) return t('O-UI-UNSUPPORTED');
   return e instanceof ApiError ? e.message : t('O-UI-NETWORK');
 }
+
+/** Eski sunucu: uç henüz yok (Express/Nest 404'ü katalog kodu taşımaz). */
+export const isUnsupported = (e: unknown) =>
+  e instanceof ApiError && e.status === 404 && !e.code && /^Cannot [A-Z]+ /.test(e.detail);
 
 /** RFC 7807 problem+json → ApiError (katalog `code`, `detail`); gövde JSON değilse durum kodu. */
 export async function problemError(r: Response): Promise<ApiError> {
@@ -517,7 +631,7 @@ export function createApi(token: TokenSource, base: string = runtimeConfig().api
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     if (!r.ok) throw await problemError(r);
-    return (r.status === 204 ? undefined : await r.json()) as T;
+    return (r.status === 204 || r.status === 202 ? undefined : await r.json()) as T; // 202: gövdesiz
   }
   const ev = (id: string) => `/events/${encodeURIComponent(id)}`;
   const tc = (callId: string) => `/telephony/calls/${encodeURIComponent(callId)}`;
@@ -530,20 +644,52 @@ export function createApi(token: TokenSource, base: string = runtimeConfig().api
     scriptRead: (id: string, n: number) => req<EventWithChain>('POST', `${ev(id)}/chain/steps/${n}/script-read`),
     result: (id: string, n: number, b: StepResultBody) =>
       req<EventWithChain>('POST', `${ev(id)}/chain/steps/${n}/result`, b),
-    escalate: (id: string, reason: string) => req<EventWithChain>('POST', `${ev(id)}/escalate-112`, { reason }),
+    escalate: (id: string, reason: EscalateReason) => req<EventWithChain>('POST', `${ev(id)}/escalate-112`, { reason }),
     dispatchScript: (id: string) => req<DispatchScript>('GET', `${ev(id)}/script?kind=dispatch112`),
     personCard: (id: string) => req<PersonCard | null>('GET', `${ev(id)}/person`),
-    close: (id: string, outcome: CloseOutcome, note?: string, followUpAfterHours?: number, notified112?: boolean) =>
+    close: (
+      id: string,
+      outcome: CloseOutcome,
+      note?: string,
+      followUpAfterHours?: number,
+      notified112?: boolean,
+      familySummary?: FamilySummary,
+    ) =>
       req<void>('POST', `${ev(id)}/close`, {
         outcome,
         ...(note ? { note } : {}),
         ...(followUpAfterHours ? { followUpAfterHours } : {}),
         ...(notified112 !== undefined ? { notified112 } : {}),
+        ...(familySummary ? { familySummary } : {}),
       }),
+    // ---- T-108 ----
+    opsStatus: () => req<OpsStatus>('GET', '/ops/status'),
+    /** Kendi olayını devret: operatöre teklif ya da (null) kuyruğa. */
+    handover: (id: string, toOperatorId: string | null, note: string) =>
+      req<void>('POST', `${ev(id)}/handover`, { toOperatorId, note }),
+    /** Adımın numarası; gösterim denetlenir, konsolda saklanmaz. */
+    revealNumber: (id: string, n: number, reason: RevealReason, note?: string) =>
+      req<{ number: string; expiresInSec: number }>('POST', `${ev(id)}/chain/steps/${n}/reveal-number`, {
+        reason,
+        ...(note ? { note } : {}),
+      }),
+    reopenStep: (id: string, n: number, reason: string) =>
+      req<EventWithChain>('POST', `${ev(id)}/chain/steps/${n}/reopen`, { reason }),
+    /** Kişi arama gövdeyle gider: ad ve numara adrese (günlüğe) düşmez. */
+    searchPersons: (q: string, inboundId: string) =>
+      req<{ items: PersonHit[] }>('POST', '/operator/persons/search', { q, inboundId }),
+    manualEvent: (personId: string, type: 'SOS' | 'FALL', reason: string) =>
+      req<{ eventId: string }>('POST', '/events/manual', { personId, type, reason }),
+    missedCalls: () => req<{ items: MissedCall[] }>('GET', '/telephony/inbound/missed'),
+    callbackMissed: (id: string) => req<void>('POST', `/telephony/inbound/${encodeURIComponent(id)}/callback`),
+    assignEvent: (id: string, operatorId: string) =>
+      req<void>('POST', `/supervisor/events/${encodeURIComponent(id)}/assign`, { operatorId }),
+    setOncall: (phone: string | null) => req<void>('PUT', '/supervisor/oncall', { phone }),
     telephonyToken: () => req<VoiceToken>('GET', '/telephony/token'),
     telephonyConfig: () => req<TelephonyConfig>('GET', '/telephony/config'),
     myStatus: () => req<MyStatus>('GET', '/operators/me'),
-    setMyStatus: (status: SelfStatus) => req<MyStatus>('PUT', '/operators/me/status', { status }),
+    setMyStatus: (status: SelfStatus, reason?: BreakReason) =>
+      req<MyStatus>('PUT', '/operators/me/status', { status, ...(reason ? { reason } : {}) }),
     hold: (callId: string, on: boolean) => req<CallView>('POST', `${tc(callId)}/hold`, { on }),
     conference: (callId: string, contactIndex = 1) =>
       req<CallView>('POST', `${tc(callId)}/conference`, { contactIndex }),

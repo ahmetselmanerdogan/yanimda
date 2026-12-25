@@ -26,6 +26,13 @@ export function nextStages(cur: DispatchStage): DispatchStage[] {
  * 112 süreci paneli: aşama zaman çizelgesi, sıradaki aşama düğmeleri, vaka no / tahmini varış / hastane / not ve
  * bilgi kaynağı. Olay kapalıyken de (amir panosu) güncellenir; 15 sn'de bir yenilenir.
  */
+/** Vakanın kapanması için girilmesi gereken aşamalar (arandı, olay yerinde, hastanede, kapandı); ötekiler "diğer". */
+const MAIN_STAGES: DispatchStage[] = ['NOTIFIED', 'ON_SCENE', 'AT_HOSPITAL', 'COMPLETED'];
+export const splitStages = (cur: DispatchStage): { main: DispatchStage[]; other: DispatchStage[] } => {
+  const next = nextStages(cur);
+  return { main: next.filter((s) => MAIN_STAGES.includes(s)), other: next.filter((s) => !MAIN_STAGES.includes(s)) };
+};
+
 /** 112 varış süresi girişi: yalnız rakam, sözleşme sınırı 0–600 dk (openapi updateDispatch.etaMin). */
 export function etaInput(raw: string): string {
   const d = raw.replace(/\D/g, '').slice(0, 4);
@@ -89,7 +96,7 @@ export function DispatchPanel({
       setBusy(false);
     }
   };
-  const next = nextStages(v.status);
+  const { main, other } = splitStages(v.status);
   return (
     <section className="dispatch" aria-labelledby={`dispatch-${eventId}`} data-testid="dispatch">
       <h2 id={`dispatch-${eventId}`}>
@@ -129,11 +136,11 @@ export function DispatchPanel({
       {v.open && (
         <>
           <div className="row dispatch-next">
-            {next.map((s) => (
+            {main.map((s) => (
               <button
                 key={s}
                 type="button"
-                className={s === 'CANCELLED' ? 'danger' : s === next[0] ? 'primary' : ''}
+                className={s === main[0] ? 'primary' : ''}
                 disabled={busy}
                 onClick={() => void save(s)}
               >
@@ -141,6 +148,24 @@ export function DispatchPanel({
               </button>
             ))}
           </div>
+          {other.length > 0 && (
+            <details className="dispatch-other">
+              <summary>{t('O-UI-DISPATCH-OTHER')}</summary>
+              <div className="row dispatch-next">
+                {other.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    className={s === 'CANCELLED' ? 'danger' : ''}
+                    disabled={busy}
+                    onClick={() => void save(s)}
+                  >
+                    {t(`O-DISPATCH-STAGE-${s}`)}
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
           <div className="dispatch-fields">
             <label>
               {t('O-UI-DISPATCH-CASE')}

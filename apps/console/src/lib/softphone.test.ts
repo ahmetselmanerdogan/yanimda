@@ -153,25 +153,41 @@ describe('yazılım telefonu', () => {
       return call;
     };
 
-    const a = ring({ inboundId: 'in-1', eventId: 'ev-1' });
+    const a = ring({ inboundId: 'in-1', eventId: 'ev-1', callerRole: 'CONTACT' });
     expect(a.accept).not.toHaveBeenCalled();
-    expect(state()).toMatchObject({ connected: false, incoming: { inboundId: 'in-1', eventId: 'ev-1' } });
+    expect(state()).toMatchObject({
+      connected: false,
+      incoming: { inboundId: 'in-1', eventId: 'ev-1', callerRole: 'CONTACT' },
+    });
     p.accept();
     expect(a.accept).toHaveBeenCalled();
-    expect(state()).toMatchObject({ connected: true, inbound: true, incoming: null });
+    expect(state()).toMatchObject({ connected: true, inbound: true, incoming: null, caller: { inboundId: 'in-1' } });
+    // Görüşürken çalıp cevapsız biten ikinci arama, süren görüşmenin arayanını değiştirmez.
+    const second = ring({ inboundId: 'in-9', eventId: 'ev-9' });
+    second.handlers.get('cancel')!();
+    expect(state()).toMatchObject({ connected: true, incoming: null, caller: { inboundId: 'in-1' } });
     a.handlers.get('disconnect')!();
-    expect(state()).toMatchObject({ connected: false, inbound: false });
+    expect(state()).toMatchObject({ connected: false, inbound: false, caller: null });
 
     const b = ring({ inboundId: 'in-2' });
-    expect(state().incoming).toEqual({ inboundId: 'in-2', eventId: null });
+    expect(state().incoming).toEqual({ inboundId: 'in-2', eventId: null, callerRole: null });
     p.reject();
     expect(b.reject).toHaveBeenCalled();
     expect(state().incoming).toBeNull();
+    expect(state().caller).toBeNull(); // cevaplanmayan arama iz bırakmaz
 
     // Arayan kapattı ya da süre doldu (sıradaki operatöre geçti): çalma susar.
-    const c = ring({ inboundId: 'in-3' });
+    const c = ring({ inboundId: 'in-3', callerRole: 'BILINMEYEN' });
+    expect(state().incoming?.callerRole).toBeNull();
     expect(state().incoming?.inboundId).toBe('in-3');
     c.handlers.get('cancel')!();
     expect(state().incoming).toBeNull();
+    dev!.handlers.get('incoming')!({
+      accept: vi.fn(),
+      disconnect: vi.fn(),
+      reject: vi.fn(),
+      on: vi.fn(),
+    } as VoiceCall); // sonraki giden arama
+    expect(state()).toMatchObject({ connected: true, inbound: false, caller: null });
   });
 });

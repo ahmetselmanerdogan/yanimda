@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 import { CoverageMetricsView } from './components/CoverageBoard';
 import { DispatchPanel } from './components/Dispatch';
+import { useLogoutGuard } from './components/LogoutGuard';
 import {
   type AdminAnalytics,
   type AdminCall,
@@ -40,15 +41,18 @@ export const mins = (v: number | null | undefined) =>
 export function AdminBoard({
   backend,
   operatorName,
+  me,
   onBack,
   onLogout,
 }: {
   backend: Backend;
   operatorName: string;
+  me: string;
   onBack(): void;
   onLogout(): void;
 }) {
   const api = backend.api;
+  const guard = useLogoutGuard({ api, me, onLogout });
   const [tab, setTab] = useState<Tab>('overview');
   const [days, setDays] = useState(7);
   const [error, setError] = useState<string | null>(null);
@@ -74,10 +78,11 @@ export function AdminBoard({
           {t('O-UI-SUP-BACK')}
         </button>
         <span className="operator">{operatorName}</span>
-        <button type="button" onClick={onLogout}>
+        <button type="button" onClick={guard.logout}>
           {t('O-UI-LOGOUT')}
         </button>
       </header>
+      {guard.dialog}
       <nav className="admin-tabs" aria-label={t('O-UI-ADM-TITLE')}>
         {TABS.map((x) => (
           <button

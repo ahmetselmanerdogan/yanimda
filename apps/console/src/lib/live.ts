@@ -5,7 +5,17 @@ export type ServerMessage =
   | { type: 'snapshot'; items: QueueItem[]; total: number }
   | { type: 'upsert'; item: QueueItem; alarm?: string }
   | { type: 'remove'; eventId: string }
-  | { type: 'alert'; alert: { code: string; eventId: string; eventType: string; operatorId?: string; at: string } }
+  | {
+      type: 'alert';
+      alert: {
+        code: string;
+        eventId: string | null;
+        eventType: string;
+        operatorId?: string;
+        at: string;
+        persistent?: boolean;
+      };
+    }
   | { type: 'dashboard'; dashboard: SupervisorDashboard }
   | { type: 'inbound'; queued: number; oldestQueuedSec: number | null }
   /** Kuyruk değişmedi, bağlantı canlı (5 sn'de bir). */

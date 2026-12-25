@@ -1,4 +1,4 @@
-import type { ChainStep, CoverageView, EventState, EventType, StepTarget } from '@yanimda/contracts';
+import type { CoverageView, EventState, EventType, StepTarget } from '@yanimda/contracts';
 
 import {
   type Api,
@@ -13,6 +13,7 @@ import {
   type PersonCard,
   type QueueItem,
   type StepResultBody,
+  type StepView,
 } from './api';
 import type { Backend } from './backend';
 import { t } from './i18n';
@@ -44,9 +45,10 @@ export const DRILL_CHAINS: Partial<Record<EventType, string[]>> = {
   INACTIVITY: ['CALL_WATCH', 'CALL_PHONE', 'CALL_CONTACT:1', 'CALL_NEIGHBOR', 'CALL_112'],
 };
 const PRIORITY: Partial<Record<EventType, number>> = { SOS: 1, FALL: 1, INACTIVITY: 2 };
+const CONTACTS = new Set<StepTarget>(['CONTACT', 'NEIGHBOR', 'KEY_HOLDER']);
 const OPEN: EventState[] = ['OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH'];
 
-const step = (entry: string, n: number): ChainStep => {
+const step = (entry: string, n: number): StepView => {
   const [kind, idx] = entry.split(':') as [string, string | undefined];
   const k = STEP[kind]!;
   return {
@@ -63,7 +65,7 @@ const step = (entry: string, n: number): ChainStep => {
 
 interface Drill {
   ev: EventRecord;
-  steps: ChainStep[];
+  steps: StepView[];
   person: { displayName: string; age: number };
   /** T-051 tatbikat araması: "Ara" → çalıyor → (ringMs) görüşme; operatör bitirince "Ulaşıldı" önerilir. */
   calls: CallView[];
@@ -146,7 +148,9 @@ export class TrainingSim {
         d.ev.operatorId = this.me;
         this.go(d, 'OPERATOR_ASSIGNED');
         if (!d.steps.length) d.steps = (DRILL_CHAINS[d.ev.type] ?? ['CALL_PHONE']).map((e, i) => step(e, i + 1));
-      } else if (d.ev.operatorId !== this.me) throw new ApiError(409, t('O-TRAIN-ERR-TAKEN'));
+      } else if (!d.ev.operatorId)
+        d.ev.operatorId = this.me; // teyitli olay sahipsiz bırakılmıştı
+      else if (d.ev.operatorId !== this.me) throw new ApiError(409, t('O-TRAIN-ERR-TAKEN'));
       return this.changed(d);
     },
     heartbeat: async () => ({}),
@@ -175,6 +179,7 @@ export class TrainingSim {
         assessment: b.assessment,
         note: b.note,
         reason: b.reason,
+        withPerson: b.withPerson,
         completedAt: new Date().toISOString(),
       });
       if (d.ev.state === 'OPERATOR_ASSIGNED') this.go(d, 'CONTACT_CHAIN');
@@ -183,6 +188,9 @@ export class TrainingSim {
           if (d.ev.state !== 'CONFIRMED_EMERGENCY') this.go(d, 'CONFIRMED_EMERGENCY');
           this.go(d, 'DISPATCH');
         } else d.steps.push(step('CALL_112', d.steps.length + 1));
+      } else if (b.result === 'REACHED' && b.assessment === 'OK' && CONTACTS.has(s.target) && !b.withPerson) {
+        // Yakını uzaktan "iyidir" dedi: teyit değil, zincir sürer (sunucu kuralıyla aynı).
+        s.withPerson = false;
       } else if (b.result === 'REACHED' && b.assessment === 'OK') {
         this.go(d, 'CONFIRMED_OK');
         this.skipPending(d, 'resolved');
@@ -194,7 +202,8 @@ export class TrainingSim {
     },
     escalate: async (id, reason) => {
       const d = this.mine(id);
-      if (d.ev.state === 'OPERATOR_ASSIGNED' || d.ev.state === 'CONTACT_CHAIN') this.go(d, 'CONFIRMED_EMERGENCY');
+      if (['OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_OK'].includes(d.ev.state))
+        this.go(d, 'CONFIRMED_EMERGENCY');
       this.toEmergency(d, 'escalate', reason);
       return this.changed(d);
     },
@@ -322,6 +331,50 @@ export class TrainingSim {
     recordingUrl: async () => {
       throw new ApiError(404, t('O-TRAIN-ERR-NO-RECORD'));
     },
+    // ---- T-108: tatbikatta da ağ isteği yok; numara ve kişi arama kurgu. ----
+    opsStatus: async () => ({
+      operatorsAvailable: this.status === 'AVAILABLE' ? 1 : 0,
+      waitingP1: [...this.drills.values()].filter((d) => d.ev.state === 'OPERATOR_QUEUE' && d.ev.priority === 1).length,
+      cpaas: 'up' as const,
+      auth: 'ok' as const,
+    }),
+    handover: async (id, _to, note) => {
+      const d = this.mine(id);
+      for (const c of d.calls) this.end(c);
+      d.ev.operatorId = undefined;
+      if (d.ev.state === 'OPERATOR_ASSIGNED' || d.ev.state === 'CONTACT_CHAIN') this.go(d, 'OPERATOR_QUEUE', note);
+      this.changed(d);
+    },
+    revealNumber: async (id, n) => {
+      const d = this.mine(id);
+      if (!d.steps.some((x) => x.n === n)) throw new ApiError(409, t('O-TRAIN-ERR-STEP-ORDER'));
+      return { number: '0000 000 00 00', expiresInSec: 60 };
+    },
+    reopenStep: async (id, n, reason) => {
+      const d = this.mine(id);
+      const s = d.steps.find((x) => x.n === n);
+      if (s?.result !== 'SKIPPED') throw new ApiError(409, t('O-TRAIN-ERR-STEP-ORDER'));
+      Object.assign(s, {
+        result: undefined,
+        reason: undefined,
+        completedAt: undefined,
+        note: reason,
+        reopenedAt: new Date().toISOString(),
+      });
+      return this.changed(d);
+    },
+    searchPersons: async () => ({ items: [] }),
+    manualEvent: async (_personId, type) => ({ eventId: this.spawn(type) }),
+    missedCalls: async () => ({ items: [] }),
+    callbackMissed: async () => {
+      throw new ApiError(404, t('O-TRAIN-ERR-NO-CALL'));
+    },
+    assignEvent: async () => {
+      throw new ApiError(404, t('O-TRAIN-ERR-NO-SUPERVISOR'));
+    },
+    setOncall: async () => {
+      throw new ApiError(404, t('O-TRAIN-ERR-NO-SUPERVISOR'));
+    },
     close: async (id, outcome: CloseOutcome) => {
       const d = this.mine(id);
       const emergency = outcome === 'EMERGENCY';
@@ -391,18 +444,19 @@ export class TrainingSim {
     if (d.ev.operatorId !== this.me || !OPEN.includes(d.ev.state)) throw new ApiError(409, t('O-TRAIN-ERR-NOT-YOURS'));
     return d;
   }
-  private current(d: Drill, n: number): ChainStep {
+  private current(d: Drill, n: number): StepView {
     const s = d.steps.find((x) => !x.result);
     if (!s || s.n !== n) throw new ApiError(409, t('O-TRAIN-ERR-STEP-ORDER'));
     return s;
   }
-  private go(d: Drill, to: EventState) {
+  private go(d: Drill, to: EventState, note?: string) {
     d.ev.transitions.push({
       from: d.ev.state,
       to,
       actorKind: 'OPERATOR',
       actorId: this.me,
       at: new Date().toISOString(),
+      ...(note ? { note } : {}),
     });
     d.ev.state = to;
   }
@@ -420,6 +474,13 @@ export class TrainingSim {
       event: structuredClone(d.ev),
       chain: d.steps.length ? { procedureVersion: 0, steps: structuredClone(d.steps), current: cur?.n ?? null } : null,
       calls: structuredClone(d.calls),
+      timeline: d.ev.transitions.map((x) => ({
+        at: x.at,
+        from: x.from ?? null,
+        to: x.to,
+        actor: x.actorId ?? x.actorKind,
+        note: x.note ?? null,
+      })),
     };
   }
   private changed(d: Drill): EventWithChain {

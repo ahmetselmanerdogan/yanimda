@@ -1,15 +1,31 @@
-import type { ChainStep } from '@yanimda/contracts';
 import { type RefObject, useEffect, useRef } from 'react';
 
-import { CALL_ACTIVE, type CallView, type DispatchScript, type EventWithChain, type QueueItem } from '../lib/api';
+import {
+  type Api,
+  CALL_ACTIVE,
+  type CallView,
+  type DispatchScript,
+  type EventWithChain,
+  type QueueItem,
+  type StepTriage,
+  type StepView,
+  TRIAGE_KEYS,
+  type TriageAnswer,
+} from '../lib/api';
+import { asksWithPerson, canSayOk, isOutOfHours, partyText } from '../lib/card';
 import { action, t } from '../lib/i18n';
 import { isEditing, type Mode } from '../lib/keys';
 import { deadline112LeftSec, isDeviceStep, resultCode, systemReason } from '../lib/ladder';
 import { canTakeOver, isOffered, offerFor, stateLabel } from '../lib/queue';
 import { clock, slaOf } from '../lib/sla';
+import { LocationRow, PersonBands, ReopenStep, RevealNumber, SubscriptionBadge, Timeline } from './CardFacts';
 import { ScriptPanel } from './Panels';
+import { delayedText } from './Queue';
 
-interface Props {
+export interface EventCardProps {
+  api: Pick<Api, 'revealNumber'>;
+  /** Telefon sistemi çalışmıyor (ops/status): "Numarayı göster" öne çıkar. */
+  cpaasDown?: boolean;
   item: QueueItem;
   detail: EventWithChain | null;
   me: string;
@@ -30,16 +46,24 @@ interface Props {
   onCall(): void;
   onResult(r: OperatorResult): void;
   onAssess(a: 'OK' | 'EMERGENCY' | 'CONTINUE'): void;
+  /** T-108: yakın kişinin yanında mı (null: henüz sorulmadı) ve durum soruları. */
+  withPerson: boolean | null;
+  triage: StepTriage;
+  onWithPerson(v: boolean): void;
+  onTriage(t: StepTriage): void;
   onSkip(): void;
   onSkipSubmit(): void;
   onScriptRead(n: number): void;
   onClose(): void;
   onEscalate(): void;
+  onHandover(): void;
+  /** Saat dışı diye atlanan adımı geri aç. */
+  onReopen(n: number, reason: string): void;
 }
 
 /** Operatörün girdiği arama sonuçları (SILENT: otomatik cevap, ses yok — T-087). */
 export type OperatorResult = 'REACHED' | 'NO_ANSWER' | 'BUSY' | 'WRONG_NUMBER' | 'SILENT';
-const stepLabel = (s: ChainStep) => t(s.label, { n: s.contactIndex });
+const stepLabel = (s: StepView) => t(s.label, { n: s.contactIndex });
 const KEY_OF: Record<string, string> = { REACHED: '1', NO_ANSWER: '2', BUSY: '3', WRONG_NUMBER: '4', SILENT: '6' };
 
 /** T-050: adımın son CPaaS araması — durum, süre, kayıt, sonuç önerisi (operatör onaylar). */
@@ -68,7 +92,7 @@ const RESULT_KEYS: [string, 'REACHED' | 'NO_ANSWER' | 'BUSY' | 'WRONG_NUMBER'][]
 ];
 
 /** E-03 olay kartı: başlık, SLA sayaçları, adım listesi (E-04), not, konuşma metni. */
-export function EventCard(p: Props) {
+export function EventCard(p: EventCardProps) {
   const { item, detail, me, now } = p;
   const ev = detail?.event ?? null;
   const chain = detail?.chain ?? null;
@@ -84,6 +108,7 @@ export function EventCard(p: Props) {
   const ladder = detail?.ladder;
   const left112 = deadline112LeftSec(ladder, state, now);
   const offered = offerFor(item, me, now);
+  const delayed = delayedText({ ...item, signalAt: ev?.signalAt ?? item.signalAt }, now);
   // 0039: teklif bandı çizilince odak "Kabul et"e. Enter kısayolu odaklı düğmede çalışmaz (düğmenin kendi Enter'ı);
   // moladan dönerken tıklanan "Müsait"te kalan odak Enter'ı ona verirdi. Operatör bir alana yazıyorsa odak alınmaz
   // (Enter yanlışlıkla kabul etmesin).
@@ -104,6 +129,15 @@ export function EventCard(p: Props) {
           {t(stateLabel({ state, offerUntil: item.offerUntil }, now))}
         </span>
       </header>
+
+      <PersonBands detail={detail} />
+      {(delayed || detail?.location || detail?.subscription) && (
+        <div className="card-facts">
+          {delayed && <strong className="row-delayed">{delayed}</strong>}
+          {detail?.location && <LocationRow location={detail.location} />}
+          <SubscriptionBadge subscription={detail?.subscription ?? null} />
+        </div>
+      )}
 
       {ladder && (ladder.corroborated || ladder.possibleEmergency || ladder.hearingSpeechImpaired) && (
         <div className="ladder-flags" role="status">
@@ -168,7 +202,7 @@ export function EventCard(p: Props) {
       )}
       {!mine && canTakeOver(item, me, now) ? (
         <div className="claim">
-          <p>{t('O-UI-TAKEOVER')}</p>
+          <p>{t(item.lockedBy ? 'O-UI-TAKEOVER' : 'O-UI-TAKEOVER-ORPHAN')}</p>
           <button type="button" className="primary" onClick={p.onClaim} disabled={p.busy}>
             {action('O-UI-TAKEOVER')} <kbd>Enter</kbd>
           </button>
@@ -182,7 +216,13 @@ export function EventCard(p: Props) {
           <h2 id="steps-title">{t('O-UI-STEPS')}</h2>
           <ol className="steps">
             {chain.steps.map((s) => (
-              <StepRow key={s.n} step={s} current={s.n === chain.current} />
+              <StepRow
+                key={s.n}
+                step={s}
+                current={s.n === chain.current}
+                busy={p.busy}
+                {...(mine && open && isOutOfHours(s) ? { onReopen: (r: string) => p.onReopen(s.n, r) } : {})}
+              />
             ))}
           </ol>
           {chain.current === null && open && <p className="muted">{t('O-UI-CHAIN-DONE')}</p>}
@@ -214,6 +254,13 @@ export function EventCard(p: Props) {
               {t('O-RES-SKIPPED')} <kbd>5</kbd>
             </button>
           </div>
+          <RevealNumber
+            key={`${item.eventId}:${current.n}`}
+            api={p.api}
+            eventId={item.eventId}
+            step={current.n}
+            urgent={!!p.cpaasDown}
+          />
           {call && <CallStatusLine call={call} onApply={(r) => r && p.onResult(r)} />}
           {current.kind === 'CALL_112' && (
             <div className="desk-112" role="note" data-testid="desk-112">
@@ -229,8 +276,31 @@ export function EventCard(p: Props) {
           )}
           {p.mode === 'assess' && (
             <div className="row assess" role="group" aria-label={t('O-UI-ASSESS')}>
+              {asksWithPerson(current) && (
+                <fieldset className="with-person">
+                  <legend>{t('O-UI-WITH-PERSON')}</legend>
+                  {([true, false] as const).map((v) => (
+                    <label key={String(v)} className="radio">
+                      <input
+                        type="radio"
+                        name="with-person"
+                        checked={p.withPerson === v}
+                        onChange={() => p.onWithPerson(v)}
+                      />
+                      {t(v ? 'O-UI-YES' : 'O-UI-NO')} <kbd>{v ? 'E' : 'H'}</kbd>
+                    </label>
+                  ))}
+                  {p.withPerson === false && <p className="muted small">{t('O-UI-WITH-PERSON-NO-HINT')}</p>}
+                </fieldset>
+              )}
+              <Triage value={p.triage} onChange={p.onTriage} />
               <span>{t('O-UI-ASSESS')}</span>
-              <button type="button" className="ok" onClick={() => p.onAssess('OK')}>
+              <button
+                type="button"
+                className="ok"
+                disabled={!canSayOk(current, p.withPerson, p.triage)}
+                onClick={() => p.onAssess('OK')}
+              >
                 {t('O-ASSESS-OK')} <kbd>1</kbd>
               </button>
               <button type="button" className="danger" onClick={() => p.onAssess('EMERGENCY')}>
@@ -284,10 +354,15 @@ export function EventCard(p: Props) {
         </section>
       )}
 
+      <Timeline items={detail?.timeline} me={me} />
+
       {mine && open && (
         <div className="row end">
           <button type="button" className="danger" onClick={p.onEscalate} disabled={p.busy}>
-            {action('O-UI-112')} <kbd>Ctrl+1</kbd>
+            {state === 'CONFIRMED_OK' ? t('O-UI-112-WORSE') : action('O-UI-112')} <kbd>Ctrl+1</kbd>
+          </button>
+          <button type="button" onClick={p.onHandover} disabled={p.busy}>
+            {action('O-UI-HANDOVER')} <kbd>D</kbd>
           </button>
           <button type="button" className="primary" onClick={p.onClose} disabled={p.busy}>
             {action('O-UI-CLOSE')} <kbd>C</kbd>
@@ -298,7 +373,54 @@ export function EventCard(p: Props) {
   );
 }
 
-function StepRow({ step, current }: { step: ChainStep; current: boolean }) {
+const ANSWERS: [TriageAnswer, string][] = [
+  ['YES', 'O-UI-YES'],
+  ['NO', 'O-UI-NO'],
+  ['UNKNOWN', 'O-UI-TRIAGE-UNKNOWN'],
+];
+const TRIAGE_CODE: Record<(typeof TRIAGE_KEYS)[number], string> = {
+  conscious: 'O-UI-TRIAGE-CONSCIOUS',
+  breathing: 'O-UI-TRIAGE-BREATHING',
+  bleedingOrPain: 'O-UI-TRIAGE-BLEEDING',
+  fell: 'O-UI-TRIAGE-FELL',
+};
+/** T-108 (icerik-9) dört durum sorusu; varsayılan "bilinmiyor" (112 metnine yalnız bilinen yazılır). */
+function Triage({ value, onChange }: { value: StepTriage; onChange(v: StepTriage): void }) {
+  return (
+    <fieldset className="triage" data-testid="triage">
+      <legend>{t('O-UI-TRIAGE')}</legend>
+      {TRIAGE_KEYS.map((k) => (
+        <div key={k} className="triage-row" role="radiogroup" aria-label={t(TRIAGE_CODE[k])}>
+          <span>{t(TRIAGE_CODE[k])}</span>
+          {ANSWERS.map(([a, code]) => (
+            <label key={a} className="radio">
+              <input
+                type="radio"
+                name={`triage-${k}`}
+                checked={value[k] === a}
+                onChange={() => onChange({ ...value, [k]: a })}
+              />
+              {t(code)}
+            </label>
+          ))}
+        </div>
+      ))}
+    </fieldset>
+  );
+}
+
+function StepRow({
+  step,
+  current,
+  busy,
+  onReopen,
+}: {
+  step: StepView;
+  current: boolean;
+  busy: boolean;
+  onReopen?(reason: string): void;
+}) {
+  const party = partyText(step.party);
   return (
     <li
       className={`step${current ? ' current' : ''}${step.result ? ' done' : ''}`}
@@ -308,6 +430,13 @@ function StepRow({ step, current }: { step: ChainStep; current: boolean }) {
       <span className="step-label">
         {stepLabel(step)}
         {step.kind === 'CALL_112' && <span className="badge-manual">{t('O-CALL-112-BADGE')}</span>}
+        {party && (
+          <span className="step-party small" data-testid="step-party">
+            {party}
+          </span>
+        )}
+        {step.note && <span className="step-note muted small">{step.note}</span>}
+        {onReopen && <ReopenStep busy={busy} onSubmit={onReopen} />}
       </span>
       <span className="step-result small">
         {step.result ? t(resultCode(step.result)) : current && step.calledAt ? t('O-UI-CALLING') : ''}

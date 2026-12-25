@@ -1,19 +1,32 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 
+import { alertText } from './components/Alerts';
+import { Banners } from './components/Banners';
 import { DevicePanel } from './components/Devices';
+import {
+  BreakDialog,
+  EscalateDialog,
+  HandoverDialog,
+  type HandoverTarget,
+  SoundCheckDialog,
+} from './components/Dialogs';
 import { DispatchPanel } from './components/Dispatch';
 import { EventCard, type OperatorResult } from './components/EventCard';
-import { ClosePanel, EscalateDialog, PersonPanel, PhoneBar, TopBar } from './components/Panels';
+import { MissedCallsDialog, PersonSearchDialog } from './components/Inbound';
+import { useLogoutGuard } from './components/LogoutGuard';
+import { ClosePanel, PersonPanel, PhoneBar, TopBar } from './components/Panels';
 import { QueueList } from './components/Queue';
 import { VitalsPanel } from './components/Vitals';
 import {
   ApiError,
+  type BreakReason,
   CALL_ACTIVE,
-  type CallView,
   type CloseOutcome,
   type DispatchScript,
   errorText,
+  type EscalateReason,
   type EventWithChain,
+  type FamilySummary,
   type OperatorStatus,
   type PersonCard,
   type SelfStatus,
@@ -21,26 +34,61 @@ import {
   type TelephonyConfig,
 } from './lib/api';
 import type { Backend } from './lib/backend';
+import {
+  type Callback,
+  clearEventParam,
+  type DeskCall,
+  deskTalking,
+  eventParam,
+  nextCallback,
+  nextDesk,
+  useLiveCall,
+  watchGone,
+} from './lib/calls';
+import { assessBody, canSayOk, closeFacts, knowsWithPerson, NO_TRIAGE } from './lib/card';
 import { promptPending, welfareReasonCode } from './lib/devices';
 import { t } from './lib/i18n';
 import { commandFor, isEditing, type Mode } from './lib/keys';
 import { isDeviceStep } from './lib/ladder';
-import { canTakeOver, keepSelection, newOffer, offerFor, queueReducer, ringing } from './lib/queue';
+import { bannersOf, useMissedCalls, useOpsStatus } from './lib/ops';
+import {
+  byUrgency,
+  canTakeOver,
+  HELD,
+  heldBy,
+  isConfirmed,
+  isOrphan,
+  keepSelection,
+  newOffer,
+  offerFor,
+  overdueMine,
+  queueReducer,
+  waitingAlarms,
+} from './lib/queue';
+import { RingScheduler, TALKING_VOLUME } from './lib/ring';
 import { type PhoneSnapshot, startSoftphone } from './lib/softphone';
-import { alertSound } from './lib/sound';
+import {
+  alertSound,
+  confirmSound,
+  deadlineSound,
+  guardUnheard,
+  onSoundConfirmed,
+  soundConfirmed,
+  type SoundState,
+  unlockSound,
+  watchSound,
+} from './lib/sound';
 import { type Pane, useViewport } from './lib/viewport';
 
 /** Kilit P1/P2'de 90 sn; arka plandaki sekme zamanlayıcıyı dakikada bire indirse de yetişir. */
 const HEARTBEAT_MS = 15_000;
-/** Üstlenilmemiş P1/P2 alarmının tekrar aralığı; görüşme sürerken daha seyrek. */
-const RING_MS = 6_000;
-const RING_TALKING_MS = 30_000;
-const OPEN_STATES = ['OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH'];
 
 /** T-023 operatör konsolu: düzen 04 "Operatör konsolu" (üst bar, kuyruk, olay kartı, kişi paneli, telefon barı). */
 export interface Operator {
   sub: string;
   name: string;
+  /** Kimlik sunucusunun oturum kimliği (hoparlör testi oturum boyunca bir kez). */
+  session?: string;
 }
 
 export function Console({
@@ -61,6 +109,7 @@ export function Console({
   onAdmin?(): void;
 }) {
   const me = operator.sub;
+  const session = operator.session;
   const operatorName = operator.name;
   const api = backend.api;
 
@@ -68,12 +117,19 @@ export function Console({
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<EventWithChain | null>(null);
   const [mode, setMode] = useState<Mode>('normal');
+  const [withPerson, setWithPerson] = useState<boolean | null>(null);
+  const [triage, setTriage] = useState(NO_TRIAGE);
+  const [soundOk, setSoundOk] = useState(() => training || soundConfirmed({ sub: me, session }));
+  const [dialog, setDialog] = useState<'sound' | 'break' | 'search' | 'missed' | 'handover' | null>(() =>
+    soundOk ? null : 'sound',
+  );
   const [note, setNote] = useState('');
   const [skipReason, setSkipReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [online, setOnline] = useState(false);
+  const [offlineAt, setOfflineAt] = useState<number | null>(null);
   const [inbound, setInbound] = useState<{ queued: number; oldestQueuedSec: number | null }>({
     queued: 0,
     oldestQueuedSec: null,
@@ -87,10 +143,12 @@ export function Console({
   const skipRef = useRef<HTMLInputElement>(null);
   const prevItems = useRef(queue.items);
 
+  /** Ekrandaki sıra: 112 sınırı geçen olaylar en üstte (T-108). Ok tuşları da bu sırayı izler. */
+  const rows = byUrgency(queue.items, now);
   const item = queue.items.find((i) => i.eventId === selected) ?? null;
   const ev = detail && detail.event.id === selected ? detail.event : null;
   const chain = detail && detail.event.id === selected ? detail.chain : null;
-  const mine = !!ev && ev.operatorId === me && OPEN_STATES.includes(ev.state);
+  const mine = !!ev && ev.operatorId === me && HELD.includes(ev.state);
   const current = chain?.steps.find((s) => s.n === chain.current) ?? null;
   const [dispatchScript, setDispatchScript] = useState<DispatchScript | null>(null);
   const need112 = mine && current?.kind === 'CALL_112' ? selected : null;
@@ -117,32 +175,56 @@ export function Console({
       .catch(() => selectedRef.current === needCard && setCardFailed(needCard));
   }, [needCard, card?.id, api, cardTry]);
 
+  // Açılması istenen olay: `?event=` (bildirim, amir panosu) ya da elle açılan. Kuyrukta görününce seçilir.
+  const [wanted, setWanted] = useState<{ id: string; link: boolean } | null>(null);
+  const [synced, setSynced] = useState(false);
+  useEffect(() => {
+    const read = () => {
+      const id = eventParam();
+      if (id) setWanted({ id, link: true });
+    };
+    read();
+    window.addEventListener('popstate', read);
+    return () => window.removeEventListener('popstate', read);
+  }, []);
+
   // ---- canlı kuyruk ----
   useEffect(
     () =>
       backend.connect({
-        onStatus: setOnline,
+        onStatus: (on) => {
+          setOnline(on);
+          if (on) return; // kuyruk ve kilitler ilk anlık görüntüyle tazelenir
+          setOfflineAt((at) => at ?? Date.now());
+          setSynced(false);
+        },
         onMessage: (m) => {
-          if (m.type === 'snapshot') dispatch({ type: 'snapshot', items: m.items });
-          else if (m.type === 'upsert') dispatch({ type: 'upsert', item: m.item, alarm: m.alarm });
+          if (m.type === 'snapshot') {
+            dispatch({ type: 'snapshot', items: m.items });
+            setSynced(true);
+            setOfflineAt(null);
+          } else if (m.type === 'upsert') dispatch({ type: 'upsert', item: m.item, alarm: m.alarm });
           else if (m.type === 'remove') dispatch({ type: 'remove', eventId: m.eventId });
-          else if (m.type === 'alert') setFlash(t(m.alert.code, { type: t(`O-TYPE-${m.alert.eventType}`) }));
+          else if (m.type === 'alert') setFlash(alertText(m.alert));
           else if (m.type === 'inbound') setInbound({ queued: m.queued, oldestQueuedSec: m.oldestQueuedSec });
         },
       }),
     [backend],
   );
 
+  const [ringer] = useState(() => new RingScheduler());
   useEffect(() => {
     if (!queue.arrived) return;
     const type = (queue.alarm ?? queue.arrived.type) as typeof queue.arrived.type;
     alertSound(type, queue.arrived.priority);
-    setFlash(
-      queue.alarm
-        ? t('O-UI-NEW-ALARM', { type: t(`O-TYPE-${type}`) })
-        : t('O-UI-NEW-EVENT', { type: t(`O-TYPE-${type}`) }),
-    );
-  }, [queue.arrived, queue.alarm]);
+    ringer.heard(queue.arrived.eventId, Date.now());
+    const code = queue.alarm
+      ? 'O-UI-NEW-ALARM'
+      : isOrphan(queue.arrived, me, Date.now())
+        ? 'O-UI-ORPHAN'
+        : 'O-UI-NEW-EVENT';
+    setFlash(t(code, { type: t(`O-TYPE-${type}`) }));
+  }, [queue.arrived, queue.alarm, ringer, me]);
 
   const [phoneState, setPhoneState] = useState<PhoneSnapshot>({
     device: 'starting',
@@ -150,22 +232,18 @@ export function Console({
     incoming: null,
     inbound: false,
   });
-  const talking = phoneState.connected;
-
-  // T-101: sahipsiz P1/P2 (veya bana bekleyen teklif) üstlenilene kadar alarm tekrar eder. Görüşme sürerken seyrek ve
-  // kısık: operatör 112 ile konuşuyor olabilir.
-  const ring = ringing(queue.items, me, now);
-  const ringKey = ring ? `${ring.eventId}:${ring.priority}` : null;
-  const ringRef = useRef(ring);
-  ringRef.current = ring;
+  const [desk, setDesk] = useState<DeskCall | null>(null);
   useEffect(() => {
-    if (!ringKey) return;
-    const id = setInterval(
-      () => ringRef.current && alertSound(ringRef.current.type, ringRef.current.priority, talking ? 0.25 : 1),
-      talking ? RING_TALKING_MS : RING_MS,
+    if (detail) setDesk((c) => nextDesk(c, detail, me));
+  }, [detail, me]);
+  const held = heldBy(queue.items, me, now);
+  const talking =
+    phoneState.connected ||
+    deskTalking(
+      desk,
+      held.map((i) => i.eventId),
+      now,
     );
-    return () => clearInterval(id);
-  }, [ringKey, talking]);
 
   useEffect(() => {
     if (!flash) return;
@@ -177,14 +255,33 @@ export function Console({
     // 0039 otomatik atama: bana yeni atanan olay hemen açılır (sesli uyarı); kabul düğmesi kartta.
     const offered = newOffer(prevItems.current, queue.items, me);
     if (offered) {
+      setWanted(null);
       setSelected(offered.eventId);
+      setDialog(null); // teklif beklemez: Enter "Kabul et" olsun
       setPane('event');
       alertSound(offered.type, offered.priority);
+      ringer.heard(offered.eventId, Date.now());
       setFlash(t('O-UI-ASSIGNED', { type: t(`O-TYPE-${offered.type}`) }));
       // Odak "Kabul et"e: teklif bandı çizilince kendisi alır (EventCard).
     } else setSelected((s) => keepSelection(prevItems.current, queue.items, s));
     prevItems.current = queue.items;
-  }, [queue.items, me]);
+  }, [queue.items, me, ringer]);
+
+  // T-101 / T-108 tekrar çalan alarm (lib/ring.ts). Geliş sesi efektlerinden sonra: aynı olay iki kez çalmasın.
+  const waiting = waitingAlarms(queue.items, me, now, offlineAt ?? now);
+  const waitingRef = useRef(waiting);
+  waitingRef.current = waiting;
+  const waitingIds = waiting.map((i) => i.eventId).join(',');
+  const overdueIds = overdueMine(queue.items, me, now)
+    .map((i) => i.eventId)
+    .join(',');
+  useEffect(() => {
+    const ids = (s: string) => (s ? s.split(',') : []);
+    const due = ringer.next({ waiting: ids(waitingIds), overdue: ids(overdueIds) }, Date.now(), talking);
+    const first = waitingRef.current[0];
+    if (due?.kind === 'overdue') deadlineSound(due.volume);
+    else if (due && first) alertSound(first.type, first.priority, due.volume);
+  }, [now, waitingIds, overdueIds, talking, ringer]);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -235,8 +332,7 @@ export function Console({
   }, [awaitingAnswer, selected, load]);
 
   // Kilit yalnız ekranda seçili olaya bağlı olmasın: operatör başka olaya bakarken yürüttüğü SOS kuyruğa düşmesin.
-  const heldKey = queue.items
-    .filter((i) => i.lockedBy === me && OPEN_STATES.includes(i.state) && !offerFor(i, me, now))
+  const heldKey = held
     .map((i) => i.eventId)
     .sort()
     .join(',');
@@ -259,12 +355,42 @@ export function Console({
       phoneRef.current = null;
     };
   }, [api, training]);
-  // Gelen SOS aramasının olayı: çalarken gelir, görüşme boyunca "Olayı aç" için tutulur.
-  const [inboundEventId, setInboundEventId] = useState<string | null>(null);
+  const present = !!wanted && queue.items.some((i) => i.eventId === wanted.id);
   useEffect(() => {
-    if (phoneState.incoming) setInboundEventId(phoneState.incoming.eventId);
-    else if (!phoneState.inbound) setInboundEventId(null);
-  }, [phoneState.incoming, phoneState.inbound]);
+    if (!wanted) return;
+    if (present) {
+      setSelected(wanted.id);
+      setPane('event');
+      setWanted(null);
+      if (wanted.link) clearEventParam();
+      return;
+    }
+    if (!wanted.link || !synced) return;
+    return watchGone(
+      () => api.event(wanted.id),
+      () => {
+        setFlash(t('O-UI-EVENT-GONE'));
+        setWanted(null);
+        clearEventParam();
+      },
+    );
+  }, [wanted, present, synced, api]);
+  /** Operatörün kendi seçimi: bekleyen `?event=` sonradan gelip ekranı değiştirmesin. */
+  const choose = (id: string) => {
+    setSelected(id);
+    setWanted(null);
+    clearEventParam();
+  };
+
+  // "Geri ara" kaydı: bağlanan görüşmeyle biter, bağlanmazsa süreyle düşer. Gelen aramanın kaydını telefon tutar.
+  const [callback, setCallback] = useState<Callback | null>(null);
+  useEffect(() => setCallback((c) => nextCallback(c, phoneState, now)), [phoneState, now]);
+  const [searchFor, setSearchFor] = useState<string | null>(null);
+  const openSearch = (inboundId: string) => {
+    setSearchFor(inboundId);
+    setDialog('search');
+  };
+  const missed = useMissedCalls(api);
 
   // ---- operatörün kendi durumu (gelen SOS yönlendirmesi) ve telefoni yapılandırması (T-052 masa hattı) ----
   const [myStatus, setMyStatus] = useState<OperatorStatus | null>(null);
@@ -294,16 +420,85 @@ export function Console({
       .then(setTelConfig)
       .catch(() => undefined);
   }, [api]);
-  const changeMyStatus = (s: SelfStatus) =>
-    void api
-      .setMyStatus(s)
+  const putMyStatus = (s: SelfStatus, reason?: BreakReason) =>
+    api
+      .setMyStatus(s, reason)
       .then((r) => setMyStatus(r.status))
-      .catch((e: unknown) => setError(t('O-UI-ERROR', { detail: errorText(e) })));
+      .catch((e: unknown) =>
+        // 409 (son müsait operatör, elde açık acil olay): sunucunun metni ne yapılacağını söyler.
+        setError(e instanceof ApiError && e.status === 409 ? errorText(e) : t('O-UI-ERROR', { detail: errorText(e) })),
+      );
+  /** Hoparlör testi "Müsait" isteğiyle (ya da test yapılmadığı için molayla) başladıysa onayla birlikte Müsait. */
+  const wantAvailable = useRef(false);
+  /** Müsait: vardiya başında önce hoparlör testi. Molada: önce neden. */
+  const changeMyStatus = (s: SelfStatus) => {
+    setError(null);
+    if (s === 'BREAK') setDialog('break');
+    else if (!soundOk) {
+      wantAvailable.current = true;
+      setDialog('sound');
+    } else void putMyStatus(s);
+  };
 
-  const activeCall: CallView | null =
-    (mine && detail?.event.id === selected
-      ? detail.calls?.filter((c) => CALL_ACTIVE.includes(c.status)).at(-1)
-      : undefined) ?? null;
+  // ---- T-108 alarm sesi ve servis durumu ----
+  const [sound, setSound] = useState<SoundState>('running');
+  useEffect(() => {
+    const off = watchSound(setSound);
+    // Sayfadaki ilk dokunuş ya da tuş askıdaki sesi açar; bant o zamana kadar görünür.
+    const open = () => void unlockSound();
+    window.addEventListener('pointerdown', open);
+    window.addEventListener('keydown', open);
+    return () => {
+      off();
+      window.removeEventListener('pointerdown', open);
+      window.removeEventListener('keydown', open);
+    };
+  }, []);
+  useEffect(
+    () =>
+      onSoundConfirmed({ sub: me, session }, () => {
+        setSoundOk(true);
+        setDialog((d) => (d === 'sound' ? null : d));
+      }),
+    [me, session],
+  );
+  // Önceki vardiyadan Müsait kalmış operatör testi yapmazsa molaya alınır.
+  const unheard = !soundOk && !heldKey && myStatus === 'AVAILABLE';
+  useEffect(() => {
+    if (!unheard) return;
+    return guardUnheard({
+      visible: () => document.visibilityState === 'visible',
+      takeBreak: () =>
+        api.setMyStatus('BREAK', 'TECH').then((r) => {
+          wantAvailable.current = true;
+          setMyStatus(r.status);
+          setFlash(t('O-UI-SOUND-BREAK'));
+        }),
+    });
+  }, [unheard, api]);
+  const ops = useOpsStatus(api);
+  const banners = bannersOf({
+    status: ops,
+    authGrace: backend.authGrace?.() ?? false,
+    holding: !!heldKey,
+    sound,
+    soundPending: !soundOk && dialog !== 'sound',
+  });
+  // Elinde olay varken bekleyen acil olay: kuyruk alarmı zaten çalıyorsa ikinci ses yok (112 sınırı sesi saymaz).
+  const waitingP1 = heldKey ? (ops?.waitingP1 ?? 0) : 0;
+  const prevWaiting = useRef(0);
+  useEffect(() => {
+    if (waitingP1 > prevWaiting.current && !waitingRef.current.length)
+      alertSound('SOS', 1, talking ? TALKING_VOLUME : 1);
+    prevWaiting.current = waitingP1;
+  }, [waitingP1, talking]);
+
+  const { live, observe } = useLiveCall({
+    api,
+    me,
+    detail: detail && detail.event.id === selected ? detail : null,
+    held: heldKey,
+  });
 
   // ---- işlemler ----
   const run = useCallback(
@@ -316,7 +511,7 @@ export function Console({
         return true;
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) {
-          setError(t('O-UI-CONFLICT'));
+          setError(e.code ? errorText(e) : t('O-UI-CONFLICT')); // ör. O-ERR-CALL-IN-PROGRESS, O-ERR-LAST-OPERATOR
           if (selectedRef.current) void load(selectedRef.current);
         } else setError(t('O-UI-ERROR', { detail: errorText(e) }));
         return false;
@@ -332,7 +527,14 @@ export function Console({
     item &&
     (item.state === 'OPERATOR_QUEUE' || canTakeOver(item, me, now) || offerFor(item, me, now)) &&
     void run(() => api.claim(selected));
-  const call = () => mine && current && void run(() => api.call(selected!, current.n));
+  const call = () =>
+    mine &&
+    current &&
+    void run(async () => {
+      const d = await api.call(selected!, current.n);
+      setCallback(null); // sıradaki bağlantı bu aramanındır
+      return d;
+    });
   const send = async (body: Omit<StepResultBody, 'note'>) => {
     if (!mine || !current) return;
     const ok = await run(() =>
@@ -349,9 +551,13 @@ export function Console({
     if (r === 'SILENT' && !isDeviceStep(current)) return; // T-087: yalnız sesli cihaz aramasında
     if (r === 'REACHED' && current.kind !== 'CALL_112') setMode('assess');
     else void send({ result: r });
+    setWithPerson(null);
+    setTriage(NO_TRIAGE);
   };
-  const assess = (a: 'OK' | 'EMERGENCY' | 'CONTINUE') =>
-    void send(a === 'CONTINUE' ? { result: 'REACHED' } : { result: 'REACHED', assessment: a });
+  const assess = (a: 'OK' | 'EMERGENCY' | 'CONTINUE') => {
+    if (!current || (a === 'OK' && !canSayOk(current, withPerson, triage))) return;
+    void send(assessBody(a, { step: current, withPerson, triage, knows: knowsWithPerson(detail) }));
+  };
   const skip = () => {
     if (!mine || !current) return;
     setMode('skip');
@@ -360,30 +566,77 @@ export function Console({
   const skipSubmit = () => skipReason.trim() && void send({ result: 'SKIPPED', reason: skipReason.trim() });
   /** Gerçek SOS / düşme: ulaşılamadıysa da 112 sorulur (sunucu aranmadıysa amire uyarır). */
   const alarm = !!ev && !ev.isTest && (ev.type === 'SOS' || ev.type === 'FALL');
+  // Gerçek olay "test" diye kapatılamaz (sunucu da reddeder).
+  const isTest = !!ev && (ev.isTest || ev.type === 'TEST');
+  const testOutcome: CloseOutcome[] = isTest ? ['TEST'] : [];
   const allowedOutcomes = (): CloseOutcome[] =>
     ev?.state === 'CONFIRMED_EMERGENCY' || ev?.state === 'DISPATCH'
       ? ['EMERGENCY']
       : ev?.state === 'CONFIRMED_OK'
-        ? ['OK', 'FALSE_ALARM', 'TEST']
-        : ['OK', 'FALSE_ALARM', 'UNREACHABLE', 'TEST', 'EMERGENCY'];
-  const close = async (outcome: CloseOutcome, closeNote: string, followUp?: number, notified112?: boolean) => {
-    const ok = await run(() => api.close(selected!, outcome, closeNote || undefined, followUp, notified112));
+        ? ['OK', 'FALSE_ALARM', ...testOutcome]
+        : ['OK', 'FALSE_ALARM', 'UNREACHABLE', ...testOutcome, 'EMERGENCY'];
+  const close = async (
+    outcome: CloseOutcome,
+    closeNote: string,
+    followUp?: number,
+    notified112?: boolean,
+    summary?: FamilySummary,
+  ) => {
+    const ok = await run(() => api.close(selected!, outcome, closeNote || undefined, followUp, notified112, summary));
     if (ok) {
       setMode('normal');
       setNote('');
     }
   };
+  const chain112 = detail?.chain?.steps.some((s) => s.kind === 'CALL_112' && s.result === 'REACHED');
   const phoneAction = (fn: (callId: string) => Promise<unknown>) => {
-    if (!activeCall) return;
-    const id = activeCall.id;
+    if (!live) return;
     void run(async () => {
-      await fn(id);
-      if (selectedRef.current) return api.event(selectedRef.current);
+      await fn(live.call.id);
+      const d = await api.event(live.eventId);
+      observe(d);
+      if (selectedRef.current === live.eventId) return d;
     });
   };
-  const escalate = async (reason: string) => {
+  const escalate = async (reason: EscalateReason) => {
     if (await run(() => api.escalate(selected!, reason))) setMode('normal');
   };
+
+  // ---- T-108 devir ve çıkış ----
+  const [targets, setTargets] = useState<HandoverTarget[]>([]);
+  const [dialogError, setDialogError] = useState<string | null>(null);
+  const openHandover = () => {
+    if (!mine) return;
+    setDialogError(null);
+    setTargets([]);
+    setDialog('handover');
+    // Operatör listesi amir panosundadır; operatör yalnız kuyruğa bırakır.
+    if (onSupervisor)
+      void api.dashboard().then(
+        (d) =>
+          setTargets(
+            d.operators
+              .filter((o) => o.subject !== me && o.online && o.status === 'AVAILABLE')
+              .map((o) => ({ id: o.subject, name: o.name ?? o.subject })),
+          ),
+        () => undefined,
+      );
+  };
+  const handover = async (to: string | null, handoverNote: string) => {
+    if (!selected) return;
+    setBusy(true);
+    setDialogError(null);
+    try {
+      await api.handover(selected, to, handoverNote);
+      setDialog(null);
+      void load(selected);
+    } catch (e) {
+      setDialogError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const guard = useLogoutGuard({ api, me, onLogout, known: held });
 
   // ---- klavye (E-10) ----
   const handlers = useRef<(e: KeyboardEvent) => void>(() => undefined);
@@ -396,19 +649,21 @@ export function Console({
         altKey: e.altKey,
         editing: isEditing(document.activeElement),
       },
-      mode,
+      dialog || guard.open ? 'dialog' : mode,
     );
     if (!cmd) return;
-    const idx = queue.items.findIndex((i) => i.eventId === selected);
+    const idx = rows.findIndex((i) => i.eventId === selected);
     switch (cmd.kind) {
       case 'escape':
         if (isEditing(document.activeElement)) (document.activeElement as HTMLElement).blur();
         setMode('normal');
+        setDialog(null);
+        guard.close();
         return;
       case 'up':
       case 'down': {
-        const next = queue.items[Math.min(Math.max(idx + (cmd.kind === 'up' ? -1 : 1), 0), queue.items.length - 1)];
-        if (next) setSelected(next.eventId);
+        const next = rows[Math.min(Math.max(idx + (cmd.kind === 'up' ? -1 : 1), 0), rows.length - 1)];
+        if (next) choose(next.eventId);
         break;
       }
       case 'claim':
@@ -424,6 +679,12 @@ export function Console({
       case 'assess':
         assess(cmd.assessment);
         break;
+      case 'withPerson':
+        setWithPerson(cmd.value);
+        break;
+      case 'handover':
+        openHandover();
+        break;
       case 'skip':
         skip();
         break;
@@ -435,7 +696,11 @@ export function Console({
         if (mine) setMode('close');
         break;
       case 'escalate':
-        if (mine) setMode('escalate');
+        if (mine) {
+          setDialog(null);
+          guard.close();
+          setMode('escalate');
+        }
         break;
     }
     e.preventDefault();
@@ -465,19 +730,21 @@ export function Console({
         count={queue.items.length}
         flash={flash}
         inbound={inbound}
-        onLogout={onLogout}
+        onLogout={guard.logout}
         myStatus={myStatus}
         onMyStatus={changeMyStatus}
         {...(onSupervisor ? { onSupervisor } : {})}
         {...(onAdmin ? { onAdmin } : {})}
       />
+      <Banners items={banners} onAction={(k) => (k === 'sound-off' ? void unlockSound() : setDialog('sound'))} />
       <QueueList
-        items={queue.items}
+        items={rows}
         selected={selected}
         me={me}
         now={now}
+        lockNow={offlineAt ?? now}
         onSelect={(id) => {
-          setSelected(id);
+          choose(id);
           setPane('event');
         }}
       />
@@ -489,6 +756,8 @@ export function Console({
         )}
         {item ? (
           <EventCard
+            api={api}
+            cpaasDown={ops?.cpaas === 'down'}
             item={item}
             detail={detail && detail.event.id === selected ? detail : null}
             me={me}
@@ -508,11 +777,17 @@ export function Console({
             onCall={call}
             onResult={result}
             onAssess={assess}
+            withPerson={withPerson}
+            triage={triage}
+            onWithPerson={setWithPerson}
+            onTriage={setTriage}
+            onHandover={openHandover}
             onSkip={skip}
             onSkipSubmit={skipSubmit}
             onScriptRead={(n) => void run(() => api.scriptRead(selected!, n))}
             onClose={() => setMode('close')}
             onEscalate={() => setMode('escalate')}
+            onReopen={(n, reason) => void run(() => api.reopenStep(selected!, n, reason))}
           />
         ) : (
           <p className="muted pad">{t('O-UI-NO-SELECTION')}</p>
@@ -584,11 +859,12 @@ export function Console({
         cardFailed={cardFailed !== null && cardFailed === selected}
         onRetryCard={() => setCardTry((n) => n + 1)}
         mine={mine}
-        onOpenEvent={setSelected}
+        onOpenEvent={choose}
       />
       <PhoneBar
         phone={phoneState}
-        call={activeCall}
+        call={live?.call ?? null}
+        otherEventId={live && live.eventId !== selected ? live.eventId : null}
         now={now}
         busy={busy}
         onHold={(on) => phoneAction((id) => api.hold(id, on))}
@@ -597,10 +873,13 @@ export function Console({
           phoneRef.current?.hangup();
           phoneAction((id) => api.hangup(id));
         }}
-        inboundEventId={inboundEventId}
+        callbackId={callback?.inboundId ?? null}
+        missed={missed?.length ?? null}
+        onSearch={openSearch}
+        onMissed={() => setDialog('missed')}
         onAccept={() => phoneRef.current?.accept()}
         onReject={() => phoneRef.current?.reject()}
-        onOpenEvent={setSelected}
+        onOpenEvent={choose}
       />
       {viewport === 'phone' && (
         <nav className="tabbar" aria-label={t('O-UI-NAV')}>
@@ -619,13 +898,70 @@ export function Console({
           ))}
         </nav>
       )}
+      {dialog === 'sound' && (
+        <SoundCheckDialog
+          play={async () => (await unlockSound()) && alertSound('SOS', 1)}
+          onConfirm={() => {
+            confirmSound({ sub: me, session });
+            setSoundOk(true);
+            setDialog(null);
+            if (wantAvailable.current) void putMyStatus('AVAILABLE');
+          }}
+          onLater={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'search' && searchFor && (
+        <PersonSearchDialog
+          api={api}
+          inboundId={searchFor}
+          onOpened={(id) => {
+            setDialog(null);
+            setWanted({ id, link: false });
+          }}
+          onCancel={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'missed' && (
+        <MissedCallsDialog
+          api={api}
+          items={missed ?? []}
+          onStarted={(id) => setCallback({ inboundId: id, at: Date.now(), connected: false })}
+          onSearch={openSearch}
+          onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'handover' && mine && (
+        <HandoverDialog
+          busy={busy}
+          targets={targets}
+          confirmed={!!ev && isConfirmed(ev.state)}
+          error={dialogError}
+          onSubmit={(to, n) => void handover(to, n)}
+          onCancel={() => setDialog(null)}
+        />
+      )}
+      {guard.dialog}
+      {dialog === 'break' && (
+        <BreakDialog
+          busy={busy}
+          onSubmit={(r) => {
+            setDialog(null);
+            void putMyStatus('BREAK', r);
+          }}
+          onCancel={() => setDialog(null)}
+        />
+      )}
       {mode === 'close' && mine && (
         <ClosePanel
           allowed={allowedOutcomes()}
           initialNote={note}
           busy={busy}
           ask112For={ev?.state === 'DISPATCH' ? [] : alarm ? ['EMERGENCY', 'UNREACHABLE'] : ['EMERGENCY']}
-          onSubmit={(o, n, f, x) => void close(o, n, f, x)}
+          facts={closeFacts(detail)}
+          called112={ev?.state === 'DISPATCH' || !!chain112}
+          priority={ev?.priority ?? item?.priority ?? 1}
+          isTest={isTest}
+          onSubmit={(o, n, f, x, s) => void close(o, n, f, x, s)}
           onCancel={() => setMode('normal')}
         />
       )}

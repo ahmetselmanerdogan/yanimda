@@ -1177,6 +1177,10 @@
     "channel": "console",
     "text": "Yeni olay: {type}"
   },
+  "O-UI-ORPHAN": {
+    "channel": "console",
+    "text": "Sahipsiz kalan olay: {type}"
+  },
   "O-UI-ASSIGNED": {
     "channel": "console",
     "text": "Size yeni olay atandı: {type}. Olay açıldı."
@@ -1194,6 +1198,73 @@
     "channel": "console",
     "text": "Atanan olayı süresinde açmadığınız için molaya alındınız. Hazır olduğunuzda durumunuzu Müsait yapın."
   },
+  "O-UI-NO-OPERATOR": {
+    "channel": "console",
+    "text": "Müsait operatör yok."
+  },
+  "O-UI-CPAAS-DOWN": {
+    "channel": "console",
+    "text": "Telefon sistemi çalışmıyor. Masa hattından arayın."
+  },
+  "O-UI-AUTH-GRACE": {
+    "channel": "console",
+    "text": "Kimlik sunucusu yok. Oturum 15 dakika korunuyor."
+  },
+  "O-UI-WAITING-P1": {
+    "channel": "console",
+    "text": "Bekleyen acil olay: {n}"
+  },
+  "O-UI-BREAK-REASON": {
+    "channel": "console",
+    "text": "Mola nedeni"
+  },
+  "O-UI-BREAK-REASON-MEAL": {
+    "channel": "console",
+    "text": "Yemek"
+  },
+  "O-UI-BREAK-REASON-TRAINING": {
+    "channel": "console",
+    "text": "Eğitim"
+  },
+  "O-UI-BREAK-REASON-TECH": {
+    "channel": "console",
+    "text": "Teknik sorun"
+  },
+  "O-UI-BREAK-START": {
+    "channel": "console",
+    "text": "Molaya çık"
+  },
+  "O-UI-SOUND-CHECK": {
+    "channel": "console",
+    "text": "Alarm sesini duydunuz mu?",
+    "action": "Evet, duydum"
+  },
+  "O-UI-SOUND-PLAY": {
+    "channel": "console",
+    "text": "Alarm sesini çal"
+  },
+  "O-UI-SOUND-HINT": {
+    "channel": "console",
+    "text": "Hoparlörü açın ve sesi çalın. Duymuyorsanız ses düzeyini artırıp yeniden çalın."
+  },
+  "O-UI-SOUND-LATER": {
+    "channel": "console",
+    "text": "Sonra"
+  },
+  "O-UI-SOUND-PENDING": {
+    "channel": "console",
+    "text": "Hoparlör testi yapılmadı. Test bitmeden Müsait olamazsınız.",
+    "action": "Hoparlörü test et"
+  },
+  "O-UI-SOUND-BREAK": {
+    "channel": "console",
+    "text": "Hoparlör testi yapılmadığı için molaya alındınız. Testi yapıp Müsait seçin."
+  },
+  "O-UI-SOUND-OFF": {
+    "channel": "console",
+    "text": "Alarm sesi kapalı. Yeni olayları duyamazsınız.",
+    "action": "Sesi aç"
+  },
   "O-UI-NEW-ALARM": {
     "channel": "console",
     "text": "Açık olaya yeni alarm: {type}"
@@ -1201,6 +1272,10 @@
   "O-UI-NO-SELECTION": {
     "channel": "console",
     "text": "Kuyruktan bir olay seçin (↑ ↓, Enter üstlenir)."
+  },
+  "O-UI-EVENT-GONE": {
+    "channel": "console",
+    "text": "Bu olay artık açık değil."
   },
   "O-UI-CLAIM": {
     "channel": "console",
@@ -1211,10 +1286,34 @@
     "channel": "console",
     "text": "Başka operatörde"
   },
+  "O-UI-ROW-112": {
+    "channel": "console",
+    "text": "112: {time}"
+  },
+  "O-UI-ROW-112-PASSED": {
+    "channel": "console",
+    "text": "112 süresi geçti"
+  },
+  "O-UI-ROW-ORPHAN": {
+    "channel": "console",
+    "text": "Sahipsiz"
+  },
+  "O-UI-DELAYED": {
+    "channel": "console",
+    "text": "{min} dk önce basıldı"
+  },
+  "O-UI-DELAYED-DETECTED": {
+    "channel": "console",
+    "text": "{min} dk önce algılandı"
+  },
   "O-UI-TAKEOVER": {
     "channel": "console",
     "text": "Operatör kilidi doldu; olayı devralabilirsiniz.",
     "action": "Devral"
+  },
+  "O-UI-TAKEOVER-ORPHAN": {
+    "channel": "console",
+    "text": "Bu olay sahipsiz, kimse yürütmüyor. Hemen devralın."
   },
   "O-UI-INBOUND-WAITING": {
     "channel": "console",
@@ -1268,9 +1367,170 @@
     "channel": "console",
     "text": "Zincire devam"
   },
+  "O-UI-WITH-PERSON": {
+    "channel": "console",
+    "text": "Kişinin yanında mı?"
+  },
+  "O-UI-WITH-PERSON-NO-HINT": {
+    "channel": "console",
+    "text": "Yanında değilse \"iyi\" teyit sayılmaz; sıradaki adıma geçilir."
+  },
+  "O-UI-YES": {
+    "channel": "console",
+    "text": "Evet"
+  },
+  "O-UI-NO": {
+    "channel": "console",
+    "text": "Hayır"
+  },
+  "O-UI-TRIAGE": {
+    "channel": "console",
+    "text": "Durum soruları (112'ye okunur)"
+  },
+  "O-UI-TRIAGE-CONSCIOUS": {
+    "channel": "console",
+    "text": "Bilinci açık mı?"
+  },
+  "O-UI-TRIAGE-BREATHING": {
+    "channel": "console",
+    "text": "Nefes alıyor mu?"
+  },
+  "O-UI-TRIAGE-BLEEDING": {
+    "channel": "console",
+    "text": "Kanama ya da şiddetli ağrı var mı?"
+  },
+  "O-UI-TRIAGE-FELL": {
+    "channel": "console",
+    "text": "Düştü mü?"
+  },
+  "O-UI-TRIAGE-UNKNOWN": {
+    "channel": "console",
+    "text": "Bilinmiyor"
+  },
   "O-UI-CHAIN-DONE": {
     "channel": "console",
     "text": "Tüm adımlar tamamlandı. Olayı kapatın."
+  },
+  "O-UI-PARTY-KEY": {
+    "channel": "console",
+    "text": "anahtarı var"
+  },
+  "O-UI-STEP-REOPEN": {
+    "channel": "console",
+    "text": "Adımı geri aç"
+  },
+  "O-UI-STEP-REOPEN-REASON": {
+    "channel": "console",
+    "text": "Neden geri açıyorsunuz? (zorunlu)"
+  },
+  "O-UI-REVEAL": {
+    "channel": "console",
+    "text": "Numarayı göster",
+    "action": "Göster"
+  },
+  "O-UI-REVEAL-REASON": {
+    "channel": "console",
+    "text": "Numarayı neden açıyorsunuz?"
+  },
+  "O-UI-REVEAL-CPAAS_DOWN": {
+    "channel": "console",
+    "text": "Telefon sistemi çalışmıyor"
+  },
+  "O-UI-REVEAL-ASKED_BY_112": {
+    "channel": "console",
+    "text": "112 numarayı istedi"
+  },
+  "O-UI-REVEAL-CALL_FAILED": {
+    "channel": "console",
+    "text": "Arama bağlanmadı"
+  },
+  "O-UI-REVEAL-OTHER": {
+    "channel": "console",
+    "text": "Diğer"
+  },
+  "O-UI-REVEAL-NOTE": {
+    "channel": "console",
+    "text": "Açıklama (isteğe bağlı)"
+  },
+  "O-UI-REVEAL-LEFT": {
+    "channel": "console",
+    "text": "{n} sn sonra gizlenir"
+  },
+  "O-UI-REVEAL-HIDE": {
+    "channel": "console",
+    "text": "Gizle"
+  },
+  "O-UI-FLAG-NO-ADDRESS": {
+    "channel": "console",
+    "text": "ADRES YOK"
+  },
+  "O-UI-FLAG-NO-CONTACTS": {
+    "channel": "console",
+    "text": "YAKIN YOK"
+  },
+  "O-UI-FLAG-OUT-OF-PROVINCE": {
+    "channel": "console",
+    "text": "İL DIŞI: {city}"
+  },
+  "O-UI-FLAG-DIRECT": {
+    "channel": "console",
+    "text": "O ilin 112 merkezi: {number}"
+  },
+  "O-UI-HOLD-TRAVEL": {
+    "channel": "console",
+    "text": "Kişi seyahatte ({until} tarihine kadar)"
+  },
+  "O-UI-HOLD-HOSPITAL": {
+    "channel": "console",
+    "text": "Kişi hastanede ({until} tarihine kadar)"
+  },
+  "O-UI-SUB-TRIAL": {
+    "channel": "console",
+    "text": "Abonelik: deneme"
+  },
+  "O-UI-SUB-ACTIVE": {
+    "channel": "console",
+    "text": "Abonelik: etkin"
+  },
+  "O-UI-SUB-PAYMENT_PENDING": {
+    "channel": "console",
+    "text": "Abonelik: ödeme bekleniyor"
+  },
+  "O-UI-SUB-SUSPENDED": {
+    "channel": "console",
+    "text": "Abonelik: askıda"
+  },
+  "O-UI-SUB-CANCELED": {
+    "channel": "console",
+    "text": "Abonelik: iptal edildi"
+  },
+  "O-UI-SUB-UNPROTECTED": {
+    "channel": "console",
+    "text": "Koruma kapalı. Olayı yine yürütün."
+  },
+  "O-UI-TIMELINE": {
+    "channel": "console",
+    "text": "Zaman çizelgesi"
+  },
+  "O-UI-ACTOR-SYSTEM": {
+    "channel": "console",
+    "text": "Sistem"
+  },
+  "O-UI-ACTOR-USER": {
+    "channel": "console",
+    "text": "Kişi"
+  },
+  "O-UI-ACTOR-FAMILY": {
+    "channel": "console",
+    "text": "Aile"
+  },
+  "O-UI-ACTOR-ME": {
+    "channel": "console",
+    "text": "Siz"
+  },
+  "O-UI-ACTOR-OPERATOR": {
+    "channel": "console",
+    "text": "Operatör"
   },
   "O-UI-SCRIPT": {
     "channel": "console",
@@ -1340,6 +1600,10 @@
     "channel": "console",
     "text": "Kaydet"
   },
+  "O-UI-DISPATCH-OTHER": {
+    "channel": "console",
+    "text": "Diğer aşamalar"
+  },
   "O-UI-DISPATCH-ARRIVAL": {
     "channel": "console",
     "text": "Varış {min} dk"
@@ -1391,6 +1655,58 @@
   "O-UI-ALERT-ACK": {
     "channel": "console",
     "text": "Gördüm"
+  },
+  "O-UI-ALERT-PERSISTENT": {
+    "channel": "console",
+    "text": "Sorun sürüyor. Düzelince kendiliğinden kalkar."
+  },
+  "O-UI-ALERT-OPEN": {
+    "channel": "console",
+    "text": "Olayı aç"
+  },
+  "O-UI-ALERT-CLAIM": {
+    "channel": "console",
+    "text": "Üstlen"
+  },
+  "O-UI-ALERT-ASSIGN": {
+    "channel": "console",
+    "text": "Operatöre ata"
+  },
+  "O-UI-ALERT-ASSIGN-PICK": {
+    "channel": "console",
+    "text": "Operatör seçin"
+  },
+  "O-UI-ALERT-ASSIGN-NONE": {
+    "channel": "console",
+    "text": "Müsait operatör yok"
+  },
+  "O-UI-ALERT-CODE": {
+    "channel": "console",
+    "text": "Uyarı: {code}"
+  },
+  "O-UI-ONCALL": {
+    "channel": "console",
+    "text": "Nöbetçi numarası"
+  },
+  "O-UI-ONCALL-SET": {
+    "channel": "console",
+    "text": "Numara kayıtlı. Kimse müsait değilse bu numara aranır."
+  },
+  "O-UI-ONCALL-UNSET": {
+    "channel": "console",
+    "text": "Numara yok. Kimse müsait değilse aranacak kimse yok."
+  },
+  "O-UI-ONCALL-INPUT": {
+    "channel": "console",
+    "text": "Telefon (ör. 0532 000 00 00)"
+  },
+  "O-UI-ONCALL-SAVE": {
+    "channel": "console",
+    "text": "Kaydet"
+  },
+  "O-UI-ONCALL-CLEAR": {
+    "channel": "console",
+    "text": "Numarayı sil"
   },
   "O-UI-ALERTS-ACKED": {
     "channel": "console",
@@ -1986,6 +2302,15 @@
     "channel": "console",
     "text": "Görüşme yok"
   },
+  "O-UI-PHONE-CONNECTED": {
+    "channel": "console",
+    "text": "Görüşme sürüyor"
+  },
+  "O-UI-PHONE-OTHER-EVENT": {
+    "channel": "console",
+    "text": "Bu arama başka bir olayınızda.",
+    "action": "Olayı aç"
+  },
   "O-UI-PHONE-HELD": {
     "channel": "console",
     "text": "Beklemede"
@@ -2035,6 +2360,74 @@
     "channel": "console",
     "text": "Gelen arama görüşülüyor"
   },
+  "O-UI-CALLER-ELDER": {
+    "channel": "console",
+    "text": "Arayan: kişinin kendisi"
+  },
+  "O-UI-CALLER-CONTACT": {
+    "channel": "console",
+    "text": "Arayan: yakını"
+  },
+  "O-UI-CALLER-NEIGHBOR": {
+    "channel": "console",
+    "text": "Arayan: komşusu"
+  },
+  "O-UI-CALLER-KEY_HOLDER": {
+    "channel": "console",
+    "text": "Arayan: anahtar sahibi"
+  },
+  "O-UI-INBOUND-NO-EVENT": {
+    "channel": "console",
+    "text": "açık olayı yok"
+  },
+  "O-UI-MISSED": {
+    "channel": "console",
+    "text": "Cevapsız aramalar ({n})"
+  },
+  "O-UI-MISSED-TITLE": {
+    "channel": "console",
+    "text": "Cevapsız aramalar"
+  },
+  "O-UI-MISSED-NONE": {
+    "channel": "console",
+    "text": "Geri aranacak arama yok."
+  },
+  "O-UI-MISSED-ROW": {
+    "channel": "console",
+    "text": "{time} · {wait} bekledi"
+  },
+  "O-UI-MISSED-CALL": {
+    "channel": "console",
+    "text": "Geri ara"
+  },
+  "O-UI-MISSED-STARTED": {
+    "channel": "console",
+    "text": "Geri arama başladı. Telefonunuz bağlanınca görüşün."
+  },
+  "O-UI-SEARCH": {
+    "channel": "console",
+    "text": "Kişi ara"
+  },
+  "O-UI-SEARCH-QUERY": {
+    "channel": "console",
+    "text": "Telefonun son 4 hanesi ya da adın ilk 3 harfi"
+  },
+  "O-UI-SEARCH-NONE": {
+    "channel": "console",
+    "text": "Kişi bulunamadı. Başka bir ad ya da numara deneyin."
+  },
+  "O-UI-MANUAL-TYPE": {
+    "channel": "console",
+    "text": "Olay türü"
+  },
+  "O-UI-MANUAL-REASON": {
+    "channel": "console",
+    "text": "Olayı neden açıyorsunuz? (en az 5 karakter)"
+  },
+  "O-UI-MANUAL-OPEN": {
+    "channel": "console",
+    "text": "Olay aç"
+  },
   "O-UI-MY-STATUS": {
     "channel": "console",
     "text": "Durumum"
@@ -2043,6 +2436,87 @@
     "channel": "console",
     "text": "Olayı kapat",
     "action": "Kapat"
+  },
+  "O-UI-HANDOVER": {
+    "channel": "console",
+    "text": "Olayı devret",
+    "action": "Devret"
+  },
+  "O-UI-HANDOVER-TO": {
+    "channel": "console",
+    "text": "Kime?"
+  },
+  "O-UI-HANDOVER-QUEUE": {
+    "channel": "console",
+    "text": "Kuyruğa bırak"
+  },
+  "O-UI-HANDOVER-PICK": {
+    "channel": "console",
+    "text": "Operatör seçin"
+  },
+  "O-UI-HANDOVER-ORPHAN": {
+    "channel": "console",
+    "text": "Sahipsiz bırak"
+  },
+  "O-UI-HANDOVER-ORPHAN-WARN": {
+    "channel": "console",
+    "text": "Teyitli olay kuyruğa dönmez: biri devralana kadar kimse ilgilenmez. 112 aranmadıysa önce 112'yi arayın."
+  },
+  "O-UI-HANDOVER-NOTE": {
+    "channel": "console",
+    "text": "Devir notu (zorunlu): ne yapıldı, sırada ne var?"
+  },
+  "O-UI-LOGOUT-HELD": {
+    "channel": "console",
+    "text": "Elinizde açık olay var. Çıkmadan önce devredin ya da kuyruğa bırakın."
+  },
+  "O-UI-LOGOUT-RELEASE": {
+    "channel": "console",
+    "text": "Kuyruğa bırak ve çık"
+  },
+  "O-UI-LOGOUT-RELEASE-ORPHAN": {
+    "channel": "console",
+    "text": "Sahipsiz bırak ve çık"
+  },
+  "O-UI-LOGOUT-ORPHAN": {
+    "channel": "console",
+    "text": "sahipsiz kalacak"
+  },
+  "O-UI-LOGOUT-ORPHAN-ACK": {
+    "channel": "console",
+    "text": "Teyitli olayın sahipsiz kalacağını biliyorum."
+  },
+  "O-UI-CLOSE-REASON": {
+    "channel": "console",
+    "text": "Gerekçe (zorunlu): kişinin kendisiyle görüşülmedi"
+  },
+  "O-UI-SUM": {
+    "channel": "console",
+    "text": "Aileye özet"
+  },
+  "O-UI-SUM-NONE": {
+    "channel": "console",
+    "text": "Özet gönderme"
+  },
+  "O-UI-SUM-OK": {
+    "channel": "console",
+    "text": "Görüştük, iyi"
+  },
+  "O-UI-SUM-112": {
+    "channel": "console",
+    "text": "112 yönlendirildi"
+  },
+  "O-UI-SUM-FALSE": {
+    "channel": "console",
+    "text": "Yanlış alarm"
+  },
+  "O-UI-SUM-UNREACHABLE": {
+    "channel": "console",
+    "text": "Ulaşılamadı, yakınlarına haber verildi"
+  },
+  "O-UI-SUM-NOTE": {
+    "channel": "console",
+    "text": "Aileye ek not (isteğe bağlı, sağlık bilgisi yazmayın)"
   },
   "O-UI-OUTCOME": {
     "channel": "console",
@@ -2064,6 +2538,22 @@
   "O-UI-112-REASON": {
     "channel": "console",
     "text": "Gerekçe (zorunlu)"
+  },
+  "O-UI-112-REASON-UNREACHABLE": {
+    "channel": "console",
+    "text": "Kişiye ulaşılamadı"
+  },
+  "O-UI-112-REASON-EMERGENCY_CONFIRMED": {
+    "channel": "console",
+    "text": "Acil durum doğrulandı"
+  },
+  "O-UI-112-REASON-CONTACT_REQUESTED": {
+    "channel": "console",
+    "text": "Yakını 112 istedi"
+  },
+  "O-UI-112-WORSE": {
+    "channel": "console",
+    "text": "Durum kötüleşti: 112"
   },
   "O-UI-112-DEADLINE": {
     "channel": "console",
@@ -2096,6 +2586,10 @@
   "O-UI-NETWORK": {
     "channel": "console",
     "text": "Sunucuya ulaşılamadı veya yanıt okunamadı. Bağlantıyı denetleyip tekrar deneyin."
+  },
+  "O-UI-UNSUPPORTED": {
+    "channel": "console",
+    "text": "Sunucu bu işlemi henüz desteklemiyor. Amire haber verin."
   },
   "O-UI-CONFLICT": {
     "channel": "console",
@@ -2248,14 +2742,6 @@
   "O-UI-FOLLOWUP-REQUIRED": {
     "channel": "console",
     "text": "Acil durumda takip araması zorunludur."
-  },
-  "O-UI-COPY": {
-    "channel": "console",
-    "text": "Kopyala"
-  },
-  "O-UI-COPIED": {
-    "channel": "console",
-    "text": "Kopyalandı"
   },
   "O-UI-TRAINING": {
     "channel": "console",
@@ -5251,6 +5737,30 @@
   "O-UI-LOC-SRC-UNKNOWN": {
     "channel": "console",
     "text": "kaynak bilinmiyor"
+  },
+  "O-UI-LOC-HOME": {
+    "channel": "console",
+    "text": "Evde"
+  },
+  "O-UI-LOC-AWAY": {
+    "channel": "console",
+    "text": "Evden {m} m uzakta"
+  },
+  "O-UI-LOC-AWAY-KM": {
+    "channel": "console",
+    "text": "Evden {km} km uzakta"
+  },
+  "O-UI-LOC-UNSURE": {
+    "channel": "console",
+    "text": "Yeri belirsiz"
+  },
+  "O-UI-LOC-ACCURACY": {
+    "channel": "console",
+    "text": "±{m} m"
+  },
+  "O-UI-LOC-MAP": {
+    "channel": "console",
+    "text": "Haritada aç"
   },
   "O-UI-SAME-ADDRESS": {
     "channel": "console",
