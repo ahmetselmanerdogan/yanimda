@@ -195,7 +195,7 @@ services:
 
   # TLS sonlandırma ve yönlendirme; sertifikalar otomatik (ACME), caddy_data biriminde.
   # T-081: salt okunur kök, yalnız 80/443 bağlama yetkisi. İmaj infra/caddy/Dockerfile: konsol imajıyla aynı Caddy
-  # sürümü, golang.org/x/net yamalı (resmi ikili Trivy HIGH). `up -d --build` yerelde kurar.
+  # sürümü, x/net ve compress yamalı (resmi ikili Trivy HIGH). `up -d --build` yerelde kurar.
   caddy:
     build: { context: ./caddy }
     image: yanimda-caddy:local

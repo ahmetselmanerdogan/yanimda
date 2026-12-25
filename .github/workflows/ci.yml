@@ -231,7 +231,7 @@ jobs:
           docker run --rm -v "$M":/m:ro grafana/loki:3.2.1 -config.file=/m/loki-config.yml -verify-config
           docker run --rm -v "$M":/m:ro grafana/promtail:3.2.1 -config.file=/m/promtail-config.yml -check-syntax
           docker run --rm -v "$M":/m:ro prom/blackbox-exporter:v0.25.0 --config.file=/m/blackbox.yml --config.check
-          # Dış Caddy: infra/caddy/Dockerfile ile aynı sürüm (doğrulama için resmi imaj yeterli; ikili yalnız x/net yaması)
+          # Dış Caddy: infra/caddy/Dockerfile ile aynı sürüm (doğrulama için resmi imaj yeterli; fark: bağımlılık yamaları)
           CADDY_IMAGE=$(sed -nE 's/^FROM (caddy:[^ ]+-alpine)$/\1/p' infra/caddy/Dockerfile)
           docker run --rm -e DOMAIN=ci.example.test -e ACME_EMAIL=ci@example.test -v "$PWD/infra/caddy/Caddyfile":/etc/caddy/Caddyfile:ro "$CADDY_IMAGE" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - name: Konsol kabı (entrypoint doğrulaması, CSP / güvenlik başlıkları, /config.json)

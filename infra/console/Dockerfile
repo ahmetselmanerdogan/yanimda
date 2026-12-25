@@ -16,17 +16,23 @@ COPY . .
 RUN pnpm install --frozen-lockfile \
  && pnpm --filter @yanimda/console... build
 
-# Caddy ikilisi güncel bağımlılıkla yeniden derlenir: resmi 2.11.9 ikilisindeki golang.org/x/net v0.60.0
-# CVE-2026-78661 (HIGH, düzeltme 0.62.0) release-image.yml Trivy kapısını düşürür. Caddy yeni sürüm çıkarınca
-# --replace kaldırılır (Dependabot docker güncellemesi).
+# Caddy ikilisi güncel bağımlılıklarla yeniden derlenir: resmi 2.11.9 ikilisindeki golang.org/x/net
+# (CVE-2026-78661 ve CVE-2026-97044, HIGH, düzeltme 0.64.0) ve klauspost/compress (CVE-2026-116591, HIGH, düzeltme
+# 1.20.2) release-image.yml Trivy kapısını düşürür. Caddy yeni sürüm çıkarınca --replace'ler kaldırılır (Dependabot
+# docker güncellemesi). Aynı liste: infra/caddy/Dockerfile.
 FROM caddy:2.11.9-builder-alpine AS caddy
 # XCADDY_SETCAP=0: builder imajı varsayılan olarak çıktıya cap_net_bind_service=+ep dosya yetkisi koyar; root olmayan
 # kullanıcı + cap_drop ALL (compose, Helm) ile exec "operation not permitted" verir. :8080'de yetki gerekmez.
-RUN XCADDY_SETCAP=0 xcaddy build v2.11.9 --output /out/caddy --replace golang.org/x/net=golang.org/x/net@v0.62.0
+RUN XCADDY_SETCAP=0 xcaddy build v2.11.9 --output /out/caddy \
+      --replace golang.org/x/net=golang.org/x/net@v0.64.0 \
+      --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.20.5
 
 # Sunucu katmanı (statik dosyalar hariç): scripts/test-console-runtime.sh bu hedefi (--target server) kurup gerçek
 # ikili, ENTRYPOINT ve kullanıcıyla dener.
 FROM caddy:2.11.9-alpine AS server
+# Güvenlik (Trivy): taban imaj yeniden yayımlanana kadar işletim sistemi paketlerini yamala (openssl, busybox;
+# apps/api/Dockerfile ile aynı yöntem).
+RUN apk upgrade --no-cache
 # Salt okunur kök dosya sistemiyle çalışabilsin: Caddy durum dizinleri /tmp altında (tmpfs/emptyDir).
 ENV XDG_CONFIG_HOME=/tmp/config \
     XDG_DATA_HOME=/tmp/data
