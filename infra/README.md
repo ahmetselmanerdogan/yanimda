@@ -169,6 +169,25 @@ Yalnız: (a) uygulama önceki digest'e alınmış, (b) yeni şemaya yazılmış 
 (`pg_dump` veya RDS anlık görüntüsü), (c) bakım penceresi açılmışsa elle çalıştırılır. Veri bozan bir migration'da
 tercih edilen yol ileri düzeltme (yeni migration) veya RDS PITR ile zamana dönüştür (RPO ≤ 15 dk; aşağıda "Yedek").
 
+**0041 (T-103) öncesi sayım**: bu migration hiç sinyal göndermemiş, son 7 günde eşleşmiş ve koruması etkin kişilere
+"kapsama yok" satırı açar; Galaxy Watch'ı olan kişilerin kapsaması aile onayına kadar TAM'dan TEMEL'e iner ve sahibine
+F-FALL-CONFIRM gider. Dağıtımdan önce say (salt okur; yalnız sayı döner) ve sonucu vardiya amirine bildir: `yeni`
+kişiler için uyanık 20. dakikada otomatik arama, 45. dakikada aile bildirimi, 60. dakikada operatör olayı başlar.
+`yeni` bir vardiyanın kaldırabileceğinden büyükse dağıtımı böl ya da ertele.
+
+```sql
+WITH d AS (
+  SELECT d.protected_person_id AS pp, max(d.enrolled_at) AS son,
+         bool_or(d.kind = 'WEAROS_WATCH' AND d.model ~* '^sm-[rl][0-9]|galaxy|samsung') AS galaxy,
+         EXISTS (SELECT 1 FROM event.coverage_state c WHERE c.protected_person_id = d.protected_person_id::text) AS satir
+  FROM device.device d
+  WHERE d.enrolled_at IS NOT NULL AND d.revoked_at IS NULL AND d.retired_at IS NULL GROUP BY d.protected_person_id)
+SELECT count(*) FILTER (WHERE NOT satir AND son > now() - interval '7 days') AS yeni, -- üst sınır: aboneliği bitenler düşer
+       count(*) FILTER (WHERE NOT satir AND son <= now() - interval '7 days') AS eski_dokunulmaz,
+       count(*) FILTER (WHERE galaxy) AS galaxy_onayi
+FROM d;
+```
+
 **Helm ilk kurulum**: sırlar sürümün kendi ExternalSecret'larından geliyorsa düz `helm install` anında API Secret'ı
 henüz yoktur ve pre-install kancası bekler. İlk kurulumda kanca atlanır ve migration açılışta bir kez çalışır:
 

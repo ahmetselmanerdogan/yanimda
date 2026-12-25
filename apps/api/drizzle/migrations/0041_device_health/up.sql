@@ -22,7 +22,10 @@ ALTER TABLE profile.protected_person ADD COLUMN elder_location_optout boolean NO
 
 -- Kapsama satırı artık kayıt anında açılır. Daha önce kaydolmuş ama hiç sinyal göndermemiş cihazı olan kişilerin satırı
 -- yoktu: "kapsama yok" hatırlatması, aile bildirimi ve operatör olayı onlar için hiç başlamıyordu. Zamanlayıcı ilk
--- taramada başlar (none_since boş bırakılır).
+-- taramada başlar (none_since boş bırakılır). Yalnız koruması etkin ve son 7 günde cihaz eşleştirmiş kişiler: aylar
+-- önce eşleştirip bırakılmış ya da aboneliği bitmiş hesapların hepsi dağıtım günü aynı dakikada otomatik arama, aile
+-- bildirimi ve operatör olayı üretmesin. Dışarıda kalanın satırı ilk sinyalde ya da yeni eşleştirmede açılır.
+-- Dağıtımdan önceki sayım: infra/README.md "0041".
 INSERT INTO event.coverage_state (protected_person_id, level, raw_level, since, reasons, capabilities, devices)
 SELECT d.protected_person_id::text, 'NONE', 'NONE', now(), '{}',
        '{"sos": false, "fall": false, "voice": false, "location": false}'::jsonb,
@@ -43,5 +46,15 @@ FROM device.device d
 LEFT JOIN device.device_model m ON m.id = coalesce(d.model_id, d.kind)
 WHERE d.enrolled_at IS NOT NULL AND d.revoked_at IS NULL AND d.retired_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM event.coverage_state c WHERE c.protected_person_id = d.protected_person_id::text)
+  -- subscriptionProtection ile aynı kural: aboneliği olmayan (kurumsal) kişi korumalı; deneme sonu ve gecikme + 7 gün.
+  AND coalesce((
+    SELECT CASE s.status
+      WHEN 'ACTIVE' THEN true
+      WHEN 'TRIAL' THEN now() < coalesce(s.trial_ends_at, s.started_at + interval '30 days') + interval '7 days'
+      WHEN 'PAST_DUE' THEN now() < coalesce(s.grace_until, coalesce(s.past_due_since, now()) + interval '7 days')
+      ELSE false END
+    FROM profile.subscription s WHERE s.protected_person_id = d.protected_person_id
+    ORDER BY s.status = 'CANCELED', s.started_at DESC LIMIT 1), true)
 GROUP BY d.protected_person_id
+HAVING max(d.enrolled_at) > now() - interval '7 days'
 ON CONFLICT (protected_person_id) DO NOTHING;

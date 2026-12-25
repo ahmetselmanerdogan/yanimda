@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { down, migrate } from '../src/db/migrate';
@@ -14,7 +17,7 @@ beforeAll(async () => {
 afterAll(() => h.close());
 
 describe('0041 device_health', () => {
-  it('kapsama satırı geriye doldurulur; satırı olan, kaydolmamış ve kaldırılmış cihaz dokunulmaz', async () => {
+  it('yalnız yeni eşleşmiş ve koruması etkin kişiye satır; eski, aboneliği bitmiş, kaydolmamış, kaldırılmış dokunulmaz', async () => {
     const [{ n }] = await h.rows<{ n: number }>(
       "SELECT count(*)::int AS n FROM public.schema_migrations WHERE name >= '0041'",
     );
@@ -22,23 +25,46 @@ describe('0041 device_health', () => {
     expect(
       await h.rows(`SELECT 1 FROM information_schema.columns WHERE table_schema = 'device' AND column_name = 'health'`),
     ).toEqual([]);
-    for (const n of [1, 2, 3, 4])
+    for (const n of [1, 2, 3, 4, 6, 7, 8, 9])
       await h.pg.query(`INSERT INTO profile.protected_person (id, display_name) VALUES ($1, 'x')`, [P(n)]);
-    const dev = (n: number, person: number, kind: string, enrolled: boolean, revoked = false) =>
+    const day = (n: number) => new Date(Date.now() - n * 86_400_000);
+    const dev = (n: number, person: number, kind: string, enrolled: number | null, revoked = false) =>
       h.pg.query(
         `INSERT INTO device.device (id, protected_person_id, kind, enrolled_at, revoked_at) VALUES ($1, $2, $3, $4, $5)`,
-        [D(n), P(person), kind, enrolled ? '2026-10-01T00:00:00Z' : null, revoked ? '2026-10-02T00:00:00Z' : null],
+        [D(n), P(person), kind, enrolled === null ? null : day(enrolled), revoked ? day(1) : null],
       );
-    await dev(1, 1, 'WEAROS_WATCH', true);
-    await dev(2, 1, 'ANDROID_PHONE', true);
-    await dev(3, 2, 'WEAROS_WATCH', true); // satırı var
-    await dev(4, 3, 'WEAROS_WATCH', false); // tohum / simülatör
-    await dev(5, 4, 'WEAROS_WATCH', true, true); // kaldırılmış
+    await dev(1, 1, 'WEAROS_WATCH', 2);
+    await dev(2, 1, 'ANDROID_PHONE', 40); // aynı kişinin eski cihazı satıra girer
+    await dev(3, 2, 'WEAROS_WATCH', 2); // satırı var
+    await dev(4, 3, 'WEAROS_WATCH', null); // tohum / simülatör
+    await dev(5, 4, 'WEAROS_WATCH', 2, true); // kaldırılmış
+    await dev(6, 6, 'WEAROS_WATCH', 90); // aylar önce eşleştirilip bırakılmış: dağıtım günü arama / olay yok
+    await dev(7, 7, 'WEAROS_WATCH', 2); // yeni ama aboneliği iptal
+    await dev(8, 8, 'WEAROS_WATCH', 2); // yeni ama ödeme payı da dolmuş
+    await dev(9, 9, 'WEAROS_WATCH', 2); // yeniden abone: iptal edilmiş eski kayıt engellemez
+    const sub = (person: number, status: string, startedDays: number, graceDays: number | null = null) =>
+      h.pg.query(
+        `INSERT INTO profile.subscription (id, protected_person_id, plan, status, started_at, grace_until)
+         VALUES (gen_random_uuid(), $1, 'MONTHLY', $2, $3, $4)`,
+        [P(person), status, day(startedDays), graceDays === null ? null : day(graceDays)],
+      );
+    await sub(7, 'CANCELED', 20);
+    await sub(8, 'PAST_DUE', 60, 1);
+    await sub(9, 'CANCELED', 100);
+    await sub(9, 'TRIAL', 2);
     await h.pg.query(
       `INSERT INTO event.coverage_state (protected_person_id, level, raw_level, since, reasons, capabilities, devices)
        VALUES ($1, 'FULL', 'FULL', now(), '{}', '{}'::jsonb, '{}'::jsonb)`,
       [P(2)],
     );
+
+    // infra/README.md'deki dağıtım öncesi sayım, migration'dan önceki şemada çalışır.
+    const readme = readFileSync(join(__dirname, '../../../infra/README.md'), 'utf8');
+    const count = /0041 \(T-103\)[\s\S]*?```sql\n([\s\S]*?)```/.exec(readme)![1]!;
+    await h.pg.query(`UPDATE device.device SET model = 'SM-L305F' WHERE id = $1`, [D(3)]);
+    expect((await h.rows<Record<string, unknown>>(count)).map((r) => Object.values(r).map(Number))).toEqual([
+      [4, 1, 1],
+    ]);
 
     await migrate(h.exec);
 
@@ -48,6 +74,7 @@ describe('0041 device_health', () => {
     expect(rows.map((r) => [r.id, r.level, Object.keys(r.devices).sort()])).toEqual([
       [P(1), 'NONE', [D(1), D(2)]],
       [P(2), 'FULL', []],
+      [P(9), 'NONE', [D(9)]],
     ]);
     // Geriye doldurulan satır motorun okuduğu biçimde: tarama "kapsama yok" zamanlayıcısını başlatır.
     const protection = new ProtectionService(h.db, h.outbox);
