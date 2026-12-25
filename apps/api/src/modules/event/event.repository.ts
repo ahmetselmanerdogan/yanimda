@@ -1,10 +1,19 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { EventState, EventType, Signal } from '@yanimda/contracts';
-import { and, arrayContains, asc, desc, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
+import { and, arrayContains, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import { validate as isUuid } from 'uuid';
 
 import { DB, type Db, type Tx } from '../../db/client';
-import { assignment, auditLog, event, transition } from '../../db/schema';
+import {
+  assignment,
+  auditLog,
+  coverageState,
+  event,
+  type EventNote,
+  supervisorAlert,
+  transition,
+} from '../../db/schema';
+import type { DeviceFact } from './coverage';
 
 export type ActorKind = 'SYSTEM' | 'USER' | 'OPERATOR';
 
@@ -44,6 +53,10 @@ export interface EventRecord {
   cancelledByDeviceId?: string;
   /** T-092 (S6.4): P2 değer kombinasyonu aynı öncelikte kuyruğun başına. */
   headOfQueue?: boolean;
+  /** 0043: alarmın cihazda verildiği an; bilinmiyorsa null (tarama, arama, elle açılan olay). */
+  signalAt: string | null;
+  /** 0043: operatöre gösterilecek sistem notları (katalog kodu + an). */
+  notes: EventNote[];
   transitions: TransitionRecord[];
 }
 
@@ -64,6 +77,8 @@ export interface QueueItem {
   headOfQueue: boolean;
   /** 0039: otomatik atama teklifi `lockedBy`'ın kabulünü bekliyor; bu ana kadar açmazsa olay kuyruğa döner. */
   offerUntil: string | null;
+  /** 0043: alarmın cihazda verildiği an (createdAt'ten belirgin eskiyse alarm geç ulaşmıştır). */
+  signalAt: string | null;
   person: { displayName: string; age: number | null } | null;
 }
 
@@ -89,6 +104,7 @@ interface QueueRow {
   is_test: boolean;
   head_of_queue: boolean;
   offer_until: Date | string | null;
+  signal_at?: Date | string | null;
   display_name: string | null;
   birth_year: number | null;
   total?: number;
@@ -108,6 +124,7 @@ function toQueueItem(r: QueueRow, now: Date): QueueItem {
     isTest: r.is_test,
     headOfQueue: !!r.head_of_queue,
     offerUntil: isoOrNull(r.offer_until ?? null),
+    signalAt: isoOrNull(r.signal_at ?? null),
     person:
       r.display_name === null
         ? null
@@ -142,6 +159,8 @@ function toRecord(r: EventRow, transitions: TransitionRecord[] = []): EventRecor
     corroboratedAt: iso(r.corroboratedAt),
     cancelledByDeviceId: r.cancelledByDeviceId ?? undefined,
     ...(r.headOfQueue ? { headOfQueue: true } : {}),
+    signalAt: r.signalAt?.toISOString() ?? null,
+    notes: r.notes,
     transitions,
   };
 }
@@ -167,6 +186,8 @@ function toRow(e: EventRecord) {
     corroboratedAt: date(e.corroboratedAt),
     cancelledByDeviceId: e.cancelledByDeviceId ?? null,
     headOfQueue: e.headOfQueue ?? false,
+    signalAt: e.signalAt ? new Date(e.signalAt) : null,
+    notes: e.notes,
   };
 }
 
@@ -279,7 +300,7 @@ export class EventRepository {
   private queueSql(where: ReturnType<typeof sql>, page?: { limit: number; offset: number }) {
     return sql`
       SELECT e.id::text AS id, e.type, e.priority, e.state, e.created_at, e.escalated_at, e.operator_id, e.lock_until,
-             e.is_test, e.head_of_queue, p.display_name, p.birth_year, count(*) OVER ()::int AS total,
+             e.is_test, e.head_of_queue, e.signal_at, p.display_name, p.birth_year, count(*) OVER ()::int AS total,
              (SELECT a.expires_at FROM event.assignment a WHERE a.event_id = e.id AND a.outcome IS NULL
               ORDER BY a.id DESC LIMIT 1) AS offer_until
       FROM ${event} e
@@ -327,6 +348,16 @@ export class EventRepository {
     return r.length > 0;
   }
 
+  /** Olayın kabul edilmemiş teklifini geri çeker. */
+  async withdrawAssignment(tx: Tx, eventId: string, now: Date): Promise<boolean> {
+    const r = await tx
+      .update(assignment)
+      .set({ outcome: 'SUPERSEDED', decidedAt: now })
+      .where(and(eq(assignment.eventId, eventId), isNull(assignment.outcome)))
+      .returning({ id: assignment.id });
+    return r.length > 0;
+  }
+
   async insertAudit(
     tx: Tx,
     a: { actorKind: ActorKind; actorId?: string; action: string; entityId: string; data?: unknown },
@@ -345,6 +376,84 @@ export class EventRepository {
   async expiredLockIds(now: Date): Promise<string[]> {
     const rows = await this.db.select({ id: event.id }).from(event).where(lt(event.lockUntil, now));
     return rows.map((r) => r.id);
+  }
+
+  /**
+   * T-102: teyitli acil / 112 yolundaki olay sahipsiz: kilidi yok ya da `now`'dan önce dolmuş. Test olayı hariç.
+   */
+  async unattendedIds(state: 'CONFIRMED_EMERGENCY' | 'DISPATCH', now: Date): Promise<string[]> {
+    const rows = await this.db
+      .select({ id: event.id })
+      .from(event)
+      .where(
+        and(eq(event.state, state), eq(event.isTest, false), or(isNull(event.lockUntil), lt(event.lockUntil, now))),
+      );
+    return rows.map((r) => r.id);
+  }
+
+  /** Kişinin son kaydedilen cihaz olguları (kapsama hesabı çalışmadığında karar bunlarla verilir). */
+  async lastDeviceFacts(protectedPersonId: string): Promise<Record<string, DeviceFact>> {
+    const [r] = await this.db
+      .select({ devices: coverageState.devices })
+      .from(coverageState)
+      .where(eq(coverageState.protectedPersonId, protectedPersonId));
+    return (r?.devices as Record<string, DeviceFact> | undefined) ?? {};
+  }
+
+  /**
+   * Cihazın bu sinyalden önceki gönderimlerinde (son 200) alım anı ile cihaz saati arasındaki en küçük fark (ms).
+   * Saati doğru, bağlı cihazda sıfıra yakındır; tamponda bekleyen sinyaller en küçüğü değiştirmez. Geçmiş yoksa null.
+   */
+  async clockLagMs(s: Signal): Promise<number | null> {
+    const received = new Date(s.receivedAt ?? Date.now()).toISOString();
+    const r = (await this.db.execute(sql`
+      SELECT min(extract(epoch FROM received_at - time) * 1000)::float8 AS lag FROM (
+        SELECT time, received_at FROM signal.signal
+        WHERE protected_person_id = ${s.protectedPersonId} AND device_id = ${s.deviceId}
+          AND received_at < ${received}::timestamptz
+        ORDER BY time DESC LIMIT 200) p`)) as unknown as { rows: { lag: number | null }[] };
+    const lag = r.rows[0]?.lag;
+    return lag === null || lag === undefined ? null : Number(lag);
+  }
+
+  /** Olay için bu kodla `since`'ten beri amir uyarısı yazıldı mı. */
+  async alertedSince(tx: Tx, eventId: string, code: string, since: Date): Promise<boolean> {
+    const [r] = await tx
+      .select({ id: supervisorAlert.id })
+      .from(supervisorAlert)
+      .where(and(eq(supervisorAlert.eventId, eventId), eq(supervisorAlert.code, code), gt(supervisorAlert.at, since)))
+      .limit(1);
+    return !!r;
+  }
+
+  /** Bu kaynağın bağlı olduğu olay (en yenisi). */
+  async idBySource(sourceId: string): Promise<string | null> {
+    const [r] = await this.db
+      .select({ id: event.id })
+      .from(event)
+      .where(arrayContains(event.sourceSignalIds, [sourceId]))
+      .orderBy(desc(event.createdAt))
+      .limit(1);
+    return r?.id ?? null;
+  }
+
+  /**
+   * T-102 kapanış denetimi: kişinin kendisiyle konuşuldu mu? Zincirde kişinin saatine / telefonuna adım REACHED,
+   * operatörün cihaz sorusuna "iyiyim" cevabı ya da kişinin bu olaya bağlı, cevaplanmış gelen araması. Eşleşmemiş
+   * arayan (rolü boş) kişinin kendisi sayılmaz: komşusu da olabilir.
+   */
+  async reachedPerson(tx: Tx, eventId: string): Promise<boolean> {
+    const r = (await tx.execute(sql`
+      SELECT EXISTS (SELECT 1 FROM chain.chain_step s JOIN chain.chain_run r ON r.id = s.run_id
+                     WHERE r.event_id = ${eventId}::uuid AND s.result = 'REACHED'
+                       AND s.target IN ('WATCH', 'ELDER_PHONE', 'VOICE_DEVICE'))
+          OR EXISTS (SELECT 1 FROM event.device_prompt d WHERE d.event_id = ${eventId}::uuid AND d.answer = 'OK')
+          OR EXISTS (SELECT 1 FROM telephony.inbound_call i
+                     WHERE i.event_id = ${eventId}::uuid AND i.answered_at IS NOT NULL
+                       AND i.caller_role = 'ELDER') AS reached`)) as unknown as {
+      rows: { reached: boolean }[];
+    };
+    return r.rows[0]?.reached === true;
   }
 
   /** Cihaz sorusu süresi `before`'dan önce dolmuş, hâlâ DEVICE_PROMPT olan olaylar. */

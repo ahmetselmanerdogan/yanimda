@@ -476,7 +476,7 @@ export class EnrollmentService {
         version: 1,
         occurredAt: alert.at,
         countryCode: this.rules.current().country,
-        subjectUserId: alert.eventId,
+        subjectUserId: alert.eventId ?? 'system:enroll',
         payload: alert,
       })
       .catch((e: unknown) => this.log.warn(`O-ENROLL-LIMIT yazılamadı: ${safeError(e)}`));

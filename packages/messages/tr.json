@@ -996,6 +996,42 @@
     "channel": "console",
     "text": "Ulaşılamayan {type} olayı 112 aranmadan kapatıldı. Kişiye ulaşıldığını veya 112'nin gerekmediğini doğrulayın."
   },
+  "O-CLOSE-UNVERIFIED": {
+    "channel": "console",
+    "text": "Kişinin kendisiyle konuşulmadan \"iyi\" kapatıldı ({type}). Gerekçeyi kontrol edin."
+  },
+  "O-ALARM-DLQ": {
+    "channel": "console",
+    "text": "İşlenemeyen alarm: olay elle açıldı. Kişiyi hemen arayın."
+  },
+  "O-ALARM-NO-EVENT": {
+    "channel": "console",
+    "text": "Alarm geldi ama olay açılamadı. Kişiyi hemen arayın."
+  },
+  "O-INBOUND-WAITING": {
+    "channel": "console",
+    "text": "Gelen arama 1 dakikadır bekliyor."
+  },
+  "O-INBOUND-AMBIGUOUS-LOST": {
+    "channel": "console",
+    "text": "Birden çok kişide kayıtlı numara aradı, bağlanamadan kapattı. Cevapsız aramalardan hemen geri arayın."
+  },
+  "O-CPAAS-DOWN": {
+    "channel": "console",
+    "text": "Telefon sistemi çalışmıyor. Masa hattından arayın."
+  },
+  "O-NOTE-LATE-OK": {
+    "channel": "console",
+    "text": "Olay kuyruğa düştükten sonra kişi cihazdan \"İyiyim\" dedi. Yine de arayın."
+  },
+  "O-NOTE-INBOUND-LOST": {
+    "channel": "console",
+    "text": "Kişi aradı, bağlanamadan kapattı."
+  },
+  "O-NOTE-CONTACT-LOST": {
+    "channel": "console",
+    "text": "Yakını aradı, bağlanamadan kapattı."
+  },
   "O-WELLNESS-MISSED": {
     "channel": "console",
     "text": "Düzenli \"yanınızdayız\" araması yapılamadı ({type}). Kişiyi arayın ya da nedenini girin."
@@ -2151,6 +2187,10 @@
   "V-INBOUND-WAIT": {
     "channel": "voice",
     "text": "Yanımda acil yardım hattı. Sizi operatörümüze bağlıyoruz, lütfen hattan ayrılmayın."
+  },
+  "V-INBOUND-112": {
+    "channel": "voice",
+    "text": "Şu an bağlayamıyoruz. Durum acilse kapatıp 112'yi arayın. Bekliyorsanız hatta kalın."
   },
   "V-SCREEN-ASK": {
     "channel": "voice",
@@ -5287,6 +5327,14 @@
     "channel": "console",
     "text": "Olay kapatılamaz"
   },
+  "O-ERR-CLOSE-NOT-TEST": {
+    "channel": "console",
+    "text": "Bu gerçek bir olay, test olarak kapatılamaz."
+  },
+  "O-ERR-CLOSE-REASON": {
+    "channel": "console",
+    "text": "Kişinin kendisiyle konuşulmadı. İyi olduğunu nereden bildiğinizi yazın."
+  },
   "O-ERR-STEP-NONE": {
     "channel": "console",
     "text": "Adım yok"
@@ -5391,6 +5439,14 @@
     "channel": "console",
     "text": "Önce süren aramayı bitirin."
   },
+  "O-ERR-CALLBACK-EXPIRED": {
+    "channel": "console",
+    "text": "Numaranın saklama süresi doldu. Bu arama geri aranamaz."
+  },
+  "O-ERR-CALLBACK-FAILED": {
+    "channel": "console",
+    "text": "Geri arama başlatılamadı. Yeniden deneyin."
+  },
   "O-ERR-NUMBER-NOT-SET": {
     "channel": "console",
     "text": "Bu adım için kayıtlı numara yok."
@@ -5426,6 +5482,30 @@
   "O-ERR-OPERATOR-NOT-FOUND": {
     "channel": "console",
     "text": "Operatör yok"
+  },
+  "O-ERR-LAST-OPERATOR": {
+    "channel": "console",
+    "text": "Şu an tek müsait operatörsünüz. Molaya çıkmak için amire haber verin."
+  },
+  "O-ERR-BREAK-OPEN-EVENT": {
+    "channel": "console",
+    "text": "Elinizde açık acil olay var. Molaya çıkmadan önce olayı kapatın ya da devredin."
+  },
+  "O-ERR-SEARCH-REASON": {
+    "channel": "console",
+    "text": "Süren aramanız yok. Kişiyi neden aradığınızı yazın (en az 5 karakter)."
+  },
+  "O-ERR-SEARCH-QUERY": {
+    "channel": "console",
+    "text": "Telefonun son 4 hanesini ya da adın ilk 3 harfini yazın."
+  },
+  "O-ERR-MANUAL-REASON": {
+    "channel": "console",
+    "text": "Olayı neden açtığınızı yazın (en az 5 karakter)."
+  },
+  "O-ERR-PERSON-NOT-FOUND": {
+    "channel": "console",
+    "text": "Kişi bulunamadı"
   },
   "O-ERR-ONCALL-PHONE": {
     "channel": "console",

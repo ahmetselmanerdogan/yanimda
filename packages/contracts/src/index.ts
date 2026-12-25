@@ -449,6 +449,10 @@ export const TOPICS = {
   supervisorAlert: 'supervisor.alert',
   /** T-071 (D-07): yanlış alarm kaydı (kişi, olay, neden). */
   eventFalseAlarm: 'event.false_alarm',
+  /** T-102: alarm işlenirken hata veren yan işler (kapsama, konum, soru cevabı) alarmdan ayrı yeniden denenir. */
+  coverageRecompute: 'coverage.recompute',
+  /** T-102: outbox işçisinin işleyemediği SOS / düşme (süreç içi; outbox'a yazılmaz) → olay motoru ham olay açar. */
+  signalDead: 'signal.dead',
 } as const;
 
 /** Bildirim isteği (T-012 üretir, T-053 notify modülü tüketir). Metin değil, katalog kodu taşır. */
@@ -626,6 +630,8 @@ export interface SupervisorAlert {
   /** Olay türü; ortak uyarısında PARTNER, olaysız / sistem uyarısında SYSTEM (konsol O-TYPE-*). */
   eventType: EventType | 'PARTNER' | 'SYSTEM';
   operatorId?: string;
+  /** T-102: olayı olmayan uyarıda (O-ALARM-NO-EVENT; eventId `signal:<anahtar>`) aranacak kişi. */
+  protectedPersonId?: string;
   at: string;
   /** T-104: "Gördüm" kapatmaz; koşul bitince sistem kapatır (resolvedAt). */
   persistent?: boolean;

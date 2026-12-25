@@ -377,6 +377,14 @@ export interface InboundAttempt {
   at: string;
   result: 'ringing' | 'answered' | 'no-answer' | 'busy' | 'failed' | 'canceled';
 }
+/** 0043: cevapsız gelen aramanın geri aranması (numara yok). */
+export interface InboundCallback {
+  by: string;
+  at: string;
+  sid?: string;
+  answeredAt?: string;
+  endedAt?: string;
+}
 export const inboundCall = telephonySchema.table('inbound_call', {
   id: uuid('id').primaryKey(),
   provider: text('provider').notNull(),
@@ -394,6 +402,14 @@ export const inboundCall = telephonySchema.table('inbound_call', {
   recordingProviderId: text('recording_provider_id'),
   createdAt: timestamptz('created_at').notNull().defaultNow(),
   updatedAt: timestamptz('updated_at').notNull().defaultNow(),
+  /** 0043: arayanın rehberdeki rolü (ELDER | CONTACT | NEIGHBOR | KEY_HOLDER). */
+  callerRole: text('caller_role'),
+  /** 0043: bağlanamayan arayanın numarası, yalnız şifreli ve en çok 24 saat (`caller_expires_at`). */
+  callerEnc: text('caller_enc'),
+  callerExpiresAt: timestamptz('caller_expires_at'),
+  /** 0043: arayan numara birden çok korunan kişide kayıtlıysa adaylar; operatör seçer (`caller_expires_at`). */
+  candidateIds: text('candidate_ids').array(),
+  callback: jsonb('callback').$type<InboundCallback>(),
 });
 
 /** 0034 (T-089, S7.1): operatörün "Soru gönder" komutu ve cihazın cevabı (OK / HELP; boşsa bekliyor / cevapsız). */
@@ -433,6 +449,11 @@ export const voiceScreening = eventSchema.table('voice_screening', {
 
 export const auditSchema = pgSchema('audit');
 
+/** 0043: olay notu. `code` katalog anahtarıdır (O-NOTE-*). */
+export interface EventNote {
+  code: string;
+  at: string;
+}
 export const event = eventSchema.table('event', {
   id: uuid('id').primaryKey(),
   protectedPersonId: text('protected_person_id').notNull(),
@@ -458,6 +479,10 @@ export const event = eventSchema.table('event', {
   headOfQueue: boolean('head_of_queue').notNull().default(false),
   /** 0042 (T-105): kapanışta aileye bırakılan özet { code, note }. */
   familySummary: jsonb('family_summary'),
+  /** 0043: alarmın cihazda verildiği an (alım anından ileri değilse). */
+  signalAt: timestamptz('signal_at'),
+  /** 0043: operatöre gösterilecek sistem notları (katalog kodu + an; serbest metin yok). */
+  notes: jsonb('notes').$type<EventNote[]>().notNull().default([]),
 });
 
 export const transition = eventSchema.table('transition', {
@@ -775,6 +800,8 @@ export const supervisorAlert = eventSchema.table('supervisor_alert', {
   /** 0040: "Gördüm" kapatmaz; koşul bitince sistem `resolvedAt` yazar. */
   persistent: boolean('persistent').notNull().default(false),
   resolvedAt: timestamptz('resolved_at'),
+  /** 0043: olayı olmayan alarm uyarısında aranacak kişi. */
+  protectedPersonId: text('protected_person_id'),
 });
 
 /** 0040: nöbetçi araması (olay + kod başına bir); numara burada tutulmaz. */

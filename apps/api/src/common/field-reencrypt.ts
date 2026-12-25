@@ -63,6 +63,14 @@ export const ENCRYPTED_FIELDS: readonly EncryptedField[] = [
     column: 'oncall_phone',
     context: (id) => `oncall:${id}`,
   },
+  {
+    // inbound.service.ts ctxCaller (T-102; en çok 24 saat yaşar)
+    name: 'telephony.inbound_call.caller_enc',
+    table: 'telephony.inbound_call',
+    id: 'id',
+    column: 'caller_enc',
+    context: (id) => `inbound-caller:${id}`,
+  },
 ];
 
 export interface FieldReencryptResult {

@@ -103,12 +103,17 @@ describe('EventService + Timers (bellek içi)', () => {
     await deliver(sig('FALL', { payload: { unconfirmed: true, sourceSignalId: 'baska-kaynak' } }));
     expect(await events.all()).toHaveLength(2); // kaynağı iptal edilen olayda değil (ilk FALL ulaşmamış olabilir)
     const second = (await events.all())[1]!;
-    await deliver(sig('CANCEL'));
+    // T-102: saat 60 sn sordu, cevap yok; ilk düşme sunucuda yok → ikinci kez sorulmaz, operatör karar verir.
+    expect(second.state).toBe('OPERATOR_QUEUE');
+    await events.claim(second.id, 'op-1');
+    await events.closeByOperator(second.id, 'op-1', 'OK', 'yakını doğruladı');
     await h.pg.query("UPDATE event.event SET closed_at = now() - interval '6 minutes'");
     await deliver(sig('FALL', { payload: { unconfirmed: true, sourceSignalId: fall.idempotencyKey } }));
     expect(await events.all()).toHaveLength(3);
     expect((await events.get(second.id)).state).toBe('CLOSED');
-    await deliver(sig('CANCEL'));
+    const third = (await events.all())[2]!;
+    await events.claim(third.id, 'op-1');
+    await events.closeByOperator(third.id, 'op-1', 'OK', 'yakını doğruladı');
     await deliver(sig('FALL')); // yeni düşme (payload yok) her zaman olay açar
     expect(await events.all()).toHaveLength(4);
   });
@@ -161,7 +166,7 @@ describe('EventService + Timers (bellek içi)', () => {
     await deliver(sig('SOS'));
     const [ev] = await events.all();
     await events.claim(ev.id, 'op-1');
-    await events.closeByOperator(ev.id, 'op-1', 'OK');
+    await events.closeByOperator(ev.id, 'op-1', 'OK', 'yakını doğruladı');
     expect(timers.pendingIds()).toEqual([]);
   });
 });

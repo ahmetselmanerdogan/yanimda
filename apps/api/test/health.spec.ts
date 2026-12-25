@@ -86,6 +86,44 @@ describe('sağlık uçları', () => {
   });
 });
 
+describe('canlı kapısı (LIVE_MODE, T-102)', () => {
+  const live = {
+    LIVE_MODE: 'on',
+    CPAAS_PROVIDER: 'twilio',
+    CPAAS_INBOUND_NUMBER: '+908501234567',
+    VAPID_PUBLIC_KEY: 'acik',
+    VAPID_PRIVATE_KEY: 'gizli',
+    KVKK_NOTICE_VERSION: '2026-12',
+    SUPPORT_PHONE: '+908501234568',
+  };
+  const ready = (env: NodeJS.ProcessEnv) => new HealthController(pool as never, redis as never, env).ready();
+
+  it('kapalıyken yanıt değişmez', async () => {
+    expect(await ready({})).toEqual({ status: 'ok', db: 'ok', redis: 'ok' });
+  });
+
+  it('açıkken eksikler listelenir, durum degraded; hata fırlatılmaz (API açık kalır)', async () => {
+    expect(await ready({ LIVE_MODE: 'on' })).toEqual({
+      status: 'degraded',
+      db: 'ok',
+      redis: 'ok',
+      missing: ['cpaas', 'inboundNumber', 'webpush', 'legalTexts', 'supportPhone'],
+    });
+    expect(await ready(live)).toEqual({ status: 'ok', db: 'ok', redis: 'ok', missing: [] });
+  });
+
+  it('sahte sağlayıcı, taslak metin ve yer tutucu numara eksik sayılır; yanıtta değer yok', async () => {
+    const r = await ready({
+      ...live,
+      CPAAS_PROVIDER: 'fake',
+      KVKK_NOTICE_VERSION: 'taslak-2026-11',
+      SUPPORT_PHONE: '0850 000 00 00',
+    });
+    expect(r.missing).toEqual(['cpaas', 'legalTexts', 'supportPhone']);
+    expect(JSON.stringify(r)).not.toMatch(/0850|taslak|gizli/);
+  });
+});
+
 describe('HTTP sunucu zaman aşımları', () => {
   it('boştaki bağlantı süresi önündeki vekil / yük dengeleyiciden (ör. 60 sn) uzun: varsayılan 65 sn, başlık 66 sn; ortamdan ayarlanır', () => {
     const s = createServer();

@@ -8,6 +8,7 @@ import {
   HttpCode,
   Inject,
   NotFoundException,
+  Optional,
   Param,
   Post,
   Put,
@@ -24,6 +25,8 @@ import { RateLimit, WEBHOOK_LIMIT } from '../../common/rate-limit';
 import { OidcGuard, Roles, userOf, type UserRequest } from '../identity/oidc.guard';
 import { SupervisorService } from '../metrics/supervisor.service';
 import {
+  BREAK_REASONS,
+  type BreakReason,
   BY_CALL_SID,
   INBOUND_KINDS,
   type InboundKind,
@@ -31,6 +34,7 @@ import {
   type MyStatus,
   type TelephonyConfig,
 } from './inbound.service';
+import { CALLBACK_KINDS, type CallbackKind, InboundCallbackService, type MissedCall } from './inbound-callback.service';
 import { TelephonyService } from './telephony.service';
 
 interface RawRes {
@@ -47,6 +51,7 @@ export class InboundWebhookController {
   constructor(
     @Inject(InboundService) private readonly inbound: InboundService,
     @Inject(TelephonyService) private readonly telephony: TelephonyService,
+    @Optional() @Inject(InboundCallbackService) private readonly callbacks: InboundCallbackService | null = null,
   ) {}
 
   @Post(':kind')
@@ -61,7 +66,8 @@ export class InboundWebhookController {
     @Res({ passthrough: true }) res: RawRes,
   ) {
     const provider = this.telephony.provider;
-    if (!provider || !INBOUND_KINDS.includes(kind as InboundKind)) throw new NotFoundException();
+    const callback = !!this.callbacks && CALLBACK_KINDS.includes(kind as CallbackKind);
+    if (!provider || !(callback || INBOUND_KINDS.includes(kind as InboundKind))) throw new NotFoundException();
     const params = Object.fromEntries(
       Object.entries(body ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'),
     );
@@ -70,6 +76,7 @@ export class InboundWebhookController {
     const bySid = BY_CALL_SID.includes(kind as InboundKind);
     if (!bySid && !isUuid(callId ?? '')) throw new NotFoundException();
     res.setHeader('content-type', 'text/xml; charset=utf-8');
+    if (callback) return this.callbacks!.webhook(kind as CallbackKind, callId, params);
     return this.inbound.webhook(kind as InboundKind, bySid ? undefined : callId, params);
   }
 }
@@ -85,6 +92,27 @@ export class TelephonyConfigController {
   @Get('config')
   config(): TelephonyConfig {
     return this.inbound.config();
+  }
+}
+
+/** T-102 (operasyon-4): bağlanamadan kapatan, kişiyle eşleşmeyen arayanlar ve geri arama. Numara yanıtta yok. */
+@Controller('telephony/inbound')
+@UseGuards(OidcGuard)
+@Roles('OPERATOR', 'SUPERVISOR')
+export class InboundMissedController {
+  constructor(@Inject(InboundCallbackService) private readonly callbacks: InboundCallbackService) {}
+
+  /** GET /v1/telephony/inbound/missed */
+  @Get('missed')
+  missed(): Promise<{ items: MissedCall[] }> {
+    return this.callbacks.missed();
+  }
+
+  /** POST /v1/telephony/inbound/{id}/callback */
+  @Post(':id/callback')
+  @HttpCode(202)
+  callback(@Param('id') id: string, @Req() req: UserRequest): Promise<void> {
+    return this.callbacks.start(id, userOf(req).sub);
   }
 }
 
@@ -109,16 +137,23 @@ export class OperatorsController {
     return this.inbound.operatorStatus(userOf(req).sub);
   }
 
-  /** PUT /v1/operators/me/status — `{ status: AVAILABLE | BREAK }` (audit). */
+  /**
+   * PUT /v1/operators/me/status — `{ status: AVAILABLE | BREAK, reason? }` (audit). Son müsait operatör ya da elinde
+   * açık acil olay olan molaya çıkamaz (409).
+   */
   @Put('me/status')
   async setMine(
-    @Body(new OpenApiBody('setMyOperatorStatus')) body: { status?: unknown } | null,
+    @Body(new OpenApiBody('setMyOperatorStatus')) body: { status?: unknown; reason?: unknown } | null,
     @Req() req: UserRequest,
   ) {
     const status = body?.status;
     if (!SELF_STATUSES.includes(status as (typeof SELF_STATUSES)[number]))
       throw fail(BadRequestException, 'A-ERR-FIELD-ENUM', { field: 'status', values: SELF_STATUSES.join(' | ') });
     const sub = userOf(req).sub;
-    return this.supervisor.setStatus(sub, status, sub);
+    if (status === 'AVAILABLE') return this.supervisor.setStatus(sub, status, sub);
+    const reason = body?.reason;
+    if (reason !== undefined && !BREAK_REASONS.includes(reason as BreakReason))
+      throw fail(BadRequestException, 'A-ERR-FIELD-ENUM', { field: 'reason', values: BREAK_REASONS.join(' | ') });
+    return this.inbound.takeBreak(sub, reason as BreakReason | undefined);
   }
 }

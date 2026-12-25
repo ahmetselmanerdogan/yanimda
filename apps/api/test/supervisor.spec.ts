@@ -84,7 +84,7 @@ describe('pano içeriği', () => {
     await sup.seen('op-1', 'Ayşe Operatör');
     await claimAt(a, 'op-1', 4);
     await claimAt(b, 'op-2', 6);
-    await chain.close(b, 'op-2', { outcome: 'FALSE_ALARM' });
+    await chain.close(b, 'op-2', { outcome: 'FALSE_ALARM', note: 'yakını doğruladı' });
     await sup.setStatus('op-2', 'BREAK', 'sup-1');
 
     const d = await sup.dashboard(later(10));

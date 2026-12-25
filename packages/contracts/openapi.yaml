@@ -24,7 +24,22 @@ paths:
       operationId: ready
       security: []
       responses:
-        '200': { description: '{ status: ok | degraded, db: ok, redis: ok | down }' }
+        '200':
+          description: |
+            Hizmet veriyor. T-102: LIVE_MODE=on iken `missing` canlı için eksik yapılandırmayı sayar ve boş değilse
+            status degraded olur; yanıt yine 200 (alarm yolu etkilenmez).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, db, redis]
+                properties:
+                  status: { type: string, enum: [ok, degraded] }
+                  db: { type: string, enum: [ok] }
+                  redis: { type: string, enum: [ok, down] }
+                  missing:
+                    type: array
+                    items: { type: string, enum: [cpaas, inboundNumber, webpush, legalTexts, supportPhone] }
         '503': { description: Veritabanına ulaşılamıyor (problem+json) }
   /signals:
     post:
@@ -564,6 +579,86 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /events/manual:
+    post:
+      summary: Operatör, telefonda konuştuğu kişi için olayı elle açar. T-102
+      description: |
+        P1 olay açılır ve çağıran operatöre atanır (audit `event.manual_created`). Kişinin açık olayı varsa yenisi
+        açılmaz, alarm ona eklenir ve o olayın kimliği döner; olayı başka operatör yürütüyorsa elinden alınmaz (konsolu
+        yeni alarmla uyarılır). Operatörün süren eşleşmemiş gelen araması bu olaya bağlanır.
+      operationId: createManualEvent
+      security: [{ operatorToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [personId, type, reason]
+              properties:
+                personId: { type: string, format: uuid }
+                type: { type: string, enum: [SOS, FALL] }
+                reason: { type: string, minLength: 1, maxLength: 500, description: En az 5 karakter }
+      responses:
+        '201':
+          description: Açılan (ya da alarmın eklendiği) olay
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [eventId]
+                properties: { eventId: { type: string, format: uuid } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+  /operator/persons/search:
+    post:
+      summary: Kişi arama (arayanı eşleşmeyen gelen arama için). T-102
+      description: |
+        `q` telefonun son 4 hanesi (ya da tam numara) veya adın bir kelimesinin ilk 3+ harfi; Türkçe harf farkı gözetilmez.
+        En çok 5 sonuç; numara maskeli. Gövdede gelir ki ad ve numara erişim günlüğüne düşmesin. `inboundId` operatörün
+        süren gelen araması (ya da geri araması) değilse `reason` zorunlu (400 O-ERR-SEARCH-REASON). Audit
+        `profile.search`; `q` yazılmaz. `q` verilmez ve `inboundId` operatörün süren aramasıysa arayan numaranın kayıtlı
+        olduğu kişiler döner (aynı numara birden çok kişide); aday yoksa 400 O-ERR-SEARCH-QUERY.
+      operationId: searchPersons
+      security: [{ operatorToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                q: { type: string, minLength: 1, maxLength: 100 }
+                inboundId: { type: string, format: uuid }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: Sonuçlar (ada göre)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 5
+                    items:
+                      type: object
+                      required: [personId, name, district, phoneMasked]
+                      properties:
+                        personId: { type: string, format: uuid }
+                        name: { type: string }
+                        district: { type: [string, 'null'] }
+                        phoneMasked: { type: [string, 'null'], example: '*** *** ** 67' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /events/{id}/claim:
     post:
       summary: Olayı üstlen; zincir oluşur, operatör kilidi başlar (300 sn). E-02, D-04, T-021
@@ -758,7 +853,13 @@ paths:
               required: [outcome]
               properties:
                 outcome: { enum: [OK, EMERGENCY, FALSE_ALARM, TEST, UNREACHABLE] }
-                note: { type: string, maxLength: 2000 }
+                note:
+                  type: string
+                  maxLength: 2000
+                  description: |
+                    T-102: gerçek P1/P2 olay kişinin kendisiyle konuşulmadan OK / FALSE_ALARM ile kapanıyorsa zorunlu
+                    gerekçe (yoksa 400 O-ERR-CLOSE-REASON); amire O-CLOSE-UNVERIFIED düşer. Test olmayan olay TEST
+                    sonucuyla kapanmaz (400 O-ERR-CLOSE-NOT-TEST).
                 followUpAfterHours:
                   type: integer
                   minimum: 1
@@ -827,7 +928,15 @@ paths:
         varsa `<Leave/>`), leave (kuyruktan çıkış: leave → yeniden yönlendir, hangup → vazgeçti), recording (kayıt →
         S3 `recordings/<ülke>/<olay|inbound>/…`, sağlayıcıdan silinir). Sıra: arayanın açık olayını yürüten operatör
         (bağlıysa), sonra bağlı ve AVAILABLE operatörler (açık olayı olmayan, en uzun boşta kalan önce); kimse yoksa
-        `<Enqueue>`. Arayan numara saklanmaz.
+        `<Enqueue>`.
+        T-102: arayan kişinin kendisiyse (rehber ELDER / WATCH ya da saatin numarası) ve olayını yürüten yoksa arama SOS
+        olayı açar; hat düşse de olay kuyruktadır. Yakını, komşusu, anahtar sahibi arıyorsa arama kişinin açık olayına
+        bağlanır, yoksa olay açılmaz. Numara birden çok korunan kişinin kendi numarasıysa (ortak ev hattı) olay
+        kendiliğinden açılmaz: `<Client>` parametresi `candidates` aday sayısını verir, operatör adayları
+        `POST /v1/operator/persons/search {inboundId}` ile görür ve `POST /v1/events/manual` ile seçer; bağlanamadan
+        kapanırsa amire O-INBOUND-AMBIGUOUS-LOST düşer. Açan operatör olayı üstlenir. Arama başından beri (çaldırma dahil)
+        60 sn geçince V-INBOUND-112 okunur ve amire O-INBOUND-WAITING düşer. Olaya bağlanamayan arayanın numarası yalnız geri arama için şifreli ve en çok
+        24 saat tutulur. cb-… geri aramanın (`POST /v1/telephony/inbound/{id}/callback`) geri çağrılarıdır.
       operationId: cpaasInboundWebhook
       security: []
       parameters:
@@ -835,7 +944,24 @@ paths:
             name: kind,
             in: path,
             required: true,
-            schema: { enum: [call, status, dial, agent, wait, leave, recording] },
+            schema:
+              {
+                enum:
+                  [
+                    call,
+                    status,
+                    dial,
+                    agent,
+                    wait,
+                    leave,
+                    recording,
+                    cb-status,
+                    cb-dial,
+                    cb-agent,
+                    cb-announce,
+                    cb-recording,
+                  ],
+              },
           }
         - { name: call, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: X-Twilio-Signature, in: header, required: true, schema: { type: string } }
@@ -874,6 +1000,51 @@ paths:
                   emergencyNumber: { type: string, example: '112' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /telephony/inbound/missed:
+    get:
+      summary: Bağlanamadan kapanan, geri aranabilir gelen aramalar (en yeni önce). T-102
+      description: |
+        Kişiyle eşleşmeyen ya da açık olayı olmayan yakın araması. Numara yanıtta yoktur; 24 saat sonra silinir ve arama
+        listeden düşer. Kişinin kendi aramaları burada değildir: onlar olay açar.
+      operationId: listMissedInbound
+      security: [{ operatorToken: [] }]
+      responses:
+        '200':
+          description: En çok 50
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, at, waitedSec]
+                      properties:
+                        id: { type: string, format: uuid }
+                        at: { type: string, format: date-time }
+                        waitedSec: { type: integer, minimum: 0 }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /telephony/inbound/{id}/callback:
+    post:
+      summary: Cevapsız gelen aramayı geri ara. T-102
+      description: |
+        Önce operatörün ucu, sonra arayan aranır; numara operatöre gösterilmez. Görüşme gerçekleşince numara silinir.
+        409: operatörün ya da bu kaydın süren araması var (O-ERR-CALL-IN-PROGRESS) veya numaranın süresi dolmuş
+        (O-ERR-CALLBACK-EXPIRED). 503: telefoni kapalı ya da sağlayıcı aramayı kabul etmedi.
+      operationId: callbackInbound
+      security: [{ operatorToken: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '202': { description: Arama başlatıldı }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /operators/me:
     get:
       summary: Operatörün kendi durumu. E-05, T-051 kalan
@@ -900,6 +1071,9 @@ paths:
         Gelen SOS aramaları yalnız bağlı (WS, 90 sn) ve AVAILABLE operatörlere çalar (olayı yürüten operatör hariç:
         kendi olayının kişisi ararsa molada da çalar). OFFLINE amir işidir (`PUT /v1/supervisor/operators/{sub}/status`),
         burada 400.
+        T-102: BREAK iki durumda 409 döner. Başka bağlı ve AVAILABLE operatör yoksa O-ERR-LAST-OPERATOR; operatörün
+        elinde açık P1/P2 olay varsa O-ERR-BREAK-OPEN-EVENT. Amir kendi ucundan yine de değiştirebilir. `reason` yalnız
+        denetim kaydına yazılır.
       operationId: setMyOperatorStatus
       security: [{ operatorToken: [] }]
       requestBody:
@@ -909,7 +1083,9 @@ paths:
             schema:
               type: object
               required: [status]
-              properties: { status: { enum: [AVAILABLE, BREAK] } }
+              properties:
+                status: { enum: [AVAILABLE, BREAK] }
+                reason: { enum: [MEAL, TRAINING, TECH], description: Mola nedeni (isteğe bağlı) }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '200':
@@ -926,6 +1102,7 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /webhooks/screening/{kind}:
     post:
       summary: Otomatik sesli ön eleme geri çağrıları (Twilio uyumlu). D-12, T-072
@@ -1474,6 +1651,10 @@ paths:
                             person: { type: [string, 'null'], description: Eşleşen kişinin görünen adı }
                             operatorId: { type: [string, 'null'] }
                             waitSec: { type: integer }
+                            callerRole:
+                              type: [string, 'null']
+                              enum: [ELDER, CONTACT, NEIGHBOR, KEY_HOLDER, null]
+                              description: 'T-102: arayanın rehberdeki yeri (null: eşleşmedi)'
                   oncall:
                     type: object
                     description: T-104 nöbet numarası girilmiş amir sayısı (numara dönmez)
@@ -1486,7 +1667,9 @@ paths:
       description: |
         Her supervisor.alert (O-LOCK-LOST, O-DISPATCH-REMIND / OPEN / ESCALATE, O-CLOSE-NO-112,
         O-CLOSE-UNREACHABLE-NO-112, O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED,
-        O-WELLNESS-MISSED, T-085 O-OEM-LATENCY — eventId `partner:<kod>`, eventType PARTNER) çekirdek şeritten kaydedilir; tekrar teslim tekilleştirilir. O-QUEUE-UNCLAIMED: kuyrukta
+        O-WELLNESS-MISSED, T-102 O-ALARM-DLQ, O-ALARM-NO-EVENT (olay açılamadı: eventId `signal:<anahtar>`, aranacak kişi
+        `protectedPersonId`; olay açılana dek 5 dakikada bir), O-INBOUND-AMBIGUOUS-LOST, O-INBOUND-WAITING, O-CLOSE-UNVERIFIED, O-CPAAS-DOWN (eventId
+        `partner:cpaas`, eventType PARTNER), T-085 O-OEM-LATENCY — eventId `partner:<kod>`, eventType PARTNER) çekirdek şeritten kaydedilir; tekrar teslim tekilleştirilir. O-QUEUE-UNCLAIMED: kuyrukta
         önceliğin üstlenme hedefi (P1 10 sn, P2 30 sn, P3 120 sn, P4 600 sn) aşılınca kuyruğa her girişte bir kez.
         O-P1-UNCLAIMED (T-087, docs/07 S5.3): gerçek P1 ladder.unclaimedSupervisorSec (90 sn) sonra hâlâ
         üstlenilmemiş → amir çağrılır (web push, nöbetçi telefonu), üstlenilene kadar 60 sn'de bir. Bekleme süreleri
@@ -3605,6 +3788,17 @@ components:
                   id: { type: string, format: uuid }
                   type: { $ref: '#/components/schemas/EventType' }
                   state: { $ref: '#/components/schemas/EventState' }
+                  signalAt:
+                    type: [string, 'null']
+                    format: date-time
+                    description: 'T-102: alarmın cihazdaki anı; bilinmiyorsa null'
+                  notes:
+                    type: array
+                    description: 'T-102: sistemin düştüğü notlar (en çok 20); code katalog anahtarıdır (O-NOTE-…)'
+                    items:
+                      type: object
+                      required: [code, at]
+                      properties: { code: { type: string }, at: { type: string, format: date-time } }
               chain: { oneOf: [{ $ref: '#/components/schemas/ChainView' }, { type: 'null' }] }
               calls: { type: array, items: { $ref: '#/components/schemas/CallView' } }
               ladder: { $ref: '#/components/schemas/LadderView' }
@@ -5076,6 +5270,10 @@ components:
           type: [string, 'null']
           format: date-time
           description: 'T-104: 112 son sınırı (escalatedAt + call112DeadlineSec); sınırı olmayan türde, testte ve 112 bildirildikten sonra null'
+        signalAt:
+          type: [string, 'null']
+          format: date-time
+          description: 'T-102: alarmın cihazdaki anı (basış / algılama). createdAt sunucuya ulaştığı andır; arası açıksa alarm gecikmiştir'
         person:
           oneOf:
             - type: 'null'

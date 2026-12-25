@@ -1,8 +1,10 @@
-import { Logger, Module } from '@nestjs/common';
+import { Global, Logger, Module } from '@nestjs/common';
 
 import type { CpaasProvider } from './cpaas';
+import { CPAAS_HEALTH, CpaasHealthService } from './cpaas-health.service';
 import { FakeProvider } from './fake-cpaas';
 import { telephonyEnvProblems } from './numbers';
+import { ProviderChain } from './provider-chain';
 import { type RecordingStore, s3ConfigFromEnv, S3RecordingStore } from './recording-store';
 import { CpaasWebhookController, TelephonyController } from './telephony.controller';
 import { CPAAS, RECORDINGS, TelephonyService } from './telephony.service';
@@ -37,11 +39,30 @@ export function providerFromEnv(env: NodeJS.ProcessEnv = process.env): CpaasProv
   throw new Error(`Bilinmeyen CPAAS_PROVIDER: ${kind}`);
 }
 
+/** `providerFromEnv` + isteğe bağlı yedek (`CPAAS_PROVIDER_FALLBACK`, aynı değerler; SMS ve sesli bildirim için). */
+export function providerChainFromEnv(env: NodeJS.ProcessEnv = process.env): CpaasProvider | null {
+  const primary = providerFromEnv(env);
+  const kind = env.CPAAS_PROVIDER_FALLBACK;
+  if (!primary || !kind || kind === 'off') return primary;
+  if (kind === primary.name) throw new Error('CPAAS_PROVIDER_FALLBACK birincil sağlayıcıyla aynı olamaz');
+  const fallback = providerFromEnv({ ...env, CPAAS_PROVIDER: kind });
+  return fallback ? new ProviderChain(primary, fallback) : primary;
+}
+
+/** Sağlayıcı sağlığı her modülden isteğe bağlı okunur (`CPAAS_HEALTH`); telefoni modülünü içe aktarmak gerekmez. */
+@Global()
+@Module({
+  providers: [CpaasHealthService, { provide: CPAAS_HEALTH, useExisting: CpaasHealthService }],
+  exports: [CPAAS_HEALTH],
+})
+export class CpaasHealthModule {}
+
 /** T-050/T-051 telefoni (E-05): giden arama, webhook, kayıt, yazılım telefonu token'ı, konferans. */
 @Module({
+  imports: [CpaasHealthModule],
   providers: [
     TelephonyService,
-    { provide: CPAAS, useFactory: () => providerFromEnv() },
+    { provide: CPAAS, useFactory: () => providerChainFromEnv() },
     {
       provide: RECORDINGS,
       useFactory: async (): Promise<RecordingStore | null> => {

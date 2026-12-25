@@ -10,7 +10,8 @@ export const TRANSITIONS: Record<EventState, EventState[]> = {
   OPERATOR_ASSIGNED: ['CONTACT_CHAIN', 'CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'OPERATOR_QUEUE'],
   CONTACT_CHAIN: ['CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'CLOSED', 'OPERATOR_QUEUE'], // kuyruk: kilit düştü (D-04)
   CONFIRMED_OK: ['CLOSED', 'CONFIRMED_EMERGENCY'], // T-105: "iyi" dendikten sonra kötüleşti (112 kısayolu, gerekçeli)
-  CONFIRMED_EMERGENCY: ['DISPATCH', 'CLOSED'], // CLOSED: 112 aranmadan acil kapanış (audit + amir uyarısı)
+  // CLOSED: 112 aranmadan acil kapanış (audit + amir uyarısı). OPERATOR_QUEUE: 112 aranmadan operatör kayboldu (T-102).
+  CONFIRMED_EMERGENCY: ['DISPATCH', 'CLOSED', 'OPERATOR_QUEUE'],
   DISPATCH: ['FOLLOW_UP', 'CLOSED'],
   FOLLOW_UP: ['CLOSED'],
   CLOSED: [],
