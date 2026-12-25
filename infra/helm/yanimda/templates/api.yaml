@@ -91,6 +91,11 @@ spec:
               value: "0.0.0.0"
             - name: OUTBOX_WORKER
               value: {{ $role.outbox | quote }}
+            {{- if $root.Values.synthetic.enabled }}
+            # E5 (T-104): sentetik kişilerin TEST olayı operatör kuyruğunda görünmez, kendiliğinden kapanır
+            - name: SYNTHETIC_PERSON_IDS
+              value: {{ $root.Values.synthetic.personIds | quote }}
+            {{- end }}
             {{- if not (hasKey $root.Values.api.env "KEYCLOAK_URL") }}
             - name: KEYCLOAK_URL
               value: {{ printf "https://auth.%s" $root.Values.global.domain | quote }}

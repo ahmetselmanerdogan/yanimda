@@ -20,8 +20,9 @@ import { EventService } from '../event/event.service';
 import { loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { OidcVerifier, type Role, type UserPrincipal } from '../identity/oidc-verifier';
 import { type SupervisorDashboard, SupervisorService } from '../metrics/supervisor.service';
+import { SyntheticService } from '../metrics/synthetic.service';
 import { REDIS } from '../signal/idempotency.store';
-import { queueRow, queueRows } from './queue-view';
+import { queueRow, queueRows, visibleQueue } from './queue-view';
 
 export const QUEUE_WS_PATH = '/v1/ws/queue';
 const CHANNEL = 'yanimda:queue';
@@ -123,6 +124,7 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     @Optional() @Inject(SupervisorService) private readonly supervisor?: SupervisorService,
     @Optional() @Inject(QUEUE_ENV) private readonly env: NodeJS.ProcessEnv = process.env,
     @Optional() @Inject(RULES) rules?: RulesProvider,
+    @Optional() @Inject(SyntheticService) private readonly synthetic?: SyntheticService,
   ) {
     this.rules = rules ?? staticRules(loadRulePack());
   }
@@ -227,7 +229,7 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
   }
 
   private async snapshot() {
-    const { items, total } = await this.events.queuePage({ limit: SNAPSHOT_LIMIT, offset: 0 });
+    const { items, total } = await visibleQueue(this.events, { limit: SNAPSHOT_LIMIT, offset: 0 }, this.synthetic);
     return { items: queueRows(items, this.rules.current()), total };
   }
 
@@ -374,6 +376,7 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
         );
       }
       const item = await this.events.queueItem(f.eventId);
+      if (item?.isTest && (await this.synthetic?.among([item]))?.size) return; // sentetik sonda ekrana çıkmaz
       this.broadcast(
         item
           ? { type: 'upsert', item: queueRow(item, this.rules.current()), ...(f.alarm ? { alarm: f.alarm } : {}) }

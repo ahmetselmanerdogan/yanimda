@@ -5,6 +5,7 @@ import {
   HttpCode,
   Inject,
   Module,
+  NotFoundException,
   Param,
   Post,
   Put,
@@ -13,7 +14,10 @@ import {
   UseGuards,
 } from '@nestjs/common';
 
+import { fail } from '../../common/catalog-error';
 import { OpenApiBody } from '../../common/openapi-body';
+import { type DeviceRequest, DeviceTokenGuard } from '../device/device-token.guard';
+import { EnrollmentModule } from '../device/enrollment.module';
 import { EventModule } from '../event/event.module';
 import { ProtectionService } from '../event/protection.service';
 import { OidcGuard, Roles, userOf, type UserRequest } from '../identity/oidc.guard';
@@ -24,6 +28,7 @@ import { MetricsService } from './metrics.service';
 import { OncallService } from './oncall.service';
 import { type OpsStatus, OpsStatusService } from './ops-status.service';
 import { SupervisorService } from './supervisor.service';
+import { SyntheticService, type SyntheticStatus } from './synthetic.service';
 
 /**
  * E-11 amir panosu (T-025, T-074). Konsol panoyu WS'den 5 sn'de bir alır; bu uçlar ilk yükleme ve eylemler içindir.
@@ -118,11 +123,37 @@ export class OpsController {
   }
 }
 
+/**
+ * E5 (T-104) sentetik sonda: cihaz token'ıyla gönderdiği TEST sinyalinin sonucunu okur. Kişi `SYNTHETIC_PERSON_IDS`'te
+ * değilse 404 → sonda sinyal göndermeden durur (test olayı operatörün önünde açık kalmasın).
+ */
+@Controller('ops/synthetic')
+@UseGuards(DeviceTokenGuard)
+export class SyntheticController {
+  constructor(@Inject(SyntheticService) private readonly synthetic: SyntheticService) {}
+
+  /** GET /v1/ops/synthetic/{key} — key: sinyalin idempotencyKey'i. */
+  @Get(':key')
+  async status(@Param('key') key: string, @Req() req: DeviceRequest): Promise<SyntheticStatus> {
+    const d = req.device!; // DeviceTokenGuard doldurur
+    if (!this.synthetic.owns(d.protectedPersonId)) throw fail(NotFoundException, 'F-ERR-TEST-NOT-FOUND');
+    return this.synthetic.status(d.deviceId, key);
+  }
+}
+
 /** T-025 SLA ve metrikler (E-09, D-11), T-074 amir panosu. */
 @Module({
-  imports: [EventModule, TelephonyModule],
-  providers: [MetricsService, SupervisorService, AlertsService, CoverageBoardService, OncallService, OpsStatusService],
-  controllers: [SupervisorController, OpsController],
-  exports: [MetricsService, SupervisorService, AlertsService, CoverageBoardService],
+  imports: [EventModule, TelephonyModule, EnrollmentModule],
+  providers: [
+    MetricsService,
+    SupervisorService,
+    AlertsService,
+    CoverageBoardService,
+    OncallService,
+    OpsStatusService,
+    SyntheticService,
+  ],
+  controllers: [SupervisorController, OpsController, SyntheticController],
+  exports: [MetricsService, SupervisorService, AlertsService, CoverageBoardService, SyntheticService],
 })
 export class MetricsModule {}

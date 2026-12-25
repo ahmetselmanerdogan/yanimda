@@ -18,8 +18,9 @@ import { OpenApiBody } from '../../common/openapi-body';
 import { EventService } from '../event/event.service';
 import { loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { OidcGuard, Roles, userOf, type UserRequest } from '../identity/oidc.guard';
+import { SyntheticService } from '../metrics/synthetic.service';
 import { HandoverService } from './handover.service';
-import { queueRows } from './queue-view';
+import { queueRows, visibleQueue } from './queue-view';
 
 const intParam = (field: string, v: string | undefined, def: number, min: number, max: number) => {
   if (v === undefined || v === '') return def;
@@ -40,6 +41,7 @@ export class QueueController {
     @Inject(EventService) private readonly events: EventService,
     @Inject(HandoverService) private readonly handovers: HandoverService,
     @Optional() @Inject(RULES) rules?: RulesProvider,
+    @Optional() @Inject(SyntheticService) private readonly synthetic?: SyntheticService,
   ) {
     this.rules = rules ?? staticRules(loadRulePack());
   }
@@ -51,7 +53,7 @@ export class QueueController {
   @Get('queue')
   async queue(@Query('limit') limit?: string, @Query('offset') offset?: string) {
     const page = { limit: intParam('limit', limit, 50, 1, 200), offset: intParam('offset', offset, 0, 0, 100_000) };
-    const { items, total } = await this.events.queuePage(page);
+    const { items, total } = await visibleQueue(this.events, page, this.synthetic);
     return { items: queueRows(items, this.rules.current()), total, ...page };
   }
 

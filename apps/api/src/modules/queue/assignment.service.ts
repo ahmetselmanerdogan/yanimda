@@ -17,6 +17,7 @@ import { EventService } from '../event/event.service';
 import { loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { raiseAlert } from '../metrics/alert-writer';
 import { availableOperator, openUrgentCount } from '../metrics/operators';
+import { SyntheticService } from '../metrics/synthetic.service';
 import { callStalenessFromEnv, liveCallSql } from '../telephony/telephony.service';
 import { acceptSecOf, ASSIGNMENT_OPTIONS, type AssignmentOptions, HANDOVER_ACTION } from './assignment.options';
 import { byDeadline, deadlineOf } from './queue-view';
@@ -57,6 +58,7 @@ export class AssignmentService implements OnApplicationBootstrap, OnModuleDestro
     @Optional() @Inject(ASSIGNMENT_OPTIONS) opts: AssignmentOptions = {},
     @Optional() @Inject(RULES) rules?: RulesProvider,
     @Optional() @Inject(OutboxBus) private readonly outbox?: OutboxBus,
+    @Optional() @Inject(SyntheticService) private readonly synthetic?: SyntheticService,
   ) {
     this.rules = rules ?? staticRules(loadRulePack());
     this.acceptSec = acceptSecOf(opts);
@@ -147,8 +149,9 @@ export class AssignmentService implements OnApplicationBootstrap, OnModuleDestro
       FROM event.event e WHERE e.state = 'OPERATOR_QUEUE'
       ORDER BY e.priority, e.head_of_queue DESC, e.created_at LIMIT ${QUEUE_SCAN}`);
     const pack = this.rules.current();
+    const hidden = await this.synthetic?.among(rows.map((r) => ({ eventId: r.id, isTest: r.is_test })));
     return byDeadline(
-      rows.map((r) => ({
+      (hidden?.size ? rows.filter((r) => !hidden.has(r.id)) : rows).map((r) => ({
         id: r.id,
         left: r.left_by,
         priority: r.priority,

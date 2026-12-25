@@ -1523,6 +1523,30 @@ paths:
               schema: { $ref: '#/components/schemas/OpsStatus' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /ops/synthetic/{key}:
+    get:
+      summary: Sentetik sonda — kendi TEST sinyalinin sonucu. T-104
+      description: |
+        Yalnız SYNTHETIC_PERSON_IDS'teki kişinin cihaz token'ı (değilse 404). key: sinyalin idempotencyKey'i. Bu kişilerin
+        TEST olayı operatör kuyruğunda ve otomatik atamada görünmez, kuyruğa girince sistem kapatır; gerçek alarm türleri
+        etkilenmez. Olay henüz oluşmadıysa alanlar null.
+      operationId: getSyntheticStatus
+      security: [{ deviceToken: [] }]
+      parameters: [{ name: key, in: path, required: true, schema: { type: string, minLength: 8, maxLength: 200 } }]
+      responses:
+        '200':
+          description: Durum
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [eventId, queuedAt, closedAt]
+                properties:
+                  eventId: { type: [string, 'null'], format: uuid }
+                  queuedAt: { type: [string, 'null'], format: date-time }
+                  closedAt: { type: [string, 'null'], format: date-time }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /supervisor/overflow:
     put:
       summary: Amir — yedek merkeze taşma bayrağı (v1.0'da yalnız işaret; yönlendirme v2.0). E-11, T-074

@@ -2,7 +2,9 @@ import type { EventState } from '@yanimda/contracts';
 
 import { call112Deadline } from '../chain/ladder';
 import type { QueueItem } from '../event/event.repository';
+import type { EventService } from '../event/event.service';
 import { call112DeadlineSecOf, type RulePack } from '../event/rules.loader';
+import type { SyntheticService } from '../metrics/synthetic.service';
 
 export interface QueueRowView extends QueueItem {
   /** 112 son sınırı; türün sınırı yoksa, test olayında, 112 bildirildikten ya da kişi "iyi" çıktıktan sonra null. */
@@ -45,3 +47,16 @@ export const queueRow = (item: QueueItem, pack: RulePack): QueueRowView => ({
 
 export const queueRows = (items: QueueItem[], pack: RulePack): QueueRowView[] =>
   byDeadline(items.map((i) => queueRow(i, pack)));
+
+/** Kuyruk sayfası, sentetik sonda testleri düşülmüş olarak (E5). */
+export async function visibleQueue(
+  events: Pick<EventService, 'queuePage'>,
+  page: { limit: number; offset: number },
+  synthetic?: Pick<SyntheticService, 'among'>,
+): Promise<{ items: QueueItem[]; total: number }> {
+  const q = await events.queuePage(page);
+  const hidden = await synthetic?.among(q.items);
+  return hidden?.size
+    ? { items: q.items.filter((i) => !hidden.has(i.eventId)), total: q.total - hidden.size }
+    : { items: q.items, total: q.total };
+}
