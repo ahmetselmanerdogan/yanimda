@@ -1564,6 +1564,10 @@
     "channel": "console",
     "text": "YAKIN YOK"
   },
+  "O-UI-FLAG-NEIGHBOR-ONLY": {
+    "channel": "console",
+    "text": "YAKIN YOK, KOMŞU VAR"
+  },
   "O-UI-FLAG-OUT-OF-PROVINCE": {
     "channel": "console",
     "text": "İL DIŞI: {city}"

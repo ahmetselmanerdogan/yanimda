@@ -573,6 +573,7 @@ export class ChainService {
       personFlags: {
         noAddress: !person?.address,
         noContacts: !contacts.some((x) => x.role === 'CONTACT' || x.role === 'NEIGHBOR'),
+        neighborOnly: contacts.some((x) => x.role === 'NEIGHBOR') && !contacts.some((x) => x.role === 'CONTACT'),
         city: person?.city ?? null,
         ...provinceOf(this.rules.current(), person?.city ?? null),
       },

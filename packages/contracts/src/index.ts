@@ -553,6 +553,8 @@ export interface EventLocationView {
 export interface PersonFlags {
   noAddress: boolean;
   noContacts: boolean;
+  /** Aranacak komşu var ama yakın yok: aile bildirimi kimseye gitmez. */
+  neighborOnly: boolean;
   /** Kişinin ili merkezin ilinden farklı ve anlaşmalı iller içinde değil: 112 çağrısı başka ile düşer. */
   outOfProvince: boolean;
   city: string | null;

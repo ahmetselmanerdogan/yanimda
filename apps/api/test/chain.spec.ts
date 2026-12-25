@@ -580,6 +580,7 @@ describe('T-105 operatör kartı (olay görünümü)', () => {
     expect(v.personFlags).toEqual({
       noAddress: false,
       noContacts: true,
+      neighborOnly: false,
       outOfProvince: false,
       city: 'Konya',
       directNumber: null,

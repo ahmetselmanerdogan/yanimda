@@ -267,9 +267,7 @@ describe('S-B-126 SMS teslim raporu', () => {
     expect(await unreachable(id)).toBeNull();
   });
 
-  // ÜRÜN HATASI (event.repository.ts toRecord, chain.service.ts present): family_unreachable_at yalnız veritabanında;
-  // olay görünümünde, kuyrukta ve amir uyarılarında yok. Operatör aileyi haberdar sanır.
-  it.fails('S-B-126: aileye ulaşılamadığı operatörün olay görünümünde olmalı', async () => {
+  it('S-B-126: aileye ulaşılamadığı operatörün olay görünümünde olmalı', async () => {
     await contacts(1);
     const id = await alarm('SOS');
     await notify.voiceStatus((await rows()).find((r) => r.channel === 'VOICE')!.id, { CallStatus: 'no-answer' });
@@ -284,10 +282,10 @@ describe('S-B-126 SMS teslim raporu', () => {
 describe('S-B-127 haber verilecek kimse yok', () => {
   // T-106 E3 + T-105 (kurul): olay işaretlenir, kart "kayıtlı yakın yok" der.
   it.each([
-    ['boş', null, true],
-    ['yalnız ELDER', 'ELDER', true],
-    ['yalnız NEIGHBOR', 'NEIGHBOR', false],
-  ])('S-B-127: rehber %s → bildirim yok; olay işaretli ve denetimde; noContacts=%s', async (_n, role, noContacts) => {
+    ['boş', null, { noContacts: true, neighborOnly: false }],
+    ['yalnız ELDER', 'ELDER', { noContacts: true, neighborOnly: false }],
+    ['yalnız NEIGHBOR', 'NEIGHBOR', { noContacts: false, neighborOnly: true }],
+  ])('S-B-127: rehber %s → bildirim yok; olay işaretli ve denetimde; kart %j %j', async (_n, role, flags) => {
     if (role) await contacts(1, role);
     const id = await alarm('SOS');
     expect(await rows()).toEqual([]);
@@ -296,7 +294,7 @@ describe('S-B-127 haber verilecek kimse yok', () => {
       { entity_id: id, data: { code: 'F-EVT-SOS', note: 'O-NOTE-FAMILY-UNREACHABLE' } },
     ]);
     const v = await chain.claim(id, OP);
-    expect(v.personFlags.noContacts).toBe(noContacts);
+    expect(v.personFlags).toMatchObject(flags);
     expect(v.event).toMatchObject({ state: 'OPERATOR_ASSIGNED', priority: 1 });
   });
 });

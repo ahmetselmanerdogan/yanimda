@@ -68,6 +68,7 @@ export function flagTexts(f: PersonFlags | null | undefined): string[] {
   const out: string[] = [];
   if (f.noAddress) out.push(t('O-UI-FLAG-NO-ADDRESS'));
   if (f.noContacts) out.push(t('O-UI-FLAG-NO-CONTACTS'));
+  if (f.neighborOnly) out.push(t('O-UI-FLAG-NEIGHBOR-ONLY'));
   if (f.outOfProvince)
     out.push(
       t('O-UI-FLAG-OUT-OF-PROVINCE', { city: f.city }) +
