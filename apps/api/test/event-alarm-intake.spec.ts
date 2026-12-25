@@ -41,7 +41,10 @@ interface Internals {
   fuseLocation(s: Signal): Promise<void>;
   onCoverageUpdate(u: unknown): Promise<void>;
   recordPromptAnswer(s: Signal): Promise<boolean>;
+  repo: { clockLagMs(s: Signal): Promise<number | null> };
   create(type: string, s: Record<string, unknown>): Promise<boolean>;
+  closeCoverageGap(person: string): Promise<void>;
+  closeHeldEvents(person: string): Promise<void>;
 }
 const inner = () => events as unknown as Internals;
 const boom = () => Promise.reject(new Error('Failed query: params: 41.01,29.02'));
@@ -259,6 +262,54 @@ describe('gecikmiş alarm ve geç cevap', () => {
     expect((await events.all()).find((e) => e.protectedPersonId === 'pp-ahead')!.signalAt).toBeNull();
   });
 
+  /** Cihazın önceki gönderimleri: her biri `lagMin` dk gecikmeyle alınmış görünür (saat kayması). */
+  const history = async (person: string, lagMin: number, n = 3) => {
+    for (let i = 1; i <= n; i++)
+      await h.pg.query(
+        `INSERT INTO signal.signal (time, device_id, protected_person_id, kind, payload, idempotency_key, received_at)
+         VALUES ($1, 'dev-1', $2, 'HEARTBEAT', '{}', $3, $4)`,
+        [
+          new Date(Date.now() - (i * 5 + lagMin) * 60_000),
+          person,
+          `hist:${person}:${i}`,
+          new Date(Date.now() - i * 5 * 60_000),
+        ],
+      );
+  };
+  const minutesLate = async (person: string, occurredMinAgo: number) => {
+    const now = Date.now();
+    await deliver(
+      sig('SOS', {
+        protectedPersonId: person,
+        occurredAt: new Date(now - occurredMinAgo * 60_000).toISOString(),
+        receivedAt: new Date(now).toISOString(),
+      }),
+    );
+    const at = (await events.all()).find((e) => e.protectedPersonId === person)!.signalAt;
+    return at === null ? null : Math.round((now - Date.parse(at)) / 60_000);
+  };
+
+  it('cihaz saati geri: taze alarm gecikmiş görünmez, tamponda bekleyenin gerçek gecikmesi görünür', async () => {
+    await history('pp-slow', 30);
+    expect(await minutesLate('pp-slow', 30)).toBe(0);
+    await history('pp-slow-late', 30);
+    expect(await minutesLate('pp-slow-late', 50)).toBe(20);
+  });
+
+  it('cihaz saati ileri: tamponda bekleyen alarmın gecikmesi gizlenmez', async () => {
+    await history('pp-fast', -30);
+    expect(await minutesLate('pp-fast', 0)).toBe(30);
+    await history('pp-fast-late', -30);
+    expect(await minutesLate('pp-fast-late', -30)).toBe(0);
+  });
+
+  it('cihaz saati doğruysa (ya da geçmiş okunamıyorsa) gönderilen an olduğu gibi yazılır', async () => {
+    await history('pp-ok', 0);
+    expect(await minutesLate('pp-ok', 40)).toBe(40);
+    vi.spyOn(inner().repo, 'clockLagMs').mockImplementation(boom);
+    expect(await minutesLate('pp-err', 40)).toBe(40);
+  });
+
   it('alarm olmayan olay SOS’a yükselince signalAt SOS’un basış anı olur', async () => {
     await deliver(sig('CALLBACK_REQUEST'));
     const pressed = new Date(Date.now() - 1000).toISOString();
@@ -386,6 +437,41 @@ describe('sahipsiz acil olay', () => {
     await chain.claim(id, OP2);
     return events.unclaim(id, 'sup-1');
   };
+
+  it.each(['WATCH_OFF', 'COVERAGE_GAP', 'CONNECTION_LOST', 'CALLBACK'])(
+    'acil teyitli %s kuyruğa dönünce sistem kapatmaz: saat takılsa, kapsama dönse, hastane modu ya da pencere dolsa da',
+    async (type) => {
+      const t0 = new Date();
+      await inner().create(type, { protectedPersonId: 'pp-1', sourceId: `src-${type}` });
+      const [ev] = await events.all();
+      const id = ev!.id;
+      if (ev!.state === 'DEVICE_PROMPT') await timers.fire(id, 'watch-off-operator');
+      await chain.claim(id, OP, t0);
+      await chain.stepResult(id, 1, OP, { result: 'REACHED', assessment: 'EMERGENCY' }, t0);
+      const later = new Date(t0.getTime() + 400_000);
+      expect(await events.releaseExpiredLocks(later)).toBe(1);
+      // Üstlenme hedefi ve sıra artık P1: arkadaki SOS'lardan önce görülür.
+      expect(await events.get(id)).toMatchObject({ type, state: 'OPERATOR_QUEUE', headOfQueue: true, priority: 1 });
+      const [raised] = await audits('event.priority_raised', id);
+      expect(raised!.data).toMatchObject({ to: 1, reason: 'EMERGENCY_CONFIRMED' });
+
+      await deliver(sig('ON_BODY'));
+      await deliver(sig('CHARGE_START'));
+      await inner().closeCoverageGap('pp-1');
+      await inner().closeHeldEvents('pp-1');
+      expect(await events.closeBySystem(id, 'SUPPRESSED', 'düzenli arama penceresi doldu')).toBe(false);
+      expect((await events.get(id)).state).toBe('OPERATOR_QUEUE');
+      expect((await chain.claim(id, OP2, later)).event.state).toBe('CONFIRMED_EMERGENCY');
+    },
+  );
+
+  it('acil teyidi olmayan kuyruktaki WATCH_OFF saat takılınca eskisi gibi kapanır', async () => {
+    await inner().create('WATCH_OFF', { protectedPersonId: 'pp-1', sourceId: 'src-w' });
+    const [ev] = await events.all();
+    await timers.fire(ev!.id, 'watch-off-operator');
+    await deliver(sig('ON_BODY'));
+    expect(await events.get(ev!.id)).toMatchObject({ state: 'CLOSED', confirmedOutcome: 'OK' });
+  });
 
   it('DISPATCH sahipsiz kaldıkça O-LOCK-LOST dakikada bir yinelenir; üstlenince durur', async () => {
     const t0 = new Date();

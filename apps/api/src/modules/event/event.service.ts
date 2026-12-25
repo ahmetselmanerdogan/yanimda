@@ -196,6 +196,8 @@ const WELFARE_UPGRADABLE = new Set<EventType>([
 const CANCELLED_FALL_WINDOW_MS = 5 * 60_000;
 /** Operatör sorusuna cevapta cihaz ile sunucu saati arasında kabul edilen fark. */
 const ANSWER_CLOCK_SLACK_MS = 2 * 60_000;
+/** Bundan büyük sabit sapma cihaz saatinin kaymasıdır (ağ gecikmesi değil). */
+const CLOCK_SKEW_MS = 2 * 60_000;
 /** Gerçek alarm türleri: alarm olmayan açık olaya gelirse olayı yükseltir (attachToOpen). */
 const ALARM_TYPES = new Set<EventType>(['SOS', 'FALL', 'INACTIVITY']);
 /** T-102: yan iş hatası bu sinyalleri düşürmez (alarm ve alarmın cevabı). */
@@ -253,7 +255,10 @@ export const MAX_FOLLOW_UP_HOURS = 168;
 const CLOSE_OUTCOMES = new Set(['OK', 'EMERGENCY', 'FALSE_ALARM', 'TEST', 'UNREACHABLE']);
 /** "Kişi iyi" anlamına gelen kapanışlar: gerçek P1/P2'de kişiyle konuşulmadıysa gerekçe ister (T-102). */
 const GOOD_OUTCOMES = new Set(['OK', 'FALSE_ALARM']);
-/** Acil teyidi verilmiş olay: kuyruğa dönüp yeniden üstlenilse de teyit geçerlidir (112 adımı kaybolmaz). */
+/**
+ * Acil teyidi verilmiş olay: kuyruğa dönüp yeniden üstlenilse de teyit geçerlidir (112 adımı kaybolmaz) ve sistem
+ * olayı kendiliğinden kapatmaz (saat takıldı, kapsama döndü, hastane modu, pencere doldu).
+ */
 const emergencyConfirmed = (ev: EventRecord) => ev.transitions.some((t) => t.to === 'CONFIRMED_EMERGENCY');
 /**
  * D-04 operatör kilidi süresi; her operatör isteği ve konsolun kalp atışı (15 sn) uzatır. P1/P2'de kısa (90 sn):
@@ -275,11 +280,17 @@ export interface OperatorCtx {
   finish(outcome: string, note?: string, followUpAfterHours?: number, notified112?: boolean): Promise<void>;
 }
 
-/** Cihazdaki basış anı; cihaz saati alım anından ileriyse bilinmiyor sayılır (yanlış "x dk önce" göstermesin). */
-function signalAtOf(s: Signal): string | undefined {
+/**
+ * Cihazdaki basış anı (sunucu saatiyle). `lagMs`: cihazın önceki gönderimlerindeki en kısa gecikme; belirginse gecikme
+ * değil saat kaymasıdır (geri kalmışta artı, ileride eksi) ve düşülür. Kayma bilinmiyorsa alım anından ileri olan
+ * an bilinmiyor sayılır (yanlış "x dk önce" göstermesin).
+ */
+function signalAtOf(s: Signal, lagMs: number | null = null): string | undefined {
+  const received = s.receivedAt ? Date.parse(s.receivedAt) : Date.now();
   const at = Date.parse(s.occurredAt);
-  if (!Number.isFinite(at) || at > (s.receivedAt ? Date.parse(s.receivedAt) : Date.now())) return undefined;
-  return new Date(at).toISOString();
+  if (!Number.isFinite(at)) return undefined;
+  if (lagMs !== null && Math.abs(lagMs) > CLOCK_SKEW_MS) return new Date(Math.min(at + lagMs, received)).toISOString();
+  return at > received ? undefined : new Date(at).toISOString();
 }
 
 /**
@@ -382,7 +393,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       u.ev.operatorId = undefined;
       u.ev.lockUntil = undefined;
       u.dirty = true;
-      if (!this.requeue(u, 'OPERATOR', supervisorId, reason ?? 'amir geri aldı')) {
+      if (!(await this.requeue(u, 'OPERATOR', supervisorId, reason ?? 'amir geri aldı'))) {
         // Teyitli olay kuyruğa dönemez (durum makinesi); operatörsüz bırakılır, ilk üstlenen devralır.
         await this.repo.insertAudit(u.tx, {
           actorKind: 'OPERATOR',
@@ -603,11 +614,11 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
   /**
    * Sistem geri çekmesi (denetim bulgu 7a): henüz operatöre geçmemiş (CREATED / DEVICE_PROMPT / OPERATOR_QUEUE) ALARM
    * OLMAYAN olayı kapatır — ör. penceresi dolan düzenli arama geri araması kuyrukta kalıp sonraki tespitleri yutmasın.
-   * Gerçek alarma yükseltilmiş veya operatördeki olaya dokunmaz (false).
+   * Gerçek alarma yükseltilmiş, operatördeki veya acil teyidi verilmiş olaya dokunmaz (false).
    */
   async closeBySystem(id: string, outcome: string, reason: string): Promise<boolean> {
     const r = await this.withEvent(id, async (u) => {
-      if (ALARM_TYPES.has(u.ev.type)) return false;
+      if (ALARM_TYPES.has(u.ev.type) || emergencyConfirmed(u.ev)) return false;
       if (u.ev.state === 'DEVICE_PROMPT') this.transition(u, 'CANCELLED_BY_USER', 'SYSTEM', undefined, reason);
       else if (u.ev.state !== 'CREATED' && u.ev.state !== 'OPERATOR_QUEUE') return false;
       this.close(u, outcome, reason, 'SYSTEM');
@@ -652,7 +663,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       u.ev.operatorId = undefined;
       u.ev.lockUntil = undefined;
       u.dirty = true;
-      this.requeue(u, 'SYSTEM', undefined, 'kişi başka operatörle telefonda');
+      await this.requeue(u, 'SYSTEM', undefined, 'kişi başka operatörle telefonda');
       return true;
     });
     return r === true;
@@ -675,8 +686,17 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       note: 'işlenemeyen alarm',
       location: s.location,
       deviceId: s.deviceId,
-      signalAt: signalAtOf(s),
+      signalAt: await this.pressedAt(s),
     });
+  }
+
+  /** Basış anı, cihaz saatinin kayması düşülerek. Kayma okunamazsa cihazın bildirdiği an kullanılır (alarm beklemez). */
+  private async pressedAt(s: Signal): Promise<string | undefined> {
+    const lagMs = await this.repo.clockLagMs(s).catch((e) => {
+      this.log.warn(`Cihaz saati sapması okunamadı: ${safeError(e)}`);
+      return null;
+    });
+    return signalAtOf(s, lagMs);
   }
 
   /** Olaya sistem notu (katalog kodu): operatör olay ekranında görür. Kapalı / olmayan olayda etkisizdir. */
@@ -839,7 +859,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
           deviceId: s.deviceId,
           deviceRole: s.source?.role,
           at: s.receivedAt ?? s.occurredAt,
-          signalAt: signalAtOf(s),
+          signalAt: await this.pressedAt(s),
           asked: askedOnDevice(s),
           chargingDeviceIds: Object.values(facts as Record<string, DeviceFact>)
             .filter((x) => x.charging)
@@ -1328,19 +1348,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       : type === 'SOS'
         ? 1
         : Math.min(u.ev.priority, src?.priority ?? rule?.priority ?? u.ev.priority);
-    if (to < u.ev.priority) {
-      await this.repo.insertAudit(u.tx, {
-        actorKind: 'SYSTEM',
-        action: 'event.priority_raised',
-        entityId: u.ev.id,
-        data: { from: u.ev.priority, to, reason: type, sourceId },
-      });
-      u.publishes.push({
-        topic: TOPICS.eventUpdated,
-        payload: { eventId: u.ev.id, priority: to, previousPriority: u.ev.priority, reason: type },
-      });
-      u.ev.priority = to;
-    }
+    if (to < u.ev.priority) await this.raisePriority(u, to, type, sourceId);
     // Alarm olmayan olay alarma döndü: operatöre gösterilecek basış anı artık alarmınkidir.
     if (upgrade && ALARM_TYPES.has(type)) u.ev.signalAt = src?.signalAt ?? null;
     else if (ALARM_TYPES.has(type) && !u.ev.signalAt) u.ev.signalAt = src?.signalAt ?? null;
@@ -1368,6 +1376,22 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       });
     this.log.log(`Açık olaya ${type} kaynağı eklendi (olay=${u.ev.id}${upgrade ? ', yükseltildi' : ''})`);
     await this.flush(u);
+  }
+
+  private async raisePriority(u: Uow, to: number, reason: string, sourceId?: string) {
+    const from = u.ev.priority;
+    await this.repo.insertAudit(u.tx, {
+      actorKind: 'SYSTEM',
+      action: 'event.priority_raised',
+      entityId: u.ev.id,
+      data: { from, to, reason, ...(sourceId ? { sourceId } : {}) },
+    });
+    u.publishes.push({
+      topic: TOPICS.eventUpdated,
+      payload: { eventId: u.ev.id, priority: to, previousPriority: from, reason },
+    });
+    u.ev.priority = to;
+    u.dirty = true;
   }
 
   /**
@@ -1633,10 +1657,13 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     return r.rows[0]?.older === true;
   }
 
-  /** Saat takıldı (ON_BODY) veya şarja takıldı (CHARGE_START, T-086): bekleyen / kuyruktaki WATCH_OFF kapanır. */
+  /**
+   * Saat takıldı (ON_BODY) veya şarja takıldı (CHARGE_START, T-086): bekleyen / kuyruktaki WATCH_OFF kapanır. Acil
+   * teyidinden sonra kuyruğa dönmüş olay kapanmaz: 112 kararı operatörün (T-102).
+   */
   private async autoCloseWatchOff(subject: string, note: string) {
     await this.withOpenEvent(subject, async (u) => {
-      if (u.ev.type !== 'WATCH_OFF') return;
+      if (u.ev.type !== 'WATCH_OFF' || emergencyConfirmed(u.ev)) return;
       if (u.ev.state !== 'DEVICE_PROMPT' && u.ev.state !== 'OPERATOR_QUEUE') return;
       if (u.ev.state === 'DEVICE_PROMPT') this.transition(u, 'CANCELLED_BY_USER', 'USER', undefined, note);
       else {
@@ -1931,13 +1958,17 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
   }
 
   /**
-   * Operatördeki olayı kuyruğa döndürür. Acil teyidi verilmiş ama 112 aranmamış olay kuyruğun BAŞINA döner. CONFIRMED_OK
-   * ve DISPATCH dönmez (false). Zincir ve teyit kaldığı yerden sürer.
+   * Operatördeki olayı kuyruğa döndürür. Acil teyidi verilmiş ama 112 aranmamış olay kuyruğun BAŞINA döner: türü ne
+   * olursa olsun P1 (kuyruk önce önceliğe bakar; üstlenme hedefi ve kilit süresi de önceliktendir). CONFIRMED_OK ve
+   * DISPATCH dönmez (false). Zincir ve teyit kaldığı yerden sürer.
    */
-  private requeue(u: Uow, actorKind: ActorKind, actorId: string | undefined, note: string): boolean {
+  private async requeue(u: Uow, actorKind: ActorKind, actorId: string | undefined, note: string): Promise<boolean> {
     if (u.ev.state !== 'OPERATOR_ASSIGNED' && u.ev.state !== 'CONTACT_CHAIN' && u.ev.state !== 'CONFIRMED_EMERGENCY')
       return false;
-    if (emergencyConfirmed(u.ev)) u.ev.headOfQueue = true;
+    if (emergencyConfirmed(u.ev)) {
+      u.ev.headOfQueue = true;
+      if (u.ev.priority > 1 && !u.ev.isTest) await this.raisePriority(u, 1, 'EMERGENCY_CONFIRMED');
+    }
     u.ev.operatorId = undefined;
     u.ev.lockUntil = undefined;
     u.dirty = true;
@@ -1966,7 +1997,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     const free = (ev: EventRecord) => !ev.lockUntil || new Date(ev.lockUntil) <= now;
     const lost = async (u: Uow) => {
       const operatorId = u.ev.operatorId;
-      if (!this.requeue(u, 'SYSTEM', undefined, 'operatör kilidi doldu')) {
+      if (!(await this.requeue(u, 'SYSTEM', undefined, 'operatör kilidi doldu'))) {
         u.ev.lockUntil = undefined;
         u.dirty = true;
       }

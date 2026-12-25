@@ -400,6 +400,22 @@ export class EventRepository {
     return (r?.devices as Record<string, DeviceFact> | undefined) ?? {};
   }
 
+  /**
+   * Cihazın bu sinyalden önceki gönderimlerinde (son 200) alım anı ile cihaz saati arasındaki en küçük fark (ms).
+   * Saati doğru, bağlı cihazda sıfıra yakındır; tamponda bekleyen sinyaller en küçüğü değiştirmez. Geçmiş yoksa null.
+   */
+  async clockLagMs(s: Signal): Promise<number | null> {
+    const received = new Date(s.receivedAt ?? Date.now()).toISOString();
+    const r = (await this.db.execute(sql`
+      SELECT min(extract(epoch FROM received_at - time) * 1000)::float8 AS lag FROM (
+        SELECT time, received_at FROM signal.signal
+        WHERE protected_person_id = ${s.protectedPersonId} AND device_id = ${s.deviceId}
+          AND received_at < ${received}::timestamptz
+        ORDER BY time DESC LIMIT 200) p`)) as unknown as { rows: { lag: number | null }[] };
+    const lag = r.rows[0]?.lag;
+    return lag === null || lag === undefined ? null : Number(lag);
+  }
+
   /** Olay için bu kodla `since`'ten beri amir uyarısı yazıldı mı. */
   async alertedSince(tx: Tx, eventId: string, code: string, since: Date): Promise<boolean> {
     const [r] = await tx
