@@ -40,8 +40,8 @@ groups:
         labels: { severity: warning }
         annotations:
           summary: Üstlenme p95 {{ $value | humanize }} sn (hedef 10 sn)
-      # T-104: müsait (AVAILABLE, konsolu bağlı) operatör yok. Uygulama ayrıca 30 sn'de O-NO-OPERATOR üretir ve nöbetçi
-      # amiri arar; bu kural uygulamanın telefoni/push yolu da bozuksa devreye giren ikinci yoldur.
+      # T-104: müsait (AVAILABLE, konsolu bağlı, son iki teklifi kaçırmamış) operatör yok. Uygulama ayrıca
+      # 30 sn'de O-NO-OPERATOR üretir ve nöbetçi amiri arar; bu kural uygulamanın telefoni/push yolu da bozuksa devreye giren ikinci yoldur.
       - alert: NoOperatorAvailable
         expr: max(yanimda_operators_available) == 0
         for: 1m

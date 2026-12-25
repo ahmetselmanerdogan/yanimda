@@ -12,6 +12,9 @@ import type { EventService } from '../src/modules/event/event.service';
 import { loadRulePack, staticRules } from '../src/modules/event/rules.loader';
 import { AlertsService } from '../src/modules/metrics/alerts.service';
 import { OncallService } from '../src/modules/metrics/oncall.service';
+import { OpsStatusService } from '../src/modules/metrics/ops-status.service';
+import { AssignmentService } from '../src/modules/queue/assignment.service';
+import { HandoverService } from '../src/modules/queue/handover.service';
 import { FakeProvider } from '../src/modules/telephony/fake-cpaas';
 import { createHarness, type Harness, sig } from './support/harness';
 
@@ -110,10 +113,23 @@ describe('O-112-DEADLINE', () => {
     await alerts.ack(a!.id, 'sup-1');
     expect(await codes(true)).toEqual(['O-112-DEADLINE']);
     expect((await alerts.list({ open: true }))[0]).toMatchObject({ ackedBy: 'sup-1', resolvedAt: null });
-    await chain.stepResult(id, step.n, 'op-1', { result: 'REACHED' }, at(190));
+    await chain.stepResult(id, step.n, 'op-1', { result: 'REACHED', assessment: 'OK' }, at(190));
     await ladder.sweep(at(195));
     expect(await codes(true)).toEqual([]);
     expect((await alerts.list()).find((x) => x.code === 'O-112-DEADLINE')!.resolvedAt).toBe(at(195).toISOString());
+  });
+
+  it('değerlendirmesiz "ulaşıldı" süreyi durdurmaz, açık uyarıyı kapatmaz', async () => {
+    const id = await queued('SOS');
+    const at = await clock(id);
+    await chain.claim(id, 'op-1', at(5));
+    await chain.call(id, 1, 'op-1', at(10));
+    await chain.stepResult(id, 1, 'op-1', { result: 'REACHED' }, at(30)); // hat kesildi, durum bilinmiyor
+    expect((await events.get(id)).state).toBe('CONTACT_CHAIN');
+    await ladder.sweep(at(180));
+    expect(await codes(true)).toEqual(['O-112-DEADLINE']);
+    await ladder.sweep(at(200));
+    expect(await codes(true)).toEqual(['O-112-DEADLINE']);
   });
 
   it('yakına ulaşmak kişiye ulaşmak değildir: süre dolunca uyarı yine gelir', async () => {
@@ -332,7 +348,7 @@ describe('üstlenilmeyen P1: yineleme, aile, nöbetçi', () => {
     expect(await oncall.dial(at(181))).toBe(1);
     expect(p.tts).toEqual([
       { to: '+905320000001', text: t('V-ONCALL') },
-      { to: '+905320000001', text: t('V-ONCALL') },
+      { to: '+905320000001', text: t('V-ONCALL-112') },
     ]);
     const log = await audit(id);
     expect(log.map((a) => [a.action, a.data.code])).toEqual([
@@ -342,6 +358,16 @@ describe('üstlenilmeyen P1: yineleme, aile, nöbetçi', () => {
     expect(JSON.stringify(await h.rows("SELECT * FROM audit.log WHERE action LIKE '%oncall%'"))).not.toContain('532');
     const [row] = await h.rows<{ oncall_phone: string }>('SELECT oncall_phone FROM identity.operator');
     expect(row!.oncall_phone).toMatch(/^v1:k1:/);
+  });
+
+  it('müsait operatör yokken okunan metin olaydan söz etmez', async () => {
+    const p = tts();
+    const oncall = new OncallService(h.db, p, cipher);
+    await oncall.setPhone('sup-1', '+905320000001');
+    await alerts.sweepOperators();
+    await oncall.dial();
+    expect(p.tts.map((c) => c.text)).toEqual([t('V-ONCALL-NO-OPERATOR')]);
+    expect(t('V-ONCALL-NO-OPERATOR')).not.toMatch(/olay/i);
   });
 
   it('sağlayıcı hatasında 60 sn arayla en çok 3 deneme; sonra denetim', async () => {
@@ -380,5 +406,122 @@ describe('üstlenilmeyen P1: yineleme, aile, nöbetçi', () => {
     await oncall.setPhone('sup-1', '+905320000001');
     await oncall.setPhone('sup-1', null);
     expect(await h.rows('SELECT oncall_phone FROM identity.operator')).toEqual([{ oncall_phone: null }]);
+  });
+});
+
+describe('otomatik atama açık: kabul edilmeyen teklif üstlenme değildir', () => {
+  let assign: AssignmentService;
+  beforeEach(async () => {
+    await h.rows('DELETE FROM event.supervisor_flag');
+    await h.rows("INSERT INTO event.supervisor_flag (key, enabled, changed_by) VALUES ('auto_assign', true, 'sup')");
+    assign = new AssignmentService(h.db, events, { acceptSec: 20 }, undefined, h.outbox);
+  });
+  const online = (subject: string, now: Date, statusAt = new Date(now.getTime() - 600_000)) =>
+    h.rows(
+      `INSERT INTO identity.operator (subject, kind, status, status_at, last_seen_at)
+       VALUES ($1, 'OPERATOR', 'AVAILABLE', $2, $3) ON CONFLICT (subject) DO UPDATE SET last_seen_at = EXCLUDED.last_seen_at`,
+      [subject, statusAt, now],
+    );
+  /** Masada kimse yok, konsol sekmesi açık: `from`–`to` sn arası turlar ve taramalar (2 sn'de bir). */
+  async function idle(at: (s: number) => Date, ops: string[], from: number, to: number) {
+    for (let s = from; s <= to; s += 2) {
+      for (const o of ops) await online(o, at(s), at(-600));
+      await assign.run(at(s));
+      await ladder.sweep(at(s));
+      await alerts.sweep(at(s));
+      await alerts.sweepOperators(at(s));
+    }
+  }
+  const count = async (code: string) => (await published()).filter((c) => c === code).length;
+  const family = async () =>
+    (
+      await h.rows<{ e: { payload: { code: string } } }>(
+        "SELECT envelope AS e FROM event.outbox WHERE topic = 'notify.requested'",
+      )
+    ).filter((r) => r.e.payload.code === 'F-NO-OPERATOR').length;
+
+  it.each([[['op-1']], [['op-1', 'op-2']]])(
+    'kimse açmıyor (%j): 90 sn amir + nöbetçi, 60 sn’de bir yineleme, 180 sn aile',
+    async (ops) => {
+      const id = await queued('SOS');
+      const at = await clock(id);
+      await idle(at, ops, 0, 88);
+      expect((await events.get(id)).state).toBe('OPERATOR_ASSIGNED'); // teklif dönüp duruyor
+      expect(await count('O-P1-UNCLAIMED')).toBe(0);
+      expect(await count('O-QUEUE-UNCLAIMED')).toBe(1); // teklif başına değil, kuyruk girişi başına
+      await idle(at, ops, 90, 90);
+      expect(await count('O-P1-UNCLAIMED')).toBe(1);
+      expect(await h.rows("SELECT 1 FROM event.oncall_call WHERE code = 'O-P1-UNCLAIMED'")).toHaveLength(1);
+      expect(await family()).toBe(0);
+      await idle(at, ops, 92, 180);
+      expect(await count('O-P1-UNCLAIMED')).toBe(2);
+      expect(await family()).toBe(1);
+      expect(await codes(true)).toContain('O-112-DEADLINE');
+      expect((await new OpsStatusService(h.db).status(at(181))).waitingP1).toBe(1);
+      // Sahipsiz olay uyarısı teklif bekleyen operatörün adına değil, herkese gider.
+      expect((await alerts.list()).filter((a) => a.code === 'O-P1-UNCLAIMED').map((a) => a.operatorId)).toEqual([
+        null,
+        null,
+      ]);
+    },
+  );
+
+  it('teklif kabul edilince uyarılar durur', async () => {
+    const id = await queued('SOS');
+    const at = await clock(id);
+    await idle(at, ['op-1'], 0, 90);
+    await events.operate(id, 'op-1', async () => undefined, { now: at(95) });
+    for (const s of [150, 180, 210]) await ladder.sweep(at(s));
+    expect(await count('O-P1-UNCLAIMED')).toBe(1);
+    expect(await family()).toBe(0);
+  });
+
+  it('iki teklifi art arda kaçıran son operatör müsait sayılmaz → O-NO-OPERATOR; durumunu seçince kapanır', async () => {
+    const id = await queued('SOS');
+    const at = await clock(id);
+    const ops = async (s: number) => (await new OpsStatusService(h.db).status(at(s))).operatorsAvailable;
+    await idle(at, ['op-1'], 0, 30); // bir kaçırma
+    expect(await ops(30)).toBe(1);
+    await idle(at, ['op-1'], 32, 50); // ikinci kaçırma ~42. sn
+    expect(await ops(50)).toBe(0);
+    expect(await count('O-NO-OPERATOR')).toBe(0);
+    await idle(at, ['op-1'], 52, 80);
+    expect(await count('O-NO-OPERATOR')).toBe(1);
+    expect((await events.get(id)).operatorId).toBe('op-1'); // teklif yine de sürer
+    await h.rows("UPDATE identity.operator SET status_at = $1 WHERE subject = 'op-1'", [at(81)]);
+    await alerts.sweepOperators(at(82));
+    expect(await ops(82)).toBe(1);
+    expect(await codes(true)).not.toContain('O-NO-OPERATOR');
+  });
+
+  it('teklifi kabul eden ya da başka olayı kendisi üstlenen operatör yeniden müsait sayılır', async () => {
+    const id = await queued('SOS');
+    const at = await clock(id);
+    const ops = async (s: number) => (await new OpsStatusService(h.db).status(at(s))).operatorsAvailable;
+    await idle(at, ['op-1'], 0, 50);
+    expect(await ops(50)).toBe(0);
+    await events.operate(id, 'op-1', async () => undefined, { now: at(55) });
+    expect(await ops(56)).toBe(1);
+    await h.rows("UPDATE event.assignment SET outcome = 'MISSED' WHERE outcome = 'ACCEPTED'");
+    expect(await ops(56)).toBe(0);
+    await h.rows(
+      `UPDATE event.transition SET actor_id = 'op-1', at = $2 WHERE id = (
+         SELECT id FROM event.transition WHERE event_id = $1 ORDER BY seq DESC LIMIT 1)`,
+      [id, at(57)],
+    );
+    expect(await ops(58)).toBe(1);
+  });
+
+  it('elden ele devirde ilk teklif süresi sahipsiz sayılmaz; kaçırılırsa hemen uyarı', async () => {
+    const id = await queued('SOS');
+    const at = await clock(id);
+    await events.operate(id, 'op-1', async () => undefined, { claim: true, now: at(5) });
+    await chain.call(id, 1, 'op-1', at(10));
+    await online('op-2', at(100));
+    await new HandoverService(h.db, events, { acceptSec: 20 }, h.outbox).handover(id, 'op-1', 'op-2', 'not', at(100));
+    await ladder.sweep(at(110));
+    expect(await count('O-P1-UNCLAIMED')).toBe(0);
+    await ladder.sweep(at(120)); // teklif süresi doldu, tur henüz iade etmedi
+    expect(await count('O-P1-UNCLAIMED')).toBe(1);
   });
 });

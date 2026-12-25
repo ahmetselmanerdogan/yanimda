@@ -1,4 +1,6 @@
 DROP TABLE IF EXISTS identity.jwks_cache;
+DROP INDEX IF EXISTS event.transition_actor_idx;
+DROP INDEX IF EXISTS event.assignment_operator_outcome_idx;
 DROP TABLE IF EXISTS event.oncall_call;
 ALTER TABLE identity.operator
   DROP COLUMN IF EXISTS status_reason,

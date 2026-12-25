@@ -25,6 +25,11 @@ const MAX_ATTEMPTS = 3;
 const RETRY_MS = 60_000;
 /** Bu kadar eski kayıt aranmaz (API uzun süre kapalıydı): geç gelen "sahipsiz olay" araması yanıltır. */
 const STALE_MS = 15 * 60_000;
+/** Okunan metin uyarıya göre: O-NO-OPERATOR'da ortada olay, O-112-DEADLINE'da "sahipsiz" olay olmayabilir. */
+const SPEECH: Record<string, string> = {
+  'O-NO-OPERATOR': 'V-ONCALL-NO-OPERATOR',
+  'O-112-DEADLINE': 'V-ONCALL-112',
+};
 const ctxOncall = (subject: string) => `oncall:${subject}`;
 
 /**
@@ -113,7 +118,7 @@ export class OncallService implements OnModuleInit, OnModuleDestroy {
         continue;
       }
       const cpaas = this.cpaas;
-      const done = await Promise.allSettled(phones.map((p) => cpaas.ttsCall(p, t('V-ONCALL'))));
+      const done = await Promise.allSettled(phones.map((p) => cpaas.ttsCall(p, t(SPEECH[r.code] ?? 'V-ONCALL'))));
       const ok = done.filter((d) => d.status === 'fulfilled').length;
       if (ok) {
         await this.finish(r, 'DONE', { called: ok, failed: phones.length - ok }, now);

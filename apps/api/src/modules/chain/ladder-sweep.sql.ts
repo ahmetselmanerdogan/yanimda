@@ -1,5 +1,7 @@
 import { type SQL, sql } from 'drizzle-orm';
 
+import { unclaimedEvent } from '../metrics/operators';
+
 /** Taranan olayların bir satırı (LadderService.sweep). Zamanlar sürücüye göre Date ya da metin. */
 export interface SweepRow {
   id: string;
@@ -10,9 +12,14 @@ export interface SweepRow {
   operator_id: string | null;
   /** SLA saatlerinin başlangıcı: max(kuyruğa İLK giriş, yükseltme anı). Kuyruğa geri dönüş saati sıfırlamaz. */
   since: Date | string | null;
+  /** Kuyrukta ya da kabul edilmemiş teklifte (metrics/operators.ts `unclaimedEvent`). */
+  unclaimed: boolean;
   /** Son üstlenme (teklifse kabul) anı; bekleyen teklifte null. */
   claimed_at: Date | string | null;
-  /** Kişinin kendisine (saat, telefon, sesli cihaz) `since`'ten sonra ulaşıldı. */
+  /**
+   * Kişinin kendisine (saat, telefon, sesli cihaz) `since`'ten sonra ulaşıldı VE durumu değerlendirildi (iyi / acil).
+   * Değerlendirmesiz "ulaşıldı" (konuşamıyor, hat kesildi) 112 süresini durdurmaz.
+   */
   reached: boolean;
   /** Bir adım arandı ya da operatör bu olayın gelen aramasını açtı. */
   called: boolean;
@@ -23,9 +30,10 @@ export interface SweepRow {
 }
 
 /** Gerçek, henüz 112 bildirimi yapılmamış olaylar ve gecikme ölçümleri. */
-export const sweepRows = (calling112Since: Date): SQL => sql`
+export const sweepRows = (now: Date, calling112Since: Date): SQL => sql`
   WITH ev AS (
     SELECT e.id, e.type, e.priority, e.state, e.protected_person_id, e.operator_id,
+           ${unclaimedEvent(now)} AS unclaimed,
            greatest((SELECT min(t.at) FROM event.transition t
                      WHERE t.event_id = e.id AND t.to_state = 'OPERATOR_QUEUE'), e.escalated_at) AS since
     FROM event.event e
@@ -36,6 +44,7 @@ export const sweepRows = (calling112Since: Date): SQL => sql`
     WHERE r.event_id IN (SELECT id FROM ev)
   )
   SELECT ev.id::text AS id, ev.type, ev.priority, ev.state, ev.protected_person_id AS person, ev.operator_id, ev.since,
+    ev.unclaimed,
     CASE WHEN EXISTS (SELECT 1 FROM event.assignment a WHERE a.event_id = ev.id AND a.outcome IS NULL) THEN NULL
          ELSE greatest(
            (SELECT max(t.at) FROM event.transition t WHERE t.event_id = ev.id AND t.to_state = 'OPERATOR_ASSIGNED'),
@@ -44,7 +53,7 @@ export const sweepRows = (calling112Since: Date): SQL => sql`
            ev.since)
     END AS claimed_at,
     EXISTS (SELECT 1 FROM step s WHERE s.event_id = ev.id AND s.target IN ('WATCH', 'ELDER_PHONE', 'VOICE_DEVICE')
-            AND s.result = 'REACHED' AND s.completed_at >= ev.since) AS reached,
+            AND s.result = 'REACHED' AND s.assessment IS NOT NULL AND s.completed_at >= ev.since) AS reached,
     (EXISTS (SELECT 1 FROM step s WHERE s.event_id = ev.id AND s.called_at >= ev.since)
      OR EXISTS (SELECT 1 FROM telephony.inbound_call i
                 WHERE i.event_id = ev.id AND i.answered_at IS NOT NULL)) AS called,

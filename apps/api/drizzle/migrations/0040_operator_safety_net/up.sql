@@ -28,6 +28,10 @@ CREATE TABLE event.oncall_call (
 );
 CREATE INDEX oncall_call_pending_idx ON event.oncall_call (next_at) WHERE status = 'PENDING';
 
+-- Teklife art arda yanıt vermeyen operatör müsait sayılmaz (metrics/operators.ts unresponsiveSince; 5 sn'de bir okunur).
+CREATE INDEX assignment_operator_outcome_idx ON event.assignment (operator_id, outcome) WHERE outcome IS NOT NULL;
+CREATE INDEX transition_actor_idx ON event.transition (actor_id, at) WHERE actor_id IS NOT NULL;
+
 -- Kimlik sunucusu kapalıyken API yeniden başlarsa son başarılı JWKS (açık anahtarlar) buradan okunur; en çok 24 saat.
 CREATE TABLE identity.jwks_cache (
   issuer text PRIMARY KEY,

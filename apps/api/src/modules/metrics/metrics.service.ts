@@ -18,7 +18,7 @@ import { setSecurityEventSink } from '../../common/security-events';
 import { DB, type Db } from '../../db/client';
 import { EventService } from '../event/event.service';
 import { falseAlarmStats } from '../false-alarm/stats';
-import { availableOperator } from './operators';
+import { respondingOperator, unclaimedEvent } from './operators';
 
 const BUCKETS = [0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600];
 const CONFIRMED: EventState[] = ['CONFIRMED_OK', 'CONFIRMED_EMERGENCY'];
@@ -87,7 +87,7 @@ export class MetricsService implements OnModuleInit, OnApplicationBootstrap, OnA
       async collect() {
         this.reset();
         const r = (await store.execute(sql`
-          SELECT priority, count(*)::int AS n FROM event.event WHERE state = 'OPERATOR_QUEUE' GROUP BY priority`)) as unknown as Rows<{
+          SELECT e.priority, count(*)::int AS n FROM event.event e WHERE ${unclaimedEvent(new Date())} GROUP BY e.priority`)) as unknown as Rows<{
           priority: number;
           n: number;
         }>;
@@ -119,11 +119,11 @@ export class MetricsService implements OnModuleInit, OnApplicationBootstrap, OnA
     });
     new Gauge({
       name: 'yanimda_operators_available',
-      help: 'T-104: müsait (AVAILABLE ve konsolu bağlı) operatör sayısı',
+      help: 'T-104: müsait (AVAILABLE, konsolu bağlı, tekliflere yanıt veren) operatör sayısı',
       registers,
       async collect() {
         const r = (await store.execute(
-          sql`SELECT count(*)::int AS n FROM identity.operator o WHERE ${availableOperator(new Date())}`,
+          sql`SELECT count(*)::int AS n FROM identity.operator o WHERE ${respondingOperator(new Date())}`,
         )) as unknown as Rows<{ n: number }>;
         this.set(Number(r.rows[0]?.n ?? 0));
       },

@@ -20,11 +20,13 @@ import { DB, type Db } from '../../db/client';
 import { auditLog, supervisorAlert } from '../../db/schema';
 import { loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { raiseAlert, resolveAlerts } from './alert-writer';
-import { availableOperator, ONLINE_WINDOW_SEC } from './operators';
+import { ONLINE_WINDOW_SEC, respondingOperator, unclaimedEvent, unresponsiveSince } from './operators';
 import { claimSlaSec } from './sla';
 
 /** Müsait operatör bu kadar süre sıfırsa O-NO-OPERATOR (sayfa yenileme, kısa ağ kopması uyarı üretmesin). */
 const NO_OPERATOR_SEC = 30;
+/** EventService.revokeAssignment'ın geçiş notu: cevapsız teklifle dönüş yeni bir kuyruk girişi sayılmaz. */
+const OFFER_MISSED_NOTE = 'atama cevapsız';
 
 /**
  * Kalıcı amir uyarıları (gece karar listesi 2).
@@ -107,7 +109,8 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Kuyrukta önceliğinin üstlenme hedefini aşan olay → kuyruğa her girişte tek O-QUEUE-UNCLAIMED. Bekleme süresi
+   * Önceliğinin üstlenme hedefini aşan üstlenilmemiş olay (kuyrukta ya da kabul edilmemiş teklifte) → kuyruğa her
+   * girişte tek O-QUEUE-UNCLAIMED; cevapsız teklifle dönüş yeni giriş değildir (20 sn'de bir uyarı olmasın). Süre
    * max(kuyruğa İLK giriş, escalated_at)'ten sayılır (T-104 E1; M-20): kilit düşmesi ya da cevapsız teklifle dönen
    * olay hedefini zaten aşmıştır, uyarı beklemeden gelir. Tekilleştirme anahtarı son girişi taşır.
    */
@@ -115,10 +118,10 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
     const rows = (
       (await this.db.execute(sql`
         SELECT e.id::text AS id, e.type, e.priority, coalesce(e.escalated_at, e.created_at) AS since,
-               greatest(min(t.at), e.escalated_at) AS queued, greatest(max(t.at), e.escalated_at) AS entered
+               greatest(min(t.at), e.escalated_at) AS queued, greatest(max(t.at) FILTER (WHERE t.note IS DISTINCT FROM ${OFFER_MISSED_NOTE}), e.escalated_at) AS entered
         FROM event.event e
         LEFT JOIN event.transition t ON t.event_id = e.id AND t.to_state = 'OPERATOR_QUEUE'
-        WHERE e.state = 'OPERATOR_QUEUE' AND NOT e.is_test
+        WHERE ${unclaimedEvent(now)} AND NOT e.is_test
         GROUP BY e.id`)) as unknown as Rows<{
         id: string;
         type: string;
@@ -185,16 +188,16 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * sistem-8 / operasyon-8: müsait (AVAILABLE ve bağlı) operatör `NO_OPERATOR_SEC` (30 sn) boyunca sıfırsa kalıcı
+   * sistem-8 / operasyon-8: müsait (AVAILABLE, bağlı, tekliflere yanıt veren) operatör `NO_OPERATOR_SEC` (30 sn) boyunca sıfırsa kalıcı
    * O-NO-OPERATOR; biri müsait olunca kapanır. "Ne zamandır" durum satırlarından hesaplanır (son müsait operatörün
-   * molaya çıktığı ya da bağlantısının düştüğü an): birden çok API sunucusu ve yeniden başlatma aynı anı bulur.
+   * molaya çıktığı, bağlantısının düştüğü ya da ikinci teklifi kaçırdığı an): birden çok API sunucusu ve yeniden başlatma aynı anı bulur.
    */
   async sweepOperators(now = new Date()): Promise<number> {
     const [r] = (
       (await this.db.execute(sql`
-        SELECT count(*) FILTER (WHERE ${availableOperator(now)})::int AS available,
+        SELECT count(*) FILTER (WHERE ${respondingOperator(now)})::int AS available,
                max(least(CASE WHEN o.status <> 'AVAILABLE' THEN o.status_at END,
-                         o.last_seen_at + ${ONLINE_WINDOW_SEC} * interval '1 second')) AS since,
+                         o.last_seen_at + ${ONLINE_WINDOW_SEC} * interval '1 second', ${unresponsiveSince})) AS since,
                EXISTS (SELECT 1 FROM event.supervisor_alert a WHERE a.code = 'O-NO-OPERATOR' AND a.persistent
                        AND a.resolved_at IS NULL) AS open
         FROM identity.operator o WHERE o.kind = 'OPERATOR'`)) as unknown as Rows<{

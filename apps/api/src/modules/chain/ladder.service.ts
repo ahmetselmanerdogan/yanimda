@@ -120,8 +120,9 @@ export class LadderService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Gecikme taraması (T-104). Gerçek (test olmayan) olaylarda, süre başına bir uyarı:
-   *  - O-P1-UNCLAIMED: kuyruktaki P1 `unclaimedSupervisorSec`'te (90 sn), sonra üstlenilene kadar 60 sn'de bir.
-   *  - O-112-DEADLINE (kalıcı): `call112DeadlineSec` doldu, kişinin kendisine ulaşılamadı, 112 bildirimi yok. P2 dahil.
+   *  - O-P1-UNCLAIMED: üstlenilmemiş (kuyrukta ya da kabul edilmemiş teklifte) P1 `unclaimedSupervisorSec`'te (90 sn),
+   *    sonra üstlenilene kadar 60 sn'de bir.
+   *  - O-112-DEADLINE (kalıcı): `call112DeadlineSec` doldu, kişinin durumu öğrenilemedi, 112 bildirimi yok. P2 dahil.
    *  - O-FIRST-CALL-LATE (kalıcı): üstlenilen P1'de 45 sn içinde hiçbir arama başlamadı.
    *  - O-EMERGENCY-NO-112 (kalıcı): acil teyidinden 60 sn sonra 112 bildirimi yok. Olay türüne bakmaz: yerinde kontrol
    *    veya kapsama olayında "acil" diyen yakın da aynı şeyi söylüyor.
@@ -134,7 +135,9 @@ export class LadderService implements OnModuleInit, OnModuleDestroy {
     const pack = this.rules.current();
     const p = ladderOf(pack);
     const rows = (
-      (await this.db.execute(sweepRows(new Date(now.getTime() - CALLING_112_MS)))) as unknown as { rows: SweepRow[] }
+      (await this.db.execute(sweepRows(now, new Date(now.getTime() - CALLING_112_MS)))) as unknown as {
+        rows: SweepRow[];
+      }
     ).rows;
     const passed = (from: Date | string | null, sec: number) =>
       !!from && now.getTime() - new Date(from).getTime() >= sec * 1000;
@@ -147,7 +150,8 @@ export class LadderService implements OnModuleInit, OnModuleDestroy {
         code,
         eventId: r.id,
         eventType: r.type as EventType,
-        operatorId: r.operator_id,
+        // Teklifi kabul etmemiş operatör olayın sahibi değildir: sahipsiz olay uyarısı herkese gider.
+        operatorId: r.unclaimed ? null : r.operator_id,
         persistent,
       };
       if (await raiseAlert(this.db, this.outbox, a, now, pack.country)) n++;
@@ -157,7 +161,7 @@ export class LadderService implements OnModuleInit, OnModuleDestroy {
       const since = new Date(r.since);
       const waitedSec = (now.getTime() - since.getTime()) / 1000;
 
-      if (r.state === 'OPERATOR_QUEUE' && r.priority === 1) {
+      if (r.unclaimed && r.priority === 1) {
         if (waitedSec >= p.unclaimedSupervisorSec) {
           const slice = Math.floor((waitedSec - p.unclaimedSupervisorSec) / UNCLAIMED_REPEAT_SEC);
           await alert(r, 'O-P1-UNCLAIMED', `p1-unclaimed:${r.id}:${since.toISOString()}:${slice}`, false);

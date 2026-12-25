@@ -609,7 +609,7 @@
   },
   "O-ASSIGN-MISSED": {
     "channel": "console",
-    "text": "Atanan olay ({type}) süresinde açılmadı; kuyruğa döndü ve operatör molaya alındı.",
+    "text": "Atanan olay ({type}) süresinde açılmadı ve kuyruğa döndü.",
     "action": "Üstlen"
   },
   "O-DISPATCH-NO-ARRIVAL": {
@@ -1848,6 +1848,14 @@
   "V-ONCALL": {
     "channel": "voice",
     "text": "Yanımda: sahipsiz acil olay var. Konsolu açın."
+  },
+  "V-ONCALL-NO-OPERATOR": {
+    "channel": "voice",
+    "text": "Yanımda: müsait operatör yok. Konsolu açın."
+  },
+  "V-ONCALL-112": {
+    "channel": "voice",
+    "text": "Yanımda: 112 süresi dolan acil olay var. Konsolu açın."
   },
   "V-COVERAGE-NONE": {
     "channel": "voice",

@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 
 import { DB, type Db } from '../../db/client';
 import { OidcVerifier } from '../identity/oidc-verifier';
-import { availableOperator } from './operators';
+import { respondingOperator, unclaimedEvent } from './operators';
 
 /**
  * Telefoni sağlık kaynağı (isteğe bağlı). Sağlayıcısı `telephony/cpaas-health.service.ts`'tedir; kurulu değilse
@@ -32,9 +32,9 @@ export class OpsStatusService {
 
   async status(now = new Date()): Promise<OpsStatus> {
     const r = (await this.db.execute(sql`
-      SELECT (SELECT count(*)::int FROM identity.operator o WHERE ${availableOperator(now)}) AS ops,
-             (SELECT count(*)::int FROM event.event
-              WHERE state = 'OPERATOR_QUEUE' AND priority = 1 AND NOT is_test) AS p1`)) as unknown as {
+      SELECT (SELECT count(*)::int FROM identity.operator o WHERE ${respondingOperator(now)}) AS ops,
+             (SELECT count(*)::int FROM event.event e
+              WHERE ${unclaimedEvent(now)} AND e.priority = 1 AND NOT e.is_test) AS p1`)) as unknown as {
       rows: { ops: number; p1: number }[];
     };
     return {
