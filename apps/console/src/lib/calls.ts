@@ -26,6 +26,28 @@ export function nextLive(prev: LiveCall | null, d: EventWithChain, me: string): 
   return prev?.eventId === d.event.id ? null : prev;
 }
 
+/**
+ * 112 masa hattından konuşulurken yazılım telefonu bağlı görünmez: "Sabit hattan aradım" işareti görüşme sayılır.
+ * Sonuç girilmesi unutulursa alarm kısık kalmasın diye en çok 3 dk; seçili olaya bağlı değildir.
+ */
+export interface DeskCall {
+  eventId: string;
+  at: number;
+}
+const DESK_TALK_MS = 3 * 60_000;
+
+/** Yeni olay ayrıntısından sonra masa hattı görüşmesi: sonucu girilen düşer, başka olayınki (en yenisi) korunur. */
+export function nextDesk(prev: DeskCall | null, d: EventWithChain, me: string): DeskCall | null {
+  const id = d.event.id;
+  const step = d.chain?.steps.find((s) => s.n === d.chain!.current);
+  if (d.event.operatorId !== me || step?.kind !== 'CALL_112' || !step.calledAt)
+    return prev?.eventId === id ? null : prev;
+  const at = Date.parse(step.calledAt);
+  return prev && (prev.eventId === id ? prev.at === at : prev.at > at) ? prev : { eventId: id, at };
+}
+export const deskTalking = (c: DeskCall | null, held: string[], now: number) =>
+  !!c && held.includes(c.eventId) && now - c.at < DESK_TALK_MS;
+
 const POLL_MS = 1_500;
 
 export function useLiveCall(x: {

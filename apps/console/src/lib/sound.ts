@@ -48,8 +48,15 @@ const PATTERNS: Partial<Record<EventType, number[]>> = {
   INACTIVITY: [660, 660],
 };
 
+/** Elimdeki olayda 112 sınırı geçti: yeni alarmla karışmayan, pes ve iki perdeli ton. */
+const DEADLINE_TONES = [440, 330, 440, 330];
+
 /** `volume`: 1 normal; görüşme sürerken kısık (operatör 112 ile konuşuyor olabilir). Çalındıysa true. */
-export function alertSound(type: EventType, priority: number, volume = 1): boolean {
+export const alertSound = (type: EventType, priority: number, volume = 1): boolean =>
+  play(PATTERNS[type] ?? (priority <= 2 ? [740, 740] : [523]), volume);
+export const deadlineSound = (volume = 1): boolean => play(DEADLINE_TONES, volume);
+
+function play(tones: number[], volume: number): boolean {
   const c = context();
   if (!c) return false;
   if (c.state !== 'running') {
@@ -58,7 +65,6 @@ export function alertSound(type: EventType, priority: number, volume = 1): boole
     return false;
   }
   try {
-    const tones = PATTERNS[type] ?? (priority <= 2 ? [740, 740] : [523]);
     tones.forEach((f, i) => {
       const o = c.createOscillator();
       const g = c.createGain();

@@ -202,7 +202,7 @@ export function EventCard(p: EventCardProps) {
       )}
       {!mine && canTakeOver(item, me, now) ? (
         <div className="claim">
-          <p>{t('O-UI-TAKEOVER')}</p>
+          <p>{t(item.lockedBy ? 'O-UI-TAKEOVER' : 'O-UI-TAKEOVER-ORPHAN')}</p>
           <button type="button" className="primary" onClick={p.onClaim} disabled={p.busy}>
             {action('O-UI-TAKEOVER')} <kbd>Enter</kbd>
           </button>

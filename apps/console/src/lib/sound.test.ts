@@ -7,6 +7,7 @@ class FakeCtx {
   currentTime = 0;
   onstatechange: (() => void) | null = null;
   oscillators = 0;
+  tones: { value: number }[] = [];
   destination = {};
   constructor() {
     FakeCtx.made.push(this);
@@ -17,8 +18,9 @@ class FakeCtx {
   }
   createOscillator() {
     this.oscillators++;
-    const node = { connect: (x: unknown) => x, start: () => undefined, stop: () => undefined, frequency: { value: 0 } };
-    return node;
+    const frequency = { value: 0 };
+    this.tones.push(frequency);
+    return { connect: (x: unknown) => x, start: () => undefined, stop: () => undefined, frequency };
   }
   createGain() {
     const ramp = () => undefined;
@@ -59,6 +61,17 @@ describe('alarm sesi', () => {
     expect(FakeCtx.made[0]!.oscillators).toBe(3);
     expect(FakeCtx.made).toHaveLength(1);
     off();
+  });
+  it('112 sınırı sesi hiçbir yeni alarmın tonunu taşımaz', async () => {
+    const s = await import('./sound');
+    await s.unlockSound();
+    const c = FakeCtx.made[0]!;
+    expect(s.deadlineSound()).toBe(true);
+    const deadline = c.tones.splice(0).map((f) => f.value);
+    for (const type of ['SOS', 'FALL', 'INACTIVITY', 'CALLBACK', 'HEART_ANOMALY'] as const)
+      for (const priority of [1, 3]) s.alertSound(type, priority);
+    expect(deadline.length).toBeGreaterThan(0);
+    expect(c.tones.filter((f) => deadline.includes(f.value))).toEqual([]);
   });
   it('Web Audio yoksa çökmez: durum "none", çalma ve açma false', async () => {
     vi.stubGlobal('AudioContext', undefined);

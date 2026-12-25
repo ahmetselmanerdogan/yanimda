@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 
 import type { QueueItem } from '../lib/api';
 import { t } from '../lib/i18n';
-import { deadlineLeftSec, isOffered, stateLabel } from '../lib/queue';
+import { deadlineLeftSec, isOffered, isOrphan, stateLabel } from '../lib/queue';
 import { clock, delayedMin, slaOf } from '../lib/sla';
 
 interface Props {
@@ -10,6 +10,8 @@ interface Props {
   selected: string | null;
   me: string;
   now: number;
+  /** Kilitlerin değerlendirildiği an: bağlantı kopukken kopma anı (bkz. isOrphan). */
+  lockNow?: number;
   onSelect(id: string): void;
 }
 
@@ -35,7 +37,7 @@ export function revealOption(el: Pick<Element, 'scrollIntoView'> | null | undefi
  * aria-activedescendant ile duyurulur. Ok tuşları ve Enter konsolun genel klavye işleyicisindedir (E-10): odak
  * listede de olsa başka yerde de aynı seçimi taşır.
  */
-export function QueueList({ items, selected, me, now, onSelect }: Props) {
+export function QueueList({ items, selected, me, now, lockNow = now, onSelect }: Props) {
   const active = selected && items.some((i) => i.eventId === selected) ? optionId(selected) : undefined;
   // Klavyeyle (ok tuşları) seçilen satır görünür alanda kalsın; liste kaydırılmadan seçim gözden kaçmasın.
   useEffect(() => {
@@ -54,7 +56,15 @@ export function QueueList({ items, selected, me, now, onSelect }: Props) {
           aria-activedescendant={active}
         >
           {items.map((i) => (
-            <QueueRow key={i.eventId} item={i} active={i.eventId === selected} me={me} now={now} onSelect={onSelect} />
+            <QueueRow
+              key={i.eventId}
+              item={i}
+              active={i.eventId === selected}
+              orphan={isOrphan(i, me, lockNow)}
+              me={me}
+              now={now}
+              onSelect={onSelect}
+            />
           ))}
         </ul>
       )}
@@ -65,18 +75,26 @@ export function QueueList({ items, selected, me, now, onSelect }: Props) {
 function QueueRow({
   item,
   active,
+  orphan,
   me,
   now,
   onSelect,
 }: {
   item: QueueItem;
   active: boolean;
+  orphan: boolean;
   me: string;
   now: number;
   onSelect(id: string): void;
 }) {
   const sla = slaOf(item, null, undefined, now);
-  const lock = item.lockedBy ? (item.lockedBy === me ? t('O-UI-MINE') : t('O-UI-LOCKED-BY')) : null;
+  const lock = orphan
+    ? t('O-UI-ROW-ORPHAN')
+    : item.lockedBy
+      ? item.lockedBy === me
+        ? t('O-UI-MINE')
+        : t('O-UI-LOCKED-BY')
+      : null;
   const overdue = sla.claimLeftSec !== undefined && sla.claimLeftSec < 0;
   const left112 = deadlineLeftSec(item, now);
   const passed = left112 !== undefined && left112 < 0;
@@ -86,7 +104,7 @@ function QueueRow({
       role="option"
       id={optionId(item.eventId)}
       aria-selected={active}
-      className={`queue-row p${item.priority}${active ? ' active' : ''}${overdue ? ' overdue' : ''}${passed ? ' deadline-passed' : ''}`}
+      className={`queue-row p${item.priority}${active ? ' active' : ''}${overdue ? ' overdue' : ''}${passed ? ' deadline-passed' : ''}${orphan ? ' orphan' : ''}`}
       data-event-id={item.eventId}
       onClick={() => onSelect(item.eventId)}
     >
@@ -104,7 +122,9 @@ function QueueRow({
             {passed ? t('O-UI-ROW-112-PASSED') : t('O-UI-ROW-112', { time: clock(left112) })}
           </span>
         )}
-        <span className="muted">{(!isOffered(item, now) && lock) || t(stateLabel(item, now))}</span>
+        <span className={orphan ? 'row-orphan' : 'muted'}>
+          {(!isOffered(item, now) && lock) || t(stateLabel(item, now))}
+        </span>
       </span>
     </li>
   );

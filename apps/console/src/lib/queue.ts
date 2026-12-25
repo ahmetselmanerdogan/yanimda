@@ -5,8 +5,8 @@ import { DEADLINE_STATES } from './ladder';
 export interface QueueState {
   items: QueueItem[];
   /**
-   * Son güncellemede ses + üst bar uyarısı gerektiren olay: ilk kez görülen veya kuyruğa geri dönen
-   * bekleyen olay, önceliği yükselen olay veya
+   * Son güncellemede ses + üst bar uyarısı gerektiren olay: ilk kez görülen, kuyruğa geri dönen veya
+   * sahipsiz bırakılan olay, önceliği yükselen olay veya
    * yeni alarm gelen olay (denetim bulgu 9).
    */
   arrived?: QueueItem;
@@ -53,21 +53,52 @@ export function byUrgency(items: QueueItem[], now: number): QueueItem[] {
   return [...passed.sort(byDeadline), ...items.filter((i) => !deadlinePassed(i, now))];
 }
 
+/** Operatörün yürüttüğü (teyitli dahil) olay durumları. */
+export const HELD: readonly string[] = [
+  'OPERATOR_ASSIGNED',
+  'CONTACT_CHAIN',
+  'CONFIRMED_OK',
+  'CONFIRMED_EMERGENCY',
+  'DISPATCH',
+];
+/** Teyitli olay kuyruğa dönmez (sunucu kuralı): bırakılırsa biri devralana kadar sahipsiz kalır. */
+export const isConfirmed = (state: string) => ['CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH'].includes(state);
+
 /**
- * T-101 tekrar çalan alarm: üstlenilmemiş en acil P1/P2 olay (test değil) veya bana teklif edilmiş, kabulümü bekleyen
- * olay. Biri üstlenene kadar susmaz; yoksa null. T-108: 112 son sınırı geçince ses yeniden başlar: olay bendeyse ya da
- * kilidi düşmüşse. Başka operatörün yürüttüğü olayda yalnız satır kırmızıdır (amire ayrıca uyarı gider).
+ * Yürütülüyor görünen ama kimsede olmayan olay: bırakılmış ya da kilidi düşmüş. Bağlantı kopukken kilitler
+ * yenilenmiş olabilir: `now` yerine kopma anı verilir ki başkasının olayı sahipsiz görünmesin.
  */
-export function ringing(items: QueueItem[], me: string, now: number): QueueItem | null {
-  return (
-    byUrgency(items, now).find(
-      (i) =>
-        !i.isTest &&
-        ((deadlinePassed(i, now) && (i.lockedBy === me || canTakeOver(i, me, now))) ||
-          (i.priority <= 2 && (isWaiting(i) || (i.lockedBy === me && isOffered(i, now))))),
-    ) ?? null
+export const isOrphan = (i: QueueItem, me: string, now: number) =>
+  HELD.includes(i.state) &&
+  i.lockedBy !== me &&
+  (!i.lockedBy || (!!i.lockUntil && new Date(i.lockUntil).getTime() <= now));
+
+/** Bendeki açık olaylar (kabulümü bekleyen teklif hariç). */
+export const heldBy = (items: QueueItem[], me: string, now: number) =>
+  items.filter((i) => i.lockedBy === me && HELD.includes(i.state) && !offerFor(i, me, now));
+
+/**
+ * T-101 tekrar çalan alarm: üstlenilmemiş (kuyrukta ya da sahipsiz) P1/P2 olaylar, 112 sınırı geçmiş sahipsiz olaylar
+ * ve bana teklif edilmiş, kabulümü bekleyenler; en acili önce. Biri üstlenene kadar susmaz. Test olayı çalmaz.
+ * `lockNow`: kilitlerin değerlendirildiği an (`isOrphan`).
+ */
+export const waitingAlarms = (items: QueueItem[], me: string, now: number, lockNow = now): QueueItem[] =>
+  byUrgency(items, now).filter(
+    (i) =>
+      !i.isTest &&
+      (i.priority <= 2 || deadlinePassed(i, now)) &&
+      (isWaiting(i) || isOrphan(i, me, lockNow) || offerFor(i, me, now)),
   );
-}
+
+/**
+ * T-108: elimdeki, 112 son sınırı geçmiş olaylar: ayrı tonla çalar (yeni alarmı maskelemesin). Başka operatörün
+ * yürüttüğü olayda yalnız satır kırmızıdır (amire ayrıca uyarı gider).
+ */
+export const overdueMine = (items: QueueItem[], me: string, now: number): QueueItem[] =>
+  byUrgency(heldBy(items, me, now), now).filter((i) => !i.isTest && deadlinePassed(i, now));
+
+/** Kimsenin yürütmediği olay (sunucu verisiyle; kilit süresi `isOrphan`da). */
+const unowned = (i: QueueItem) => isWaiting(i) || (HELD.includes(i.state) && !i.lockedBy);
 
 export function queueReducer(s: QueueState, a: QueueAction): QueueState {
   switch (a.type) {
@@ -76,14 +107,14 @@ export function queueReducer(s: QueueState, a: QueueAction): QueueState {
       const items = [...a.items].sort(order);
       const arrived = items.find((i) => {
         const prev = s.items.find((p) => p.eventId === i.eventId);
-        return isWaiting(i) && (!prev || !isWaiting(prev) || i.priority < prev.priority);
+        return unowned(i) && (!prev || !unowned(prev) || i.priority < prev.priority);
       });
       return { items, ...(arrived ? { arrived } : {}) };
     }
     case 'upsert': {
       const prev = s.items.find((i) => i.eventId === a.item.eventId);
       const items = [...s.items.filter((i) => i.eventId !== a.item.eventId), a.item].sort(order);
-      const fresh = isWaiting(a.item) && (!prev || !isWaiting(prev)); // yeni veya kuyruğa geri dönmüş
+      const fresh = unowned(a.item) && (!prev || !unowned(prev)); // yeni, kuyruğa geri dönmüş ya da sahipsiz kalmış
       const raised = !!prev && a.item.priority < prev.priority;
       const arrived = fresh || raised || a.alarm ? a.item : undefined;
       return { items, arrived, ...(a.alarm && arrived ? { alarm: a.alarm } : {}) };
@@ -125,8 +156,6 @@ export function newOffer(prev: QueueItem[], next: QueueItem[], me: string): Queu
     ) ?? null
   );
 }
-
-const HELD = ['OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH'];
 
 /**
  * Devralınabilir mi: operatördeki (teyitli dahil) olayın kilidi dolmuş veya amir bırakmış, ben değilim.

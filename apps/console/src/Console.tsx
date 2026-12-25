@@ -35,26 +35,43 @@ import {
   type TelephonyConfig,
 } from './lib/api';
 import type { Backend } from './lib/backend';
-import { clearEventParam, eventParam, useLiveCall } from './lib/calls';
+import { clearEventParam, type DeskCall, deskTalking, eventParam, nextDesk, useLiveCall } from './lib/calls';
 import { asksWithPerson, canSayOk, NO_TRIAGE, personReached, triageAnswered } from './lib/card';
 import { promptPending, welfareReasonCode } from './lib/devices';
 import { t } from './lib/i18n';
 import { commandFor, isEditing, type Mode } from './lib/keys';
 import { isDeviceStep } from './lib/ladder';
 import { bannersOf, useMissedCalls, useOpsStatus } from './lib/ops';
-import { byUrgency, canTakeOver, keepSelection, newOffer, offerFor, queueReducer, ringing } from './lib/queue';
+import {
+  byUrgency,
+  canTakeOver,
+  HELD,
+  heldBy,
+  isOrphan,
+  keepSelection,
+  newOffer,
+  offerFor,
+  overdueMine,
+  queueReducer,
+  waitingAlarms,
+} from './lib/queue';
+import { RingScheduler, TALKING_VOLUME } from './lib/ring';
 import { type IncomingSos, type PhoneSnapshot, startSoftphone } from './lib/softphone';
-import { alertSound, confirmSound, soundConfirmed, type SoundState, unlockSound, watchSound } from './lib/sound';
+import {
+  alertSound,
+  confirmSound,
+  deadlineSound,
+  soundConfirmed,
+  type SoundState,
+  unlockSound,
+  watchSound,
+} from './lib/sound';
 import { type Pane, useViewport } from './lib/viewport';
 
 /** Kilit P1/P2'de 90 sn; arka plandaki sekme zamanlayıcıyı dakikada bire indirse de yetişir. */
 const HEARTBEAT_MS = 15_000;
-/** Üstlenilmemiş P1/P2 alarmının tekrar aralığı; görüşme sürerken daha seyrek. */
-const RING_MS = 6_000;
-const RING_TALKING_MS = 30_000;
 /** Hoparlör testi yapılmadan Müsait görünen operatör bu süre sonunda molaya alınır (T-108). */
 const SOUND_CHECK_MS = 30_000;
-const OPEN_STATES = ['OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH'];
 
 /** T-023 operatör konsolu: düzen 04 "Operatör konsolu" (üst bar, kuyruk, olay kartı, kişi paneli, telefon barı). */
 export interface Operator {
@@ -99,6 +116,7 @@ export function Console({
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [online, setOnline] = useState(false);
+  const [offlineAt, setOfflineAt] = useState<number | null>(null);
   const [inbound, setInbound] = useState<{ queued: number; oldestQueuedSec: number | null }>({
     queued: 0,
     oldestQueuedSec: null,
@@ -117,7 +135,7 @@ export function Console({
   const item = queue.items.find((i) => i.eventId === selected) ?? null;
   const ev = detail && detail.event.id === selected ? detail.event : null;
   const chain = detail && detail.event.id === selected ? detail.chain : null;
-  const mine = !!ev && ev.operatorId === me && OPEN_STATES.includes(ev.state);
+  const mine = !!ev && ev.operatorId === me && HELD.includes(ev.state);
   const current = chain?.steps.find((s) => s.n === chain.current) ?? null;
   const [dispatchScript, setDispatchScript] = useState<DispatchScript | null>(null);
   const need112 = mine && current?.kind === 'CALL_112' ? selected : null;
@@ -161,11 +179,16 @@ export function Console({
   useEffect(
     () =>
       backend.connect({
-        onStatus: setOnline,
+        onStatus: (on) => {
+          setOnline(on);
+          if (on) return; // kilitler ilk anlık görüntüyle tazelenir
+          setOfflineAt((at) => at ?? Date.now());
+        },
         onMessage: (m) => {
           if (m.type === 'snapshot') {
             dispatch({ type: 'snapshot', items: m.items });
             setSynced(true);
+            setOfflineAt(null);
           } else if (m.type === 'upsert') dispatch({ type: 'upsert', item: m.item, alarm: m.alarm });
           else if (m.type === 'remove') dispatch({ type: 'remove', eventId: m.eventId });
           else if (m.type === 'alert') setFlash(alertText(m.alert));
@@ -175,16 +198,19 @@ export function Console({
     [backend],
   );
 
+  const [ringer] = useState(() => new RingScheduler());
   useEffect(() => {
     if (!queue.arrived) return;
     const type = (queue.alarm ?? queue.arrived.type) as typeof queue.arrived.type;
     alertSound(type, queue.arrived.priority);
-    setFlash(
-      queue.alarm
-        ? t('O-UI-NEW-ALARM', { type: t(`O-TYPE-${type}`) })
-        : t('O-UI-NEW-EVENT', { type: t(`O-TYPE-${type}`) }),
-    );
-  }, [queue.arrived, queue.alarm]);
+    ringer.heard(queue.arrived.eventId, Date.now());
+    const code = queue.alarm
+      ? 'O-UI-NEW-ALARM'
+      : isOrphan(queue.arrived, me, Date.now())
+        ? 'O-UI-ORPHAN'
+        : 'O-UI-NEW-EVENT';
+    setFlash(t(code, { type: t(`O-TYPE-${type}`) }));
+  }, [queue.arrived, queue.alarm, ringer, me]);
 
   const [phoneState, setPhoneState] = useState<PhoneSnapshot>({
     device: 'starting',
@@ -192,23 +218,18 @@ export function Console({
     incoming: null,
     inbound: false,
   });
-  // 112 masa hattından konuşulurken yazılım telefonu bağlı görünmez: "Sabit hattan aradım" işareti sayılır.
-  const talking = phoneState.connected || (mine && current?.kind === 'CALL_112' && !!current.calledAt);
-
-  // T-101: sahipsiz P1/P2 (veya bana bekleyen teklif) üstlenilene kadar alarm tekrar eder; T-108: 112 sınırı geçince
-  // yeniden başlar. Görüşme sürerken seyrek ve kısık: operatör 112 ile konuşuyor olabilir.
-  const ring = ringing(queue.items, me, now);
-  const ringKey = ring ? `${ring.eventId}:${ring.priority}` : null;
-  const ringRef = useRef(ring);
-  ringRef.current = ring;
+  const [desk, setDesk] = useState<DeskCall | null>(null);
   useEffect(() => {
-    if (!ringKey) return;
-    const id = setInterval(
-      () => ringRef.current && alertSound(ringRef.current.type, ringRef.current.priority, talking ? 0.25 : 1),
-      talking ? RING_TALKING_MS : RING_MS,
+    if (detail) setDesk((c) => nextDesk(c, detail, me));
+  }, [detail, me]);
+  const held = heldBy(queue.items, me, now);
+  const talking =
+    phoneState.connected ||
+    deskTalking(
+      desk,
+      held.map((i) => i.eventId),
+      now,
     );
-    return () => clearInterval(id);
-  }, [ringKey, talking]);
 
   useEffect(() => {
     if (!flash) return;
@@ -225,11 +246,28 @@ export function Console({
       setDialog(null); // teklif beklemez: Enter "Kabul et" olsun
       setPane('event');
       alertSound(offered.type, offered.priority);
+      ringer.heard(offered.eventId, Date.now());
       setFlash(t('O-UI-ASSIGNED', { type: t(`O-TYPE-${offered.type}`) }));
       // Odak "Kabul et"e: teklif bandı çizilince kendisi alır (EventCard).
     } else setSelected((s) => keepSelection(prevItems.current, queue.items, s));
     prevItems.current = queue.items;
-  }, [queue.items, me]);
+  }, [queue.items, me, ringer]);
+
+  // T-101 / T-108 tekrar çalan alarm (lib/ring.ts). Geliş sesi efektlerinden sonra: aynı olay iki kez çalmasın.
+  const waiting = waitingAlarms(queue.items, me, now, offlineAt ?? now);
+  const waitingRef = useRef(waiting);
+  waitingRef.current = waiting;
+  const waitingIds = waiting.map((i) => i.eventId).join(',');
+  const overdueIds = overdueMine(queue.items, me, now)
+    .map((i) => i.eventId)
+    .join(',');
+  useEffect(() => {
+    const ids = (s: string) => (s ? s.split(',') : []);
+    const due = ringer.next({ waiting: ids(waitingIds), overdue: ids(overdueIds) }, Date.now(), talking);
+    const first = waitingRef.current[0];
+    if (due?.kind === 'overdue') deadlineSound(due.volume);
+    else if (due && first) alertSound(first.type, first.priority, due.volume);
+  }, [now, waitingIds, overdueIds, talking, ringer]);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -280,8 +318,7 @@ export function Console({
   }, [awaitingAnswer, selected, load]);
 
   // Kilit yalnız ekranda seçili olaya bağlı olmasın: operatör başka olaya bakarken yürüttüğü SOS kuyruğa düşmesin.
-  const heldKey = queue.items
-    .filter((i) => i.lockedBy === me && OPEN_STATES.includes(i.state) && !offerFor(i, me, now))
+  const heldKey = held
     .map((i) => i.eventId)
     .sort()
     .join(',');
@@ -421,11 +458,12 @@ export function Console({
     sound,
     soundPending: !soundOk && dialog !== 'sound',
   });
-  // Elinde olay varken bekleyen acil olay: kuyruk alarmı zaten çalıyorsa ikinci ses yok.
+  // Elinde olay varken bekleyen acil olay: kuyruk alarmı zaten çalıyorsa ikinci ses yok (112 sınırı sesi saymaz).
   const waitingP1 = heldKey ? (ops?.waitingP1 ?? 0) : 0;
   const prevWaiting = useRef(0);
   useEffect(() => {
-    if (waitingP1 > prevWaiting.current && !ringRef.current) alertSound('SOS', 1, talking ? 0.25 : 1);
+    if (waitingP1 > prevWaiting.current && !waitingRef.current.length)
+      alertSound('SOS', 1, talking ? TALKING_VOLUME : 1);
     prevWaiting.current = waitingP1;
   }, [waitingP1, talking]);
 
@@ -570,7 +608,6 @@ export function Console({
       setBusy(false);
     }
   };
-  const held = heldKey ? queue.items.filter((i) => heldKey.split(',').includes(i.eventId)) : [];
   /** Elinde açık olay varken çıkılmaz: olay kilit düşene kadar sahipsiz kalırdı. */
   const logout = () => {
     if (!held.length) return onLogout();
@@ -694,6 +731,7 @@ export function Console({
         selected={selected}
         me={me}
         now={now}
+        lockNow={offlineAt ?? now}
         onSelect={(id) => {
           setSelected(id);
           setPane('event');

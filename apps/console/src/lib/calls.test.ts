@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MissedCallsDialog, PersonSearchDialog } from '../components/Inbound';
 import { PhoneBar } from '../components/Panels';
 import type { CallView, EventWithChain } from './api';
-import { activeCallOf, callerText, clearEventParam, eventParam, nextLive } from './calls';
+import { activeCallOf, callerText, clearEventParam, deskTalking, eventParam, nextDesk, nextLive } from './calls';
 import { action, t } from './i18n';
 import type { DeviceState, PhoneSnapshot } from './softphone';
 
@@ -51,6 +51,42 @@ describe('canlı arama seçili olaydan bağımsız', () => {
     delete old.calls;
     expect(activeCallOf(old, 'me')).toBeNull();
     expect(activeCallOf(null, 'me')).toBeNull();
+  });
+});
+
+describe('112 masa hattı görüşmesi (alarm kısma)', () => {
+  const at = Date.parse('2026-12-01T10:00:00Z');
+  const desk = (id: string, x: { calledAt?: string; result?: string } = {}, operatorId = 'me') => {
+    const d = event(id, [], operatorId);
+    const step = {
+      n: 1,
+      kind: 'CALL_112',
+      target: 'EMERGENCY',
+      label: 'O-STEP-112',
+      timeoutSec: 0,
+      required: true,
+      ...x,
+    };
+    d.chain = { procedureVersion: 1, steps: [step], current: x.result ? null : 1 } as EventWithChain['chain'];
+    return d;
+  };
+  const calledAt = '2026-12-01T10:00:00Z';
+  it('işaret konunca başlar, başka olaya geçince sürer, sonuç girilince biter', () => {
+    const c = nextDesk(null, desk('a', { calledAt }), 'me');
+    expect(c).toEqual({ eventId: 'a', at });
+    expect(nextDesk(c, desk('a', { calledAt }), 'me')).toBe(c);
+    expect(nextDesk(c, event('b', []), 'me')).toBe(c);
+    expect(nextDesk(c, desk('a', { calledAt, result: 'REACHED' }), 'me')).toBeNull();
+    expect(nextDesk(null, desk('a'), 'me')).toBeNull();
+    expect(nextDesk(null, desk('a', { calledAt }, 'other'), 'me')).toBeNull();
+    expect(nextDesk(c, desk('b', { calledAt: '2026-12-01T09:50:00Z' }), 'me')).toBe(c); // en yenisi
+  });
+  it('sonuç unutulursa 3 dk sonra kısma biter; olay benden çıkınca da', () => {
+    const c = { eventId: 'a', at };
+    expect(deskTalking(c, ['a'], at + 179_000)).toBe(true);
+    expect(deskTalking(c, ['a'], at + 180_000)).toBe(false);
+    expect(deskTalking(c, ['b'], at + 1_000)).toBe(false);
+    expect(deskTalking(null, ['a'], at)).toBe(false);
   });
 });
 

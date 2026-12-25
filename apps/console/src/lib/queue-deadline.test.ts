@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { QueueList } from '../components/Queue';
 import type { QueueItem } from './api';
 import { t } from './i18n';
-import { byUrgency, deadlineLeftSec, order, ringing } from './queue';
+import { byUrgency, deadlineLeftSec, order, overdueMine, queueReducer, waitingAlarms } from './queue';
 import { delayedMin } from './sla';
 
 /** T-108 (operasyon-1): kuyrukta 112 son sınırı, sınır geçince en üst + ses, geç gelen alarm etiketi. */
@@ -67,14 +67,60 @@ describe('112 son sınırı kuyrukta', () => {
     expect(render([item('eski')])).not.toContain('row-112');
   });
 
-  it('sınır geçince ses yeniden başlar: bende, kuyrukta ya da kilidi düşmüşse; başkası yürütüyorsa yalnız görsel', () => {
-    expect(ringing([passed], 'me', now)).toBeNull();
-    expect(ringing([{ ...passed, lockedBy: 'me' }], 'me', now)?.eventId).toBe('passed');
-    expect(ringing([{ ...passed, lockUntil: '2026-12-01T10:04:59Z' }], 'me', now)?.eventId).toBe('passed');
-    expect(ringing([{ ...passed, lockedBy: 'me', call112DeadlineAt: '2026-12-01T10:05:30Z' }], 'me', now)).toBeNull();
-    expect(ringing([{ ...passed, lockedBy: 'me', isTest: true }], 'me', now)).toBeNull();
-    // Sınırı geçen, sıradaki yeni olaydan önce duyurulur.
-    expect(ringing([soon, { ...passed, lockedBy: 'me' }], 'me', now)?.eventId).toBe('passed');
+  it('sınır geçince elimdeki olay ayrı sesle çalar; başkasının yürüttüğü yalnız görsel, bekleyen alarm onu örtmez', () => {
+    const ids = (xs: QueueItem[]) => xs.map((i) => i.eventId);
+    const mine = { ...passed, lockedBy: 'me' };
+    expect(ids(overdueMine([passed], 'me', now))).toEqual([]);
+    expect(ids(waitingAlarms([passed], 'me', now))).toEqual([]);
+    expect(ids(overdueMine([soon, mine], 'me', now))).toEqual(['passed']);
+    expect(ids(waitingAlarms([soon, mine], 'me', now))).toEqual(['soon']); // iki liste birbirinden bağımsız
+    expect(ids(waitingAlarms([{ ...passed, lockUntil: '2026-12-01T10:04:59Z' }], 'me', now))).toEqual(['passed']);
+    expect(ids(overdueMine([{ ...mine, call112DeadlineAt: '2026-12-01T10:05:30Z' }], 'me', now))).toEqual([]);
+    expect(ids(overdueMine([{ ...mine, isTest: true }], 'me', now))).toEqual([]);
+  });
+});
+
+describe('sahipsiz bırakılan teyitli olay (inceleme)', () => {
+  const held = (x: Partial<QueueItem> = {}) =>
+    item('acil', {
+      state: 'CONFIRMED_EMERGENCY',
+      lockedBy: 'other',
+      lockUntil: '2026-12-01T10:06:00Z',
+      ...x,
+    });
+  const ids = (xs: QueueItem[]) => xs.map((i) => i.eventId);
+
+  it.each(['CONFIRMED_EMERGENCY', 'DISPATCH', 'CONFIRMED_OK', 'CONTACT_CHAIN'] as const)(
+    '%s: bırakılınca ya da kilidi düşünce herkeste çalar, yürütülürken çalmaz',
+    (state) => {
+      expect(ids(waitingAlarms([held({ state })], 'me', now))).toEqual([]);
+      expect(ids(waitingAlarms([held({ state, lockedBy: null, lockUntil: null })], 'me', now))).toEqual(['acil']);
+      expect(ids(waitingAlarms([held({ state, lockUntil: '2026-12-01T10:04:00Z' })], 'me', now))).toEqual(['acil']);
+      expect(ids(waitingAlarms([held({ state, lockedBy: null, isTest: true })], 'me', now))).toEqual([]);
+      expect(ids(waitingAlarms([held({ state, lockedBy: null, priority: 3 })], 'me', now))).toEqual([]);
+    },
+  );
+  it('bağlantı kopukken başkasının kilidi eskimiş görünür: kopma anına göre bakılır, yalancı alarm olmaz', () => {
+    const later = now + 5 * 60_000;
+    expect(ids(waitingAlarms([held()], 'me', later, now))).toEqual([]);
+    expect(ids(waitingAlarms([held()], 'me', later))).toEqual(['acil']);
+  });
+  it('bırakma anı geliş sesi verir (upsert ve snapshot); devralınınca ve değişmeyince sessiz', () => {
+    const left = held({ lockedBy: null, lockUntil: null });
+    let s = queueReducer({ items: [] }, { type: 'snapshot', items: [held()] });
+    expect(s.arrived).toBeUndefined();
+    expect(queueReducer(s, { type: 'snapshot', items: [left] }).arrived?.eventId).toBe('acil');
+    s = queueReducer(s, { type: 'upsert', item: left });
+    expect(s.arrived?.eventId).toBe('acil');
+    expect(queueReducer(s, { type: 'upsert', item: left }).arrived).toBeUndefined();
+    expect(queueReducer(s, { type: 'upsert', item: held({ lockedBy: 'me' }) }).arrived).toBeUndefined();
+  });
+  it('satır "Sahipsiz" der; işlenen olay gibi görünmez', () => {
+    const left = render([held({ lockedBy: null, lockUntil: null })]);
+    expect(left).toContain('orphan');
+    expect(left).toContain(t('O-UI-ROW-ORPHAN'));
+    expect(render([held()])).toContain(t('O-UI-LOCKED-BY'));
+    expect(render([held()])).not.toContain('orphan');
   });
 });
 

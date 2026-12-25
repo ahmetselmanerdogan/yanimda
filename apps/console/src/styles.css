@@ -233,6 +233,17 @@ h3 {
 .queue-row.deadline-passed .row-112 {
   color: #fff;
 }
+/* Kimse yürütmüyor (bırakılmış ya da kilidi düşmüş): işlenen olayla karışmasın. */
+.queue-row.orphan {
+  border-left-color: var(--help);
+}
+.row-orphan {
+  color: #ff8a80;
+  font-weight: 600;
+}
+.queue-row.deadline-passed .row-orphan {
+  color: #fff;
+}
 .row-112 {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
