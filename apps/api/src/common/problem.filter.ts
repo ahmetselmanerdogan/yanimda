@@ -26,33 +26,21 @@ export function isTransient(e: unknown): boolean {
 }
 
 /**
- * Nest'in İngilizce varsayılan iletisi ("Not Found", "Cannot GET /v1/…": yol da taşır) dışarı verilmez; duruma göre
- * katalog metni. Yanıtta `code` yoktur: istemcinin davranışı değişmez, yalnız okunan metin Türkçe olur.
+ * Katalog kodu taşımayan hata (`fail()` ile atılmamış) çatının ya da bir kitaplığın İngilizce iletisidir ("Not Found",
+ * "Cannot GET /v1/…", "Validation failed (numeric string is expected)"): dışarı verilmez, duruma göre katalog metni
+ * yazılır. Yanıtta `code` yoktur: istemcinin davranışı değişmez, yalnız okunan metin Türkçe olur.
  */
 const STATUS_TEXT: Partial<Record<number, string>> = {
   [HttpStatus.UNAUTHORIZED]: 'A-ERR-LOGIN-REQUIRED',
   [HttpStatus.FORBIDDEN]: 'A-ERR-FORBIDDEN',
   [HttpStatus.NOT_FOUND]: 'A-ERR-NOT-FOUND',
+  [HttpStatus.PAYLOAD_TOO_LARGE]: 'A-ERR-BODY-TOO-LARGE',
   [HttpStatus.UNSUPPORTED_MEDIA_TYPE]: 'A-ERR-CONTENT-TYPE',
   [HttpStatus.TOO_MANY_REQUESTS]: 'A-ERR-RATE-LIMIT',
   [HttpStatus.SERVICE_UNAVAILABLE]: 'A-ERR-UNAVAILABLE',
 };
 const statusText = (status: number) =>
   t(STATUS_TEXT[status] ?? (status >= 500 ? 'A-ERR-INTERNAL' : 'A-ERR-REQUEST-INVALID'));
-
-/** Açıklamasız atılan istisnanın iletisi: durum adı ("Not Found", "Too Many Requests") ya da bilinmeyen rota. */
-function isFrameworkText(message: unknown, status: number): boolean {
-  if (message === undefined || message === null || message === '') return true;
-  if (typeof message !== 'string') return false;
-  const plain = (s: string) => s.replace(/[^a-z]/gi, '').toLowerCase();
-  const name = plain(HttpStatus[status] ?? '');
-  return (
-    /^Cannot [A-Z]+ \//.test(message) ||
-    /^(Http|Throttler)\w*Exception\b/i.test(message) ||
-    /^(Error|Internal error|Forbidden resource)$/i.test(message) ||
-    (name !== '' && plain(message).replace(/exception$/, '') === name)
-  );
-}
 
 const isJsonParseError = (e: HttpException) =>
   e.getStatus() === HttpStatus.BAD_REQUEST &&
@@ -66,18 +54,19 @@ export class ProblemFilter implements ExceptionFilter {
     const http = host.switchToHttp();
     const res = http.getResponse();
     let status: number;
-    let detail: unknown;
+    let detail: string;
     let code: string | undefined;
     let rejected: unknown[] | undefined;
     if (exception instanceof HttpException) {
       status = exception.getStatus();
       const body = exception.getResponse();
-      detail = typeof body === 'string' ? body : (body as { message?: unknown }).message;
       // Katalog kodu (packages/messages, örn. F-MEMBER-CODE-USED): istemci metni kendi kataloğundan gösterir.
       const c = typeof body === 'object' && body ? (body as { code?: unknown }).code : undefined;
       if (typeof c === 'string' && CATALOG_CODE.test(c)) code = c;
-      // `detail` hep okunur Türkçe metin: ileti yoksa ya da çatının İngilizce sözüyse katalogdan.
-      if (isFrameworkText(detail, status)) detail = code && catalogs.tr[code] ? t(code) : statusText(status);
+      // `detail` hep okunur Türkçe metin: fail()'in değişkenleri doldurulmuş iletisi, yoksa kodun ya da durumun metni.
+      const known = code !== undefined && catalogs.tr[code] !== undefined;
+      const message = known ? (body as { message?: unknown }).message : undefined;
+      detail = typeof message === 'string' && message ? message : known ? t(code!) : statusText(status);
       // Bozuk JSON (body-parser SyntaxError, Nest BadRequest'e sarar): ayrıştırıcı iletisi gövdeden parça taşır
       // (PII) — katalog kodu ve sabit metin verilir.
       if (isJsonParseError(exception)) {
@@ -107,7 +96,7 @@ export class ProblemFilter implements ExceptionFilter {
         type: 'about:blank',
         title: HttpStatus[status],
         status,
-        detail: Array.isArray(detail) ? detail.join('; ') : String(detail),
+        detail,
         ...(code ? { code } : {}),
         ...(rejected ? { rejected } : {}),
       });

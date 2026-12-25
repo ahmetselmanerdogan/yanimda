@@ -4745,6 +4745,10 @@
     "channel": "api",
     "text": "Hizmet geçici olarak kullanılamıyor, yeniden deneyin"
   },
+  "A-ERR-BODY-TOO-LARGE": {
+    "channel": "api",
+    "text": "Gönderilen veri çok büyük"
+  },
   "A-ERR-CONTENT-TYPE": {
     "channel": "api",
     "text": "Desteklenmeyen içerik türü"
