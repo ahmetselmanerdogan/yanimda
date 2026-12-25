@@ -3,7 +3,7 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 
 import { isTransient } from '../src/common/problem.filter';
-import { createPool } from '../src/db/client';
+import { createDb, createPool } from '../src/db/client';
 
 /** Boştaki Postgres bağlantısı koparsa süreç çökmemeli (failover / DB yeniden başlatma). */
 describe('Postgres havuzu', () => {
@@ -105,5 +105,52 @@ describe('Postgres havuzu', () => {
     expect(isTransient(new Error('Query read timeout'))).toBe(true);
     expect(isTransient(new Error('timeout exceeded when trying to connect'))).toBe(true);
     expect(isTransient(new Error('Connection terminated due to connection timeout'))).toBe(true);
+  });
+
+  /**
+   * Senaryo matrisi (veritabanı kesintisi), 2026-12-25: bağlantı tam BEGIN sırasında koptu; drizzle BEGIN'i try/finally
+   * dışında çağırdığı için bağlantıyı havuza geri vermedi. Havuz (1 bağlantı) veritabanı döndükten sonra da dolu
+   * kaldı, API yeniden başlatılana kadar hiçbir SOS işlenmedi.
+   */
+  it('bağlantı BEGIN sırasında koparsa havuzdaki yeri geri gelir; sonraki işlem çalışır', async () => {
+    let drop = true;
+    const msg = (type: string, body: Buffer) => {
+      const head = Buffer.alloc(5);
+      head.write(type);
+      head.writeInt32BE(body.length + 4, 1);
+      return Buffer.concat([head, body]);
+    };
+    const ready = msg('Z', Buffer.from('I'));
+    const server = createServer((s) => {
+      let started = false;
+      s.on('error', () => undefined);
+      s.on('data', () => {
+        if (!started) {
+          started = true;
+          s.write(Buffer.concat([msg('R', Buffer.alloc(4)), ready]));
+        } else if (drop) s.destroy();
+        else s.write(Buffer.concat([msg('C', Buffer.from('OK\0')), ready]));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const { port } = server.address() as { port: number };
+    const pool = createPool(`postgres://x@127.0.0.1:${port}/x`, {
+      connectTimeoutMs: 500,
+      env: { DATABASE_POOL_MAX: '1' },
+    });
+    const db = createDb(pool);
+    for (let i = 0; i < 3; i++) await expect(db.transaction(async () => 'olmaz')).rejects.toThrow();
+    drop = false;
+    expect(await db.transaction(async () => 'oldu')).toBe('oldu');
+    expect({ all: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount }).toEqual({
+      all: 1,
+      idle: 1,
+      waiting: 0,
+    });
+    // Gövdede hata: geri alınır, bağlantı havuza döner.
+    await expect(db.transaction(() => Promise.reject(new Error('iş hatası')))).rejects.toThrow('iş hatası');
+    expect(pool.idleCount).toBe(1);
+    await pool.end();
+    await new Promise<void>((r) => server.close(() => r()));
   });
 });

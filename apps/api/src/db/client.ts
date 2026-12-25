@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import { drizzle } from 'drizzle-orm/node-postgres';
+import { drizzle, NodePgSession } from 'drizzle-orm/node-postgres';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 import { Pool, type PoolClient, type QueryConfig } from 'pg';
 
@@ -90,8 +90,33 @@ export function createPool(
   return pool;
 }
 
+/**
+ * drizzle (node-postgres) işlemi `BEGIN`i try/finally dışında çağırır: bağlantı tam o anda koparsa istemci havuza geri
+ * verilmez ve havuzda bir yer kalıcı kaybolur. Veritabanı yeniden başlarken birkaç işlem buna denk gelirse havuz dolu
+ * kalır, API yeniden başlatılana kadar SOS işlenmez. Bu yüzden bağlantıyı burada alır, her durumda geri veririz.
+ */
 export function createDb(pool: Pool): Db {
-  return drizzle(pool, { schema }) as unknown as Db;
+  const db = drizzle(pool, { schema });
+  const root = db._.session as unknown as {
+    dialect: ConstructorParameters<typeof NodePgSession>[1];
+    schema: ConstructorParameters<typeof NodePgSession>[2];
+    options: ConstructorParameters<typeof NodePgSession>[3];
+    transaction: NodePgSession<Record<string, unknown>, never>['transaction'];
+  };
+  root.transaction = async (fn, config) => {
+    const client = await pool.connect();
+    try {
+      return await new NodePgSession<Record<string, unknown>, never>(
+        client,
+        root.dialect,
+        root.schema as never,
+        root.options,
+      ).transaction(fn, config);
+    } finally {
+      client.release(); // kopuk istemciyi havuz kendisi atar
+    }
+  };
+  return db as unknown as Db;
 }
 
 export function pgExecutor(client: PoolClient): SqlExecutor {
