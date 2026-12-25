@@ -105,6 +105,9 @@ describe('Postgres havuzu', () => {
     expect(isTransient(new Error('Query read timeout'))).toBe(true);
     expect(isTransient(new Error('timeout exceeded when trying to connect'))).toBe(true);
     expect(isTransient(new Error('Connection terminated due to connection timeout'))).toBe(true);
+    // pg'nin kod taşımayan iki iletisi: istemci kopmuş ya da kapanmış bağlantıya sorgu gönderdi.
+    expect(isTransient(new Error('Client has encountered a connection error and is not queryable'))).toBe(true);
+    expect(isTransient(new Error('Client was closed and is not queryable'))).toBe(true);
   });
 
   /**
