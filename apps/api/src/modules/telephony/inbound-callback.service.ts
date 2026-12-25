@@ -17,7 +17,7 @@ import { safeError } from '../../common/safe-error';
 import { DB, type Db } from '../../db/client';
 import { auditLog, inboundCall, type InboundCallback } from '../../db/schema';
 import { type CpaasProvider, EMPTY_TWIML, sayTwiml } from './cpaas';
-import { ctxCaller, INBOUND_CIPHER, liveCallbackSql, ROUTING_LOCK } from './inbound.service';
+import { ctxCaller, INBOUND_CIPHER, keepForCandidates, liveCallbackSql, ROUTING_LOCK } from './inbound.service';
 import type { RecordingStore } from './recording-store';
 import { CPAAS, liveCallSql, RECORDINGS, TELEPHONY_ENV, TelephonyService } from './telephony.service';
 
@@ -161,7 +161,7 @@ export class InboundCallbackService {
       .set({
         callback: sql`${JSON.stringify(add)}::jsonb || ${inboundCall.callback}`,
         updatedAt: new Date(),
-        ...(wipe ? { callerEnc: null, callerExpiresAt: null } : {}),
+        ...(wipe ? { callerEnc: null, callerExpiresAt: keepForCandidates } : {}),
       })
       .where(sql`${inboundCall.id} = ${id} AND ${inboundCall.callback} IS NOT NULL`);
   }

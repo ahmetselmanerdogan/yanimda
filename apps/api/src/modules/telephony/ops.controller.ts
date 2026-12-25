@@ -17,7 +17,7 @@ export class OpsController {
   @RateLimit({ name: 'person-search', limit: 30, windowSec: 60, by: 'user' })
   @HttpCode(200)
   search(
-    @Body(new OpenApiBody('searchPersons')) body: { q: string; inboundId?: string; reason?: string },
+    @Body(new OpenApiBody('searchPersons')) body: { q?: string; inboundId?: string; reason?: string },
     @Req() req: UserRequest,
   ): Promise<{ items: PersonHit[] }> {
     return this.ops.search(userOf(req).sub, body);

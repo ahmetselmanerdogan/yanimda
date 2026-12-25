@@ -439,7 +439,8 @@ export class EventRepository {
 
   /**
    * T-102 kapanış denetimi: kişinin kendisiyle konuşuldu mu? Zincirde kişinin saatine / telefonuna adım REACHED,
-   * operatörün cihaz sorusuna "iyiyim" cevabı ya da kişinin bu olaya bağlı, cevaplanmış gelen araması.
+   * operatörün cihaz sorusuna "iyiyim" cevabı ya da kişinin bu olaya bağlı, cevaplanmış gelen araması. Eşleşmemiş
+   * arayan (rolü boş) kişinin kendisi sayılmaz: komşusu da olabilir.
    */
   async reachedPerson(tx: Tx, eventId: string): Promise<boolean> {
     const r = (await tx.execute(sql`
@@ -449,7 +450,7 @@ export class EventRepository {
           OR EXISTS (SELECT 1 FROM event.device_prompt d WHERE d.event_id = ${eventId}::uuid AND d.answer = 'OK')
           OR EXISTS (SELECT 1 FROM telephony.inbound_call i
                      WHERE i.event_id = ${eventId}::uuid AND i.answered_at IS NOT NULL
-                       AND coalesce(i.caller_role, 'ELDER') = 'ELDER') AS reached`)) as unknown as {
+                       AND i.caller_role = 'ELDER') AS reached`)) as unknown as {
       rows: { reached: boolean }[];
     };
     return r.rows[0]?.reached === true;

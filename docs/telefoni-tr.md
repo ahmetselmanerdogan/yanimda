@@ -57,14 +57,20 @@ Akış (`InboundService`):
    | Yakını, komşusu, anahtar sahibi (`CONTACT`, `NEIGHBOR`, `KEY_HOLDER`) | Olay açılmaz | Olaya bağlanır |
    | Eşleşmedi (boş) | Operatör kişiyi arar ve olayı elle açar (aşağıda) | |
 
+   Numara **birden çok korunan kişinin kendi numarasıysa** (aynı ev hattını paylaşan eşler) kimin aradığı bilinmez: olay
+   kendiliğinden açılmaz ve yükseltilmez. Yalnız birinin açık P1/P2 olayı varsa arama ona bağlanır. Operatör telefonda
+   sorar, adayları `POST /v1/operator/persons/search {inboundId}` (arama metni vermeden) ile görür ve
+   `POST /v1/events/manual` ile doğru kişiye olay açar.
+
    Olaya bağlı aramada önce **o olayı yürüten operatör** çalar (bağlıysa; molada olsa bile). Telefonu açan operatör,
    başkası yürütmüyorsa olayı da üstlenir. Olay açma hatası aramayı durdurmaz, bekleme turlarında yeniden denenir.
 3. Sonra **bağlı ve Müsait** operatörler sırayla (`INBOUND_RING_SEC`, varsayılan 20 sn): amirler, molada/çevrim dışı
    olanlar, 90 sn'dir görülmeyenler ve aramada olanlar atlanır; açık olayı olmayan ve en uzun boşta kalan önce.
 4. Kimse yoksa arama kuyruğa girer; arayan her turda V-INBOUND-WAIT duyar. Bir operatör Müsait olunca (ya da cevapsız
-   operatörün `INBOUND_RETRY_SEC` süresi dolunca) arama kuyruktan çıkar ve ona çalar. **60 sn'yi geçen beklemede** her
-   turda V-INBOUND-112 okunur (112'yi arayan kişinin kendisidir, sistem aramaz) ve amire arama başına bir kez
-   O-INBOUND-WAITING düşer.
+   operatörün `INBOUND_RETRY_SEC` süresi dolunca) arama kuyruktan çıkar ve ona çalar. Aramanın başından beri
+   **60 sn geçtiyse** (operatörlerin çaldığı süre dahil) her bekleme turunda V-INBOUND-112 okunur (112'yi arayan kişinin
+   kendisidir, sistem aramaz) ve amire arama başına bir kez O-INBOUND-WAITING düşer. Süre çaldırma sırasında dolduysa
+   anons bir sonraki operatör çalmadan önce bir kez okunur.
 5. Konsolda gelen arama **çalar** (köprü bacakları gibi kendiliğinden açılmaz): Cevapla / Reddet; arayanın olayı varsa
    "Olayı aç". Reddedilen ya da cevapsız arama sıradakine geçer.
 
@@ -72,12 +78,14 @@ Bağlanamadan kapatan arayan:
 
 - Kişinin kendisi: olay açık kalır, olaya "Kişi aradı, bağlanamadan kapattı." notu düşer. Operatör olaydan arar.
 - Açık olayı olan kişinin yakını: olaya not düşer.
+- Birden çok kişide kayıtlı numara: olay yok, amire O-INBOUND-AMBIGUOUS-LOST düşer; aşağıdaki listeden hemen geri aranır.
 - Diğerleri: `GET /v1/telephony/inbound/missed` listesinde 24 saat durur; "Geri ara"
   (`POST /v1/telephony/inbound/{id}/callback`) önce operatörün ucunu, sonra arayanı arar. Numara operatöre gösterilmez.
   Rehberde olmayan yurt dışı numara listeye girmez (ücretli hat dolandırıcılığı).
 
 Eşleşmeyen aramada operatör kişiyi bulur (`POST /v1/operator/persons/search`: telefonun son 4 hanesi ya da adın ilk 3
-harfi; arama metni denetime yazılmaz) ve olayını açar (`POST /v1/events/manual`).
+harfi; arama metni denetime yazılmaz) ve olayını açar (`POST /v1/events/manual`). Bu arama "kişinin kendisiyle
+konuşuldu" sayılmaz: operatör kişiye ulaşmadan olayı "iyi" kapatırsa gerekçe yazar.
 
 Operatör durumu: konsol üst barında **Durumum: Müsait / Molada** (`PUT /v1/operators/me/status`, audit; mola nedeni
 isteğe bağlı). Bağlı ve müsait son operatör molaya çıkamaz, elinde açık acil olay olan da çıkamaz (409); amir panodan
@@ -87,7 +95,8 @@ Masa hattı modu (`CPAAS_SOFTPHONE=off`): gelen arama doğrudan masa hattına ç
 
 Arayan numara log'a ve denetime yazılmaz. `telephony.inbound_call` eşleşen kişiyi, rolü, olayı, denenen operatörleri ve
 süreleri tutar. Tek istisna `caller_enc`: olaya bağlanmayan aramada, yalnız geri arama için, şifreli (AES-256-GCM) ve en
-çok 24 saat. Görüşme bağlanınca hemen, süre dolunca taramada (`INBOUND_SWEEP_MS`) silinir.
+çok 24 saat. Görüşme bağlanınca hemen, süre dolunca taramada (`INBOUND_SWEEP_MS`) silinir. Ortak numaranın aday listesi
+(`candidate_ids`, yalnız kişi kimlikleri) olay seçilince ya da arama bitince, en geç 24 saatte silinir.
 
 ## 4. 112 prosedürü (masa sabit hattı)
 

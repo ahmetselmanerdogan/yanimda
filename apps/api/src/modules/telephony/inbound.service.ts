@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { TOPICS } from '@yanimda/contracts';
 import { t } from '@yanimda/messages';
-import { and, eq, isNotNull, lte, type SQL, sql } from 'drizzle-orm';
+import { and, eq, lte, type SQL, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { fail } from '../../common/catalog-error';
@@ -42,6 +42,8 @@ interface CallerMatch {
   personId: string | null;
   eventId: string | null;
   role: CallerRole | null;
+  /** Numara birden çok korunan kişide kayıtlı: arayanın kim olduğu bilinmez, operatör seçer. */
+  candidates: string[] | null;
 }
 /** Mola nedeni (yalnız denetim kaydında). */
 export const BREAK_REASONS = ['MEAL', 'TRAINING', 'TECH'] as const;
@@ -53,6 +55,8 @@ const LONG_WAIT_SEC = 60;
 export const INBOUND_CIPHER = Symbol('INBOUND_CIPHER');
 /** caller_enc alanının AAD'si (field-reencrypt.ts ile aynı). */
 export const ctxCaller = (id: string) => `inbound-caller:${id}`;
+/** Numara silinirken süre yalnız adaylar için kalır (aday listesi de en geç o anda silinir). */
+export const keepForCandidates = sql`CASE WHEN ${inboundCall.candidateIds} IS NOT NULL THEN ${inboundCall.callerExpiresAt} END`;
 /** Masa hattı modunda (yazılım telefonu kapalı) çalan uç. */
 export const DESK = 'desk';
 
@@ -98,8 +102,10 @@ export function liveCallbackSql(now: Date, s: { setupSec: number; maxSec: number
  *
  * T-102: kişinin kendisi arıyorsa ve olayı yürüten yoksa arama OLAY AÇAR (SOS, P1, doğrudan kuyruk): hat düşse de
  * olay kalır. Yakını, komşusu ya da anahtar sahibi arıyorsa arama kişinin açık olayına bağlanır, yoksa olay açılmaz.
- * Açan operatör olayı üstlenir. Olay açma hatası aramayı durdurmaz; bekleme turlarında yeniden denenir. 60 sn'yi
- * geçen beklemede arayana 112 önerilir ve amir uyarılır. Arayan numara log'a ve denetime yazılmaz; olaya bağlanamayan
+ * Numara birden çok korunan kişide kayıtlıysa (aynı ev hattını paylaşan eşler) olay kendiliğinden açılmaz: yanlış
+ * kişinin ailesine haber ve yanlış sağlık kartı gitmesin; operatör adaylardan seçer (`persons/search` + `events/manual`).
+ * Açan operatör olayı üstlenir. Olay açma hatası aramayı durdurmaz; bekleme turlarında yeniden denenir. Aramanın
+ * başından beri 60 sn geçtiyse (çaldırma dahil) arayana 112 önerilir ve amir uyarılır. Arayan numara log'a ve denetime yazılmaz; olaya bağlanamayan
  * aramada geri arama için şifreli, en çok 24 saat tutulur (`caller_enc`) ve görüşme bağlanınca silinir.
  */
 @Injectable()
@@ -136,12 +142,12 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
     if (this.timer) clearInterval(this.timer);
   }
 
-  /** Süresi dolan şifreli numaraları siler. */
+  /** Süresi dolan şifreli numaraları ve aday listelerini siler. */
   async sweepCallers(now = new Date()): Promise<number> {
     const r = await this.db
       .update(inboundCall)
-      .set({ callerEnc: null, callerExpiresAt: null })
-      .where(and(isNotNull(inboundCall.callerEnc), lte(inboundCall.callerExpiresAt, now)))
+      .set({ callerEnc: null, callerExpiresAt: null, candidateIds: null })
+      .where(lte(inboundCall.callerExpiresAt, now))
       .returning({ id: inboundCall.id });
     return r.length;
   }
@@ -254,7 +260,7 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
         }
         if (ENDED.includes(r.status as InboundStatus)) return HANGUP;
         if (p.QueueResult === 'bridged') return EMPTY_TWIML;
-        return response(await this.route(r.id, now));
+        return response(await this.routeAfterWait(r, now));
       case 'recording':
         if (p.RecordingStatus === 'completed' && p.RecordingSid) await this.storeRecording(r, p.RecordingSid);
         return EMPTY_TWIML;
@@ -288,7 +294,8 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
         eventId: m.eventId,
         callerRole: m.role,
         callerEnc,
-        callerExpiresAt: callerEnc ? new Date(now.getTime() + CALLER_TTL_MS) : null,
+        candidateIds: m.candidates,
+        callerExpiresAt: callerEnc || m.candidates ? new Date(now.getTime() + CALLER_TTL_MS) : null,
         createdAt: now,
       })
       .onConflictDoNothing()
@@ -302,6 +309,7 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
       matched: !!m.personId,
       event: !!r.eventId,
       callerRole: m.role,
+      ...(m.candidates ? { candidates: m.candidates.length } : {}),
       raised: !!r.eventId && r.eventId !== m.eventId,
     });
     return response(say(t('V-CALL-RECORDED')) + (await this.route(id, now)));
@@ -362,7 +370,7 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
    * aramak ücretli hat dolandırıcılığına (wangiri) kapı açar. Şifrelenemezse arama yine sürer.
    */
   private sealCaller(id: string, e164: string | null, m: CallerMatch): string | null {
-    if (!this.cipher || !e164 || !(m.personId || trNumberKind(e164))) return null;
+    if (!this.cipher || !e164 || !(m.personId || m.candidates || trNumberKind(e164))) return null;
     try {
       return this.cipher.encrypt(e164, ctxCaller(id));
     } catch (e) {
@@ -371,31 +379,56 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Bekleme turu. Uzun beklemede arayan 112'ye yönlendirilir (sistem aramaz), amir arama başına bir kez uyarılır. */
+  /** Bekleme turu. Uzun beklemede arayan 112'ye yönlendirilir (sistem aramaz). */
   private async onWait(r: Row, now: Date): Promise<string> {
-    const waited = (now.getTime() - (r.queuedAt ?? r.createdAt).getTime()) / 1000;
     const pause = `<Pause length="${this.pauseSec}"/>`;
-    if (waited < LONG_WAIT_SEC) return response(say(t('V-INBOUND-WAIT')) + pause);
+    if (!this.longWait(r, now)) return response(say(t('V-INBOUND-WAIT')) + pause);
+    await this.warnLongWait(r, now);
+    return response(say(t('V-INBOUND-112')) + pause);
+  }
+
+  /** Bekleme aramanın başından ölçülür: operatörlerin çaldığı süre de arayanın beklemesidir. */
+  private longWait(r: Row, now: Date): boolean {
+    return now.getTime() - r.createdAt.getTime() >= LONG_WAIT_SEC * 1000;
+  }
+
+  /**
+   * Cevapsız çaldırmadan ya da kuyruktan sonra yönlendirme. Bekleme uzadıysa ve arayan 112 önerisini henüz duymadıysa
+   * yeni operatör çalmadan önce okunur (bir kez: her çaldırmayı geciktirmesin). Kuyruğa giriyorsa ilk bekleme turu okur.
+   */
+  private async routeAfterWait(r: Row, now: Date): Promise<string> {
+    const told = !this.longWait(r, now) || !(await this.warnLongWait(r, now));
+    const twiml = await this.route(r.id, now);
+    return told || !twiml.startsWith('<Dial') ? twiml : say(t('V-INBOUND-112')) + twiml;
+  }
+
+  /** Amir uyarısı, arama başına bir kez. İlk kezse (ya da yazılamadıysa) true. */
+  private async warnLongWait(r: Row, now: Date): Promise<boolean> {
+    return this.alert(r, 'O-INBOUND-WAITING', 'inbound-waiting', now);
+  }
+
+  private async alert(r: Row, code: string, key: string, now: Date): Promise<boolean> {
     try {
       const first = await this.db.transaction((tx) =>
         raiseSupervisorAlert(
           tx,
           this.outbox,
           {
-            code: 'O-INBOUND-WAITING',
+            code,
             eventId: r.eventId ?? `inbound:${r.id}`,
             eventType: 'SOS',
             at: now.toISOString(),
-            dedupeKey: `inbound-waiting:${r.id}`,
+            dedupeKey: `${key}:${r.id}`,
           },
           this.env.COUNTRY_CODE ?? 'TR',
         ),
       );
       if (first) this.outbox.notifyCommitted();
+      return first;
     } catch (e) {
-      this.log.error(`Bekleyen arama uyarısı yazılamadı (inbound=${r.id}): ${safeError(e)}`);
+      this.log.error(`Amir uyarısı yazılamadı (${code}, inbound=${r.id}): ${safeError(e)}`);
+      return true;
     }
-    return response(say(t('V-INBOUND-112')) + pause);
   }
 
   /**
@@ -403,11 +436,14 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
    * (eşinin yakını olan ama kendisi de korunan kişi). Sıra: kendi açık olayı; yakını olduğu kişinin açık P1/P2 olayı;
    * kendisi; yakını olduğu kişinin diğer olayı. Yani sıradan bir olay (pil, geri arama) kişinin kendi yardım
    * çağrısını yutmaz.
+   *
+   * Numara birden çok kişinin KENDİ numarasıysa arayan bilinmez: kişi ve rol boş kalır, adaylar yazılır. Yalnız biri
+   * (ya da yakını olduğu biri) açık P1/P2 olaydaysa arama ona bağlanır; olay açılmaz, yükseltilmez.
    */
   private async match(e164: string | null): Promise<CallerMatch> {
-    if (!e164) return { personId: null, eventId: null, role: null };
+    if (!e164) return { personId: null, eventId: null, role: null, candidates: null };
     const res = (await this.db.execute(sql`
-      SELECT c.person, e.id AS event, c.role
+      SELECT c.person, e.id AS event, c.role, coalesce(e.priority <= 2 AND NOT e.is_test, false) AS urgent
       FROM (
         SELECT protected_person_id AS person,
                CASE WHEN role IN ('WATCH', 'ELDER') THEN 'ELDER' WHEN has_key THEN 'KEY_HOLDER' ELSE role END AS role
@@ -421,10 +457,28 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
                     WHEN c.role <> 'ELDER' AND e.priority <= 2 AND NOT e.is_test THEN 1
                     WHEN c.role = 'ELDER' THEN 2
                     WHEN e.id IS NOT NULL THEN 3 ELSE 4 END,
-               e.priority, e.created_at DESC, (c.role = 'KEY_HOLDER') DESC, c.person
-      LIMIT 1`)) as unknown as { rows: { person: string; event: string | null; role: CallerRole }[] };
-    const r = res.rows[0];
-    return { personId: r?.person ?? null, eventId: r?.event ?? null, role: r?.role ?? null };
+               e.priority, e.created_at DESC, (c.role = 'KEY_HOLDER') DESC, c.person`)) as unknown as {
+      rows: { person: string; event: string | null; role: CallerRole; urgent: boolean }[];
+    };
+    const elders = [...new Set(res.rows.filter((x) => x.role === 'ELDER').map((x) => x.person))];
+    if (elders.length <= 1) {
+      const r = res.rows[0];
+      return { personId: r?.person ?? null, eventId: r?.event ?? null, role: r?.role ?? null, candidates: null };
+    }
+    const urgent = res.rows.filter((x) => x.urgent);
+    const own = [...new Set(urgent.filter((x) => elders.includes(x.person)).map((x) => x.person))];
+    const r =
+      own.length === 1
+        ? urgent.find((x) => x.person === own[0])
+        : own.length === 0
+          ? urgent.find((x) => !elders.includes(x.person))
+          : undefined;
+    return {
+      personId: r?.person ?? null,
+      eventId: r?.event ?? null,
+      role: r && !elders.includes(r.person) ? r.role : null,
+      candidates: elders,
+    };
   }
 
   /**
@@ -511,7 +565,7 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
     return next?.subject ?? null;
   }
 
-  private dialTwiml(r: Pick<Row, 'id' | 'eventId' | 'callerRole'>, target: string): string {
+  private dialTwiml(r: Pick<Row, 'id' | 'eventId' | 'callerRole' | 'candidateIds'>, target: string): string {
     const u = this.urls(r.id);
     const dial =
       `<Dial timeout="${this.ringSec}" action="${xml(u.dial)}" record="record-from-answer-dual"` +
@@ -524,7 +578,8 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
     const params =
       `<Parameter name="inboundId" value="${r.id}"/>` +
       (r.eventId ? `<Parameter name="eventId" value="${r.eventId}"/>` : '') +
-      (r.callerRole ? `<Parameter name="callerRole" value="${r.callerRole}"/>` : '');
+      (r.callerRole ? `<Parameter name="callerRole" value="${r.callerRole}"/>` : '') +
+      (r.candidateIds ? `<Parameter name="candidates" value="${r.candidateIds.length}"/>` : '');
     return `${dial}<Client ${cb}><Identity>${xml(clientIdentity(target))}</Identity>${params}</Client></Dial>`;
   }
 
@@ -552,7 +607,7 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
       await this.end(r, 'abandoned', now);
       return HANGUP;
     }
-    return response(await this.route(r.id, now));
+    return response(await this.routeAfterWait(r, now));
   }
 
   /** Operatör bacağının durumu (`<Client>`/`<Number>` statusCallback): açınca bağlı. */
@@ -570,7 +625,7 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
         attempts,
         updatedAt: now,
         callerEnc: null, // görüşme bağlandı: geri arama gerekmez
-        callerExpiresAt: null,
+        callerExpiresAt: keepForCandidates,
       })
       .where(eq(inboundCall.id, r.id));
     await this.audit(r, 'telephony.inbound.answered', { operatorId: r.operatorId, attempt: attempts.length });
@@ -635,7 +690,9 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
           attempts,
           durationSec: durationSec ?? cur.durationSec,
           ...(status === 'completed' && !cur.answeredAt ? { answeredAt: now } : {}),
-          ...(status === 'completed' || cur.eventId ? { callerEnc: null, callerExpiresAt: null } : {}),
+          ...(status === 'completed' || cur.eventId
+            ? { callerEnc: null, callerExpiresAt: null, candidateIds: null }
+            : {}),
           updatedAt: now,
         })
         .where(eq(inboundCall.id, r.id));
@@ -648,17 +705,25 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
       return true;
     });
     if (!ended) return;
-    if (status === 'abandoned') await this.onAbandoned(r.id);
+    if (status === 'abandoned') await this.onAbandoned(r.id, now);
     await this.publish(r, status);
   }
 
-  /** Bağlanamadan kapandı: kişinin kendisiyse olay kesin açık kalır; olaya not düşer (operatör geri arar). */
-  private async onAbandoned(id: string) {
+  /**
+   * Bağlanamadan kapandı: kişinin kendisiyse olay kesin açık kalır; olaya not düşer (operatör geri arar). Korunan
+   * birinin numarası ama hangisi olduğu bilinmiyorsa olay yok: amir uyarılır, numara cevapsızlar listesindedir.
+   */
+  private async onAbandoned(id: string, now: Date) {
     const cur = await this.row(id);
     if (!cur || !this.events) return;
     const r = await this.ensureEvent(cur, true);
-    if (!r.eventId) return; // eşleşmeyen arayan: cevapsız aramalar listesinde
-    const code = r.callerRole === 'ELDER' ? 'O-NOTE-INBOUND-LOST' : 'O-NOTE-CONTACT-LOST';
+    if (!r.eventId) {
+      // Eşleşmeyen arayan yalnız cevapsız aramalar listesindedir.
+      if (r.candidateIds) await this.alert(r, 'O-INBOUND-AMBIGUOUS-LOST', 'inbound-ambiguous', now);
+      return;
+    }
+    const own = !r.callerRole || r.callerRole === 'ELDER'; // rolü boş ama olaya bağlı: kişinin kendi numarası (ortak hat)
+    const code = own ? 'O-NOTE-INBOUND-LOST' : 'O-NOTE-CONTACT-LOST';
     await this.events
       .addNote(r.eventId, code)
       .catch((e) => this.log.error(`Olay notu yazılamadı (event=${r.eventId}): ${safeError(e)}`));

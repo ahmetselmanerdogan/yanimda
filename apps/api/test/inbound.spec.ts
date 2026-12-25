@@ -592,6 +592,89 @@ describe('T-102: gelen arama olay açar', () => {
   });
 });
 
+describe('T-102: aynı numara iki korunan kişide (aynı ev hattı)', () => {
+  const HOME = '+902121112233';
+  const AYSE = '00000000-0000-4000-8000-0000000000c1';
+  const ALI = '00000000-0000-4000-8000-0000000000c2';
+  const EVENT_IDS = async () => [...(await eventsOf(AYSE)), ...(await eventsOf(ALI))].map((e) => e.id);
+  beforeEach(async () => {
+    for (const [id, name] of [
+      [AYSE, 'Ayşe Ortak'],
+      [ALI, 'Ali Ortak'],
+    ])
+      await h.rows(
+        "INSERT INTO profile.protected_person (id, display_name, timezone) VALUES ($1, $2, 'Europe/Istanbul')",
+        [id, name],
+      );
+    await tel.setContacts(AYSE, [{ role: 'ELDER', phone: HOME }]);
+    // Eşler çoğu zaman birbirinin yakınıdır: aynı numara iki rolle de geçer.
+    await tel.setContacts(ALI, [
+      { role: 'ELDER', phone: HOME },
+      { role: 'CONTACT', phone: HOME },
+    ]);
+  });
+
+  it('olay keyfi kişiye açılmaz; operatör adayları görür, seçince olay doğru kişiye açılır', async () => {
+    await operator('op-a', 'AVAILABLE', ago(600));
+    const twiml = await ring(HOME);
+    const id = idOf(twiml);
+    expect(target(twiml)).toBe('op_a');
+    expect(twiml).toContain('<Parameter name="candidates" value="2"/>');
+    expect(await EVENT_IDS()).toEqual([]);
+    expect(await rowOf(id)).toMatchObject({ protected_person_id: null, event_id: null, caller_role: null });
+    await inbound.webhook('agent', id, { CallStatus: 'in-progress' });
+    const found = await ops.search('op-a', { inboundId: id });
+    expect(found.items.map((x) => x.name)).toEqual(['Ali Ortak', 'Ayşe Ortak']);
+    const audit = JSON.stringify(await h.rows('SELECT data FROM audit.log WHERE entity_id = $1', [id]));
+    expect(audit).toContain('"candidates":2');
+    expect(audit).not.toMatch(/Ortak|2121112233/);
+
+    const { eventId } = await ops.manual('op-a', { personId: ALI, type: 'SOS', reason: 'Ali Bey aradı' });
+    expect(await EVENT_IDS()).toEqual([eventId]);
+    expect(await rowOf(id)).toMatchObject({ protected_person_id: ALI, event_id: eventId, candidate_ids: null });
+  });
+
+  it('başkasının araması ya da araması olmayan operatör adayları göremez', async () => {
+    await operator('op-a', 'AVAILABLE', ago(600));
+    const id = idOf(await ring(HOME));
+    expect(await code(ops.search('op-b', { inboundId: id }))).toBe('O-ERR-SEARCH-REASON');
+    expect(await code(ops.search('op-b', { inboundId: id, reason: 'merak ettim' }))).toBe('O-ERR-SEARCH-QUERY');
+    expect(await code(ops.search('op-a', { reason: 'merak ettim' }))).toBe('O-ERR-SEARCH-QUERY');
+  });
+
+  it('adaylardan birinin açık acil olayı varsa arama ona bağlanır; sıradan olayı yetmez', async () => {
+    await events.raiseCallback(AYSE, 'c1', 'x');
+    const plain = idOf(await ring(HOME));
+    expect(await rowOf(plain)).toMatchObject({ event_id: null });
+    expect(await eventsOf(AYSE)).toMatchObject([{ type: 'CALLBACK' }]);
+
+    const { eventId } = await events.raiseRaw(ALI, 'FALL', 'f1', 'x');
+    const id = idOf(await ring(HOME));
+    expect(await rowOf(id)).toMatchObject({ protected_person_id: ALI, event_id: eventId, caller_role: null });
+    expect(await eventsOf(ALI)).toHaveLength(1);
+    expect(await eventsOf(AYSE)).toMatchObject([{ type: 'CALLBACK' }]);
+    // Hangi eşin aradığı bilinmiyor: "kişiyle konuşuldu" sayılmaz.
+    await h.rows('UPDATE telephony.inbound_call SET answered_at = now() WHERE id = $1', [id]);
+    await chain.claim(eventId, 'op-a');
+    expect(await code(chain.close(eventId, 'op-a', { outcome: 'OK' }))).toBe('O-ERR-CLOSE-REASON');
+  });
+
+  it('bağlanamadan kapanırsa amir uyarılır ve geri aranabilir; adaylar 24 saatte silinir', async () => {
+    const id = idOf(await ring(HOME, 'CA-home'));
+    await inbound.webhook('status', undefined, { CallSid: 'CA-home', CallStatus: 'completed' });
+    const alerts = await h.rows("SELECT event_id FROM event.supervisor_alert WHERE code = 'O-INBOUND-AMBIGUOUS-LOST'");
+    expect(alerts).toEqual([{ event_id: `inbound:${id}` }]);
+    expect((await callbacks.missed()).items.map((x) => x.id)).toEqual([id]);
+    vi.spyOn(fake, 'call').mockResolvedValue({ providerCallId: 'CAhome' });
+    await callbacks.start(id, 'op-a');
+    await callbacks.webhook('cb-status', id, { CallStatus: 'in-progress' });
+    expect(await rowOf(id)).toMatchObject({ caller_enc: null });
+    expect((await ops.search('op-a', { inboundId: id })).items).toHaveLength(2); // geri aramada da seçilir
+    await inbound.sweepCallers(new Date(Date.now() + 25 * 3600_000));
+    expect(await rowOf(id)).toMatchObject({ candidate_ids: null, caller_expires_at: null });
+  });
+});
+
 describe('T-102: bekleme, vazgeçme, geri arama', () => {
   const waitingAlerts = () =>
     h.rows<{ event_id: string }>("SELECT event_id FROM event.supervisor_alert WHERE code = 'O-INBOUND-WAITING'");
@@ -609,6 +692,50 @@ describe('T-102: bekleme, vazgeçme, geri arama', () => {
       expect(twiml).not.toContain('<Dial');
     }
     expect(await waitingAlerts()).toEqual([{ event_id: `inbound:${id}` }]);
+  });
+
+  it('çaldırma süresi de bekleme sayılır: 60 sn geçtiyse yeni çaldırmadan önce bir kez 112 okunur, amir uyarılır', async () => {
+    make({ ...ENV, INBOUND_RETRY_SEC: '300' });
+    for (const [i, op] of ['op-a', 'op-b', 'op-c', 'op-d', 'op-e'].entries())
+      await operator(op, 'AVAILABLE', ago(600 - i * 60));
+    const first = await ring(STRANGER);
+    const id = idOf(first);
+    expect(target(first)).toBe('op_a');
+    const t0 = (await rowOf(id)).created_at as Date;
+    const miss = (s: number) =>
+      inbound.webhook('dial', id, { DialCallStatus: 'no-answer' }, new Date(t0.getTime() + s * 1000));
+    for (const [s, op] of [
+      [20, 'op_b'],
+      [40, 'op_c'],
+    ] as const) {
+      const twiml = await miss(s);
+      expect(target(twiml)).toBe(op);
+      expect(twiml).not.toContain('kapatıp 112');
+    }
+    expect(await waitingAlerts()).toEqual([]);
+    const late = await miss(61);
+    expect(late.indexOf('kapatıp 112')).toBeGreaterThan(0);
+    expect(late.indexOf('kapatıp 112')).toBeLessThan(late.indexOf('<Dial'));
+    expect(target(late)).toBe('op_d');
+    expect(await waitingAlerts()).toEqual([{ event_id: `inbound:${id}` }]);
+    // Arayan duydu: sonraki operatör gecikmeden çalar; amire ikinci uyarı yok.
+    const next = await miss(81);
+    expect(target(next)).toBe('op_e');
+    expect(next).not.toContain('kapatıp 112');
+    expect(await waitingAlerts()).toHaveLength(1);
+  });
+
+  it('kuyruğa geç giren aramada eşik aramanın başından ölçülür', async () => {
+    await operator('op-a', 'AVAILABLE', ago(600));
+    const id = idOf(await ring(STRANGER));
+    const t0 = (await rowOf(id)).created_at as Date;
+    const at = (s: number) => new Date(t0.getTime() + s * 1000);
+    const queued = await inbound.webhook('dial', id, { DialCallStatus: 'no-answer' }, at(20));
+    expect(queued).toContain('<Enqueue');
+    await sup.setStatus('op-a', 'BREAK', 'amir');
+    expect(await inbound.webhook('wait', id, {}, at(55))).toContain(t('V-INBOUND-WAIT'));
+    expect(await inbound.webhook('wait', id, {}, at(61))).toContain('kapatıp 112');
+    expect(await waitingAlerts()).toHaveLength(1);
   });
 
   const abandoned = async (from: string, sid: string) => {
@@ -762,5 +889,30 @@ describe('T-102: kişi arama ve elle olay', () => {
     expect((await eventsOf(id))[0]).toMatchObject({ operator_id: 'op-m' });
     expect(await status(ops.manual('op-m', { personId: PERSON, type: 'SOS', reason }))).toBe(404);
     expect(await code(ops.manual('op-m', { personId: id, type: 'SOS', reason: 'x' }))).toBe('O-ERR-MANUAL-REASON');
+  });
+
+  it('eşleşmemiş arayanla konuşmak kişiyle konuşmak değildir: elle açılan olay notsuz "iyi" kapanmaz', async () => {
+    const id = await add(50, 'Fatma Kaya');
+    await operator('op-m', 'AVAILABLE', ago(60));
+    const inboundId = idOf(await ring(STRANGER));
+    await inbound.webhook('agent', inboundId, { CallStatus: 'in-progress' });
+    const { eventId } = await ops.manual('op-m', { personId: id, type: 'FALL', reason });
+    expect(await rowOf(inboundId)).toMatchObject({ event_id: eventId, caller_role: null });
+    for (const outcome of ['OK', 'FALSE_ALARM'])
+      expect(await code(chain.close(eventId, 'op-m', { outcome }))).toBe('O-ERR-CLOSE-REASON');
+    await chain.close(eventId, 'op-m', { outcome: 'OK', note: 'komşusu yanında' });
+    const alerts = await h.rows("SELECT event_id FROM event.supervisor_alert WHERE code = 'O-CLOSE-UNVERIFIED'");
+    expect(alerts).toEqual([{ event_id: eventId }]);
+  });
+
+  it('kendi adına arayan kişi başkası için olay açtırırsa araması o olayda "kişinin kendisi" sayılmaz', async () => {
+    const other = await add(60, 'Veli Komşu');
+    await operator('op-m', 'AVAILABLE', ago(60));
+    vi.spyOn(events, 'raiseInbound').mockRejectedValue(new Error('veritabanı'));
+    const inboundId = idOf(await ring(WATCH));
+    await inbound.webhook('agent', inboundId, { CallStatus: 'in-progress' });
+    const { eventId } = await ops.manual('op-m', { personId: other, type: 'SOS', reason });
+    expect(await rowOf(inboundId)).toMatchObject({ event_id: eventId, caller_role: null, protected_person_id: other });
+    expect(await code(chain.close(eventId, 'op-m', { outcome: 'OK' }))).toBe('O-ERR-CLOSE-REASON');
   });
 });

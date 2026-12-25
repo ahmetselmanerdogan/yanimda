@@ -553,7 +553,8 @@ paths:
         `q` telefonun son 4 hanesi (ya da tam numara) veya adın bir kelimesinin ilk 3+ harfi; Türkçe harf farkı gözetilmez.
         En çok 5 sonuç; numara maskeli. Gövdede gelir ki ad ve numara erişim günlüğüne düşmesin. `inboundId` operatörün
         süren gelen araması (ya da geri araması) değilse `reason` zorunlu (400 O-ERR-SEARCH-REASON). Audit
-        `profile.search`; `q` yazılmaz.
+        `profile.search`; `q` yazılmaz. `q` verilmez ve `inboundId` operatörün süren aramasıysa arayan numaranın kayıtlı
+        olduğu kişiler döner (aynı numara birden çok kişide); aday yoksa 400 O-ERR-SEARCH-QUERY.
       operationId: searchPersons
       security: [{ operatorToken: [] }]
       requestBody:
@@ -562,7 +563,6 @@ paths:
           application/json:
             schema:
               type: object
-              required: [q]
               properties:
                 q: { type: string, minLength: 1, maxLength: 100 }
                 inboundId: { type: string, format: uuid }
@@ -781,8 +781,11 @@ paths:
         `<Enqueue>`.
         T-102: arayan kişinin kendisiyse (rehber ELDER / WATCH ya da saatin numarası) ve olayını yürüten yoksa arama SOS
         olayı açar; hat düşse de olay kuyruktadır. Yakını, komşusu, anahtar sahibi arıyorsa arama kişinin açık olayına
-        bağlanır, yoksa olay açılmaz. Açan operatör olayı üstlenir. Bekleme 60 sn'yi geçince V-INBOUND-112 okunur ve
-        amire O-INBOUND-WAITING düşer. Olaya bağlanamayan arayanın numarası yalnız geri arama için şifreli ve en çok
+        bağlanır, yoksa olay açılmaz. Numara birden çok korunan kişinin kendi numarasıysa (ortak ev hattı) olay
+        kendiliğinden açılmaz: `<Client>` parametresi `candidates` aday sayısını verir, operatör adayları
+        `POST /v1/operator/persons/search {inboundId}` ile görür ve `POST /v1/events/manual` ile seçer; bağlanamadan
+        kapanırsa amire O-INBOUND-AMBIGUOUS-LOST düşer. Açan operatör olayı üstlenir. Arama başından beri (çaldırma dahil)
+        60 sn geçince V-INBOUND-112 okunur ve amire O-INBOUND-WAITING düşer. Olaya bağlanamayan arayanın numarası yalnız geri arama için şifreli ve en çok
         24 saat tutulur. cb-… geri aramanın (`POST /v1/telephony/inbound/{id}/callback`) geri çağrılarıdır.
       operationId: cpaasInboundWebhook
       security: []

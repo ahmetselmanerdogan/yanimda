@@ -62,25 +62,41 @@ export class OpsService {
     return r.rows[0]?.id ?? null;
   }
 
+  /** Arayan numaranın kayıtlı olduğu kişiler (aynı numara birden çok kişide; inbound.service match). */
+  private async candidatesOf(inboundId: string): Promise<string[]> {
+    const [r] = await this.db
+      .select({ ids: inboundCall.candidateIds })
+      .from(inboundCall)
+      .where(eq(inboundCall.id, inboundId));
+    return r?.ids ?? [];
+  }
+
   /**
    * Kişi arama: telefonun son 4 hanesi (ya da tam numara) veya adın herhangi bir kelimesinin ilk 3+ harfi. En çok 5
-   * sonuç; numara maskeli. Süren araması olmayan operatör gerekçe yazar.
+   * sonuç; numara maskeli. Süren araması olmayan operatör gerekçe yazar. `q` boşsa süren aramanın adayları döner.
    */
   async search(
     operatorId: string,
-    b: { q: string; inboundId?: string; reason?: string },
+    b: { q?: string; inboundId?: string; reason?: string },
     now = new Date(),
   ): Promise<{ items: PersonHit[] }> {
     const inboundId = b.inboundId ? await this.liveCall(operatorId, b.inboundId, now) : null;
     const reason = (b.reason ?? '').trim();
     if (!inboundId && reason.length < MIN_REASON) throw fail(BadRequestException, 'O-ERR-SEARCH-REASON');
 
-    const digits = b.q.replace(/[\s\-().]/g, '');
+    const q = b.q ?? '';
+    const digits = q.replace(/[\s\-().]/g, '');
     const phone = /^\+?\d+$/.test(digits);
     const e164 = phone ? normalizePhone(digits) : null;
-    const name = foldName(b.q);
+    const name = foldName(q);
+    const candidates = !q && inboundId ? await this.candidatesOf(inboundId) : [];
     let where: SQL;
-    if (e164) where = sql`n.phone = ${e164}`;
+    if (candidates.length)
+      where = sql`p.id::text IN (${sql.join(
+        candidates.map((c) => sql`${c}`),
+        sql`, `,
+      )})`;
+    else if (e164) where = sql`n.phone = ${e164}`;
     else if (/^\d{4}$/.test(digits)) where = sql`right(n.phone, 4) = ${digits}`;
     else if (!phone && name.replace(/[^\p{L}]/gu, '').length >= 3)
       where = sql`(' ' || lower(translate(p.display_name, ${FROM}, ${TO}))) LIKE ${`% ${likeEscape(name)}%`}`;
@@ -108,7 +124,7 @@ export class OpsService {
       entityType: inboundId ? 'inbound_call' : 'operator',
       entityId: inboundId ?? operatorId,
       data: {
-        by: phone ? 'phone' : 'name',
+        by: candidates.length ? 'candidates' : phone ? 'phone' : 'name',
         results: r.rows.length,
         ...(reason ? { reason: redactPii(reason).slice(0, 200) } : {}),
       },
@@ -125,7 +141,8 @@ export class OpsService {
 
   /**
    * Elle olay: P1, çağıran operatörde. Kişinin açık olayı varsa yenisi açılmaz, alarm ona eklenir; onu başka operatör
-   * yürütüyorsa elinden alınmaz (konsolu yeni alarmla uyarılır). Operatörün süren eşleşmemiş araması olaya bağlanır.
+   * yürütüyorsa elinden alınmaz (konsolu yeni alarmla uyarılır). Operatörün süren, olaysız araması olaya bağlanır;
+   * arayanın rolü yalnız aynı kişinin rehberindense kalır. Eşleşmemiş arayan "kişinin kendisiyle konuşuldu" sayılmaz.
    */
   async manual(
     operatorId: string,
@@ -152,7 +169,15 @@ export class OpsService {
     if (call)
       await this.db
         .update(inboundCall)
-        .set({ eventId, protectedPersonId: p.id, callerEnc: null, callerExpiresAt: null, updatedAt: now })
+        .set({
+          eventId,
+          protectedPersonId: p.id,
+          callerRole: sql`CASE WHEN ${inboundCall.protectedPersonId} = ${p.id} THEN ${inboundCall.callerRole} END`,
+          callerEnc: null,
+          callerExpiresAt: null,
+          candidateIds: null,
+          updatedAt: now,
+        })
         .where(sql`${inboundCall.id} = ${call} AND ${inboundCall.eventId} IS NULL`);
     this.log.log(`Olay elle açıldı (olay=${eventId}, yeni=${created})`);
     return { eventId };
