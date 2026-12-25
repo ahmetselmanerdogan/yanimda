@@ -794,6 +794,10 @@
     "channel": "console",
     "text": "Kuyruktan bir olay seçin (↑ ↓, Enter üstlenir)."
   },
+  "O-UI-EVENT-GONE": {
+    "channel": "console",
+    "text": "Bu olay artık açık değil."
+  },
   "O-UI-CLAIM": {
     "channel": "console",
     "text": "Bu olay henüz üstlenilmedi.",
@@ -1120,6 +1124,58 @@
   "O-UI-ALERT-ACK": {
     "channel": "console",
     "text": "Gördüm"
+  },
+  "O-UI-ALERT-PERSISTENT": {
+    "channel": "console",
+    "text": "Sorun sürüyor. Düzelince kendiliğinden kalkar."
+  },
+  "O-UI-ALERT-OPEN": {
+    "channel": "console",
+    "text": "Olayı aç"
+  },
+  "O-UI-ALERT-CLAIM": {
+    "channel": "console",
+    "text": "Üstlen"
+  },
+  "O-UI-ALERT-ASSIGN": {
+    "channel": "console",
+    "text": "Operatöre ata"
+  },
+  "O-UI-ALERT-ASSIGN-PICK": {
+    "channel": "console",
+    "text": "Operatör seçin"
+  },
+  "O-UI-ALERT-ASSIGN-NONE": {
+    "channel": "console",
+    "text": "Müsait operatör yok"
+  },
+  "O-UI-ALERT-CODE": {
+    "channel": "console",
+    "text": "Uyarı: {code}"
+  },
+  "O-UI-ONCALL": {
+    "channel": "console",
+    "text": "Nöbetçi numarası"
+  },
+  "O-UI-ONCALL-SET": {
+    "channel": "console",
+    "text": "Numara kayıtlı. Kimse müsait değilse bu numara aranır."
+  },
+  "O-UI-ONCALL-UNSET": {
+    "channel": "console",
+    "text": "Numara yok. Kimse müsait değilse aranacak kimse yok."
+  },
+  "O-UI-ONCALL-INPUT": {
+    "channel": "console",
+    "text": "Telefon (ör. 0532 000 00 00)"
+  },
+  "O-UI-ONCALL-SAVE": {
+    "channel": "console",
+    "text": "Kaydet"
+  },
+  "O-UI-ONCALL-CLEAR": {
+    "channel": "console",
+    "text": "Numarayı sil"
   },
   "O-UI-ALERTS-ACKED": {
     "channel": "console",
@@ -1714,6 +1770,15 @@
     "channel": "console",
     "text": "Görüşme yok"
   },
+  "O-UI-PHONE-CONNECTED": {
+    "channel": "console",
+    "text": "Görüşme sürüyor"
+  },
+  "O-UI-PHONE-OTHER-EVENT": {
+    "channel": "console",
+    "text": "Bu arama başka bir olayınızda.",
+    "action": "Olayı aç"
+  },
   "O-UI-PHONE-HELD": {
     "channel": "console",
     "text": "Beklemede"
@@ -1762,6 +1827,74 @@
   "O-UI-INBOUND-TALKING": {
     "channel": "console",
     "text": "Gelen arama görüşülüyor"
+  },
+  "O-UI-CALLER-ELDER": {
+    "channel": "console",
+    "text": "Arayan: kişinin kendisi"
+  },
+  "O-UI-CALLER-CONTACT": {
+    "channel": "console",
+    "text": "Arayan: yakını"
+  },
+  "O-UI-CALLER-NEIGHBOR": {
+    "channel": "console",
+    "text": "Arayan: komşusu"
+  },
+  "O-UI-CALLER-KEY_HOLDER": {
+    "channel": "console",
+    "text": "Arayan: anahtar sahibi"
+  },
+  "O-UI-INBOUND-NO-EVENT": {
+    "channel": "console",
+    "text": "açık olayı yok"
+  },
+  "O-UI-MISSED": {
+    "channel": "console",
+    "text": "Cevapsız aramalar ({n})"
+  },
+  "O-UI-MISSED-TITLE": {
+    "channel": "console",
+    "text": "Cevapsız aramalar"
+  },
+  "O-UI-MISSED-NONE": {
+    "channel": "console",
+    "text": "Geri aranacak arama yok."
+  },
+  "O-UI-MISSED-ROW": {
+    "channel": "console",
+    "text": "{time} · {wait} bekledi"
+  },
+  "O-UI-MISSED-CALL": {
+    "channel": "console",
+    "text": "Geri ara"
+  },
+  "O-UI-MISSED-STARTED": {
+    "channel": "console",
+    "text": "Geri arama başladı. Telefonunuz bağlanınca görüşün."
+  },
+  "O-UI-SEARCH": {
+    "channel": "console",
+    "text": "Kişi ara"
+  },
+  "O-UI-SEARCH-QUERY": {
+    "channel": "console",
+    "text": "Telefonun son 4 hanesi ya da adın ilk 3 harfi"
+  },
+  "O-UI-SEARCH-NONE": {
+    "channel": "console",
+    "text": "Kişi bulunamadı. Başka bir ad ya da numara deneyin."
+  },
+  "O-UI-MANUAL-TYPE": {
+    "channel": "console",
+    "text": "Olay türü"
+  },
+  "O-UI-MANUAL-REASON": {
+    "channel": "console",
+    "text": "Olayı neden açıyorsunuz? (en az 5 karakter)"
+  },
+  "O-UI-MANUAL-OPEN": {
+    "channel": "console",
+    "text": "Olay aç"
   },
   "O-UI-MY-STATUS": {
     "channel": "console",

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { type Api, isUnsupported, type OpsStatus } from './api';
+import { type Api, isUnsupported, type MissedCall, type OpsStatus } from './api';
 import type { SoundState } from './sound';
 
 /**
@@ -11,21 +11,21 @@ export const OPS_EVERY_MS = 5_000;
 const OPS_MISSING_MS = 60_000;
 const MAX_FAILURES = 4;
 
-/** Durumu izler; dönen fonksiyon durdurur. */
-export function watchOps(load: () => Promise<OpsStatus>, onStatus: (s: OpsStatus | null) => void): () => void {
+/** Ucu aralıklarla okur; uç yoksa ya da art arda hata alınırsa null bildirir. Dönen fonksiyon durdurur. */
+export function poll<T>(load: () => Promise<T>, onValue: (v: T | null) => void, everyMs: number): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let failures = 0;
   const tick = async () => {
-    let wait = OPS_EVERY_MS;
+    let wait = everyMs;
     try {
-      const s = await load();
+      const v = await load();
       failures = 0;
-      if (!stopped) onStatus(typeof s?.operatorsAvailable === 'number' ? s : null);
+      if (!stopped) onValue(v);
     } catch (e) {
       const missing = isUnsupported(e);
       if (missing) wait = OPS_MISSING_MS;
-      if (!stopped && (missing || ++failures >= MAX_FAILURES)) onStatus(null);
+      if (!stopped && (missing || ++failures >= MAX_FAILURES)) onValue(null);
     }
     if (!stopped) timer = setTimeout(() => void tick(), wait);
   };
@@ -34,6 +34,25 @@ export function watchOps(load: () => Promise<OpsStatus>, onStatus: (s: OpsStatus
     stopped = true;
     clearTimeout(timer);
   };
+}
+
+/** Servis durumunu izler; tanınmayan yanıt durum sayılmaz. */
+export const watchOps = (load: () => Promise<OpsStatus>, onStatus: (s: OpsStatus | null) => void) =>
+  poll(load, (s) => onStatus(typeof s?.operatorsAvailable === 'number' ? s : null), OPS_EVERY_MS);
+
+/** Cevapsız gelen aramalar (15 sn); eski API'de null. */
+export function useMissedCalls(api: Pick<Api, 'missedCalls'>): MissedCall[] | null {
+  const [items, setItems] = useState<MissedCall[] | null>(null);
+  useEffect(
+    () =>
+      poll(
+        () => api.missedCalls(),
+        (r) => setItems(r?.items ?? null),
+        15_000,
+      ),
+    [api],
+  );
+  return items;
 }
 
 export function useOpsStatus(api: Pick<Api, 'opsStatus'>): OpsStatus | null {

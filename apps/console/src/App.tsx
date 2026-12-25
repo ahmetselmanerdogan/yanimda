@@ -15,6 +15,7 @@ import {
 } from './lib/auth';
 import { realBackend } from './lib/backend';
 import { action, t } from './lib/i18n';
+import { onNotificationOpen } from './lib/push';
 import { clearSoundCheck } from './lib/sound';
 import { trainingRequested } from './lib/training-flag';
 import { SupervisorBoard } from './Supervisor';
@@ -23,6 +24,13 @@ import { SupervisorBoard } from './Supervisor';
 const SUPERVISOR_PATH = '/supervisor';
 /** Yönetim ve çağrı merkezi paneli (amir, yönetici). */
 const ADMIN_PATH = '/yonetim';
+/** Konsol; `?event=<id>` olayı seçer (bildirim, amir panosu). */
+const CONSOLE_PATH = '/konsol';
+/** Sayfayı yenilemeden adrese geç: süren görüşme kopmasın. Görünümü ve `?event=`i popstate dinleyicileri okur. */
+function openPath(path: string): void {
+  window.history.pushState(null, '', path);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+}
 type View = 'console' | 'board' | 'admin';
 const viewOf = (path: string): View => (path === SUPERVISOR_PATH ? 'board' : path === ADMIN_PATH ? 'admin' : 'console');
 
@@ -45,14 +53,15 @@ function LiveApp() {
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [backend] = useState(realBackend);
   const [view, setView] = useState<View>(() => viewOf(window.location.pathname));
-  const go = (v: View) => {
-    window.history.pushState(null, '', v === 'board' ? SUPERVISOR_PATH : v === 'admin' ? ADMIN_PATH : '/');
-    setView(v);
-  };
+  const go = (v: View) => openPath(v === 'board' ? SUPERVISOR_PATH : v === 'admin' ? ADMIN_PATH : '/');
   useEffect(() => {
     const pop = () => setView(viewOf(window.location.pathname));
     window.addEventListener('popstate', pop);
-    return () => window.removeEventListener('popstate', pop);
+    const offPush = onNotificationOpen(openPath);
+    return () => {
+      window.removeEventListener('popstate', pop);
+      offPush();
+    };
   }, []);
 
   useEffect(() => {
@@ -147,6 +156,7 @@ function LiveApp() {
         onBack={() => go('console')}
         onLogout={logout}
         onAdmin={() => go('admin')}
+        onOpenEvent={(id) => openPath(`${CONSOLE_PATH}?event=${encodeURIComponent(id)}`)}
       />
     );
   return (

@@ -153,9 +153,12 @@ describe('yazılım telefonu', () => {
       return call;
     };
 
-    const a = ring({ inboundId: 'in-1', eventId: 'ev-1' });
+    const a = ring({ inboundId: 'in-1', eventId: 'ev-1', callerRole: 'CONTACT' });
     expect(a.accept).not.toHaveBeenCalled();
-    expect(state()).toMatchObject({ connected: false, incoming: { inboundId: 'in-1', eventId: 'ev-1' } });
+    expect(state()).toMatchObject({
+      connected: false,
+      incoming: { inboundId: 'in-1', eventId: 'ev-1', callerRole: 'CONTACT' },
+    });
     p.accept();
     expect(a.accept).toHaveBeenCalled();
     expect(state()).toMatchObject({ connected: true, inbound: true, incoming: null });
@@ -163,13 +166,14 @@ describe('yazılım telefonu', () => {
     expect(state()).toMatchObject({ connected: false, inbound: false });
 
     const b = ring({ inboundId: 'in-2' });
-    expect(state().incoming).toEqual({ inboundId: 'in-2', eventId: null });
+    expect(state().incoming).toEqual({ inboundId: 'in-2', eventId: null, callerRole: null });
     p.reject();
     expect(b.reject).toHaveBeenCalled();
     expect(state().incoming).toBeNull();
 
     // Arayan kapattı ya da süre doldu (sıradaki operatöre geçti): çalma susar.
-    const c = ring({ inboundId: 'in-3' });
+    const c = ring({ inboundId: 'in-3', callerRole: 'BILINMEYEN' });
+    expect(state().incoming?.callerRole).toBeNull();
     expect(state().incoming?.inboundId).toBe('in-3');
     c.handlers.get('cancel')!();
     expect(state().incoming).toBeNull();

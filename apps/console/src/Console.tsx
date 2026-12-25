@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 
+import { alertText } from './components/Alerts';
 import { Banners } from './components/Banners';
 import { DevicePanel } from './components/Devices';
 import { BreakDialog, SoundCheckDialog } from './components/Dialogs';
 import { DispatchPanel } from './components/Dispatch';
 import { EventCard, type OperatorResult } from './components/EventCard';
+import { MissedCallsDialog, PersonSearchDialog } from './components/Inbound';
 import { ClosePanel, EscalateDialog, PersonPanel, PhoneBar, TopBar } from './components/Panels';
 import { QueueList } from './components/Queue';
 import { VitalsPanel } from './components/Vitals';
@@ -12,7 +14,6 @@ import {
   ApiError,
   type BreakReason,
   CALL_ACTIVE,
-  type CallView,
   type CloseOutcome,
   type DispatchScript,
   errorText,
@@ -24,13 +25,14 @@ import {
   type TelephonyConfig,
 } from './lib/api';
 import type { Backend } from './lib/backend';
+import { clearEventParam, eventParam, useLiveCall } from './lib/calls';
 import { promptPending, welfareReasonCode } from './lib/devices';
 import { t } from './lib/i18n';
 import { commandFor, isEditing, type Mode } from './lib/keys';
 import { isDeviceStep } from './lib/ladder';
-import { bannersOf, useOpsStatus } from './lib/ops';
+import { bannersOf, useMissedCalls, useOpsStatus } from './lib/ops';
 import { byUrgency, canTakeOver, keepSelection, newOffer, offerFor, queueReducer, ringing } from './lib/queue';
-import { type PhoneSnapshot, startSoftphone } from './lib/softphone';
+import { type IncomingSos, type PhoneSnapshot, startSoftphone } from './lib/softphone';
 import { alertSound, confirmSound, soundConfirmed, type SoundState, unlockSound, watchSound } from './lib/sound';
 import { type Pane, useViewport } from './lib/viewport';
 
@@ -75,7 +77,9 @@ export function Console({
   const [detail, setDetail] = useState<EventWithChain | null>(null);
   const [mode, setMode] = useState<Mode>('normal');
   const [soundOk, setSoundOk] = useState(() => training || soundConfirmed(me));
-  const [dialog, setDialog] = useState<'sound' | 'break' | null>(() => (soundOk ? null : 'sound'));
+  const [dialog, setDialog] = useState<'sound' | 'break' | 'search' | 'missed' | null>(() =>
+    soundOk ? null : 'sound',
+  );
   const [note, setNote] = useState('');
   const [skipReason, setSkipReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -127,16 +131,31 @@ export function Console({
       .catch(() => selectedRef.current === needCard && setCardFailed(needCard));
   }, [needCard, card?.id, api, cardTry]);
 
+  // Açılması istenen olay: `?event=` (bildirim, amir panosu) ya da elle açılan. Kuyrukta görününce seçilir.
+  const [wanted, setWanted] = useState<{ id: string; link: boolean } | null>(null);
+  const [synced, setSynced] = useState(false);
+  useEffect(() => {
+    const read = () => {
+      const id = eventParam();
+      if (id) setWanted({ id, link: true });
+    };
+    read();
+    window.addEventListener('popstate', read);
+    return () => window.removeEventListener('popstate', read);
+  }, []);
+
   // ---- canlı kuyruk ----
   useEffect(
     () =>
       backend.connect({
         onStatus: setOnline,
         onMessage: (m) => {
-          if (m.type === 'snapshot') dispatch({ type: 'snapshot', items: m.items });
-          else if (m.type === 'upsert') dispatch({ type: 'upsert', item: m.item, alarm: m.alarm });
+          if (m.type === 'snapshot') {
+            dispatch({ type: 'snapshot', items: m.items });
+            setSynced(true);
+          } else if (m.type === 'upsert') dispatch({ type: 'upsert', item: m.item, alarm: m.alarm });
           else if (m.type === 'remove') dispatch({ type: 'remove', eventId: m.eventId });
-          else if (m.type === 'alert') setFlash(t(m.alert.code, { type: t(`O-TYPE-${m.alert.eventType}`) }));
+          else if (m.type === 'alert') setFlash(alertText(m.alert));
           else if (m.type === 'inbound') setInbound({ queued: m.queued, oldestQueuedSec: m.oldestQueuedSec });
         },
       }),
@@ -188,6 +207,7 @@ export function Console({
     // 0039 otomatik atama: bana yeni atanan olay hemen açılır (sesli uyarı); kabul düğmesi kartta.
     const offered = newOffer(prevItems.current, queue.items, me);
     if (offered) {
+      setWanted(null);
       setSelected(offered.eventId);
       setDialog(null); // teklif beklemez: Enter "Kabul et" olsun
       setPane('event');
@@ -271,12 +291,32 @@ export function Console({
       phoneRef.current = null;
     };
   }, [api, training]);
-  // Gelen SOS aramasının olayı: çalarken gelir, görüşme boyunca "Olayı aç" için tutulur.
-  const [inboundEventId, setInboundEventId] = useState<string | null>(null);
   useEffect(() => {
-    if (phoneState.incoming) setInboundEventId(phoneState.incoming.eventId);
-    else if (!phoneState.inbound) setInboundEventId(null);
-  }, [phoneState.incoming, phoneState.inbound]);
+    if (!wanted) return;
+    if (queue.items.some((i) => i.eventId === wanted.id)) {
+      setSelected(wanted.id);
+      setPane('event');
+    } else if (wanted.link && synced) setFlash(t('O-UI-EVENT-GONE'));
+    else return;
+    setWanted(null);
+    if (wanted.link) clearEventParam();
+  }, [wanted, synced, queue.items]);
+
+  // Gelen SOS araması: çalarken gelir, görüşme boyunca "Olayı aç" / "Kişi ara" için tutulur. Geri aramada cihaz arayanı
+  // bilmez; kaydı "Geri ara" düğmesi verir ve görüşme bitince düşer.
+  const [inboundCall, setInboundCall] = useState<IncomingSos | null>(null);
+  const wasConnected = useRef(false);
+  useEffect(() => {
+    if (phoneState.incoming) setInboundCall(phoneState.incoming);
+    else if (wasConnected.current && !phoneState.connected) setInboundCall(null);
+    wasConnected.current = phoneState.connected;
+  }, [phoneState.incoming, phoneState.connected]);
+  const [searchFor, setSearchFor] = useState<string | null>(null);
+  const openSearch = (inboundId: string) => {
+    setSearchFor(inboundId);
+    setDialog('search');
+  };
+  const missed = useMissedCalls(api);
 
   // ---- operatörün kendi durumu (gelen SOS yönlendirmesi) ve telefoni yapılandırması (T-052 masa hattı) ----
   const [myStatus, setMyStatus] = useState<OperatorStatus | null>(null);
@@ -376,10 +416,12 @@ export function Console({
     prevWaiting.current = waitingP1;
   }, [waitingP1, talking]);
 
-  const activeCall: CallView | null =
-    (mine && detail?.event.id === selected
-      ? detail.calls?.filter((c) => CALL_ACTIVE.includes(c.status)).at(-1)
-      : undefined) ?? null;
+  const { live, observe } = useLiveCall({
+    api,
+    me,
+    detail: detail && detail.event.id === selected ? detail : null,
+    held: heldKey,
+  });
 
   // ---- işlemler ----
   const run = useCallback(
@@ -392,7 +434,7 @@ export function Console({
         return true;
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) {
-          setError(t('O-UI-CONFLICT'));
+          setError(e.code ? errorText(e) : t('O-UI-CONFLICT')); // ör. O-ERR-CALL-IN-PROGRESS, O-ERR-LAST-OPERATOR
           if (selectedRef.current) void load(selectedRef.current);
         } else setError(t('O-UI-ERROR', { detail: errorText(e) }));
         return false;
@@ -450,11 +492,12 @@ export function Console({
     }
   };
   const phoneAction = (fn: (callId: string) => Promise<unknown>) => {
-    if (!activeCall) return;
-    const id = activeCall.id;
+    if (!live) return;
     void run(async () => {
-      await fn(id);
-      if (selectedRef.current) return api.event(selectedRef.current);
+      await fn(live.call.id);
+      const d = await api.event(live.eventId);
+      observe(d);
+      if (selectedRef.current === live.eventId) return d;
     });
   };
   const escalate = async (reason: string) => {
@@ -672,7 +715,8 @@ export function Console({
       />
       <PhoneBar
         phone={phoneState}
-        call={activeCall}
+        call={live?.call ?? null}
+        otherEventId={live && live.eventId !== selected ? live.eventId : null}
         now={now}
         busy={busy}
         onHold={(on) => phoneAction((id) => api.hold(id, on))}
@@ -681,7 +725,10 @@ export function Console({
           phoneRef.current?.hangup();
           phoneAction((id) => api.hangup(id));
         }}
-        inboundEventId={inboundEventId}
+        inboundCall={inboundCall}
+        missed={missed?.length ?? null}
+        onSearch={openSearch}
+        onMissed={() => setDialog('missed')}
         onAccept={() => phoneRef.current?.accept()}
         onReject={() => phoneRef.current?.reject()}
         onOpenEvent={setSelected}
@@ -713,6 +760,26 @@ export function Console({
             if (wantAvailable.current) void putMyStatus('AVAILABLE');
           }}
           onLater={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'search' && searchFor && (
+        <PersonSearchDialog
+          api={api}
+          inboundId={searchFor}
+          onOpened={(id) => {
+            setDialog(null);
+            setWanted({ id, link: false });
+          }}
+          onCancel={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'missed' && (
+        <MissedCallsDialog
+          api={api}
+          items={missed ?? []}
+          onStarted={(id) => setInboundCall({ inboundId: id, eventId: null, callerRole: null })}
+          onSearch={openSearch}
+          onClose={() => setDialog(null)}
         />
       )}
       {dialog === 'break' && (

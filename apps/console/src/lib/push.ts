@@ -50,3 +50,22 @@ export async function disablePush(api: Api): Promise<PushState> {
   }
   return 'off';
 }
+
+/**
+ * Bildirime tıklanınca service worker adresi buraya yollar: sayfa yenilenmeden açılır (yenileme operatörün süren
+ * görüşmesini koparırdı). Yanıt gelmezse service worker sayfayı kendisi yönlendirir.
+ */
+export function onNotificationOpen(open: (path: string) => void): () => void {
+  const sw = typeof navigator === 'undefined' ? undefined : navigator.serviceWorker;
+  if (!sw) return () => undefined;
+  const on = (e: MessageEvent) => {
+    const d = e.data as { type?: unknown; url?: unknown } | null;
+    if (d?.type !== 'open' || typeof d.url !== 'string') return;
+    const u = new URL(d.url, window.location.origin);
+    if (u.origin !== window.location.origin) return;
+    e.ports[0]?.postMessage('ok');
+    open(u.pathname + u.search);
+  };
+  sw.addEventListener('message', on);
+  return () => sw.removeEventListener('message', on);
+}

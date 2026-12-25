@@ -12,9 +12,10 @@ import {
   type SelfStatus,
   type StepView,
 } from '../lib/api';
+import { callerText } from '../lib/calls';
 import { action, t } from '../lib/i18n';
 import { clock } from '../lib/sla';
-import type { DeviceState, PhoneSnapshot } from '../lib/softphone';
+import type { DeviceState, IncomingSos, PhoneSnapshot } from '../lib/softphone';
 
 /**
  * Üst bar: başlık, canlı bağlantı, kuyruk sayısı, yeni olayda yanıp sönme (E-08), operatörün kendi durumu
@@ -429,15 +430,21 @@ const mmss = (sec: number) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:
  * T-051 telefon barı: cihaz durumu (mikrofon izni girişte), süren görüşmenin durumu ve süresi, beklet / devam,
  * konferansa aile ekle, aramayı bitir. Görüşme bilgisi sunucudaki arama kaydından (numara yok). Gelen SOS araması
  * çalarken Cevapla / Reddet (reddedilen ya da cevapsız arama sıradaki müsait operatöre geçer); arayanın açık olayı
- * varsa "Olayı aç".
+ * varsa "Olayı aç", yoksa "Kişi ara". T-108: arama operatörün canlı aramasıdır, seçili olaya bağlı değildir.
  */
 export function PhoneBar(p: {
   phone: PhoneSnapshot;
   call: CallView | null;
   now: number;
   busy: boolean;
-  /** Son gelen SOS aramasının olayı (çalarken ve görüşürken). */
-  inboundEventId?: string | null;
+  /** Süren arama ekranda seçili olmayan bir olayımdaysa o olay (T-108: bar canlı aramaya bağlı). */
+  otherEventId?: string | null;
+  /** Gelen SOS araması (çalarken ve görüşürken; geri aramada da). */
+  inboundCall?: IncomingSos | null;
+  /** Cevapsız gelen arama sayısı; uç yoksa null. */
+  missed?: number | null;
+  onSearch?(inboundId: string): void;
+  onMissed?(): void;
   onHold(on: boolean): void;
   onAddFamily(): void;
   onHangup(): void;
@@ -456,7 +463,10 @@ export function PhoneBar(p: {
   const elapsed = talking && since?.id === call!.id ? Math.max(0, Math.floor((p.now - since.at) / 1000)) : null;
   const ringing = p.phone.incoming ?? null;
   const inboundTalking = !!p.phone.inbound && p.phone.connected;
-  const inboundEvent = ringing ? ringing.eventId : inboundTalking ? (p.inboundEventId ?? null) : null;
+  const caller = ringing ?? (p.phone.connected ? (p.inboundCall ?? null) : null);
+  const inboundEvent = caller?.eventId ?? null;
+  // Sunucuda olaya bağlı kaydı olmayan görüşme (geri arama): yalnız yazılım telefonu bilir.
+  const softOnly = p.phone.connected && !active && !inboundTalking;
   return (
     <footer className="phonebar" aria-label={t('O-UI-PHONE')}>
       <strong>{t('O-UI-PHONE')}</strong>
@@ -466,7 +476,6 @@ export function PhoneBar(p: {
       {ringing && (
         <span className="phone-inbound" role="alert" data-testid="phone-inbound">
           <strong>{t('O-UI-INBOUND')}</strong>
-          <span>{t(ringing.eventId ? 'O-UI-INBOUND-EVENT' : 'O-UI-INBOUND-UNKNOWN')}</span>
           <button type="button" className="ok" onClick={p.onAccept}>
             {t('O-UI-INBOUND-ACCEPT')}
           </button>
@@ -474,6 +483,16 @@ export function PhoneBar(p: {
             {t('O-UI-INBOUND-REJECT')}
           </button>
         </span>
+      )}
+      {caller && (
+        <span className="phone-caller" data-testid="phone-caller">
+          {callerText(caller)}
+        </span>
+      )}
+      {caller && !caller.eventId && p.onSearch && (
+        <button type="button" onClick={() => p.onSearch!(caller.inboundId)}>
+          {t('O-UI-SEARCH')}
+        </button>
       )}
       {inboundEvent && p.onOpenEvent && (
         <button type="button" onClick={() => p.onOpenEvent!(inboundEvent)}>
@@ -483,6 +502,8 @@ export function PhoneBar(p: {
       <span className="phone-call" role="status" aria-live="polite" data-testid="phone-call">
         {inboundTalking && !active ? (
           <span>{t('O-UI-INBOUND-TALKING')}</span>
+        ) : softOnly ? (
+          <span>{t('O-UI-PHONE-CONNECTED')}</span>
         ) : call && active ? (
           <>
             <span>{t(`O-CALL-${call.status}`)}</span>
@@ -494,14 +515,32 @@ export function PhoneBar(p: {
           <span className="muted">{t('O-UI-PHONE-IDLE')}</span>
         )}
       </span>
+      {active && p.otherEventId && p.onOpenEvent && (
+        <span className="phone-other" data-testid="phone-other">
+          {t('O-UI-PHONE-OTHER-EVENT')}{' '}
+          <button type="button" onClick={() => p.onOpenEvent!(p.otherEventId!)}>
+            {action('O-UI-PHONE-OTHER-EVENT')}
+          </button>
+        </span>
+      )}
       <span className="spacer" />
+      {!!p.missed && (
+        <button type="button" className="missed" onClick={p.onMissed} data-testid="missed-calls">
+          {t('O-UI-MISSED', { n: p.missed })}
+        </button>
+      )}
       <button type="button" disabled={!talking || p.busy} onClick={() => p.onHold(!call?.held)}>
         {t(call?.held ? 'O-UI-PHONE-RESUME' : 'O-UI-PHONE-HOLD')}
       </button>
       <button type="button" disabled={!talking || p.busy} onClick={p.onAddFamily}>
         {t('O-UI-PHONE-ADD-FAMILY')}
       </button>
-      <button type="button" className="danger" disabled={(!active && !inboundTalking) || p.busy} onClick={p.onHangup}>
+      <button
+        type="button"
+        className="danger"
+        disabled={(!active && !inboundTalking && !softOnly) || p.busy}
+        onClick={p.onHangup}
+      >
         {t('O-UI-PHONE-HANGUP')}
       </button>
     </footer>
