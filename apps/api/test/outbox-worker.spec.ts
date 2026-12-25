@@ -298,7 +298,8 @@ describe('T-102: işlenemeyen SOS / düşme ham olay olur', () => {
       expect(all[0]).toMatchObject({ type: kind, state: 'OPERATOR_QUEUE', priority: 1, location: { lat: 41.01 } });
       expect(await dlqCount()).toBe(1);
       expect(await alerts()).toEqual([
-        { code: 'O-ALARM-DLQ', event_id: all[0]!.id, dedupe_key: `alarm-dlq:${s.idempotencyKey}` },
+        // H13: uyarı anahtarı kişiye göre; iki kişinin cihazı aynı anahtarı üretse de ikinci uyarı yutulmaz.
+        { code: 'O-ALARM-DLQ', event_id: all[0]!.id, dedupe_key: `alarm-dlq:pp-1:${s.idempotencyKey}` },
       ]);
       expect(await noEvent()).toEqual([]);
       const [pub] = await h.rows<{ n: number }>(
@@ -349,7 +350,7 @@ describe('T-102: işlenemeyen SOS / düşme ham olay olur', () => {
     expect(ev).toMatchObject({ type: 'SOS', state: 'OPERATOR_QUEUE' });
     expect(await dlqCount()).toBe(1);
     expect(await alerts()).toEqual([
-      { code: 'O-ALARM-DLQ', event_id: ev!.id, dedupe_key: `alarm-dlq:${s.idempotencyKey}` },
+      { code: 'O-ALARM-DLQ', event_id: ev!.id, dedupe_key: `alarm-dlq:pp-lost:${s.idempotencyKey}` },
     ]);
   });
 

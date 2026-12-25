@@ -55,8 +55,8 @@ paths:
               items: { $ref: '#/components/schemas/Signal' }
       description: |
         T-010 · D-01. Parti sırayla işlenir; her sinyal tek transaction'da signal.signal + event.outbox
-        (signal.received) olarak yazılır. idempotencyKey 24 saat tekildir (Redis; Redis yoksa veritabanı tekil
-        indeksi). 503 alan cihaz partiyi Retry-After sonrası aynen yeniden gönderir; önceden yazılanlar
+        (signal.received) olarak yazılır. idempotencyKey aynı cihaz (`deviceId`) için 24 saat tekildir (Redis; Redis
+        yoksa veritabanı); iki cihazın aynı anahtarı üretmesi birinin sinyalini tekrar saydırmaz. 503 alan cihaz partiyi Retry-After sonrası aynen yeniden gönderir; önceden yazılanlar
         `duplicates` sayılır.
         Sinyal başına kabul (D-01): şemaya uymayan, cihazın gönderemeyeceği veya token yetkisi dışındaki sinyal
         yalnız kendisi reddedilir ve 202 yanıtının `rejected` listesinde döner; partinin geri kalanı yazılır (SOS,
@@ -64,6 +64,10 @@ paths:
         biri yetki ise 403); Problem gövdesinde de `rejected` bulunur. Cihaz yalnız `rejected` içinde adı geçen
         sinyali kalıcı hata sayıp tampondan atar; açıklamasız 4xx'te alarm sinyalini (SOS, FALL, INACTIVITY,
         CANCEL, OK, CALLBACK_REQUEST) atmaz, geri çekilerek yeniden dener.
+        Yazım hatası da sinyal başınadır: şemaya uyduğu halde saklanamayan sinyal (ör. metinde NUL karakteri, olmayan
+        takvim anı) `SCHEMA_INVALID` ile reddedilir; olay açan sinyal (SOS, FALL, INACTIVITY, CALLBACK_REQUEST) bu
+        nedenle reddedilmez, bozuk parçası atılarak yazılır. Geçici hatada kalan sinyaller yine yazılır ve yanıt 503 olur.
+        BATTERY `value` 0–100 dışındaysa değer bilinmiyor sayılır (saklanmaz, bildirim üretmez); sinyal yazılır.
         T-015: her sinyal cihaz türünün adaptöründen geçer (deviceId → device.device.kind; kayıtsız → simülatör,
         üretimde kapalı). Cihazın gönderemeyeceği sinyal (ör. telefondan OFF_BODY) `UNSUPPORTED_SIGNAL` ile reddedilir.
         Sunucu sinyale `source: {kind, role}` ekler; istemci bu alanı gönderemez.
@@ -5249,7 +5253,7 @@ components:
           enum:
             [SCHEMA_INVALID, UNSUPPORTED_SIGNAL, PERSON_MISMATCH, DEVICE_MISMATCH, DEVICE_NOT_BRIDGED, TOKEN_EXPIRED]
           description: |
-            SCHEMA_INVALID şemaya uymuyor; UNSUPPORTED_SIGNAL cihaz türü bu sinyali gönderemez / kayıtsız cihaz
+            SCHEMA_INVALID şemaya uymuyor ya da veritabanında saklanamıyor; UNSUPPORTED_SIGNAL cihaz türü bu sinyali gönderemez / kayıtsız cihaz
             (simülatör kapalı); PERSON_MISMATCH token'ın kişisi değil; DEVICE_MISMATCH token'ın cihazı değil ve
             köprü yapılamaz; DEVICE_NOT_BRIDGED köprülenen cihaz bu kişinin etkin saati değil (iptal/kayıtsız);
             TOKEN_EXPIRED token'ın süresi dolmuş ve sinyal alarm değil (alarm yazılır; token yenilenmeli).

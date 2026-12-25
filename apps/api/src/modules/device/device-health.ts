@@ -18,6 +18,11 @@ export const STORAGE_OK_MB = 100;
 /** Saklanan biçim (device.device.health): son bildirim + boş alan uyarısının açık olup olmadığı. */
 export type StoredHealth = DeviceHealth & { storageLow?: boolean };
 
+/** Pil yüzdesi (0–100, yuvarlanmış); aralık dışı ya da sayı olmayan değer bilinmiyor sayılır (H39). */
+export function batteryPctOf(v: unknown): number | null {
+  return typeof v === 'number' && v >= 0 && v <= 100 ? Math.round(v) : null;
+}
+
 export function parseHealth(v: unknown): DeviceHealth | null {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;
   const h = v as Record<string, unknown>;

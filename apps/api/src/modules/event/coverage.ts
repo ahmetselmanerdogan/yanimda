@@ -12,7 +12,7 @@ import type {
   WelfareReason,
 } from '@yanimda/contracts';
 
-import { parseHealth } from '../device/device-health';
+import { batteryPctOf, parseHealth } from '../device/device-health';
 import type { ChargingParams, CoverageNoneParams, CoverageParams } from './rules.loader';
 
 /**
@@ -173,9 +173,9 @@ export function applySignal(f: Facts, s: Signal, at: Date, seen: Date = at): Fac
   const fall = s.kind === 'HEARTBEAT' ? parseHealth(s.payload?.health)?.fall : undefined;
   if (fall) d.fallState = fall;
   if (s.device?.connectivity) d.bridged = viaPhone;
-  const battery =
-    s.device?.batteryPct ?? (s.kind === 'BATTERY' && typeof s.value === 'number' ? Math.round(s.value) : undefined);
-  if (battery !== undefined) d.batteryPct = battery;
+  // Aralık dışı değer (H39: eski kopyanın kuyruğa yazdığı satır dahil) son bilinen pili ezmez.
+  const battery = batteryPctOf(s.device?.batteryPct) ?? (s.kind === 'BATTERY' ? batteryPctOf(s.value) : null);
+  if (battery !== null) d.batteryPct = battery;
   // T-085 OEM (S4.9): üreticinin bildirdiği hat ve ev ünitesi elektriği (son bilgi geçerli).
   if (typeof s.device?.lineOk === 'boolean') d.lineDown = !s.device.lineOk;
   if (typeof s.device?.mainsPower === 'boolean') d.powerLoss = !s.device.mainsPower;
