@@ -84,6 +84,8 @@ const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const HANDLING = new Set(['OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH']);
 /** Ulaşılamayan denemeden sonraki bekleme (dk): ilk denemeden 30 dk ve (30 + 90) 2 sa sonra. */
 const RETRY_MIN = [30, 90];
+/** Operatör yetişemediği için (WINDOW) açılan yerinde kontrol, tarama turu başına en çok: kuyruğu P2 seli basmasın. */
+const WINDOW_WELFARE_PER_SWEEP = 5;
 const maxConcurrent = () => Number(process.env.WELLNESS_MAX_CONCURRENT ?? 5);
 /** Kişi kimliğinden sabit kaydırma (dk): pencerenin ilk yarısında, 0…windowMin/2. */
 export const spreadOffsetMin = (personId: string, windowMin: number) => {
@@ -308,15 +310,20 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
    * T-087 (S5.4): son `welfareNoMovementH` saatte kaçırılan arama (ulaşılamadı ya da hiç aranamadı) ve aynı sürede
    * hiçbir cihaz hareketi (adım, takma/çıkarma, şarj, düğme, düşme, cevap) yoksa YERİNDE KONTROL. Kaynak
    * `welfare-wellness:<dönem>`: dönem başına bir; açılan olay sayısı. Hastanede / seyahatte modunda açılmaz.
+   * T-113: hiç aranamayan (WINDOW) dönem yalnız eşli etkin cihazı olan kişide sayılır (cihazsız kişide "hareket yok"
+   * bir şey söylemez) ve turda en çok WINDOW_WELFARE_PER_SWEEP olay açar; kalanlar, eskisi önce, sonraki turda.
    */
   async welfareSweep(now = new Date()): Promise<number> {
     const hours = coverageNoneOf(this.rules.current()).welfareNoMovementH;
     const from = new Date(now.getTime() - hours * 3_600_000).toISOString();
     const rows = (
       (await this.db.execute(sql`
-        SELECT k.id::text AS id, k.protected_person_id::text AS person, k.completed_at
+        SELECT k.id::text AS id, k.protected_person_id::text AS person, k.completed_at, k.outcome
         FROM event.check_call k
-        WHERE k.status = 'MISSED' AND k.outcome IN ('UNREACHABLE', 'WINDOW')
+        WHERE k.status = 'MISSED'
+          AND (k.outcome = 'UNREACHABLE' OR (k.outcome = 'WINDOW' AND EXISTS (
+            SELECT 1 FROM device.device d
+            WHERE d.protected_person_id = k.protected_person_id AND d.revoked_at IS NULL AND d.retired_at IS NULL)))
           AND k.completed_at > ${from}::timestamptz AND k.completed_at <= ${now.toISOString()}::timestamptz
           AND NOT EXISTS (
             SELECT 1 FROM profile.protected_person p
@@ -326,16 +333,26 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
             WHERE s.protected_person_id = k.protected_person_id::text AND s.time > ${from}::timestamptz
               AND (s.kind IN ('ON_BODY', 'OFF_BODY', 'CHARGE_START', 'CHARGE_END', 'SOS', 'FALL', 'OK', 'CANCEL',
                               'CALLBACK_REQUEST', 'TEST')
-                   OR (s.kind = 'STEPS' AND s.value > 0)))`)) as unknown as Rows<{
+                   OR (s.kind = 'STEPS' AND s.value > 0)))
+        ORDER BY k.completed_at, k.id`)) as unknown as Rows<{
         id: string;
         person: string;
         completed_at: Date | string;
+        outcome: 'UNREACHABLE' | 'WINDOW';
       }>
     ).rows;
     let n = 0;
-    for (const r of rows)
-      if (await this.events.raiseWelfare(r.person, 'NO_MOVEMENT', `welfare-wellness:${r.id}`, new Date(r.completed_at)))
+    let windows = 0;
+    for (const r of rows) {
+      const window = r.outcome === 'WINDOW';
+      if (window && windows >= WINDOW_WELFARE_PER_SWEEP) continue;
+      if (
+        await this.events.raiseWelfare(r.person, 'NO_MOVEMENT', `welfare-wellness:${r.id}`, new Date(r.completed_at))
+      ) {
         n++;
+        if (window) windows++;
+      }
+    }
     return n;
   }
 

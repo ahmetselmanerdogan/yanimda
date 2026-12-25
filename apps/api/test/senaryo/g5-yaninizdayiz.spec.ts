@@ -44,7 +44,8 @@ afterAll(async () => {
   await h.close();
 });
 
-const person = async () => (await profile.create(OWNER, { displayName: 'Ayşe Y.', timezone: 'Europe/Istanbul' })).id;
+const person = async (owner = OWNER) =>
+  (await profile.create(owner, { displayName: 'Ayşe Y.', timezone: 'Europe/Istanbul' })).id;
 const deliver = (kind: string, id: string) =>
   bus.deliver<Signal>('signal.received', {
     payload: sig(kind, { protectedPersonId: id }),
@@ -95,6 +96,14 @@ const missed = (id: string, outcome: string, at: Date) =>
     `INSERT INTO event.check_call (id, protected_person_id, due_at, window_until, channel, status, completed_at, outcome, attempts)
      VALUES (gen_random_uuid(), $1, $2, $2, 'CALL', 'MISSED', $2, $3, 1)`,
     [id, at, outcome],
+  );
+
+/** Kişinin eşli cihazı; `off`: kaldırılmış (revoked_at) ya da yerine yenisi geçmiş (retired_at). */
+const paired = (id: string, off?: 'revoked_at' | 'retired_at') =>
+  h.pg.query(
+    `INSERT INTO device.device (id, protected_person_id, kind${off ? `, ${off}` : ''})
+     VALUES (gen_random_uuid(), $1, 'WEAR_OS'${off ? ', now()' : ''})`,
+    [id],
   );
 
 describe('S-B-117 zamanı gelen arama', () => {
@@ -360,10 +369,44 @@ describe('S-B-119 arama hiç üstlenilmez', () => {
 
   it('S-B-119: pencere kaçtı ve 24 saat hareket yok → yerinde kontrol açılmalı', async () => {
     const id = await person();
+    await paired(id);
     const now = new Date();
     await missed(id, 'WINDOW', new Date(now.getTime() - 3600_000));
     await wellness.welfareSweep(now);
     expect((await events.queue()).map((e) => e.type)).toEqual(['WELFARE_CHECK']);
+  });
+
+  // Karar (T-113): cihazı olmayan kişide "hareket yok" bir şey söylemez; operatör yetişemedi diye P2 açılmaz.
+  it.each([
+    ['WINDOW', 'cihazı yok', undefined, 0],
+    ['WINDOW', 'cihazı kaldırılmış', 'revoked_at', 0],
+    ['WINDOW', 'cihazı emekli', 'retired_at', 0],
+    ['UNREACHABLE', 'cihazı kaldırılmış', 'revoked_at', 1],
+  ] as const)('S-B-119: %s, %s → yerinde kontrol sayısı doğru', async (outcome, _ad, off, count) => {
+    const id = await person();
+    if (off) await paired(id, off);
+    const now = new Date();
+    await missed(id, outcome, new Date(now.getTime() - 3600_000));
+    expect(await wellness.welfareSweep(now)).toBe(count);
+  });
+
+  it('S-B-119: 7 kişinin penceresi kaçtı → turda en çok 5 yerinde kontrol, eskisi önce; ulaşılamayan sınıra girmez', async () => {
+    const now = new Date();
+    const ids: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      const id = await person({ kind: 'FAMILY', id: `fam-${i}` }); // hesap başına kişi sınırı
+      await paired(id);
+      await missed(id, 'WINDOW', new Date(now.getTime() - (i + 1) * 3600_000));
+      ids.unshift(id); // en eski kaçırma başta
+    }
+    const unreachable = await person();
+    await missed(unreachable, 'UNREACHABLE', new Date(now.getTime() - 60_000));
+    const queued = async () => (await events.queue()).map((e) => e.protectedPersonId).sort();
+    expect(await wellness.welfareSweep(now)).toBe(6);
+    expect(await queued()).toEqual([...ids.slice(0, 5), unreachable].sort());
+    expect(await wellness.welfareSweep(after(now, 1))).toBe(2);
+    expect(await queued()).toEqual([...ids, unreachable].sort());
+    expect(await wellness.welfareSweep(after(now, 2))).toBe(0);
   });
 });
 
