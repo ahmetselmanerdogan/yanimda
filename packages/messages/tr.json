@@ -24,6 +24,10 @@
     "channel": "watch",
     "text": "Korumayı başlatmak için kilidi açın."
   },
+  "W-SENDING": {
+    "channel": "watch",
+    "text": "İletiliyor. Lütfen bekleyin."
+  },
   "W-FALL-1": {
     "channel": "watch",
     "text": "Düşmüş olabilirsiniz. İyiyseniz dokunun. Dokunmazsanız sizi arayacağız.",
@@ -230,6 +234,11 @@
     "text": "Konumunuzu ailenizden gizlediniz.",
     "action": "Aç"
   },
+  "P-LOC-HIDE-ASK": {
+    "channel": "phone",
+    "text": "Konumunuz ailenizden gizlensin mi? Buradan yeniden açabilirsiniz.",
+    "action": "Gizle"
+  },
   "P-SOS-HOLD": {
     "channel": "phone",
     "text": "Yardım için 3 saniye basılı tutun.",
@@ -238,6 +247,10 @@
   "P-SOS-HOLD-VO": {
     "channel": "phone",
     "text": "Yardım çağırmak için iki kez dokunun."
+  },
+  "P-SOS-WAIT": {
+    "channel": "phone",
+    "text": "Yardım çağrılıyor. Lütfen bekleyin."
   },
   "P-SOS-SENT": {
     "channel": "phone",
@@ -251,18 +264,39 @@
     "channel": "phone",
     "text": "Yardım isteğiniz ulaşmadı. Merkezi ya da 112'yi arayın."
   },
+  "P-SOS-WITHDRAW": {
+    "channel": "phone",
+    "text": "Yardım aldıysanız isteğinizi geri çekebilirsiniz. Geri çekilen istek operatöre gönderilmez.",
+    "action": "İsteği geri çek"
+  },
   "P-SOS-CALLING": {
     "channel": "phone",
     "text": "Yardım isteğiniz ulaşmadı. Merkez {sec} saniye içinde aranacak.",
     "action": "Vazgeç"
   },
+  "P-SOS-IN-CALL": {
+    "channel": "phone",
+    "text": "Merkez aranıyor."
+  },
+  "P-SOS-CALLED": {
+    "channel": "phone",
+    "text": "Merkez arandı. Görüşemediyseniz yeniden arayın."
+  },
   "P-CALL-CENTER": {
     "channel": "phone",
     "text": "Merkezi ara"
   },
+  "P-CALL-BACKUP": {
+    "channel": "phone",
+    "text": "Merkezin diğer numarasını ara"
+  },
   "P-CALL-112": {
     "channel": "phone",
     "text": "112'yi ara"
+  },
+  "P-CANCEL": {
+    "channel": "phone",
+    "text": "Vazgeç"
   },
   "P-INACT-1": {
     "channel": "phone",
@@ -370,6 +404,11 @@
     "text": "Operatörümüz aradığında tanıyabilmemiz için arama izni verin.",
     "action": "İzin ver"
   },
+  "P-PERM-CALL-CENTER": {
+    "channel": "phone",
+    "text": "Yardım isteğiniz ulaşmazsa telefonunuz merkezi kendisi arasın diye arama başlatma izni verin.",
+    "action": "İzin ver"
+  },
   "P-PERM-FIX": {
     "channel": "phone",
     "text": "Eksik izni vermek için dokunun.",
@@ -439,6 +478,10 @@
   "P-CHANNEL-ALERT": {
     "channel": "phone",
     "text": "Acil sorular"
+  },
+  "P-LOCKED": {
+    "channel": "phone",
+    "text": "Korumayı başlatmak için kilidi açın."
   },
   "P-HOME-WATCH-OFF": {
     "channel": "phone",
@@ -639,6 +682,34 @@
     "channel": "family",
     "text": "{contact}, {name} için aranacak kişiler listesinden çıktı. Yeni bir kişi ekleyin.",
     "action": "Aranacak kişiler"
+  },
+  "F-UI-SUB-PENDING": {
+    "channel": "family",
+    "text": "Ödeme bekleniyor. Koruma {date} gününe kadar sürer.",
+    "action": "Ödemeyi tamamla"
+  },
+  "F-UI-SUB-PENDING-NODATE": {
+    "channel": "family",
+    "text": "Ödeme bekleniyor. Koruma şu an açık.",
+    "action": "Ödemeyi tamamla"
+  },
+  "F-UI-SUB-SUSPENDED": {
+    "channel": "family",
+    "text": "Koruma durduruldu. Yardım düğmesi çalışır; diğer korumalar kapalı.",
+    "action": "Ödemeyi tamamla"
+  },
+  "F-UI-SUB-CANCELING": {
+    "channel": "family",
+    "text": "Koruma {date} gününe kadar sürer."
+  },
+  "F-UI-SUB-CANCELING-NODATE": {
+    "channel": "family",
+    "text": "Abonelik iptal edildi. Koruma şu an açık."
+  },
+  "F-UI-SUB-CANCELED": {
+    "channel": "family",
+    "text": "Abonelik sona erdi.",
+    "action": "Yeniden başlat"
   },
   "F-FOLLOWUP": {
     "channel": "family",
@@ -3840,6 +3911,31 @@
     "text": "Giriş yapılamadı. İnternetinizi kontrol edip yeniden deneyin.",
     "action": "Yeniden dene"
   },
+  "F-UI-LOGIN-EMERGENCY": {
+    "channel": "family",
+    "text": "Yakınınız için acil durum bildirimi var. Ayrıntılar için giriş yapın."
+  },
+  "F-UI-CALL-CENTER": {
+    "channel": "family",
+    "text": "Yanımda'yı ara"
+  },
+  "F-UI-CALL-FAILED": {
+    "channel": "family",
+    "text": "Arama başlatılamadı. Numara: {phone}"
+  },
+  "F-UI-LINK-FAILED": {
+    "channel": "family",
+    "text": "Sayfa açılamadı. Yeniden deneyin."
+  },
+  "F-UI-LOCK-REASON": {
+    "channel": "family",
+    "text": "Bu bilgileri görmek için kimliğinizi doğrulayın"
+  },
+  "F-UI-LOCKED": {
+    "channel": "family",
+    "text": "Bu bölüm kilitli.",
+    "action": "Kilidi aç"
+  },
   "F-UI-LOGOUT": {
     "channel": "family",
     "text": "Çıkış yap"
@@ -3977,6 +4073,71 @@
     "channel": "family",
     "text": "En çok 5 yakın eklenebilir"
   },
+  "F-UI-CONTACT-OPTED-OUT": {
+    "channel": "family",
+    "text": "listeden çıktı"
+  },
+  "F-UI-CONTACT-EDIT": {
+    "channel": "family",
+    "text": "Kişiyi düzenle"
+  },
+  "F-UI-CONTACT-DELETE-CONFIRM": {
+    "channel": "family",
+    "text": "{name} listeden silinsin mi? Acil durumda aranmaz.",
+    "action": "Sil"
+  },
+  "F-UI-CONTACT-UP": {
+    "channel": "family",
+    "text": "{name}: önce ara"
+  },
+  "F-UI-CONTACT-DOWN": {
+    "channel": "family",
+    "text": "{name}: sonra ara"
+  },
+  "F-UI-CONTACT-PHONE-KEEP": {
+    "channel": "family",
+    "text": "Boş bırakırsanız kayıtlı numara kalır: {phone}"
+  },
+  "F-UI-CONTACT-RELATION": {
+    "channel": "family",
+    "text": "Yakınlığı (ör. oğlu)"
+  },
+  "F-UI-CONTACT-HAS-KEY": {
+    "channel": "family",
+    "text": "Evin anahtarı var"
+  },
+  "F-UI-CONTACT-ARRIVAL": {
+    "channel": "family",
+    "text": "Eve kaç dakikada varır"
+  },
+  "F-UI-CONTACT-ARRIVAL-INVALID": {
+    "channel": "family",
+    "text": "1 ile 600 arasında bir sayı yazın"
+  },
+  "F-UI-CONTACT-HOURS": {
+    "channel": "family",
+    "text": "Ulaşılabildiği saatler"
+  },
+  "F-UI-CONTACT-HOURS-FROM": {
+    "channel": "family",
+    "text": "Başlangıç: {time}"
+  },
+  "F-UI-CONTACT-HOURS-TO": {
+    "channel": "family",
+    "text": "Bitiş: {time}"
+  },
+  "F-UI-CONTACT-HOURS-ALWAYS": {
+    "channel": "family",
+    "text": "Her zaman"
+  },
+  "F-UI-HOURS-NOTE": {
+    "channel": "family",
+    "text": "Acil durumda bu saatler dışında da aranabilir."
+  },
+  "F-UI-CONTACTS-REPLACE-NOTE": {
+    "channel": "family",
+    "text": "Kaydedince listenin tamamı değişir. Numaraları yeniden yazın."
+  },
   "F-UI-HEALTH-HINT": {
     "channel": "family",
     "text": "Bu bilgiler şifreli saklanır ve yalnız acil durumda operatöre açılır. İsterseniz boş bırakabilirsiniz."
@@ -4020,6 +4181,10 @@
   "F-UI-DEVICE-SHARE": {
     "channel": "family",
     "text": "Kodu SMS ile paylaş"
+  },
+  "F-UI-SHARE-CODE": {
+    "channel": "family",
+    "text": "Kodu paylaş"
   },
   "F-UI-DEVICE-NEW-CODE": {
     "channel": "family",
@@ -4066,6 +4231,33 @@
     "channel": "family",
     "text": "Kurulum tamamlandı. {name} için Yanımda koruması başladı. Saat takılı ve şarjlı oldukça korur.",
     "action": "Ana sayfaya git"
+  },
+  "F-UI-SETUP-PARTIAL": {
+    "channel": "family",
+    "text": "Kurulum bitmedi: {missing} eksik.",
+    "action": "Tamamla"
+  },
+  "F-UI-SETUP-LATER": {
+    "channel": "family",
+    "text": "Sonra tamamlarım"
+  },
+  "F-UI-SETUP-TEST-SUGGEST": {
+    "channel": "family",
+    "text": "Test yardım çağrısı yapın",
+    "action": "Başlat"
+  },
+  "F-UI-SETUP-TEST-WHY": {
+    "channel": "family",
+    "text": "Operatörümüz yakınınızı arar, kurulumu birlikte kontrol ederiz. 112 aranmaz."
+  },
+  "F-UI-CONSENT-RENEWAL": {
+    "channel": "family",
+    "text": "Aydınlatma metni yenilendi. Okuyup yeniden onaylayın.",
+    "action": "Oku ve onayla"
+  },
+  "F-UI-CONSENT-OUTDATED": {
+    "channel": "family",
+    "text": "Aydınlatma metni yenilendi. Uygulamadaki metin eski olduğu için buradan onaylanamaz. Uygulamayı güncelleyin."
   },
   "F-UI-HOME-NO-PERSON": {
     "channel": "family",
@@ -4350,6 +4542,66 @@
     "channel": "family",
     "text": "Operatörümüz durumu takip ediyor. Size de ulaşabilir; telefonunuzu yakınınızda tutun."
   },
+  "F-UI-CALL-ELDER": {
+    "channel": "family",
+    "text": "{name} ile görüş"
+  },
+  "F-UI-ON-MY-WAY": {
+    "channel": "family",
+    "text": "Yoldayım"
+  },
+  "F-UI-ON-MY-WAY-SENT": {
+    "channel": "family",
+    "text": "Operatöre iletildi"
+  },
+  "F-UI-EVENT-SUMMARY": {
+    "channel": "family",
+    "text": "Olayın özeti"
+  },
+  "F-UI-112-TITLE": {
+    "channel": "family",
+    "text": "112 ekibi"
+  },
+  "F-UI-112-PLACE": {
+    "channel": "family",
+    "text": "Ekibin yönlendirildiği yer: {place}"
+  },
+  "F-UI-112-HOSPITAL": {
+    "channel": "family",
+    "text": "Hastane: {hospital}"
+  },
+  "F-UI-112-NOTIFIED": {
+    "channel": "family",
+    "text": "112'ye haber verildi"
+  },
+  "F-UI-112-ACCEPTED": {
+    "channel": "family",
+    "text": "112 kaydı açtı"
+  },
+  "F-UI-112-EN_ROUTE": {
+    "channel": "family",
+    "text": "Ekip yola çıktı"
+  },
+  "F-UI-112-ON_SCENE": {
+    "channel": "family",
+    "text": "Ekip adrese ulaştı"
+  },
+  "F-UI-112-TRANSPORTING": {
+    "channel": "family",
+    "text": "Hastaneye götürülüyor"
+  },
+  "F-UI-112-AT_HOSPITAL": {
+    "channel": "family",
+    "text": "Hastaneye ulaştı"
+  },
+  "F-UI-112-COMPLETED": {
+    "channel": "family",
+    "text": "Ekip görevini tamamladı"
+  },
+  "F-UI-112-CANCELLED": {
+    "channel": "family",
+    "text": "112 kaydı kapatıldı"
+  },
   "F-UI-EVENT-STEPS": {
     "channel": "family",
     "text": "Arama adımları"
@@ -4397,6 +4649,18 @@
   "F-UI-PROFILE-HEALTH-NONE": {
     "channel": "family",
     "text": "Kayıtlı değil"
+  },
+  "F-UI-MEDICAL-UPDATED": {
+    "channel": "family",
+    "text": "En son {date} güncellendi."
+  },
+  "F-UI-HEALTH-REPLACE-NOTE": {
+    "channel": "family",
+    "text": "Kayıtlı bilgiler gizlilik için burada gösterilmez. Kaydederseniz yazdıklarınız eskisinin yerine geçer."
+  },
+  "F-UI-DOOR-NOTE-SHOW": {
+    "channel": "family",
+    "text": "Kapı notunu göster"
   },
   "F-UI-PROFILE-EDIT": {
     "channel": "family",
@@ -4477,6 +4741,18 @@
   "F-UI-SETTINGS-LOCATION-HINT": {
     "channel": "family",
     "text": "Kapalıysa uygulamada konum görünmez; acil durumda operatör yine görür."
+  },
+  "F-UI-LOC-NOTE": {
+    "channel": "family",
+    "text": "Açarsanız {name} bunu telefonunda görür ve kapatabilir."
+  },
+  "F-UI-SETTINGS-HEARING": {
+    "channel": "family",
+    "text": "İşitme / konuşma güçlüğü"
+  },
+  "F-UI-SETTINGS-HEARING-HINT": {
+    "channel": "family",
+    "text": "Açıksa operatörümüz sesli yanıt beklemeden yakınlarını arar."
   },
   "F-UI-SETTINGS-DAILY": {
     "channel": "family",
@@ -6734,6 +7010,14 @@
     "channel": "family",
     "text": "Başınız sağ olsun. Hesap kapatıldı; sizden başka bir işlem beklemiyoruz."
   },
+  "F-UI-TERMINATE": {
+    "channel": "family",
+    "text": "Hizmeti sonlandır"
+  },
+  "F-UI-TERMINATE-DONE": {
+    "channel": "family",
+    "text": "Hizmet sonlandırıldı. Kişisel bilgiler 30 gün sonra silinir."
+  },
   "F-ERR-PAYMENT-COUNTRY-OFF": {
     "channel": "family",
     "text": "Ödeme bu ülkede kapalı"
@@ -6980,6 +7264,80 @@
   "F-UI-DEVICES-RESTORED": {
     "channel": "family",
     "text": "Cihaz yeniden eklendi"
+  },
+  "F-UI-DEVICES-UNDO-UNTIL": {
+    "channel": "family",
+    "text": "{device} {time} saatine kadar geri alınabilir."
+  },
+  "F-UI-DEVICES-UNDO-CONFIRM": {
+    "channel": "family",
+    "text": "{device} geri gelecek, yerine bağlanan yeni cihaz kaldırılacak. Devam edilsin mi?",
+    "action": "Geri al"
+  },
+  "F-UI-DEVICE-FALL-OFF": {
+    "channel": "family",
+    "text": "Düşme algılama kapalı"
+  },
+  "F-UI-DEVICE-FALL-UNSUPPORTED": {
+    "channel": "family",
+    "text": "Bu saat düşmeyi algılayamıyor; saatteki yardım düğmesi kullanılmalı"
+  },
+  "F-UI-DEVICE-FALL-UNVERIFIED": {
+    "channel": "family",
+    "text": "Düşme algılama doğrulanmadı"
+  },
+  "F-UI-DEVICE-SCREEN-LOCK": {
+    "channel": "family",
+    "text": "Ekran kilidi var: saat yeniden açılınca kilit açılmadan koruma başlamaz"
+  },
+  "F-UI-DEVICE-NO-TTS": {
+    "channel": "family",
+    "text": "Türkçe ses yok: uyarılar ton ve titreşimle verilir"
+  },
+  "F-UI-DEVICE-MISSING-PERMS": {
+    "channel": "family",
+    "text": "Eksik izinler: {perms}"
+  },
+  "F-UI-PERM-NOTIFICATIONS": {
+    "channel": "family",
+    "text": "bildirimler"
+  },
+  "F-UI-PERM-CALLS": {
+    "channel": "family",
+    "text": "telefon aramaları"
+  },
+  "F-UI-PERM-LOCATION": {
+    "channel": "family",
+    "text": "konum"
+  },
+  "F-UI-PERM-LOCATION_BACKGROUND": {
+    "channel": "family",
+    "text": "konum (her zaman)"
+  },
+  "F-UI-PERM-MOTION": {
+    "channel": "family",
+    "text": "hareket"
+  },
+  "F-UI-PERM-BATTERY": {
+    "channel": "family",
+    "text": "pil kısıtlaması"
+  },
+  "F-UI-PERM-WATCH": {
+    "channel": "family",
+    "text": "saat bağlantısı"
+  },
+  "F-UI-PERM-HEALTH": {
+    "channel": "family",
+    "text": "sağlık verileri"
+  },
+  "F-UI-PERM-OTHER": {
+    "channel": "family",
+    "text": "diğer izin"
+  },
+  "F-UI-FALL-CONFIRM": {
+    "channel": "family",
+    "text": "Samsung saatlerde düşme algılama kapalı gelir. Saatte Ayarlar'dan düşme algılamayı \"Her zaman\" yapın, sonra buradan onaylayın.",
+    "action": "Düşme algılamayı saatte açtım"
   },
   "W-WATCH-REMOVED": {
     "channel": "watch",
