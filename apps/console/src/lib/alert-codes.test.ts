@@ -13,9 +13,9 @@ const files = (dir: string): string[] =>
     d.isDirectory() ? files(join(dir, d.name)) : d.name.endsWith('.ts') ? [join(dir, d.name)] : [],
   );
 const codesIn = (src: string) => [...src.matchAll(/'(O-[A-Z0-9][A-Z0-9-]+)'/g)].map((m) => m[1]!);
-/** Uyarı olmayan konsol kodları: hata, ekran, olay notu, metin ve adım anahtarları; 112 yetki hatası ve öneri metni. */
+/** Uyarı olmayan konsol kodları: hata, ekran, olay notu, metin ve adım anahtarları; 112 yetki hatası, öneri ve gerekçe metni. */
 const NOT_ALERT =
-  /^O-(ERR|UI|NOTE|SKIP|SCRIPT|STEP|TYPE|STATE|OUT|ASSESS|PLACE)-|^O-DISPATCH-(NOT-OWNER|HOSPITAL-MODE)$/;
+  /^O-(ERR|UI|NOTE|SKIP|SCRIPT|STEP|TYPE|STATE|OUT|ASSESS|PLACE)-|^O-DISPATCH-(NOT-OWNER|HOSPITAL-MODE)$|^O-112-REASON-/;
 const raising = files(API).filter((f) => /supervisorAlert|raiseAlert|SupervisorAlert\b/.test(readFileSync(f, 'utf8')));
 const scanned = [...new Set(raising.flatMap((f) => codesIn(readFileSync(f, 'utf8'))))].filter(
   (c) => !NOT_ALERT.test(c),

@@ -155,7 +155,9 @@ describe('İki cihazın düşmesi', () => {
     expect(son.sourceSignalIds).toHaveLength(2);
     expect(!!son.corroboratedAt).toBe(c.dogrulanir);
     const soruldu = son.transitions.find((x) => x.to === 'DEVICE_PROMPT')!.at;
-    expect(Date.parse(son.devicePromptUntil!) - Date.parse(soruldu)).toBe(c.dogrulanir ? 30_000 : 60_000);
+    // İki an ayrı okunur: aralarında birkaç ms olabilir.
+    const sure = Date.parse(son.devicePromptUntil!) - Date.parse(soruldu);
+    expect(Math.abs(sure - (c.dogrulanir ? 30_000 : 60_000))).toBeLessThan(1000);
     expect(await denetim(h, e.id, 'event.corroborated')).toHaveLength(c.dogrulanir ? 1 : 0);
   });
 

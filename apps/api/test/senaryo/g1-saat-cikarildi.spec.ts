@@ -101,24 +101,28 @@ describe('saat takılınca', () => {
     [5, SN],
     [50, 100],
     [50, SN],
-  ])('S-A-041: %i tak-çıkar, %i ms arayla → açık olay, zamanlayıcı ve bildirim birikmez', async (kez, ara) => {
-    for (let i = 0; i < kez; i++) {
+  ])(
+    'S-A-041: %i tak-çıkar, %i ms arayla → açık olay, zamanlayıcı ve bildirim birikmez',
+    async (kez, ara) => {
+      for (let i = 0; i < kez; i++) {
+        await d.gonder('saat', 'OFF_BODY');
+        await d.gec(ara);
+        await d.gonder('saat', 'ON_BODY');
+        await d.gec(ara);
+      }
+      const hepsi = await d.olaylar();
+      expect(hepsi.length).toBeLessThanOrEqual(kez);
+      expect(hepsi.every((e) => e.state === 'CLOSED' && e.confirmedOutcome === 'OK')).toBe(true);
+      expect(await d.events.queue()).toEqual([]);
+      expect(d.timers.pendingIds()).toEqual([]);
+      await d.gec(5 * SAAT);
+      expect((await d.bildirimler()).filter((b) => b.startsWith('P-WATCH-OFF'))).toEqual([]);
+      // Gerçek çıkarma hâlâ izlenir.
       await d.gonder('saat', 'OFF_BODY');
-      await d.gec(ara);
-      await d.gonder('saat', 'ON_BODY');
-      await d.gec(ara);
-    }
-    const hepsi = await d.olaylar();
-    expect(hepsi.length).toBeLessThanOrEqual(kez);
-    expect(hepsi.every((e) => e.state === 'CLOSED' && e.confirmedOutcome === 'OK')).toBe(true);
-    expect(await d.events.queue()).toEqual([]);
-    expect(d.timers.pendingIds()).toEqual([]);
-    await d.gec(5 * SAAT);
-    expect((await d.bildirimler()).filter((b) => b.startsWith('P-WATCH-OFF'))).toEqual([]);
-    // Gerçek çıkarma hâlâ izlenir.
-    await d.gonder('saat', 'OFF_BODY');
-    expect((await saatOlaylari()).filter((e) => e.state === 'DEVICE_PROMPT')).toHaveLength(1);
-  });
+      expect((await saatOlaylari()).filter((e) => e.state === 'DEVICE_PROMPT')).toHaveLength(1);
+    },
+    90_000,
+  ); // 100 sinyal; yük altındaki makinede 20 sn yetmiyor
 });
 
 /** Sahte CPaaS; numaranın son hanesi cevabı belirler (0 cevap yok, 7 yardım, diğerleri "evet iyiyim"). */
