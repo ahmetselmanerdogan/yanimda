@@ -2,8 +2,9 @@
 
 Web abonelik: kayıt, ödeme sağlayıcısı, webhook, deneme / ödeme bekleme / askı, tek tık iptal.
 
-- `launch-gate.ts` — canlı kapısı (T-107): üretimde aydınlatma sürümü "taslak-", yasal metinlerde "[YER TUTUCU]" ya da
-  taslak fiyat varken kayıt, davetli kaydı, uygulamadan kişi ekleme ve ödeme 503 F-ERR-SIGNUP-OFF; başka uç etkilenmez.
+- `launch-gate.ts` — canlı kapısı (T-107): üretimde aydınlatma sürümü "taslak-", yasal metinlerde (telefondaki
+  P-CONSENT-BODY dahil) "[YER TUTUCU]" ya da taslak fiyat varken kayıt, davetli kaydı, uygulamadan kişi ekleme ve ödeme
+  503 F-ERR-SIGNUP-OFF; başka uç etkilenmez.
 - `legal-texts.ts` — yasal metinlerin sürümü ve sha256'sı; onaylar `profile.consent`'e bunlarla yazılır.
 - `lifecycle.ts` — saf durum kuralları (tablo testli). TRIAL 30 gün; erken yalnız operatöre ulaşan gerçek SOS / düşme
   bitirir, olay kapandıktan 24 saat (acil durumda 72 saat) sonra ("iyiyim" ile kapanan bitirmez). Ödeme yoksa PAST_DUE

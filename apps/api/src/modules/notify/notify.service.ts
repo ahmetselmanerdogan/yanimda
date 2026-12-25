@@ -8,7 +8,7 @@ import {
   type OnModuleInit,
   Optional,
 } from '@nestjs/common';
-import { type EventState, type KafkaEnvelope, type NotifyRequest, TOPICS } from '@yanimda/contracts';
+import { type EventState, type EventType, type KafkaEnvelope, type NotifyRequest, TOPICS } from '@yanimda/contracts';
 import { catalogs, t } from '@yanimda/messages';
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
@@ -36,7 +36,7 @@ import { type CpaasProvider, EMPTY_TWIML, sayAndHangupTwiml, type TtsAsk, ttsTwi
 import { CPAAS } from '../telephony/telephony.service';
 import { FCM, type FcmClient } from './fcm-client';
 import { OWNER_CONTACTS, type OwnerContacts } from './owner-contacts';
-import { deliveryFor, familyNoticeFor, notifyCode } from './policy';
+import { deliveryFor, familyNoticeFor, notifyCode, queueNotice } from './policy';
 
 export const NOTIFY_ENV = Symbol('NOTIFY_ENV');
 
@@ -153,10 +153,11 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       .leftJoin(voiceScreening, eq(voiceScreening.eventId, event.id))
       .where(eq(event.id, eventId));
     if (!ev) return;
+    const notice = queueNotice(ev.type as EventType);
     const facts = {
       ...ev,
       helpAsked: ev.screening === 'HELP',
-      inactivityTold: to === 'CLOSED' && ev.type === 'INACTIVITY' && (await this.told(ev.id, 'F-EVT-INACTIVITY')),
+      told: to === 'CLOSED' && !!notice && (await this.told(ev.id, notice)),
     } as Parameters<typeof familyNoticeFor>[0];
     const code = familyNoticeFor(facts, { from, to, actorKind });
     if (!code) return;

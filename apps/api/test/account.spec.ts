@@ -158,6 +158,11 @@ describe('canlı kapısı', () => {
     // Sözleşme sürümü unutulursa onaylı metin "taslak" etiketiyle kaydedilirdi.
     expect(launchBlockers({ env: production, kvkkNoticeVersion: '2027-01', ...ok })).toEqual(['CONTRACT_VERSION']);
     expect(launchBlockers({ env: approved, kvkkNoticeVersion: '2027-01' })).toEqual(['LEGAL_TEXT', 'PLAN_PRICE']);
+    // T-113: telefonun gösterdiği aydınlatma metni de taslaksa kapı kapalı.
+    const phoneDraft = (c: string) => (c === 'P-CONSENT-BODY' ? '[YER TUTUCU]' : ok.text());
+    expect(launchBlockers({ env: approved, kvkkNoticeVersion: '2027-01', ...ok, text: phoneDraft })).toEqual([
+      'LEGAL_TEXT',
+    ]);
   });
 
   it('üretimde uygulamadan kişi ekleme ve üye kaydı 503; yönetici ve kayıtlı kişi etkilenmez', async () => {

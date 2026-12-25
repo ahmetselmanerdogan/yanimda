@@ -23,7 +23,8 @@ API örneği aldıysa gönderilmez.
 | Sahip        | `F-SUB-*`, `F-CANCEL-CONFIRM*`, `F-SETUP-INCOMPLETE`                 | sahibin cihazları | yalnız sahip                                              | yok                                          |
 | Yaşlıya ses  | V-COVERAGE-NONE                                                      | yok               | yok                                                       | yaşlının numarası (tuş istenmez)             |
 
-**Kapanış sonucu** (docs/07 S5.10). Yalnız operatörün kapattığı gerçek olayda; 112 süreci açıldıysa yinelenmez. İyi sonuç,
+**Kapanış sonucu** (docs/07 S5.10). Yalnız operatörün kapattığı gerçek olayda; 112 süreci açıldıysa yinelenmez.
+Hareketsizlik ve "saat takılı değil"de aileye kuyruk haberi gittiyse (`told`) sonucu da gider. İyi sonuç,
 kişinin başka açık P1/P2 olayı varsa gönderilmez (`skipped`, `newer-alarm`).
 
 **Sesli arama onayı.** Telesekreter ve operatör anonsu da aramayı "açar"; bu yüzden aile aramasında teslim yalnız

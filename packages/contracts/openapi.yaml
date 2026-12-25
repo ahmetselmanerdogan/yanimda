@@ -1139,6 +1139,7 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [subject, status, statusAt, statusBy]
                 properties:
                   subject: { type: string }
                   status: { enum: [AVAILABLE, BREAK] }
@@ -2660,50 +2661,23 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [protectedPersonId, state, since, watch, phone, sleepWindow]
-                properties:
-                  protectedPersonId: { type: string }
-                  state: { enum: [PROTECTED_WATCH, PROTECTED_PHONE, NIGHT, UNPROTECTED] }
-                  since: { type: string, format: date-time }
-                  reason: { type: [string, 'null'] }
-                  watch:
-                    type: object
+                allOf:
+                  - $ref: '#/components/schemas/ProtectionStatus'
+                  - type: object
                     properties:
-                      onWrist: { type: [boolean, 'null'] }
-                      lastSeenAt: { type: [string, 'null'], format: date-time }
-                      connection: { enum: [ONLINE, NO_CONNECTION, LOST] }
-                  phone:
-                    type: object
-                    properties:
-                      lastSeenAt: { type: [string, 'null'], format: date-time }
-                      connection: { enum: [ONLINE, NO_CONNECTION, LOST] }
-                  sleepWindow:
-                    type: object
-                    properties:
-                      timezone: { type: string }
-                      start: { type: string, example: '22:00' }
-                      end: { type: string, example: '08:00' }
-                  location:
-                    description: Yalnız aile yanıtında (C-08 harita); paylaşım kapalı veya konum yoksa null.
-                    type: [object, 'null']
-                    properties:
-                      lat: { type: number }
-                      lng: { type: number }
-                      accuracyM: { type: [number, 'null'] }
-                      at: { type: string, format: date-time }
-                  locationHiddenBy:
-                    description: |
-                      T-103 yalnız aile yanıtında: konumun gizlenme nedeni. ELDER yaşlı kendi telefonundan kapattı (aile
-                      açamaz; ikisi de kapalıysa bu döner), FAMILY aile ayarı kapalı, null gizli değil.
-                    enum: [ELDER, FAMILY, null]
-                  openEvent:
-                    type: [object, 'null']
-                    properties:
-                      id: { type: string }
-                      type: { $ref: '#/components/schemas/EventType' }
-                      state: { $ref: '#/components/schemas/EventState' }
-                      priority: { type: integer }
+                      location:
+                        description: Yalnız aile yanıtında (C-08 harita); paylaşım kapalı veya konum yoksa null.
+                        type: [object, 'null']
+                        properties:
+                          lat: { type: number }
+                          lng: { type: number }
+                          accuracyM: { type: [number, 'null'] }
+                          at: { type: string, format: date-time }
+                      locationHiddenBy:
+                        description: |
+                          T-103 yalnız aile yanıtında: konumun gizlenme nedeni. ELDER yaşlı kendi telefonundan kapattı (aile
+                          açamaz; ikisi de kapalıysa bu döner), FAMILY aile ayarı kapalı, null gizli değil.
+                        enum: [ELDER, FAMILY, null]
         '404': { $ref: '#/components/responses/Problem' }
   /protected-persons/{id}/invite:
     post:
@@ -3392,8 +3366,8 @@ paths:
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
       responses:
         '200':
-          description: '`GET /protected-persons/{id}/status` ile aynı gövde'
-          content: { application/json: { schema: { type: object } } }
+          description: '`GET /protected-persons/{id}/status` ile aynı gövde; aileye özgü `location` alanları yok'
+          content: { application/json: { schema: { $ref: '#/components/schemas/ProtectionStatus' } } }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
@@ -4918,6 +4892,38 @@ components:
         code: { type: string, example: W-CHARGE-DONE }
         notificationId: { type: string }
         forDeviceId: { type: string, description: 'Mesaj bu saat içindir; telefon göstermez, saate iletir' }
+    ProtectionStatus:
+      type: object
+      required: [protectedPersonId, state, since, reason, watch, phone, sleepWindow, openEvent]
+      properties:
+        protectedPersonId: { type: string }
+        state: { enum: [PROTECTED_WATCH, PROTECTED_PHONE, NIGHT, UNPROTECTED] }
+        since: { type: string, format: date-time }
+        reason: { type: [string, 'null'] }
+        watch:
+          type: object
+          properties:
+            onWrist: { type: [boolean, 'null'] }
+            lastSeenAt: { type: [string, 'null'], format: date-time }
+            connection: { enum: [ONLINE, NO_CONNECTION, LOST] }
+        phone:
+          type: object
+          properties:
+            lastSeenAt: { type: [string, 'null'], format: date-time }
+            connection: { enum: [ONLINE, NO_CONNECTION, LOST] }
+        sleepWindow:
+          type: object
+          properties:
+            timezone: { type: string }
+            start: { type: string, example: '22:00' }
+            end: { type: string, example: '08:00' }
+        openEvent:
+          type: [object, 'null']
+          properties:
+            id: { type: string }
+            type: { $ref: '#/components/schemas/EventType' }
+            state: { $ref: '#/components/schemas/EventState' }
+            priority: { type: integer }
     DeviceSummary:
       type: object
       description: T-085 cihaz kartı (docs/07 S7.4)

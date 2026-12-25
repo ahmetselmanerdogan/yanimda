@@ -1133,6 +1133,16 @@ describe('tek tık iptal', () => {
     await expect(billing.cancel(owner(), r.protectedPersonId)).rejects.toMatchObject({ status: 404 });
   });
 
+  it('T-113 denemede iptal: koruma hemen durur; "bugüne kadar sürer" denmez, sahip ve üyeler doğrusunu öğrenir', async () => {
+    const r = await signupAndVerify();
+    const v = await billing.cancel(owner(), r.protectedPersonId);
+    expect(v).toMatchObject({ status: 'CANCELED', protectionActive: false });
+    expect(await outboxCodes()).toEqual(['F-CANCEL-CONFIRM-NOW', 'F-CANCEL-ENDED']);
+    expect(t('F-CANCEL-CONFIRM-NOW')).toBe(
+      "Aboneliğiniz iptal edildi. Koruma durdu. Yardım düğmesi çalışır. Acil durumda 112'yi arayın.",
+    );
+  });
+
   it('iptal edilmiş koruma bitmeden 7 gün önce ve bittiği gün aile haber alır; son haftada iptalde hatırlatma yok', async () => {
     const r = await signupAndVerify();
     await pay(r);
@@ -1213,7 +1223,7 @@ describe('tek tık iptal', () => {
     const v = await billing.restart(owner(), r.protectedPersonId);
     expect(v.id).not.toBe(r.subscriptionId);
     expect(v).toMatchObject({ status: 'PAST_DUE', effectiveStatus: 'SUSPENDED', protectionActive: false });
-    expect(await outboxCodes()).toEqual(['F-CANCEL-CONFIRM', 'F-CANCEL-MEMBERS']); // "ödeme alınamadı" yok
+    expect(await outboxCodes()).toEqual(['F-CANCEL-CONFIRM-NOW', 'F-CANCEL-ENDED']); // "ödeme alınamadı" yok
     await expect(billing.restart(owner(), r.protectedPersonId)).rejects.toMatchObject({ status: 409 });
     const s = await billing.checkoutForPerson(owner(), r.protectedPersonId, PAY);
     await billing.fakePay(s.checkoutRef, {});

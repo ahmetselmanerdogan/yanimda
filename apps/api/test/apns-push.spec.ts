@@ -289,6 +289,14 @@ describe("DevicePush (cihaz token'ına göre yönlendirme)", () => {
     expect(tr.calls[2]!.body).toEqual({ aps: { 'content-available': 1 }, type: 'LOCATE', eventId: 'ev3' });
   });
 
+  it('T-113 NOTICE: teslim onayı için bildirim kimliği yükte (sözleşme DevicePush.notificationId)', async () => {
+    const tr = new FakeTransport();
+    const push = new DevicePush(h.db, new ApnsClient(CFG, tr), () => T0);
+    const data = { type: 'NOTICE', code: 'P-WEAR-REMIND', notificationId: 'n1' };
+    expect(await push.send({ deviceId: IOS, priority: 'high', data, ttlSec: 60 })).toBe('sent');
+    expect(tr.calls[0]!.body).toMatchObject(data);
+  });
+
   it('düşme sorusu telefonda telefon metniyle (P-FALL-PROMPT); tür ve mutlak bitiş yükte', async () => {
     const tr = new FakeTransport();
     const push = new DevicePush(h.db, new ApnsClient(CFG, tr), () => T0);

@@ -478,7 +478,10 @@ describe('iptal', () => {
         protectionActive: on,
         messageCode: on ? null : code,
       });
-    expect(await subCodes(w)).toEqual(['F-CANCEL-CONFIRM', 'F-CANCEL-MEMBERS']);
+    // T-113: koruma hemen durduysa "bugüne kadar sürer" değil, durduğu söylenir.
+    expect(await subCodes(w)).toEqual(
+      on ? ['F-CANCEL-CONFIRM', 'F-CANCEL-MEMBERS'] : ['F-CANCEL-CONFIRM-NOW', 'F-CANCEL-ENDED'],
+    );
   });
 
   it.each([
@@ -650,7 +653,10 @@ describe('iptal', () => {
         effectiveStatus: status,
         cancelAt: first.cancelAt,
       });
-      expect(await subCodes(w)).toEqual(['F-CANCEL-CONFIRM', 'F-CANCEL-MEMBERS']);
+      // T-113: koruma hemen durduysa "bugüne kadar sürer" değil, durduğu söylenir.
+      expect(await subCodes(w)).toEqual(
+        once === 'TRIAL' ? ['F-CANCEL-CONFIRM-NOW', 'F-CANCEL-ENDED'] : ['F-CANCEL-CONFIRM', 'F-CANCEL-MEMBERS'],
+      );
     },
   );
 

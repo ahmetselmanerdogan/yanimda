@@ -871,7 +871,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       );
       const vars = { date: dateText(at, await this.timezoneOf(tx, personId)) };
       // Anahtar döneme değil bu iptale bağlı: "iptal → geri al → yeniden iptal" aynı dönemde de onaylanır.
-      for (const code of ['F-CANCEL-CONFIRM', 'F-CANCEL-MEMBERS'])
+      // Koruma hemen durduysa "bugüne kadar sürer" yanlış güven verir; beklerken bitişte F-CANCEL-ENDED ayrıca gider.
+      for (const code of wait ? ['F-CANCEL-CONFIRM', 'F-CANCEL-MEMBERS'] : ['F-CANCEL-CONFIRM-NOW', 'F-CANCEL-ENDED'])
         await this.notice(
           tx,
           locked,

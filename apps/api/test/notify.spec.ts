@@ -95,7 +95,7 @@ const req = (code: string, audience: 'ELDER' | 'FAMILY' = 'FAMILY', key = `k:${c
 describe('kural tablosu (geçiş → aile bildirim kodu)', () => {
   const ev = (
     type: EventType,
-    extra: Partial<{ isTest: boolean; confirmedOutcome: string; helpAsked: boolean; inactivityTold: boolean }> = {},
+    extra: Partial<{ isTest: boolean; confirmedOutcome: string; helpAsked: boolean; told: boolean }> = {},
   ) => ({
     id: 'e',
     type,
@@ -128,7 +128,10 @@ describe('kural tablosu (geçiş → aile bildirim kodu)', () => {
     ['FALL', T('CANCELLED_BY_USER', 'CLOSED'), {}, 'F-EVT-OK'],
     ['SOS', T('CANCELLED_BY_USER', 'CLOSED'), {}, 'F-EVT-OK'],
     ['INACTIVITY', T('CANCELLED_BY_USER', 'CLOSED'), {}, null],
-    ['FOLLOW_UP', T('CONFIRMED_OK', 'CLOSED'), { confirmedOutcome: 'OK' }, 'F-FOLLOWUP'],
+    // T-113: "operatörümüz bilgi aldı" yalnız operatör kapattıysa doğrudur.
+    ['FOLLOW_UP', C('CONFIRMED_OK'), { confirmedOutcome: 'OK' }, 'F-FOLLOWUP'],
+    ['FOLLOW_UP', T('CONFIRMED_OK', 'CLOSED'), { confirmedOutcome: 'OK' }, null],
+    ['FOLLOW_UP', { ...C('CONFIRMED_OK'), actorKind: 'SYSTEM' }, { confirmedOutcome: 'OK' }, null],
     ['FOLLOW_UP', T('CONTACT_CHAIN', 'CLOSED'), { confirmedOutcome: 'UNREACHABLE' }, null],
     ['FALL', T('CONFIRMED_OK', 'CLOSED'), { confirmedOutcome: 'OK' }, null],
     ['FALL', T('DEVICE_PROMPT', 'ESCALATED'), {}, null],
@@ -145,17 +148,22 @@ describe('kural tablosu (geçiş → aile bildirim kodu)', () => {
     ['INACTIVITY', C('CONFIRMED_OK'), { confirmedOutcome: 'OK' }, null],
     ['WELFARE_CHECK', C('CONFIRMED_OK'), { confirmedOutcome: 'OK' }, null],
     // T-113: aileye "hareketsiz, yanıt vermedi" gittiyse iyi sonuç da gider (gitmediyse yukarıdaki satır).
-    ['INACTIVITY', C('CONFIRMED_OK'), { inactivityTold: true, confirmedOutcome: 'OK' }, 'F-EVT-RESOLVED'],
-    ['INACTIVITY', C('CONFIRMED_OK'), { inactivityTold: true, confirmedOutcome: 'FALSE_ALARM' }, 'F-EVT-FALSE'],
-    ['INACTIVITY', C('DISPATCH'), { inactivityTold: true, confirmedOutcome: 'OK' }, null],
-    [
-      'INACTIVITY',
-      { ...C('CONFIRMED_OK'), actorKind: 'SYSTEM' },
-      { inactivityTold: true, confirmedOutcome: 'OK' },
-      null,
-    ],
+    ['INACTIVITY', C('CONFIRMED_OK'), { told: true, confirmedOutcome: 'OK' }, 'F-EVT-RESOLVED'],
+    ['INACTIVITY', C('CONFIRMED_OK'), { told: true, confirmedOutcome: 'FALSE_ALARM' }, 'F-EVT-FALSE'],
+    ['INACTIVITY', C('DISPATCH'), { told: true, confirmedOutcome: 'OK' }, null],
+    ['INACTIVITY', { ...C('CONFIRMED_OK'), actorKind: 'SYSTEM' }, { told: true, confirmedOutcome: 'OK' }, null],
     ['WATCH_OFF', C('CONTACT_CHAIN'), { confirmedOutcome: 'UNREACHABLE' }, null],
+    // T-113: aileye "saat takılı değil, operatörümüz arayacak" gittiyse sonuç da gider; kötü sonuç dahil.
+    ['WATCH_OFF', C('CONFIRMED_OK'), { told: true, confirmedOutcome: 'OK' }, 'F-EVT-RESOLVED'],
+    ['WATCH_OFF', C('CONFIRMED_OK'), { told: true, confirmedOutcome: 'FALSE_ALARM' }, 'F-EVT-FALSE'],
+    ['WATCH_OFF', C('CONTACT_CHAIN'), { told: true, confirmedOutcome: 'UNREACHABLE' }, 'F-EVT-UNREACHABLE'],
+    ['WATCH_OFF', C('CONFIRMED_EMERGENCY'), { told: true, confirmedOutcome: 'EMERGENCY' }, 'F-EVT-EMERGENCY'],
+    ['WATCH_OFF', C('CONFIRMED_OK'), { confirmedOutcome: 'OK' }, null],
+    ['WATCH_OFF', { ...C('CONFIRMED_OK'), actorKind: 'SYSTEM' }, { told: true, confirmedOutcome: 'OK' }, null],
     ['HEART_ANOMALY', C('CONTACT_CHAIN'), { confirmedOutcome: 'UNREACHABLE' }, 'F-VITAL-RESULT'],
+    // T-113: 112 süreci açıldıysa "lütfen kendisini arayın" denmez; sistemin kapattığı değer olayı sonuç değildir.
+    ['HEART_ANOMALY', C('DISPATCH'), { confirmedOutcome: 'EMERGENCY' }, null],
+    ['SPO2_LOW', { ...C('CONTACT_CHAIN'), actorKind: 'SYSTEM' }, { confirmedOutcome: 'UNREACHABLE' }, null],
     // 112 süreci açıldı: F-EVT-112 ve F-112-* anlatır, yinelenmez.
     ['SOS', C('DISPATCH'), { confirmedOutcome: 'EMERGENCY' }, null],
     ['SOS', C('DISPATCH'), { confirmedOutcome: 'UNREACHABLE' }, null],
@@ -286,6 +294,46 @@ describe('uçtan uca: olay geçişi → aile', () => {
     await notify.onTransition({ payload: { eventId: id, from: 'DEVICE_PROMPT', to: 'OPERATOR_QUEUE' } } as never);
     await notify.settled();
     expect(fcm.sent[0]!.body).toBe(`${NAME}: saat 4 saattir takılı değil. Operatörümüz şimdi kendisini arayacak.`);
+  });
+});
+
+describe('T-113 haber gittiyse sonucu da gider', () => {
+  const id = '0190b000-0000-7000-8000-0000000000e6';
+  const closed = async (type: string, outcome: string, told: boolean) => {
+    await h.pg.exec(`INSERT INTO event.event (id, protected_person_id, type, priority, state, created_at)
+      VALUES ('${id}', '${PERSON}', '${type}', 3, 'OPERATOR_QUEUE', now() - interval '4 hours')`);
+    if (told)
+      await notify.onTransition({ payload: { eventId: id, from: 'DEVICE_PROMPT', to: 'OPERATOR_QUEUE' } } as never);
+    await notify.settled();
+    await h.pg.exec(`UPDATE event.event SET state = 'CLOSED', confirmed_outcome = '${outcome}' WHERE id = '${id}'`);
+    await notify.onTransition({
+      payload: { eventId: id, from: 'CONTACT_CHAIN', to: 'CLOSED', actorKind: 'OPERATOR' },
+    } as never);
+    await notify.settled();
+    return [...new Set((await rows()).map((r) => r.code))].sort();
+  };
+  it.each([
+    ['WATCH_OFF', 'OK', true, ['F-EVT-RESOLVED', 'F-WATCH-OFF-4H']],
+    ['WATCH_OFF', 'UNREACHABLE', true, ['F-EVT-UNREACHABLE', 'F-WATCH-OFF-4H']],
+    ['WATCH_OFF', 'UNREACHABLE', false, []],
+    ['INACTIVITY', 'OK', true, ['F-EVT-INACTIVITY', 'F-EVT-RESOLVED']],
+  ])('%s %s (haber gitti: %s) → %j', async (type, outcome, told, codes) => {
+    expect(await closed(type, outcome, told)).toEqual(codes);
+  });
+  it('sonuç metni olayı "acil durum" diye anlatmaz', async () => {
+    await closed('WATCH_OFF', 'OK', true);
+    expect(fcm.sent.at(-1)!.body).toBe(`Operatörümüz ${NAME} için durumun iyi olduğunu öğrendi ve olayı kapattı.`);
+  });
+});
+
+describe('T-113 112 süreci bildirimleri', () => {
+  it.each([
+    ['F-112-EN-ROUTE', `${NAME} için 112 ekibi yola çıktı.`],
+    ['F-112-CANCELED', `${NAME} için 112 kaydı kapatıldı. Ayrıntı için olayı açın.`],
+  ])('%s: kimin için olduğu yazar', async (code, text) => {
+    await notify.plan(req(code));
+    await notify.settled();
+    expect(fcm.sent[0]!.body).toBe(text);
   });
 });
 
