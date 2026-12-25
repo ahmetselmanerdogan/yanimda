@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test } from '@playwright/test';
+import { expect, type Page, test } from '@playwright/test';
 
 import { login, newEvent, rowIds, sendSignal } from './support';
 
@@ -32,30 +32,62 @@ test('konsol: üstlen, cevap yok, kapat', async ({ page }) => {
   await expect(row).toHaveCount(0);
 });
 
-test('operatör kendi durumunu seçer (PUT /v1/operators/me/status); yenileyince korunur', async ({ page }) => {
-  await login(page);
-  const group = page.getByRole('group', { name: 'Durumum' });
-  await expect(group.getByRole('button', { name: 'Müsait' })).toBeVisible();
+const statusGroup = (page: Page) => page.getByRole('group', { name: 'Durumum' });
+const expectStatus = (page: Page, name: 'Müsait' | 'Molada') =>
+  expect(statusGroup(page).getByRole('button', { name })).toHaveAttribute('aria-pressed', 'true');
+
+/** Molada → neden (T-108: zorunlu) → Molaya çık; sunucunun yanıtı. */
+async function takeBreak(page: Page) {
   const put = page.waitForResponse(
     (r) => r.url().endsWith('/v1/operators/me/status') && r.request().method() === 'PUT',
   );
-  await group.getByRole('button', { name: 'Molada' }).click();
+  await statusGroup(page).getByRole('button', { name: 'Molada' }).click();
   const reason = page.getByRole('dialog', { name: 'Mola nedeni' });
-  await reason.getByRole('radio').first().check(); // T-108: molada neden zorunlu
+  await reason.getByRole('radio').first().check();
   await reason.getByRole('button', { name: 'Molaya çık' }).click();
-  expect((await put).status()).toBe(200);
-  await expect(group.getByRole('button', { name: 'Molada' })).toHaveAttribute('aria-pressed', 'true');
+  return put;
+}
+
+// T-102 / T-108 kararı: yerine bakacak kimse yokken mola verilmez (eski test tek operatörün molaya çıkmasını bekliyordu).
+test('tek operatör molaya çıkamaz: 409, ne yapacağı yazar, Müsait kalır', async ({ page }) => {
+  await login(page);
+  await expectStatus(page, 'Müsait');
+  const r = await takeBreak(page);
+  expect(r.status()).toBe(409);
+  expect(await r.json()).toMatchObject({ code: 'O-ERR-LAST-OPERATOR' });
+  await expect(page.locator('.center > .error')).toHaveText(
+    /^Yerinize bakacak operatör yok: .* Molaya çıkmak için amire haber verin\.$/,
+  );
+  await expectStatus(page, 'Müsait');
   await page.reload();
-  await expect(page.getByRole('group', { name: 'Durumum' }).getByRole('button', { name: 'Molada' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  // Sonraki testler için müsait bırak.
-  await page.getByRole('group', { name: 'Durumum' }).getByRole('button', { name: 'Müsait' }).click();
-  await expect(page.getByRole('group', { name: 'Durumum' }).getByRole('button', { name: 'Müsait' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
+  await expectStatus(page, 'Müsait');
+});
+
+test('ikinci operatör müsaitken molaya çıkılır (PUT /v1/operators/me/status); yenileyince korunur', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000); // ikinci hesabın OTP penceresi
+  const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  try {
+    const second = await ctx.newPage();
+    await login(second, 'operator2');
+    await statusGroup(second).getByRole('button', { name: 'Müsait' }).click();
+    await expectStatus(second, 'Müsait');
+
+    await login(page);
+    expect((await takeBreak(page)).status()).toBe(200);
+    await expectStatus(page, 'Molada');
+    await page.reload();
+    await expectStatus(page, 'Molada');
+
+    // Sonraki testler için ilk operatör müsait, ikinci molada: alarm ve otomatik atama hep ilkine gelir.
+    await statusGroup(page).getByRole('button', { name: 'Müsait' }).click();
+    await expectStatus(page, 'Müsait');
+    expect((await takeBreak(second)).status()).toBe(200);
+  } finally {
+    await ctx.close();
+  }
 });
 
 test('konsol: erişilebilirlik (axe) ciddi/kritik hata yok', async ({ page }) => {
