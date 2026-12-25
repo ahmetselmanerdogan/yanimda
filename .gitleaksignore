@@ -4,3 +4,6 @@
 ca3e6d5866513c7535d06893d749ae5c6e53cd9a:apps/api/test/billing.spec.ts:generic-api-key:41
 8c395b8d7fb1651b414a7c544c43799f50697457:apps/api/test/device-companion.spec.ts:generic-api-key:18
 7c43ad09957c8b0c356e2a5de7207b5bd726e4a3:apps/api/test/coverage-api.spec.ts:generic-api-key:26
+0a7ccc6f14ea2984f5b425c25828bf57fae6420a:apps/api/test/account.spec.ts:generic-api-key:33
+f6d75f11485414e005a0b937956fd00bd2cd61c2:apps/api/test/close-dispatch.spec.ts:generic-api-key:305
+7cb57abe24006e620740f9d4f300803f4f7cb529:apps/api/test/device-config.spec.ts:generic-api-key:10
