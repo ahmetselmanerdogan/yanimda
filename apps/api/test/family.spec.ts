@@ -141,6 +141,7 @@ describe('T-105 aile olay görünümü', () => {
 
   it('ekibin yönlendirildiği yer; koordinat konum paylaşımı kapalıysa dönmez', async () => {
     const p = await person();
+    await profile.update(ALICE, p, { locationSharing: true });
     const id = await dispatchedAt(p, '41.05000, 29.00000');
     expect((await family.event(ALICE, p, id)).dispatch).toMatchObject({ place: '41.05000, 29.00000' });
     await profile.update(ALICE, p, { locationSharing: false });
@@ -191,7 +192,7 @@ describe('T-105 aile olay görünümü', () => {
     await expect(family.onMyWay(BOB, p, id)).rejects.toMatchObject({ status: 404 });
     await expect(family.onMyWay({ kind: 'ADMIN', id: 'adm' }, p, id)).rejects.toMatchObject({ status: 403 });
     await chain.claim(id, 'op-1');
-    await chain.close(id, 'op-1', { outcome: 'OK' });
+    await chain.close(id, 'op-1', { outcome: 'OK', note: 'Kızı yanında' });
     await expect(family.onMyWay(ALICE, p, id)).rejects.toMatchObject({ status: 409 });
   });
 

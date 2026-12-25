@@ -1694,8 +1694,9 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     /**
      * `accept: false`: okuma veya sistem işlemi (kişi kartı, 112 metni, kalp atışı, yeniden planlama) otomatik atama
      * teklifini kabul etmez; kabul operatörün eylemidir (üstlen, ara, sonuç, metni okudum, kapat).
+     * `resume`: teklif değil, olayın önceki operatörüne geri verilmesi (devir yarıda kaldı): acil teyidi hemen sürer.
      */
-    opts: { claim?: boolean; now?: Date; accept?: boolean } = {},
+    opts: { claim?: boolean; now?: Date; accept?: boolean; resume?: boolean } = {},
   ): Promise<T> {
     const now = opts.now ?? new Date();
     const found = await this.withEvent(id, async (u) => {
@@ -1739,7 +1740,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         });
       // T-102: acil teyidinden sonra kuyruğa dönmüş olay yeniden sahiplenildi: teyit sürer, 112 adımı sıradadır ve olay
       // "iyi" diye kapatılamaz.
-      if (opts.accept !== false && u.ev.state === 'OPERATOR_ASSIGNED' && emergencyConfirmed(u.ev))
+      if ((opts.accept !== false || opts.resume) && u.ev.state === 'OPERATOR_ASSIGNED' && emergencyConfirmed(u.ev))
         this.transition(u, 'CONFIRMED_EMERGENCY', 'OPERATOR', operatorId, 'acil teyidi sürüyor');
       const ctx: OperatorCtx = {
         ev: u.ev,

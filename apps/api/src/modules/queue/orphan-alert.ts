@@ -5,7 +5,7 @@ import type { Db } from '../../db/client';
 import type { EventRecord } from '../event/event.repository';
 import { raiseAlert } from '../metrics/alert-writer';
 
-/** Teyitli olay kuyruğa dönemez: operatörsüz kalırsa kuyruk taramaları onu görmez. */
+/** Teyitli olay elden bırakılınca herkes uyarılır: 112 yolundaki iş yarım kalabilir. */
 const CONFIRMED = new Set<EventState>(['CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH']);
 export const isConfirmed = (s: EventState) => CONFIRMED.has(s);
 

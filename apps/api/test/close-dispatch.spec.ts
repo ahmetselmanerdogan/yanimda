@@ -138,7 +138,7 @@ describe('T-105 aileye bırakılan özet', () => {
     await close({ code: 'F-SUM-OK', note: 'Akşam yine arayacağız' });
     expect(await summary(id)).toEqual({ code: 'F-SUM-OK', note: 'Akşam yine arayacağız' });
     const b = await claimed('pp-b');
-    await chain.close(b, 'op-1', { outcome: 'FALSE_ALARM' });
+    await chain.close(b, 'op-1', { outcome: 'FALSE_ALARM', note: 'Yanlışlıkla basmış' });
     expect(await summary(b)).toBeNull();
   });
 
@@ -195,7 +195,7 @@ describe('T-105 aileye bırakılan özet', () => {
       ['F-SUM-112', 'EMERGENCY', 'zincirde arandı', called112, {}],
       ['F-SUM-112', 'EMERGENCY', 'zincir dışında arandı', personBad, n112],
       ['F-SUM-112', 'UNREACHABLE', 'zincir dışında arandı', none, n112],
-      ['F-SUM-FALSE', 'FALSE_ALARM', 'yanlış alarm', none, {}],
+      ['F-SUM-FALSE', 'FALSE_ALARM', 'yanlış alarm', none, { note: 'Yanlışlıkla basmış' }],
       ['F-SUM-UNREACHABLE', 'UNREACHABLE', 'ulaşılamadı', none, {}],
     ])('%s + %s (%s) → yazılır', async (code, outcome, _, prep, extra) => {
       const id = await claimed();

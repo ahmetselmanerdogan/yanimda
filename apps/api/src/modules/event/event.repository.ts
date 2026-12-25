@@ -439,14 +439,15 @@ export class EventRepository {
 
   /**
    * T-102 kapanış denetimi: kişinin kendisiyle konuşuldu mu? Zincirde kişinin saatine / telefonuna adım REACHED,
-   * operatörün cihaz sorusuna "iyiyim" cevabı ya da kişinin bu olaya bağlı, cevaplanmış gelen araması. Eşleşmemiş
+   * kişinin yanında olduğu teyit edilen yakının "iyi" cevabı (T-105 withPerson), operatörün cihaz sorusuna "iyiyim" cevabı ya da kişinin bu olaya bağlı, cevaplanmış gelen araması. Eşleşmemiş
    * arayan (rolü boş) kişinin kendisi sayılmaz: komşusu da olabilir.
    */
   async reachedPerson(tx: Tx, eventId: string): Promise<boolean> {
     const r = (await tx.execute(sql`
       SELECT EXISTS (SELECT 1 FROM chain.chain_step s JOIN chain.chain_run r ON r.id = s.run_id
                      WHERE r.event_id = ${eventId}::uuid AND s.result = 'REACHED'
-                       AND s.target IN ('WATCH', 'ELDER_PHONE', 'VOICE_DEVICE'))
+                       AND (s.target IN ('WATCH', 'ELDER_PHONE', 'VOICE_DEVICE')
+                            OR (s.with_person IS TRUE AND s.assessment = 'OK')))
           OR EXISTS (SELECT 1 FROM event.device_prompt d WHERE d.event_id = ${eventId}::uuid AND d.answer = 'OK')
           OR EXISTS (SELECT 1 FROM telephony.inbound_call i
                      WHERE i.event_id = ${eventId}::uuid AND i.answered_at IS NOT NULL

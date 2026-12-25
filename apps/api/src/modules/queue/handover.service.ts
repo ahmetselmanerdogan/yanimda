@@ -18,8 +18,9 @@ const NOTE_MAX = 500;
  * T-104 (operasyon-9, operasyon-11) elle atama ve devir. İkisi de otomatik atamadaki teklifi kullanır: hedefin konsolu
  * sesli teklif alır, ASSIGN_ACCEPT_SEC içinde açmazsa olay kuyruğa döner (AssignmentService.expireOffers; otomatik atama
  * bayrağı kapalıyken de çalışır). Olay önce sahibinden alınır, sonra teklif edilir: arada bir hata olursa olay
- * kuyruktadır, kimsenin elinde asılı kalmaz. Teyitli olay (CONFIRMED_*, DISPATCH) kuyruğa dönemez: teklif yazılamazsa
- * önceki operatörüne geri verilir, sahipsiz kalan her durumda herkes uyarılır (O-LOCK-LOST).
+ * kuyruktadır, kimsenin elinde asılı kalmaz. 112 aranmamış acil teyitli olay kuyruğun başına P1 olarak düşer (T-102);
+ * CONFIRMED_OK ve DISPATCH kuyruğa dönemez. Teyitli olayda teklif yazılamazsa olay önceki operatörüne geri verilir,
+ * elden bırakılan her teyitli olayda herkes uyarılır (O-LOCK-LOST).
  */
 @Injectable()
 export class HandoverService {
@@ -64,8 +65,8 @@ export class HandoverService {
     const noteText = text.slice(0, NOTE_MAX);
     // Denetim önce: otomatik atama olayı aynı operatöre geri vermemek için buna bakar (AssignmentService.run).
     await this.audit(by, HANDOVER_ACTION, id, { to, state: ev.state });
-    // Teyitli olayda geçiş olmadığı için unclaim notu yazmaz: aynı durumda not satırı eklenir.
-    if (isConfirmed(ev.state))
+    // CONFIRMED_OK ve DISPATCH'te geçiş olmadığı için unclaim notu yazmaz: aynı durumda not satırı eklenir.
+    if (isConfirmed(ev.state) && ev.state !== 'CONFIRMED_EMERGENCY')
       await this.db.insert(transition).values({
         id: uuidv7(),
         eventId: id,
@@ -107,6 +108,7 @@ export class HandoverService {
       await this.events.operate(before.id, before.operatorId, async () => undefined, {
         claim: true,
         accept: false,
+        resume: true,
         now,
       });
     } catch {
@@ -120,7 +122,7 @@ export class HandoverService {
     const { state } = await this.events.get(id);
     if (state === 'OPERATOR_QUEUE')
       return this.events.assignAuto(id, operatorId, (tx) => this.reserve(tx, id, operatorId, now), now);
-    // Teyitli olay kuyruğa dönemez: sahipsiz bırakıldı, hedef devralır; teklifi kabul etmezse yine sahipsiz kalır.
+    // CONFIRMED_OK / DISPATCH kuyruğa dönemez: sahipsiz bırakıldı, hedef devralır; kabul etmezse yine sahipsiz kalır.
     try {
       await this.events.operate(
         id,

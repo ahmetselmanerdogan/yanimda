@@ -401,7 +401,7 @@ describe('elle atama ve devir (T-104, operasyon-9, operasyon-11)', () => {
     expect((await events.get(id)).operatorId).toBe('op-9');
     await ho.assign(id, 'op-1', 'sup-1', at(1));
     expect((await events.get(id)).operatorId).toBe('op-1');
-    await events.closeByOperator(id, 'op-1', 'FALSE_ALARM');
+    await events.closeByOperator(id, 'op-1', 'FALSE_ALARM', 'Yanlışlıkla basmış');
     await expect(ho.assign(id, 'op-1', 'sup-1', at(2))).rejects.toMatchObject({ status: 409 });
   });
 
@@ -431,20 +431,25 @@ describe('elle atama ve devir (T-104, operasyon-9, operasyon-11)', () => {
     expect(await events.get(id)).toMatchObject({ state: 'OPERATOR_QUEUE' });
   });
 
-  it('teyitli olay devredilir: durum korunur, not kalır; kabul edilmezse sahipsiz bırakılıp uyarılır', async () => {
+  it('teyitli acil devredilir: not kalır, hedefe teklif olur; açılınca teyit sürer', async () => {
     await operator('op-2');
-    const id = await raise('SOS', 'pp-1');
-    const chain = new ChainService(h.db, events, loadProcedures('TR'));
-    const v = await chain.claim(id, 'op-1');
-    await chain.stepResult(id, v.chain!.current!, 'op-1', { result: 'REACHED', assessment: 'EMERGENCY' });
+    const id = await confirmed('CONFIRMED_EMERGENCY');
     await ho.handover(id, 'op-1', 'op-2', '112 aranacak', at(1));
     const ev = await events.get(id);
-    expect(ev).toMatchObject({ state: 'CONFIRMED_EMERGENCY', operatorId: 'op-2' });
-    expect(ev.transitions.at(-1)).toMatchObject({ to: 'CONFIRMED_EMERGENCY', note: '112 aranacak' });
+    expect(ev).toMatchObject({ state: 'OPERATOR_ASSIGNED', operatorId: 'op-2', priority: 1 });
+    expect(ev.transitions).toContainEqual(expect.objectContaining({ to: 'OPERATOR_QUEUE', note: '112 aranacak' }));
+    await new ChainService(h.db, events, loadProcedures('TR')).claim(id, 'op-2');
+    expect(await events.get(id)).toMatchObject({ state: 'CONFIRMED_EMERGENCY', operatorId: 'op-2' });
+  });
+
+  it('devredilen teyitli acil kabul edilmezse kuyruğun başına döner', async () => {
+    await operator('op-2');
+    const id = await confirmed('CONFIRMED_EMERGENCY');
+    await ho.handover(id, 'op-1', 'op-2', '112 aranacak', at(1));
     const s = new AssignmentService(h.db, events, { acceptSec: 20 }, undefined, h.outbox);
     await s.run(at(22));
-    expect(await events.get(id)).toMatchObject({ state: 'CONFIRMED_EMERGENCY', operatorId: undefined });
-    expect((await alerts()).map((a) => a.code)).toContain('O-LOCK-LOST');
+    expect(await events.get(id)).toMatchObject({ state: 'OPERATOR_QUEUE', operatorId: undefined, headOfQueue: true });
+    expect((await alerts()).map((x) => x.code)).toContain('O-ASSIGN-MISSED');
   });
 
   /** op-1'in elinde teyitli olay; `state` DISPATCH ise 112 bildirilmiş. */
@@ -460,15 +465,15 @@ describe('elle atama ve devir (T-104, operasyon-9, operasyon-11)', () => {
   }
   const lockLost = async () => (await alerts()).filter((a) => a.code === 'O-LOCK-LOST');
 
-  it.each(['CONFIRMED_EMERGENCY', 'DISPATCH'] as const)(
-    '%s olay null ile bırakılırsa sahipsiz kalır ve herkes uyarılır',
-    async (state) => {
-      const id = await confirmed(state);
-      await ho.handover(id, 'op-1', null, 'mola', at(1));
-      expect(await events.get(id)).toMatchObject({ state, operatorId: undefined });
-      expect(await lockLost()).toMatchObject([{ eventId: id, operatorId: 'op-1' }]);
-    },
-  );
+  it.each([
+    ['CONFIRMED_EMERGENCY', 'OPERATOR_QUEUE'],
+    ['DISPATCH', 'DISPATCH'],
+  ] as const)('%s olay null ile bırakılırsa %s durumunda sahipsiz kalır ve herkes uyarılır', async (state, after) => {
+    const id = await confirmed(state);
+    await ho.handover(id, 'op-1', null, 'mola', at(1));
+    expect(await events.get(id)).toMatchObject({ state: after, operatorId: undefined });
+    expect(await lockLost()).toMatchObject([{ eventId: id, operatorId: 'op-1' }]);
+  });
 
   /** Hedef, ilk denetimle teklif arasında başka teklif alır. */
   const targetTakenMeanwhile = () => {
@@ -484,17 +489,20 @@ describe('elle atama ve devir (T-104, operasyon-9, operasyon-11)', () => {
     };
   };
 
-  it('teyitli olayın hedefi bu arada dolduysa 409; olay devredende (ya da amir aldıysa eski operatörde) kalır', async () => {
-    await operator('op-2');
-    const id = await confirmed('DISPATCH');
-    targetTakenMeanwhile();
-    await expect(ho.handover(id, 'op-1', 'op-2', 'not', at(1))).rejects.toMatchObject({ status: 409 });
-    expect(await events.get(id)).toMatchObject({ state: 'DISPATCH', operatorId: 'op-1' });
-    await h.rows('DELETE FROM event.assignment');
-    await expect(ho.assign(id, 'op-2', 'sup-1', at(1))).rejects.toMatchObject({ status: 409 });
-    expect((await events.get(id)).operatorId).toBe('op-1');
-    expect(await lockLost()).toEqual([]);
-  });
+  it.each(['CONFIRMED_EMERGENCY', 'DISPATCH'] as const)(
+    '%s olayın hedefi bu arada dolduysa 409; olay devredende (ya da amir aldıysa eski operatörde) kalır',
+    async (state) => {
+      await operator('op-2');
+      const id = await confirmed(state);
+      targetTakenMeanwhile();
+      await expect(ho.handover(id, 'op-1', 'op-2', 'not', at(1))).rejects.toMatchObject({ status: 409 });
+      expect(await events.get(id)).toMatchObject({ state, operatorId: 'op-1' });
+      await h.rows('DELETE FROM event.assignment');
+      await expect(ho.assign(id, 'op-2', 'sup-1', at(1))).rejects.toMatchObject({ status: 409 });
+      expect((await events.get(id)).operatorId).toBe('op-1');
+      expect(await lockLost()).toEqual([]);
+    },
+  );
 
   it('teyitli olay geri de verilemezse sahipsiz kaldığı uyarılır', async () => {
     await operator('op-2');

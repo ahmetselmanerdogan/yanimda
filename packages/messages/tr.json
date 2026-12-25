@@ -7000,7 +7000,7 @@
   },
   "F-ERR-REAUTH": {
     "channel": "family",
-    "text": "Güvenlik için yeniden giriş yapıp tekrar deneyin."
+    "text": "Güvenlik için çıkış yapıp yeniden girin, sonra bu işlemi yeniden yapın."
   },
   "F-ERR-ACCOUNT-CLOSED": {
     "channel": "family",
