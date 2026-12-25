@@ -34,7 +34,17 @@ import {
   type TelephonyConfig,
 } from './lib/api';
 import type { Backend } from './lib/backend';
-import { clearEventParam, type DeskCall, deskTalking, eventParam, nextDesk, useLiveCall } from './lib/calls';
+import {
+  type Callback,
+  clearEventParam,
+  type DeskCall,
+  deskTalking,
+  eventParam,
+  nextCallback,
+  nextDesk,
+  useLiveCall,
+  watchGone,
+} from './lib/calls';
 import { assessBody, canSayOk, closeFacts, knowsWithPerson, NO_TRIAGE } from './lib/card';
 import { promptPending, welfareReasonCode } from './lib/devices';
 import { t } from './lib/i18n';
@@ -56,7 +66,7 @@ import {
   waitingAlarms,
 } from './lib/queue';
 import { RingScheduler, TALKING_VOLUME } from './lib/ring';
-import { type IncomingSos, type PhoneSnapshot, startSoftphone } from './lib/softphone';
+import { type PhoneSnapshot, startSoftphone } from './lib/softphone';
 import {
   alertSound,
   confirmSound,
@@ -181,8 +191,9 @@ export function Console({
       backend.connect({
         onStatus: (on) => {
           setOnline(on);
-          if (on) return; // kilitler ilk anlık görüntüyle tazelenir
+          if (on) return; // kuyruk ve kilitler ilk anlık görüntüyle tazelenir
           setOfflineAt((at) => at ?? Date.now());
+          setSynced(false);
         },
         onMessage: (m) => {
           if (m.type === 'snapshot') {
@@ -341,26 +352,36 @@ export function Console({
       phoneRef.current = null;
     };
   }, [api, training]);
+  const present = !!wanted && queue.items.some((i) => i.eventId === wanted.id);
   useEffect(() => {
     if (!wanted) return;
-    if (queue.items.some((i) => i.eventId === wanted.id)) {
+    if (present) {
       setSelected(wanted.id);
       setPane('event');
-    } else if (wanted.link && synced) setFlash(t('O-UI-EVENT-GONE'));
-    else return;
+      setWanted(null);
+      if (wanted.link) clearEventParam();
+      return;
+    }
+    if (!wanted.link || !synced) return;
+    return watchGone(
+      () => api.event(wanted.id),
+      () => {
+        setFlash(t('O-UI-EVENT-GONE'));
+        setWanted(null);
+        clearEventParam();
+      },
+    );
+  }, [wanted, present, synced, api]);
+  /** Operatörün kendi seçimi: bekleyen `?event=` sonradan gelip ekranı değiştirmesin. */
+  const choose = (id: string) => {
+    setSelected(id);
     setWanted(null);
-    if (wanted.link) clearEventParam();
-  }, [wanted, synced, queue.items]);
+    clearEventParam();
+  };
 
-  // Gelen SOS araması: çalarken gelir, görüşme boyunca "Olayı aç" / "Kişi ara" için tutulur. Geri aramada cihaz arayanı
-  // bilmez; kaydı "Geri ara" düğmesi verir ve görüşme bitince düşer.
-  const [inboundCall, setInboundCall] = useState<IncomingSos | null>(null);
-  const wasConnected = useRef(false);
-  useEffect(() => {
-    if (phoneState.incoming) setInboundCall(phoneState.incoming);
-    else if (wasConnected.current && !phoneState.connected) setInboundCall(null);
-    wasConnected.current = phoneState.connected;
-  }, [phoneState.incoming, phoneState.connected]);
+  // "Geri ara" kaydı: bağlanan görüşmeyle biter, bağlanmazsa süreyle düşer. Gelen aramanın kaydını telefon tutar.
+  const [callback, setCallback] = useState<Callback | null>(null);
+  useEffect(() => setCallback((c) => nextCallback(c, phoneState, now)), [phoneState, now]);
   const [searchFor, setSearchFor] = useState<string | null>(null);
   const openSearch = (inboundId: string) => {
     setSearchFor(inboundId);
@@ -501,7 +522,14 @@ export function Console({
     item &&
     (item.state === 'OPERATOR_QUEUE' || canTakeOver(item, me, now) || offerFor(item, me, now)) &&
     void run(() => api.claim(selected));
-  const call = () => mine && current && void run(() => api.call(selected!, current.n));
+  const call = () =>
+    mine &&
+    current &&
+    void run(async () => {
+      const d = await api.call(selected!, current.n);
+      setCallback(null); // sıradaki bağlantı bu aramanındır
+      return d;
+    });
   const send = async (body: Omit<StepResultBody, 'note'>) => {
     if (!mine || !current) return;
     const ok = await run(() =>
@@ -630,7 +658,7 @@ export function Console({
       case 'up':
       case 'down': {
         const next = rows[Math.min(Math.max(idx + (cmd.kind === 'up' ? -1 : 1), 0), rows.length - 1)];
-        if (next) setSelected(next.eventId);
+        if (next) choose(next.eventId);
         break;
       }
       case 'claim':
@@ -711,7 +739,7 @@ export function Console({
         now={now}
         lockNow={offlineAt ?? now}
         onSelect={(id) => {
-          setSelected(id);
+          choose(id);
           setPane('event');
         }}
       />
@@ -826,7 +854,7 @@ export function Console({
         cardFailed={cardFailed !== null && cardFailed === selected}
         onRetryCard={() => setCardTry((n) => n + 1)}
         mine={mine}
-        onOpenEvent={setSelected}
+        onOpenEvent={choose}
       />
       <PhoneBar
         phone={phoneState}
@@ -840,13 +868,13 @@ export function Console({
           phoneRef.current?.hangup();
           phoneAction((id) => api.hangup(id));
         }}
-        inboundCall={inboundCall}
+        callbackId={callback?.inboundId ?? null}
         missed={missed?.length ?? null}
         onSearch={openSearch}
         onMissed={() => setDialog('missed')}
         onAccept={() => phoneRef.current?.accept()}
         onReject={() => phoneRef.current?.reject()}
-        onOpenEvent={setSelected}
+        onOpenEvent={choose}
       />
       {viewport === 'phone' && (
         <nav className="tabbar" aria-label={t('O-UI-NAV')}>
@@ -892,7 +920,7 @@ export function Console({
         <MissedCallsDialog
           api={api}
           items={missed ?? []}
-          onStarted={(id) => setInboundCall({ inboundId: id, eventId: null, callerRole: null })}
+          onStarted={(id) => setCallback({ inboundId: id, at: Date.now(), connected: false })}
           onSearch={openSearch}
           onClose={() => setDialog(null)}
         />

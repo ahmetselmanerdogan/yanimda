@@ -37,6 +37,8 @@ export interface PhoneSnapshot {
   incoming?: IncomingSos | null;
   /** Süren bağlantı gelen SOS araması. */
   inbound?: boolean;
+  /** O aramanın kaydı; görüşme bitince düşer (cevapsız biten zilin kaydı burada hiç durmaz). */
+  caller?: IncomingSos | null;
 }
 
 export interface Softphone {
@@ -137,7 +139,7 @@ class Phone implements Softphone {
     this.ringing = undefined;
     this.call = c;
     c.accept();
-    this.set({ incoming: null, connected: true, inbound: true });
+    this.set({ incoming: null, connected: true, inbound: true, caller: this.state.incoming ?? null });
   }
   reject() {
     const c = this.ringing;
@@ -188,7 +190,7 @@ class Phone implements Softphone {
           }
           if (this.call === call) {
             this.call = undefined;
-            this.set({ connected: false, inbound: false });
+            this.set({ connected: false, inbound: false, caller: null });
           }
         };
         call.on('disconnect', end);
@@ -209,7 +211,7 @@ class Phone implements Softphone {
         }
         this.call = call;
         call.accept();
-        this.set({ connected: true, inbound: false });
+        this.set({ connected: true, inbound: false, caller: null });
       });
       await dev.register();
     } catch {

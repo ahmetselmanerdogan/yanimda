@@ -4,8 +4,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MissedCallsDialog, PersonSearchDialog } from '../components/Inbound';
 import { PhoneBar } from '../components/Panels';
-import type { CallView, EventWithChain } from './api';
-import { activeCallOf, callerText, clearEventParam, deskTalking, eventParam, nextDesk, nextLive } from './calls';
+import { ApiError, type CallView, type EventWithChain } from './api';
+import {
+  activeCallOf,
+  callerText,
+  clearEventParam,
+  deskTalking,
+  eventParam,
+  nextCallback,
+  nextDesk,
+  nextLive,
+  watchGone,
+} from './calls';
 import { action, t } from './i18n';
 import type { DeviceState, PhoneSnapshot } from './softphone';
 
@@ -125,11 +135,32 @@ describe('telefon barı', () => {
     expect(callerText({ ...c, callerRole: 'NEIGHBOR' })).toBe('Arayan: komşusu · açık olayı yok');
     expect(callerText({ ...c, callerRole: 'ELDER', eventId: 'e' })).toBe('Arayan: kişinin kendisi');
     expect(callerText({ ...c, eventId: 'e' })).toBe(t('O-UI-INBOUND-EVENT'));
-    const talking = phone({ connected: true, inbound: true });
-    expect(bar({ phone: talking, inboundCall: c, onSearch: noop })).toContain(t('O-UI-SEARCH'));
-    expect(
-      bar({ phone: talking, inboundCall: { ...c, eventId: 'e' }, onSearch: noop, onOpenEvent: noop }),
-    ).not.toContain(t('O-UI-SEARCH'));
+    const talking = (caller: typeof c | (Omit<typeof c, 'eventId'> & { eventId: string })) =>
+      phone({ connected: true, inbound: true, caller });
+    expect(bar({ phone: talking(c), onSearch: noop })).toContain(t('O-UI-SEARCH'));
+    expect(bar({ phone: talking({ ...c, eventId: 'e' }), onSearch: noop, onOpenEvent: noop })).not.toContain(
+      t('O-UI-SEARCH'),
+    );
+  });
+  it('giden aramada arayan bilgisi yok: bayat kayıt yanlış olayı açtırmaz', () => {
+    const outgoing = { phone: phone({ connected: true }), call: call('c1', 'in-progress'), onOpenEvent: noop };
+    expect(bar(outgoing)).not.toContain('phone-caller');
+    expect(bar({ ...outgoing, callbackId: 'in1', onSearch: noop })).not.toContain('phone-caller');
+    expect(bar({ callbackId: 'in1', onSearch: noop })).not.toContain('phone-caller'); // henüz bağlanmadı
+    expect(bar({ phone: phone({ connected: true }), callbackId: 'in1', onSearch: noop })).toContain(t('O-UI-SEARCH'));
+  });
+  it('"Geri ara" kaydı kendi görüşmesiyle biter; bağlanmazsa 60 sn sonra düşer', () => {
+    const c = { inboundId: 'in1', at: 0, connected: false };
+    const off = { connected: false, inbound: false };
+    const on = { connected: true, inbound: false };
+    expect(nextCallback(null, on, 0)).toBeNull();
+    expect(nextCallback(c, off, 59_000)).toBe(c);
+    expect(nextCallback(c, off, 60_000)).toBeNull();
+    const live = nextCallback(c, on, 5_000)!;
+    expect(live.connected).toBe(true);
+    expect(nextCallback(live, on, 900_000)).toBe(live);
+    expect(nextCallback(live, off, 6_000)).toBeNull();
+    expect(nextCallback(live, { connected: true, inbound: true }, 6_000)).toBeNull();
   });
   it('cevapsız arama düğmesi yalnız varsa; eski API’de (null) hiç yok', () => {
     expect(bar({ missed: 2, onMissed: noop })).toContain(t('O-UI-MISSED', { n: 2 }));
@@ -183,5 +214,39 @@ describe('?event= adresi', () => {
     });
     clearEventParam();
     expect(replaceState).toHaveBeenCalledWith({}, '', '/konsol?training=1');
+  });
+});
+
+describe('istenen olay kuyrukta yoksa', () => {
+  afterEach(() => void vi.useRealTimers());
+  const withState = (state: string) => ({ event: { ...event('a', []).event, state } }) as EventWithChain;
+  it('açıksa ve ağ hatasında "açık değil" denmez, yeniden sorulur; kapanınca bir kez denir', async () => {
+    vi.useFakeTimers();
+    const answers = [withState('OPERATOR_QUEUE'), new TypeError('fetch'), withState('CLOSED')];
+    const load = vi.fn(async () => {
+      const a = answers.shift()!;
+      if (a instanceof Error) throw a;
+      return a;
+    });
+    const gone = vi.fn();
+    watchGone(load, gone);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(gone).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(gone).toHaveBeenCalledTimes(1);
+  });
+  it('olay yoksa hemen; durdurulduysa hiç', async () => {
+    vi.useFakeTimers();
+    const missing = async () => Promise.reject(new ApiError(404, 'x', 'O-ERR-EVENT-NOT-FOUND'));
+    const gone = vi.fn();
+    watchGone(missing, gone);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gone).toHaveBeenCalledTimes(1);
+    const stopped = vi.fn();
+    watchGone(missing, stopped)();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(stopped).not.toHaveBeenCalled();
   });
 });

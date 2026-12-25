@@ -453,8 +453,8 @@ export function PhoneBar(p: {
   busy: boolean;
   /** Süren arama ekranda seçili olmayan bir olayımdaysa o olay (T-108: bar canlı aramaya bağlı). */
   otherEventId?: string | null;
-  /** Gelen SOS araması (çalarken ve görüşürken; geri aramada da). */
-  inboundCall?: IncomingSos | null;
+  /** Süren "Geri ara" görüşmesinin gelen arama kaydı. */
+  callbackId?: string | null;
   /** Cevapsız gelen arama sayısı; uç yoksa null. */
   missed?: number | null;
   onSearch?(inboundId: string): void;
@@ -477,10 +477,17 @@ export function PhoneBar(p: {
   const elapsed = talking && since?.id === call!.id ? Math.max(0, Math.floor((p.now - since.at) / 1000)) : null;
   const ringing = p.phone.incoming ?? null;
   const inboundTalking = !!p.phone.inbound && p.phone.connected;
-  const caller = ringing ?? (p.phone.connected ? (p.inboundCall ?? null) : null);
-  const inboundEvent = caller?.eventId ?? null;
   // Sunucuda olaya bağlı kaydı olmayan görüşme (geri arama): yalnız yazılım telefonu bilir.
   const softOnly = p.phone.connected && !active && !inboundTalking;
+  // Arayan yalnız kendi aramasında gösterilir: giden aramada bayat kayıt yanlış olayı açtırırdı.
+  const caller: IncomingSos | null =
+    ringing ??
+    (inboundTalking
+      ? (p.phone.caller ?? null)
+      : softOnly && p.callbackId
+        ? { inboundId: p.callbackId, eventId: null, callerRole: null }
+        : null);
+  const inboundEvent = caller?.eventId ?? null;
   return (
     <footer className="phonebar" aria-label={t('O-UI-PHONE')}>
       <strong>{t('O-UI-PHONE')}</strong>

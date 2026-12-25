@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { type Api, CALL_ACTIVE, type CallView, type EventWithChain } from './api';
+import { type Api, ApiError, CALL_ACTIVE, type CallView, type EventWithChain } from './api';
 import { has, t } from './i18n';
-import type { IncomingSos } from './softphone';
+import type { IncomingSos, PhoneSnapshot } from './softphone';
 
 /**
  * T-108 (operasyon-10) telefon barı seçili olaya değil operatörün canlı aramasına bağlıdır: operatör başka olaya
@@ -77,6 +77,55 @@ export function useLiveCall(x: {
     return () => clearInterval(id);
   }, [other, api, observe]);
   return { live: mine ? live : null, observe };
+}
+
+/**
+ * Cevapsız aramaya "Geri ara": cihaz arayanı bilmez, kaydı düğme verir. Bağlanan ilk giden görüşmeye aittir ve onunla
+ * biter; bağlanmazsa süreyle düşer ki sonraki aramada bayat arayan görünmesin.
+ */
+export interface Callback {
+  inboundId: string;
+  at: number;
+  connected: boolean;
+}
+const CALLBACK_WAIT_MS = 60_000;
+export function nextCallback(
+  c: Callback | null,
+  phone: Pick<PhoneSnapshot, 'connected' | 'inbound'>,
+  now: number,
+): Callback | null {
+  if (!c) return null;
+  const talking = phone.connected && !phone.inbound;
+  if (c.connected) return talking ? c : null;
+  if (talking) return { ...c, connected: true };
+  return now - c.at < CALLBACK_WAIT_MS ? c : null;
+}
+
+/** Bekleyen `?event=` olayı kapanmış mı: kuyruk kopyasında yok diye değil, sunucuya sorularak karar verilir. */
+export function watchGone(
+  load: () => Promise<Pick<EventWithChain, 'event'>>,
+  onGone: () => void,
+  everyMs = 5_000,
+): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tick = async () => {
+    let gone = false;
+    try {
+      const { state } = (await load()).event;
+      gone = state === 'CLOSED' || state === 'FOLLOW_UP' || state === 'CANCELLED_BY_USER';
+    } catch (e) {
+      gone = e instanceof ApiError && (e.status === 404 || e.status === 403);
+    }
+    if (stopped) return;
+    if (gone) onGone();
+    else timer = setTimeout(() => void tick(), everyMs);
+  };
+  void tick();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
 }
 
 /** Gelen aramanın eşleşme durumu: "Arayan: yakını · açık olayı yok"; eşleşmediyse "Kayıtlı olmayan numara". */
