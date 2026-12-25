@@ -26,9 +26,9 @@ export interface UserRequest {
 
 /**
  * T-104 (sistem-12): kimlik sunucusu kapalıyken süresi dolan operatör token'ının geçici kabul edildiği uçlar — açık olayı
- * yürütmek için gerekenler. `/v1/ops/status` yalnız sayı döndürür; konsol "oturum korunuyor" bandını oradan öğrenir.
+ * yürütmek için gerekenler; yazılım telefonu (Voice token'ı, bekletme, konferans, kapatma) dahil. `/v1/ops/status` yalnız sayı döndürür; konsol "oturum korunuyor" bandını oradan öğrenir.
  */
-const GRACE_PATHS = /^\/v1\/(events\/|queue(\?|$)|ops\/status(\?|$))/;
+const GRACE_PATHS = /^\/v1\/(events\/|queue(\?|$)|telephony\/(token(\?|$)|calls\/)|ops\/status(\?|$))/;
 
 export const bearer = (req: UserRequest): string | undefined => {
   const h = req.headers.authorization;

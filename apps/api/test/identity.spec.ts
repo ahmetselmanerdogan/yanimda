@@ -205,9 +205,18 @@ describe('kimlik sunucusu kesintisi (T-104, sistem-12)', () => {
     expect(await call('GET', '/v1/ops/status')).toBe('ok');
     expect(await call('POST', '/v1/events/e1/chain/steps/1/call')).toBe('ok');
     expect(await call('POST', '/v1/events/e1/chain/steps/1/result')).toBe('ok');
+    // Açık görüşme yürüsün: yazılım telefonu token'ı, bekletme, konferans, kapatma
+    expect(await call('GET', '/v1/telephony/token')).toBe('ok');
+    for (const a of ['hold', 'conference', 'hangup'])
+      expect(await call('POST', `/v1/telephony/calls/c1/${a}`)).toBe('ok');
+    for (const u of ['/v1/telephony/tokens', '/v1/telephony/config', '/v1/webhooks/cpaas/status'])
+      expect(await call('GET', u)).toBe(401);
     for (const u of ['/v1/supervisor/dashboard', '/v1/queue-x', '/v1/operator/persons/search', '/x/v1/events/1', ''])
       expect(await call('GET', u)).toBe(401);
-    expect(uses.map((u) => u.use)).toEqual(['GET QueueLike.queue', 'POST QueueLike.queue', 'POST QueueLike.queue']);
+    expect(uses.map((u) => u.use)).toEqual([
+      'GET QueueLike.queue',
+      ...Array.from({ length: 5 }, () => 'POST QueueLike.queue'),
+    ]);
     expect(uses.every((u) => u.sub === 'op-9')).toBe(true);
   });
 });
