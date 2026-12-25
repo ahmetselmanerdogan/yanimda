@@ -106,11 +106,16 @@ export class CompanionService {
       appVersion: str(b.appVersion, 50) ?? null,
     };
 
-    const created = await this.db
+    const { created, enrolledAt } = await this.db
       .transaction(async (tx) => {
         await lockPerson(tx, p.protectedPersonId); // kilit sırası: kişi → cihaz → kapsama
         const [row] = await tx
-          .select({ personId: device.protectedPersonId, kind: device.kind, revokedAt: device.revokedAt })
+          .select({
+            personId: device.protectedPersonId,
+            kind: device.kind,
+            revokedAt: device.revokedAt,
+            enrolledAt: device.enrolledAt,
+          })
           .from(device)
           .where(eq(device.id, id))
           .for('update');
@@ -121,7 +126,7 @@ export class CompanionService {
           await assertDeviceLimits(tx, p.protectedPersonId, cls, id);
           await tx.insert(device).values({ id, ...fields, enrolledAt: now });
           await this.protection?.coverage.syncDevices(tx, p.protectedPersonId, { add: id }, now);
-          return true;
+          return { created: true, enrolledAt: now };
         }
         if (row.personId !== p.protectedPersonId || row.kind !== 'WEAROS_WATCH')
           throw fail(ConflictException, 'P-ERR-DEVICE-EXISTS');
@@ -133,20 +138,26 @@ export class CompanionService {
           .update(device)
           .set({ model: fields.model, osVersion: fields.osVersion, appVersion: fields.appVersion })
           .where(eq(device.id, id));
-        return false;
+        return { created: false, enrolledAt: row.enrolledAt };
       })
       .catch(async (e: unknown) => {
-        if (e instanceof DeviceLimitError)
-          await notifyDeviceLimit(this.outbox, e.protectedPersonId, now).catch((err: unknown) =>
-            this.log.warn(`F-DEVICE-LIMIT yazılamadı: ${safeError(err)}`),
-          );
-        throw e;
+        if (!(e instanceof DeviceLimitError)) throw e;
+        await notifyDeviceLimit(this.db, this.outbox, e.protectedPersonId, now).catch((err: unknown) =>
+          this.log.warn(`F-DEVICE-LIMIT yazılamadı: ${safeError(err)}`),
+        );
+        // Kodu yaşlının telefonu gösterir: aile metni (F-DEVICE-LIMIT) yerine onun yapabileceğini söyleyen kendi kodu.
+        throw fail(ConflictException, 'P-ERR-WATCH-LIMIT');
       });
     this.log.log(`Saat telefon üzerinden kaydedildi${created ? '' : ' (yeniden)'}`);
     return {
       created,
       body: this.enrollment.issueToken(
-        { deviceId: id, protectedPersonId: p.protectedPersonId, kind: 'WEAROS_WATCH' },
+        {
+          deviceId: id,
+          protectedPersonId: p.protectedPersonId,
+          kind: 'WEAROS_WATCH',
+          enrolledAtMs: enrolledAt?.getTime(),
+        },
         now,
       ),
     };

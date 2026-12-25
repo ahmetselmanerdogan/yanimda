@@ -31,6 +31,7 @@ export const ALERT_TONE: Record<string, Tone> = {
   'O-INBOUND-WAITING': 'danger',
   'O-LOCK-LOST': 'danger',
   'O-NO-OPERATOR': 'danger',
+  'O-OEM-STALE': 'danger',
   'O-P1-UNCLAIMED': 'danger',
   'O-QUEUE-UNCLAIMED': 'danger',
   'O-ASSIGN-MISSED': 'warn',

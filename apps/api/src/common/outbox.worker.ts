@@ -577,7 +577,12 @@ export class OutboxWorker {
       const [ev] = await this.db
         .select({ id: event.id, type: event.type, state: event.state })
         .from(event)
-        .where(arrayContains(event.sourceSignalIds, [s.idempotencyKey]))
+        .where(
+          and(
+            arrayContains(event.sourceSignalIds, [s.idempotencyKey]),
+            eq(event.protectedPersonId, s.protectedPersonId), // H13: aynı anahtarı başka kişinin cihazı da üretebilir
+          ),
+        )
         .orderBy(desc(event.createdAt))
         .limit(1);
       return ev ?? null;
@@ -596,7 +601,7 @@ export class OutboxWorker {
       eventType: ev.type as EventType,
       protectedPersonId: s.protectedPersonId,
       at: now.toISOString(),
-      dedupeKey: `alarm-dlq:${s.idempotencyKey}`,
+      dedupeKey: `alarm-dlq:${s.protectedPersonId}:${s.idempotencyKey}`,
     });
   }
 
@@ -611,7 +616,7 @@ export class OutboxWorker {
         eventType: s.kind as EventType,
         protectedPersonId: s.protectedPersonId,
         at: now.toISOString(),
-        dedupeKey: `alarm-no-event:${s.idempotencyKey}:${Math.floor(now.getTime() / RAW_ALERT_REPEAT_MS)}`,
+        dedupeKey: `alarm-no-event:${s.protectedPersonId}:${s.idempotencyKey}:${Math.floor(now.getTime() / RAW_ALERT_REPEAT_MS)}`,
       }),
     );
   }

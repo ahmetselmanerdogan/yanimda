@@ -254,12 +254,12 @@ export class EventRepository {
     return r ? toRecord(r, await this.transitions(tx, r.id)) : null;
   }
 
-  /** Bu kaynak (sinyal anahtarı / follow-up:<id>) zaten bir olaya bağlandı mı? */
-  async hasSource(q: Q, sourceId: string): Promise<boolean> {
+  /** Bu kaynak (sinyal anahtarı / follow-up:<id>) kişinin bir olayına zaten bağlandı mı? Anahtar kişiye göredir (H13). */
+  async hasSource(q: Q, sourceId: string, personId: string): Promise<boolean> {
     const [r] = await q
       .select({ id: event.id })
       .from(event)
-      .where(arrayContains(event.sourceSignalIds, [sourceId]))
+      .where(and(arrayContains(event.sourceSignalIds, [sourceId]), eq(event.protectedPersonId, personId)))
       .limit(1);
     return !!r;
   }

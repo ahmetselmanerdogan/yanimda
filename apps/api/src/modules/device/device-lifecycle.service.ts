@@ -18,7 +18,7 @@ import { auditLog, device, familyMember, protectedPerson } from '../../db/schema
 import { ProtectionService } from '../event/protection.service';
 import { BridgedDeviceService } from './bridged.service';
 import { bridgedOf, hasOpenUrgentEvent, notifyFamily, RESTORE_WINDOW_MS, retireDevices } from './device-lifecycle';
-import { assertDeviceLimits, classOf, lockPerson } from './device-limits';
+import { assertDeviceLimits, classOf, lockPerson, personDay } from './device-limits';
 import type { DevicePrincipal } from './enrollment.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -185,7 +185,7 @@ export class DeviceLifecycleService {
           {
             code: 'F-LOC-OFF',
             protectedPersonId: p.protectedPersonId,
-            dedupeKey: `loc-off:${p.protectedPersonId}:${now.toISOString().slice(0, 10)}`,
+            dedupeKey: `loc-off:${p.protectedPersonId}:${await personDay(tx, p.protectedPersonId, now)}`,
           },
           now,
         );

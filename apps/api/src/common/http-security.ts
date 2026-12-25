@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import type { INestApplication } from '@nestjs/common';
+import { type INestApplication, Logger } from '@nestjs/common';
 import { t } from '@yanimda/messages';
 
 /**
@@ -80,6 +80,26 @@ export function contentTypeGuard(req: BodyReq, res: ProblemRes, next: Next) {
   );
 }
 
+/** Önümüzdeki vekil sayısı (`TRUST_PROXY`, pozitif tam sayı); tanımsız ya da geçersizse 0: başlığa güvenilmez. */
+export function trustProxyHops(env: NodeJS.ProcessEnv = process.env): number {
+  const hops = Number(env.TRUST_PROXY || 0);
+  return Number.isInteger(hops) && hops > 0 ? hops : 0;
+}
+
+/**
+ * H48 (S-C-006): üretimde API hep bir vekilin arkasındadır. TRUST_PROXY unutulursa bütün istemciler vekilin tek IP'si
+ * sayılır: 11. aile kayıt olamaz, birinin yanlış kodları herkesi kilitler. API yine açılır (acil akış IP'ye bakmaz).
+ */
+export function trustProxyWarning(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (trustProxyHops(env) > 0) return null;
+  const v = env.TRUST_PROXY?.trim();
+  if (env.NODE_ENV !== 'production' && (!v || v === '0')) return null;
+  return (
+    `TRUST_PROXY ${v && v !== '0' ? 'geçersiz' : 'tanımsız ya da 0'}: vekilin arkasındaki bütün istemciler tek IP ` +
+    'sayılır, kayıt ve kod girişi sınırları herkesi birlikte kilitler. API önündeki vekil sayısını yazın (ör. 1).'
+  );
+}
+
 /** main.ts: Express sürüm başlığı kapalı, vekil arkasında gerçek istemci IP'si (`TRUST_PROXY` atlama sayısı). */
 export function configureHttpSecurity(app: INestApplication, env: NodeJS.ProcessEnv = process.env) {
   const express = app.getHttpAdapter().getInstance() as {
@@ -87,8 +107,10 @@ export function configureHttpSecurity(app: INestApplication, env: NodeJS.Process
     set(k: string, v: unknown): void;
   };
   express.disable('x-powered-by');
-  const hops = Number(env.TRUST_PROXY ?? 0);
-  if (Number.isInteger(hops) && hops > 0) express.set('trust proxy', hops);
+  const hops = trustProxyHops(env);
+  if (hops > 0) express.set('trust proxy', hops);
+  const warning = trustProxyWarning(env);
+  if (warning) new Logger('Güvenlik').warn(warning);
   app.use(requestId);
   app.use(securityHeaders);
   // Nest gövde ayrıştırıcılarını init()'te ekler; app.use ile eklenen bu denetim onlardan önce çalışır.

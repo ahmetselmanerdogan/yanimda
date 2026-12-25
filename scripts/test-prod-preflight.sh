@@ -3,7 +3,7 @@
 #   1) şablonların birebir kopyası → ön kontrol BAŞARISIZ olmalı (CHANGE_ME, example, izin)
 #   2) şablondan üretilmiş geçerli set (rastgele sırlar, paylaşılan sırlar eşit, 0600) → BAŞARILI olmalı
 #   3) geçerli setin tek tek bozulmuş halleri (kısa sır, eşleşmeyen paylaşılan sır, API dosyasında Keycloak sırrı,
-#      `$`, izin 0644, eksik dosya, boş zorunlu, ADMIN_TOKEN, bozuk FIELD_ENC_KEYS) → her biri BAŞARISIZ olmalı
+#      `$`, izin 0644, eksik dosya, boş zorunlu, ADMIN_TOKEN, TRUST_PROXY 0, bozuk FIELD_ENC_KEYS) → her biri BAŞARISIZ olmalı
 # Her koşuda çıktıda hiçbir üretilmiş sır değeri geçmemeli. compose config de geçerli setle denenir (docker varsa).
 set -euo pipefail
 
@@ -103,6 +103,8 @@ mutate "eksik dosya" .env.prod.monitoring --rm
 mutate "boş zorunlu REDIS_URL" .env.prod.api 's/^REDIS_URL=.*/REDIS_URL=/'
 mutate "TLS'siz REDIS_URL" .env.prod.api 's#^REDIS_URL=rediss://#REDIS_URL=redis://#'
 mutate "ADMIN_TOKEN tanımlı" .env.prod.api --append "ADMIN_TOKEN=$(hex 16)"
+mutate "TRUST_PROXY 0" .env.prod.api --append "TRUST_PROXY=0"
+mutate "TRUST_PROXY sayı değil" .env.prod.api --append "TRUST_PROXY=true"
 mutate "FIELD_ENC_KEYS 16 bayt" .env.prod.api "s#^FIELD_ENC_KEYS=.*#FIELD_ENC_KEYS=k1:$(head -c 16 /dev/urandom | base64 | tr -d '\n')#"
 mutate "kısa Keycloak yönetici parolası" .env.prod.keycloak 's/^KC_BOOTSTRAP_ADMIN_PASSWORD=.*/KC_BOOTSTRAP_ADMIN_PASSWORD=admin/'
 mutate "kısa DB URL parolası" .env.prod.backup 's#^(BACKUP_DATABASE_URL=postgres://[^:]*:)[^@]*@#\1short@#'

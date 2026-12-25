@@ -149,7 +149,7 @@ export class BridgedDeviceService {
       });
     } catch (e) {
       if (e instanceof DeviceLimitError)
-        await notifyDeviceLimit(this.outbox, e.protectedPersonId, now).catch((err: unknown) =>
+        await notifyDeviceLimit(this.db, this.outbox, e.protectedPersonId, now).catch((err: unknown) =>
           this.log.warn(`F-DEVICE-LIMIT yazılamadı: ${safeError(err)}`),
         );
       throw e;

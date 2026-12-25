@@ -105,20 +105,45 @@ describe.skipIf(!hasRedisServer())('kesinti ve yeniden başlatma', () => {
       await kuyrukta('g7-redis-dusme', 20 * SN);
       for (const k of ['g7-redis-sos', 'g7-redis-dusme']) expect(await olaylar(k)).toHaveLength(1);
     });
-    // Ürün hatası: problem.filter.ts ioredis hatasını geçici saymaz (500, Retry-After yok).
-    it.fails('S-C-109: kayıt 503 + Retry-After', async () => {
-      const r = await istek('POST', '/signup', await kayitGovdesi());
-      expect([r.status, r.headers.get('retry-after')]).toEqual([503, '2']);
+    // Karar H37: gerçek Redis kesintisinde ioredis'in verdiği hata da geçici sayılır. Durum, kod ve süre birlikte
+    // doğrulanır: başka bir nedenle dönen 503 (veritabanı, genel ileti) ya da asılı kalan istek bu testi geçirmez.
+    const kesik = async (gonder: () => Promise<Yanit>) => {
+      const t0 = Date.now();
+      const r = await gonder();
+      expect([r.status, r.body.code, r.headers.get('retry-after')]).toEqual([503, 'A-ERR-UNAVAILABLE', '2']);
+      expect(Date.now() - t0).toBeLessThan(5 * SN);
+      const h = await istek('GET', '/ready');
+      expect([h.body.redis, h.body.status]).toEqual(['down', 'degraded']); // neden Redis; veritabanı ayakta
+    };
+    it('S-C-109: kayıt 503 + Retry-After; hesap yarım kalmaz', async () => {
+      const govde = await kayitGovdesi();
+      const kisiler = () => st.query<{ n: number }>('SELECT count(*)::int AS n FROM profile.protected_person');
+      const once = await kisiler();
+      await kesik(() => istek('POST', '/signup', govde));
+      expect(await kisiler()).toEqual(once);
     });
-    it.fails('S-C-109: telefon doğrulama 503 + Retry-After', async () => {
-      const r = await istek(
-        'POST',
-        `/signup/${kayit.subscriptionId}/phone/verify`,
-        { code: kayit.devCode },
-        { 'x-signup-token': kayit.signupToken },
+    it('S-C-109: telefon doğrulama 503 + Retry-After', async () => {
+      await kesik(() =>
+        istek(
+          'POST',
+          `/signup/${kayit.subscriptionId}/phone/verify`,
+          { code: kayit.devCode },
+          { 'x-signup-token': kayit.signupToken },
+        ),
       );
-      expect([r.status, r.headers.get('retry-after')]).toEqual([503, '2']);
     });
+  });
+
+  it('S-C-109: Redis dönünce kayıt ve telefon doğrulama yeniden çalışır', async () => {
+    await waitFor(async () => (await istek('GET', '/ready')).body.status === 'ok', 20 * SN, 'ready ok olmadı');
+    const k = await kaydol();
+    const r = await istek(
+      'POST',
+      `/signup/${k.subscriptionId}/phone/verify`,
+      { code: k.devCode },
+      { 'x-signup-token': k.signupToken },
+    );
+    expect(r.status).toBe(200);
   });
 
   it('S-C-108: Redis dönünce ready ok; yeni düşmenin zamanlayıcısı çalışır', async () => {

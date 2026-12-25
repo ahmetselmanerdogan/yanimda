@@ -1321,7 +1321,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     try {
       await this.db.transaction(async (tx) => {
         // Outbox en az bir kez teslim eder: aynı kaynak ikinci kez olay açmasın.
-        if (await this.repo.hasSource(tx, s.sourceId)) return;
+        if (await this.repo.hasSource(tx, s.sourceId, s.protectedPersonId)) return;
         const open = await this.repo.findOpenForUpdate(tx, s.protectedPersonId);
         if (open && s.exclusive) return;
         // Denetim bulgu 1: "iyi" teyit edilmiş (kapatılmayı bekleyen) olay yeni tespiti yutmaz — sistem eski olayı

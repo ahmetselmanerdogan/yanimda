@@ -288,12 +288,27 @@ describe('hız sınırı', () => {
       await dolu();
       expect(ozet(await bildir(id, ip, false))).toBe('429:A-ERR-RATE-LIMIT');
     });
-    // Ürün hatası: rate-limit.ts WEBHOOK_LIMIT imzaya bakmadan sayar; yoğun anda arama sonucu operatöre ulaşmaz.
-    it.fails('S-C-106: 1201. geçerli imzalı arama durumu yine işlenir', async () => {
+    // Karar H36: sınır yalnız reddedilen (imzasız / bozuk imzalı) bildirimi sayar; arama sonucu operatöre hep ulaşır.
+    it('S-C-106: 1201. geçerli imzalı arama durumu yine işlenir', async () => {
       const id = await arama();
       await dolu();
       expect((await bildir(id)).status).toBe(200);
       expect(await durum(id)).toBe('busy');
+    });
+    it('S-C-106: imzalı bildirim imzasızların sayacını doldurmaz; imzasız yağmur sınırda kesilir', async () => {
+      const anahtar = `rl:webhook:ip:${ip ?? '127.0.0.1'}`;
+      const id = await arama();
+      for (let i = 0; i < 3; i++) expect((await bildir(id)).status).toBe(200);
+      expect(await v.h.redis.get(anahtar)).toBeNull();
+      await v.h.redis.set(anahtar, '1198', 'EX', 60);
+      const sonuc: string[] = [];
+      for (let i = 0; i < 4; i++) sonuc.push(ozet(await bildir(id, ip, false)));
+      expect(sonuc).toEqual([
+        '403:A-ERR-SIGNATURE',
+        '403:A-ERR-SIGNATURE',
+        '429:A-ERR-RATE-LIMIT',
+        '429:A-ERR-RATE-LIMIT',
+      ]);
     });
     if (ip)
       it('S-C-106: vekil arkasında başka sağlayıcının IP’si ayrı sayılır', async () => {

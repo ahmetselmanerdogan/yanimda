@@ -3,6 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { configureHttpSecurity } from '../../src/common/http-security';
+import { configureServerTimeouts } from '../../src/common/http-server';
 import { ProblemFilter } from '../../src/common/problem.filter';
 import { alarmBatch, RateLimiter, rateLimitInterceptor } from '../../src/common/rate-limit';
 import { CompanionService } from '../../src/modules/device/companion.service';
@@ -134,7 +135,7 @@ describe('Tekillik', () => {
     const [e] = await olaylar(events);
     await events.claim(e!.id, 'op-1');
     await events.closeByOperator(e!.id, 'op-1', 'OK', 'görüşüldü');
-    await h.redis.del(`idem:${ilk.idempotencyKey}`);
+    await h.redis.del(`idem:d:${ilk.deviceId}:${ilk.idempotencyKey}`);
     const yine = { ...ilk, occurredAt: dk(new Date(ilk.occurredAt), c.fark).toISOString() };
     expect(await h.signals.accept([yine])).toMatchObject({ accepted: c.kabul, duplicates: 1 - c.kabul });
     await isle();
@@ -161,9 +162,8 @@ describe('Tekillik', () => {
     const ms = Date.now();
     expect(await ikiCihaz(`cihaz-a:${ms}:SOS:000001`, `cihaz-b:${ms}:SOS:000001`)).toEqual([KISI, KISI2]);
   });
-  // ÜRÜN HATASI (S-A-097): tekillik anahtarı cihaza göre kapsamlanmıyor (idempotency.store.ts `idem:<key>`,
-  // signal.service.ts byKey, event.service.ts hasSource): ikinci kişinin SOS'u "tekrar" sayılıp kayboluyor.
-  it.fails.each([{ redis: 'açık' }, { redis: 'kapalı' }])(
+  // Karar H13: tekillik cihaza (olayda kişiye) göre; eskiden ikinci kişinin SOS'u "tekrar" sayılıp kayboluyordu.
+  it.each([{ redis: 'açık' }, { redis: 'kapalı' }])(
     'S-A-097: iki cihaz aynı kısa anahtarı üretse de (Redis $redis) iki SOS da olay açar',
     async ({ redis }) => {
       const alici = redis === 'açık' ? h.signals : redissiz();
@@ -229,6 +229,7 @@ describe('HTTP: POST /v1/signals', () => {
     configureHttpSecurity(app, {});
     app.setGlobalPrefix('v1');
     app.useGlobalFilters(new ProblemFilter());
+    configureServerTimeouts(app.getHttpServer(), {}); // main.ts ile aynı: 5 sn boşta kapanan bağlantı ECONNRESET verir (S-B-001)
     await app.listen(0, '127.0.0.1');
     taban = `http://127.0.0.1:${(app.getHttpServer().address() as { port: number }).port}/v1/signals`;
     kapat = () => app.close();

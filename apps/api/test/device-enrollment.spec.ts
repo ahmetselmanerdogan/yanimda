@@ -289,6 +289,7 @@ describe('POST /devices/enroll', () => {
       deviceId: DEV,
       protectedPersonId: PERSON,
       kind: 'IOS_PHONE',
+      enrolledAtMs: later(1).getTime(),
     });
   });
 
@@ -493,6 +494,7 @@ describe('T-103 (S-C-089) süresi dolmuş token', () => {
       deviceId: DEV,
       protectedPersonId: PERSON,
       kind: 'IOS_PHONE',
+      enrolledAtMs: later(1).getTime(),
     });
     expect(await status(svc.authenticate(h1, later(366 * day)))).toBe(401);
     expect(await svc.authenticate(h1, later(366 * day), grace)).toMatchObject({ deviceId: DEV, tokenExpired: true });
@@ -558,6 +560,7 @@ describe('T-103 (S-C-089) süresi dolmuş token', () => {
       deviceId: DEV,
       protectedPersonId: PERSON,
       kind: 'IOS_PHONE',
+      enrolledAtMs: iat.getTime(), // yenilenen token aynı eşleşmeye bağlı
     });
   });
 });

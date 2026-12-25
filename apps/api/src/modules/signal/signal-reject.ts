@@ -4,7 +4,10 @@
  * kaybolmaz). `reason` sabit koddur (istemci kodu kendi kataloğuna eşler); PII ve serbest metin içermez.
  */
 export const SIGNAL_REJECT_REASONS = [
-  /** Şemaya uymuyor (alan eksik/biçim hatalı, istemci `source` gönderdi …). */
+  /**
+   * Şemaya uymuyor (alan eksik/biçim hatalı, istemci `source` gönderdi …) ya da şemaya uyuyor ama saklanamıyor (H10:
+   * NUL karakteri, olmayan takvim anı; denetimde `DATA_INVALID`). İkisi de kalıcıdır, istemci aynı davranır.
+   */
   'SCHEMA_INVALID',
   /** Cihaz türü bu sinyali gönderemez (ör. telefondan OFF_BODY) veya kayıtsız cihaz (simülatör kapalı). */
   'UNSUPPORTED_SIGNAL',

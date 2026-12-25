@@ -55,8 +55,8 @@ paths:
               items: { $ref: '#/components/schemas/Signal' }
       description: |
         T-010 · D-01. Parti sırayla işlenir; her sinyal tek transaction'da signal.signal + event.outbox
-        (signal.received) olarak yazılır. idempotencyKey 24 saat tekildir (Redis; Redis yoksa veritabanı tekil
-        indeksi). 503 alan cihaz partiyi Retry-After sonrası aynen yeniden gönderir; önceden yazılanlar
+        (signal.received) olarak yazılır. idempotencyKey aynı cihaz (`deviceId`) için 24 saat tekildir (Redis; Redis
+        yoksa veritabanı); iki cihazın aynı anahtarı üretmesi birinin sinyalini tekrar saydırmaz. 503 alan cihaz partiyi Retry-After sonrası aynen yeniden gönderir; önceden yazılanlar
         `duplicates` sayılır.
         Sinyal başına kabul (D-01): şemaya uymayan, cihazın gönderemeyeceği veya token yetkisi dışındaki sinyal
         yalnız kendisi reddedilir ve 202 yanıtının `rejected` listesinde döner; partinin geri kalanı yazılır (SOS,
@@ -64,6 +64,10 @@ paths:
         biri yetki ise 403); Problem gövdesinde de `rejected` bulunur. Cihaz yalnız `rejected` içinde adı geçen
         sinyali kalıcı hata sayıp tampondan atar; açıklamasız 4xx'te alarm sinyalini (SOS, FALL, INACTIVITY,
         CANCEL, OK, CALLBACK_REQUEST) atmaz, geri çekilerek yeniden dener.
+        Yazım hatası da sinyal başınadır: şemaya uyduğu halde saklanamayan sinyal (ör. metinde NUL karakteri, olmayan
+        takvim anı) `SCHEMA_INVALID` ile reddedilir; olay açan sinyal (SOS, FALL, INACTIVITY, CALLBACK_REQUEST) bu
+        nedenle reddedilmez, bozuk parçası atılarak yazılır. Geçici hatada kalan sinyaller yine yazılır ve yanıt 503 olur.
+        BATTERY `value` 0–100 dışındaysa değer bilinmiyor sayılır (saklanmaz, bildirim üretmez); sinyal yazılır.
         T-015: her sinyal cihaz türünün adaptöründen geçer (deviceId → device.device.kind; kayıtsız → simülatör,
         üretimde kapalı). Cihazın gönderemeyeceği sinyal (ör. telefondan OFF_BODY) `UNSUPPORTED_SIGNAL` ile reddedilir.
         Sunucu sinyale `source: {kind, role}` ekler; istemci bu alanı gönderemez.
@@ -905,7 +909,8 @@ paths:
       summary: CPaaS geri çağrıları (Twilio uyumlu). E-05, T-050
       description: |
         Herkese açık; yalnız imzalı istek (X-Twilio-Signature: base64(HMAC-SHA1(token, CPAAS_WEBHOOK_BASE + yol +
-        sıralı parametreler))). Bozuk imza 403. kind: status (aranan bacak), dial (bağlantı sonucu; görüşme konferansa
+        sıralı parametreler))). Bozuk imza 403. Bütün imzalı webhook'larda hız sınırı (429) yalnız reddedilen istekleri
+        sayar; doğru imzalı bildirim sınıra takılmaz. kind: status (aranan bacak), dial (bağlantı sonucu; görüşme konferansa
         taşındıysa operatörü odaya alan TwiML), agent (operatör bacağı), recording (kayıt hazır → S3, sağlayıcıdan
         silinir; konferans kaydı ayrı nesne), announce (arananın duyduğu kayıt anonsu), party (konferansa eklenen yakın,
         T-051).
@@ -2442,7 +2447,10 @@ paths:
         (signal.signal + outbox, tek transaction) yazılır. Sır ortamdan `PARTNER_<KOD>_WEBHOOK_SECRET` (tanımsızsa 404);
         sahte ortak FAKE_PENDANT üretimde yalnız `PARTNER_FAKE_ENABLED=true` ile açılır.
         İmza: `X-Partner-Timestamp` (unix sn, ±300 sn), `X-Partner-Nonce` (teslim başına tek, 8–128 karakter),
-        `X-Partner-Signature: v1=<hex>` = HMAC-SHA256(sır, "<ts>.<nonce>.<ham gövde>"). Geçersiz / pencere dışı 401;
+        `X-Partner-Signature: v1=<hex>` = HMAC-SHA256(sır, "<ts>.<nonce>.<ham gövde>"). Geçersiz / pencere dışı 401
+        (`A-ERR-SIGNATURE` / `A-ERR-SIGNATURE-STALE`). Her yeniden denemede zaman damgası, nonce ve imza YENİLENİR, olay
+        kimliği (`id`) AYNI kalır: eski imzayla yeniden deneme 5 dakikadan sonra hep reddedilir ve içindeki SOS alınmaz.
+        İmzası doğru ama süresi geçmiş teslim denetime yazılır ve amire O-OEM-STALE gider (ortak ve saat başına bir);
         aynı nonce başarılı teslimden sonra 409 (hiçbir şey yazılmaz; gövde hatası 4xx veya 5xx nonce’u serbest
         bırakır). idempotencyKey üretici olay kimliğinden türetilir: aynı olay yeni teslimle gelirse `duplicates`.
         Sinyal başına ret (yalnız o
@@ -3047,15 +3055,15 @@ paths:
         yeni cihaz aynı kategorideki eskisinin yerine geçer (telefon telefonun; 4. saat en uzun süredir görülmeyenin):
         eskisi emekli olur, hesap sahibine F-DEVICE-REPLACED (24 saat içinde `POST
         /protected-persons/{id}/devices/{deviceId}/restore`), diğer üyelere F-DEVICE-REPLACED-MEMBER. Kişinin açık P1 / P2
-        olayı varken yerine geçme 409 `F-ERR-DEVICE-OPEN-EVENT` (kod tüketilmez; olay kapanınca yeniden denenir). Aynı kategoriden yer açılamıyorsa ya da ailenin kaldırdığı bir
-        cihaz geri dönüyorsa 409, `code` F-DEVICE-LIMIT (davet kodu tüketilmez) ve aileye F-DEVICE-LIMIT bildirimi.
+        olayı varken yerine geçme 409 `P-ERR-PAIR-OPEN-EVENT` (kod tüketilmez; olay kapanınca aynı kodla yeniden denenir).
+        Aynı kategoriden yer açılamıyorsa ya da ailenin kaldırdığı bir cihaz geri dönüyorsa 409, `code` F-DEVICE-LIMIT (davet kodu tüketilmez) ve aileye F-DEVICE-LIMIT bildirimi.
         deviceId istemcide üretilir (UUID, küçük harf) ve sinyallerde aynen kullanılır. Yanıt yolda kaybolursa aynı
         cihaz aynı kodla kodun süresi içinde yeniden dener ve 200 ile yeni token alır. Yanlış/süresi dolmuş/başka
         cihazın kullandığı kod 400; kayıtlı deviceId 409; aynı IP'den 15 dk'da 10 hatalı kod 429. Tüm
         IP'lerden 100 hatalı koddan sonra pencere sonuna kadar hatası olan IP 429 alır, diğerlerinden 15 sn'de bir deneme
         kabul edilir (429 alan istemci 15–30 sn sonra yeniden dener); amire O-ENROLL-LIMIT uyarısı gider.
-        İstemci 409'ları `code` ile ayırır: F-DEVICE-LIMIT → yaşlıya P-PAIR-LIMIT, F-ERR-DEVICE-OPEN-EVENT → `detail`
-        metni (ikisinde de yeni deviceId ile denemez); P-ERR-DEVICE-EXISTS veya kodsuz 409 → yeni deviceId ile bir kez daha.
+        İstemci 409'ları `code` ile ayırır: F-DEVICE-LIMIT → yaşlıya P-PAIR-LIMIT, P-ERR-PAIR-OPEN-EVENT → kendi
+        metni (`detail`) (ikisinde de yeni deviceId ile denemez); P-ERR-DEVICE-EXISTS veya kodsuz 409 → yeni deviceId ile bir kez daha.
       operationId: enrollDevice
       security: [] # davet kodu kimlik doğrular
       requestBody:
@@ -3285,7 +3293,8 @@ paths:
         Aynı kişinin etkin saati yeniden → 200 + yeni token; aile / yönetici tarafından kaldırılmış saat 409
         `P-ERR-WATCH-REMOVED` (yalnız aile `POST /devices/{id}/restore` ile yeniden ekler; sonra bu çağrı 200 + yeni
         token); başka kişinin cihazı 409 `P-ERR-DEVICE-EXISTS` (telefon yaşlıya P-SETUP-WATCH-OTHER gösterir, saat eşli
-        sayılmaz); telefon olmayan token 403.
+        sayılmaz); kişinin cihaz sınırı doluysa 409 `P-ERR-WATCH-LIMIT` (aileye F-DEVICE-LIMIT bildirimi; yer açılınca
+        yeniden denenir); telefon olmayan token 403.
       operationId: enrollCompanion
       security: [{ deviceToken: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
@@ -4134,8 +4143,8 @@ components:
       name: x-admin-token
       description: >-
         Yalnız geliştirme/test ve CI betikleri için paylaşılan yönetici anahtarı (ADMIN_TOKEN). Bearer gelirse yalnız
-        OIDC denenir. Üretimde (NODE_ENV=production) bu şema devre dışıdır: başlık yok sayılır (401 / 403) ve
-        ADMIN_TOKEN tanımlıysa API açılmaz (T-081 G-4); yönetici yalnız OIDC ADMIN (operatorToken, MFA).
+        OIDC denenir. NODE_ENV `development` ya da `test` değilse (üretim, staging, tanımsız) bu şema devre dışıdır:
+        başlık yok sayılır (401 / 403) ve ADMIN_TOKEN tanımlıysa API açılmaz (T-081 G-4); yönetici yalnız OIDC ADMIN (operatorToken, MFA).
     userToken:
       type: http
       scheme: bearer
@@ -5264,7 +5273,7 @@ components:
           enum:
             [SCHEMA_INVALID, UNSUPPORTED_SIGNAL, PERSON_MISMATCH, DEVICE_MISMATCH, DEVICE_NOT_BRIDGED, TOKEN_EXPIRED]
           description: |
-            SCHEMA_INVALID şemaya uymuyor; UNSUPPORTED_SIGNAL cihaz türü bu sinyali gönderemez / kayıtsız cihaz
+            SCHEMA_INVALID şemaya uymuyor ya da veritabanında saklanamıyor; UNSUPPORTED_SIGNAL cihaz türü bu sinyali gönderemez / kayıtsız cihaz
             (simülatör kapalı); PERSON_MISMATCH token'ın kişisi değil; DEVICE_MISMATCH token'ın cihazı değil ve
             köprü yapılamaz; DEVICE_NOT_BRIDGED köprülenen cihaz bu kişinin etkin saati değil (iptal/kayıtsız);
             TOKEN_EXPIRED token'ın süresi dolmuş ve sinyal alarm değil (alarm yazılır; token yenilenmeli).

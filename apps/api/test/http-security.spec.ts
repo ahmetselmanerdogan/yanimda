@@ -3,7 +3,7 @@ import RedisMock from 'ioredis-mock';
 import { lastValueFrom, of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { requestId, securityHeaders } from '../src/common/http-security';
+import { requestId, securityHeaders, trustProxyHops, trustProxyWarning } from '../src/common/http-security';
 import { ProblemFilter } from '../src/common/problem.filter';
 import { alarmBatch, RateLimiter, rateLimitInterceptor } from '../src/common/rate-limit';
 import { setSecurityEventSink } from '../src/common/security-events';
@@ -53,6 +53,21 @@ describe('Güvenlik başlıkları', () => {
     requestId(bad as never, r2 as never, next);
     expect(bad.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(r2.headers['x-request-id']).toBe(bad.id);
+  });
+});
+
+describe('TRUST_PROXY (H48, S-C-006)', () => {
+  it.each([undefined, '', '0', 'true', '-1', '1.5'])('üretimde %s → açılışta uyarı, vekile güvenilmez', (v) => {
+    const env = { NODE_ENV: 'production', TRUST_PROXY: v };
+    expect(trustProxyHops(env)).toBe(0);
+    expect(trustProxyWarning(env)).toMatch(/TRUST_PROXY/);
+  });
+  it('geçerli değerde ve geliştirmede uyarı yok', () => {
+    expect(trustProxyHops({ NODE_ENV: 'production', TRUST_PROXY: '1' })).toBe(1);
+    expect(trustProxyWarning({ NODE_ENV: 'production', TRUST_PROXY: '1' })).toBeNull();
+    expect(trustProxyWarning({ NODE_ENV: 'development' })).toBeNull();
+    expect(trustProxyWarning({ NODE_ENV: 'test', TRUST_PROXY: '0' })).toBeNull();
+    expect(trustProxyWarning({ NODE_ENV: 'development', TRUST_PROXY: 'true' })).toMatch(/TRUST_PROXY/); // yanlış yazım
   });
 });
 

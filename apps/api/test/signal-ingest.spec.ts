@@ -69,7 +69,7 @@ describe('POST /v1/signals → kalıcı kayıt', () => {
 
   it('T-100: API yazım sırasında ölmüş (Redis anahtarı "pending") → SOS yeniden denemede bekletilmez, bir kez yazılır', async () => {
     const s = sig('SOS');
-    await h.redis.set(`idem:${s.idempotencyKey}`, 'pending', 'EX', 60);
+    await h.redis.set(`idem:d:${s.deviceId}:${s.idempotencyKey}`, 'pending', 'EX', 60);
     expect(await h.signals.accept([s])).toMatchObject({ accepted: 1, duplicates: 0 });
     expect(await h.signals.accept([s])).toMatchObject({ accepted: 0, duplicates: 1 });
     // Eş zamanlı kopyalar: biri yazar, hiçbiri hata almaz.
@@ -216,7 +216,7 @@ describe('Idempotency', () => {
   it('anahtar 24 saat tutulur', async () => {
     const s = sig('HEARTBEAT');
     await h.signals.accept([s]);
-    const ttl = await h.redis.ttl(`idem:${s.idempotencyKey}`);
+    const ttl = await h.redis.ttl(`idem:d:${s.deviceId}:${s.idempotencyKey}`);
     expect(ttl).toBeGreaterThan(86400 - 5);
     expect(ttl).toBeLessThanOrEqual(86400);
   });
@@ -225,7 +225,7 @@ describe('Idempotency', () => {
     const s = sig('FALL');
     await h.pg.exec('ALTER TABLE event.outbox RENAME TO outbox_off');
     await expect(h.signals.accept([s])).rejects.toMatchObject({ status: 503 });
-    expect(await h.redis.get(`idem:${s.idempotencyKey}`)).toBeNull();
+    expect(await h.redis.get(`idem:d:${s.deviceId}:${s.idempotencyKey}`)).toBeNull();
     expect(await count('signal.signal')).toBe(0); // signal insert de geri alındı (tek transaction)
     await h.pg.exec('ALTER TABLE event.outbox_off RENAME TO outbox');
     expect(await h.signals.accept([s])).toEqual({ accepted: 1, duplicates: 0, rejected: [] });

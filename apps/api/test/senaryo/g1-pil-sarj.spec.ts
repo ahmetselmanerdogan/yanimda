@@ -39,6 +39,9 @@ describe('pil', () => {
     [10.5, UYARI],
     [10.4, UYARI],
     [101, YOK],
+    // Karar H39: aralık dışı değer bildirim üretmez (eskiden -1 "pil bitti" sayılıp aileye F-BAT-10 giderdi).
+    [-1, YOK],
+    [-5, YOK],
     [null, YOK],
     [undefined, YOK],
   ])('S-A-047: value=%s → kabul, %j', async (value, beklenen) => {
@@ -47,8 +50,8 @@ describe('pil', () => {
     expect(await pilBildirimleri()).toEqual(beklenen);
   });
 
-  // ÜRÜN HATASI: aralık dışı pil değeri doğrulanmadan device.battery_pct'e ve kapsama olgusuna yazılıyor.
-  it.fails.each([-1, 101, 250])('S-A-047: value=%s → cihazın bilinen pili 0–100 dışına çıkmaz', async (value) => {
+  // Karar H39: aralık dışı pil değeri alımda düşer; device.battery_pct'e ve kapsama olgusuna yazılmaz.
+  it.each([-1, 101, 250])('S-A-047: value=%s → cihazın bilinen pili 0–100 dışına çıkmaz', async (value) => {
     await d.gonder('saat', 'BATTERY', { value: 80 });
     await d.gonder('saat', 'BATTERY', { value });
     const pil = (await ozet()).batteryPct;
@@ -56,9 +59,8 @@ describe('pil', () => {
     expect(pil).toBeLessThanOrEqual(100);
   });
 
-  // ÜRÜN HATASI: tamsayı sütununa sığmayan değer partinin yazımını 503 ile keser; arkadaki SOS hiç kabul edilmez ve
-  // cihaz aynı partiyi sürekli yeniden dener.
-  it.fails('S-A-047: bozuk pil değeri (1e12) aynı partideki SOS’u engellemez', async () => {
+  // Karar H10: tek bozuk sinyal partinin kalanını durdurmaz (eskiden 503; arkadaki SOS hiç kabul edilmiyordu).
+  it('S-A-047: bozuk pil değeri (1e12) aynı partideki SOS’u engellemez', async () => {
     await d.parti(d.govde('saat', 'BATTERY', { value: 1e12 }), d.govde('saat', 'SOS')).catch(() => undefined);
     expect((await d.olay()).type).toBe('SOS');
   });

@@ -5,6 +5,7 @@ import { WebSocket } from 'ws';
 
 import { bus } from '../../src/common/bus';
 import { configureHttpSecurity } from '../../src/common/http-security';
+import { configureServerTimeouts } from '../../src/common/http-server';
 import { ProblemFilter } from '../../src/common/problem.filter';
 import { ChainController } from '../../src/modules/chain/chain.controller';
 import { ChainService } from '../../src/modules/chain/chain.service';
@@ -58,6 +59,7 @@ beforeAll(async () => {
   configureHttpSecurity(app, {});
   app.setGlobalPrefix('v1');
   app.useGlobalFilters(new ProblemFilter());
+  configureServerTimeouts(app.getHttpServer(), {}); // main.ts ile aynı: 5 sn boşta kapanan bağlantı ECONNRESET verir (S-B-001)
   await app.listen(0, '127.0.0.1');
   server = app.getHttpServer();
   base = `${await app.getUrl()}/v1`.replace('[::1]', '127.0.0.1');

@@ -5,6 +5,7 @@ import { NestFactory } from '@nestjs/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { configureHttpSecurity } from '../../src/common/http-security';
+import { configureServerTimeouts } from '../../src/common/http-server';
 import { ProblemFilter } from '../../src/common/problem.filter';
 import { BillingController } from '../../src/modules/billing/billing.controller';
 import { BillingService } from '../../src/modules/billing/billing.service';
@@ -513,6 +514,7 @@ describe('imza ve gövde', () => {
     const app = await NestFactory.create(App, { logger: false, rawBody: true, abortOnError: false });
     configureHttpSecurity(app, {});
     app.useGlobalFilters(new ProblemFilter());
+    configureServerTimeouts(app.getHttpServer(), {}); // main.ts ile aynı: 5 sn boşta kapanan bağlantı ECONNRESET verir (S-B-001)
     await app.listen(0, '127.0.0.1');
     const { port } = app.getHttpServer().address() as { port: number };
     const post = async (raw: string, headers: Record<string, string> = { 'x-fake-signature': signFake(raw) }) => {

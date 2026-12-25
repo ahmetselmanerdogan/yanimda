@@ -53,6 +53,19 @@ describe('ADMIN_TOKEN üretimde kapalı', () => {
     expect(() => assertAdminTokenPolicy({ NODE_ENV: 'production' })).not.toThrow();
     expect(() => assertAdminTokenPolicy({ NODE_ENV: 'test', ADMIN_TOKEN: 'abc' })).not.toThrow();
   });
+  // Denetçi: paylaşılan anahtar yalnız geliştirme ve testte geçerli; staging ya da NODE_ENV'i unutulmuş sunucu kapalı.
+  it.each([{ NODE_ENV: 'staging' }, { NODE_ENV: '' }, {}, { NODE_ENV: 'prod' }])(
+    'development / test dışındaki ortam (%o): kapalı; tanımlıysa API açılmaz',
+    (env) => {
+      expect(adminTokenEnabled({ ...env, ADMIN_TOKEN: 'x'.repeat(16) })).toBe(false);
+      expect(() => assertAdminTokenPolicy({ ...env, ADMIN_TOKEN: 'x'.repeat(16) })).toThrow(/ADMIN_TOKEN/);
+      expect(() => assertAdminTokenPolicy(env)).not.toThrow();
+    },
+  );
+  it('geliştirmede açılır', () => {
+    expect(adminTokenEnabled({ NODE_ENV: 'development', ADMIN_TOKEN: 'x'.repeat(16) })).toBe(true);
+    expect(() => assertAdminTokenPolicy({ NODE_ENV: 'development', ADMIN_TOKEN: 'abc' })).not.toThrow();
+  });
   it('hata mesajı sırrın değerini içermez', () => {
     const value = ['cok', 'gizli', 'deger'].join('-'); // sabit dize değil: gitleaks generic-api-key
     expect.assertions(1);

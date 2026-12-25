@@ -82,6 +82,8 @@ export interface DevicePrincipal {
   kind: string;
   /** T-103: token'ın süresi dolmuş, ek süre içinde — yalnız alarm sinyali ve token yenileme. */
   tokenExpired?: true;
+  /** H58: token'ın ait olduğu eşleşmenin anı (ms); yenilenen token aynı eşleşmeye bağlı kalır. */
+  enrolledAtMs?: number;
 }
 
 export interface EnrollRequest {
@@ -275,7 +277,7 @@ export class EnrollmentService {
     const result = await this.enrollTx(req, codeHash, now).catch(async (e: unknown) => {
       // T-085 (S1.7): kişi başına cihaz sınırı aşıldı → 409 F-DEVICE-LIMIT + aileye bildirim (kod tüketilmez).
       if (e instanceof DeviceLimitError && this.outbox)
-        await notifyDeviceLimit(this.outbox, e.protectedPersonId, now).catch((err: unknown) =>
+        await notifyDeviceLimit(this.db, this.outbox, e.protectedPersonId, now).catch((err: unknown) =>
           this.log.warn(`F-DEVICE-LIMIT yazılamadı: ${safeError(err)}`),
         );
       throw e;
@@ -289,7 +291,15 @@ export class EnrollmentService {
     this.log.log(`Cihaz kaydedildi: ${req.kind}${result.created ? '' : ' (yeniden deneme)'}`);
     return {
       created: result.created,
-      body: this.issueToken({ deviceId: req.deviceId, protectedPersonId: result.personId, kind: req.kind }, now),
+      body: this.issueToken(
+        {
+          deviceId: req.deviceId,
+          protectedPersonId: result.personId,
+          kind: req.kind,
+          enrolledAtMs: result.enrolledAt?.getTime(),
+        },
+        now,
+      ),
     };
   }
 
@@ -304,14 +314,19 @@ export class EnrollmentService {
         .for('update');
       if (!inv) return { error: 'code' as const };
       const [existing] = await tx
-        .select({ personId: device.protectedPersonId, revokedAt: device.revokedAt, replacedBy: device.replacedBy })
+        .select({
+          personId: device.protectedPersonId,
+          revokedAt: device.revokedAt,
+          replacedBy: device.replacedBy,
+          enrolledAt: device.enrolledAt,
+        })
         .from(device)
         .where(eq(device.id, req.deviceId));
 
       if (inv.usedAt) {
         // Yeniden deneme: aynı cihaz, aynı kod, kod süresi içinde → yeni token. Başka cihaz → yanlış kod.
         if (inv.usedByDeviceId === req.deviceId && existing && !existing.revokedAt)
-          return { created: false, personId: inv.protectedPersonId };
+          return { created: false, personId: inv.protectedPersonId, enrolledAt: existing.enrolledAt };
         return { error: 'code' as const };
       }
       if (existing && !existing.revokedAt) return { error: 'exists' as const };
@@ -325,7 +340,7 @@ export class EnrollmentService {
       // S-C-088: açık P1 / P2 olayda eski cihaz emekli edilmez (yanlış telefona girilen kod, alarm veren telefonun
       // token'ını düşürmesin). Kod tüketilmez: olay kapanınca aynı kodla yeniden denenir.
       if (replaced.length && (await hasOpenUrgentEvent(tx, inv.protectedPersonId)))
-        throw fail(ConflictException, 'F-ERR-DEVICE-OPEN-EVENT');
+        throw fail(ConflictException, 'P-ERR-PAIR-OPEN-EVENT');
 
       await tx.update(invite).set({ usedAt: now, usedByDeviceId: req.deviceId }).where(eq(invite.id, inv.id));
       const fields = {
@@ -342,7 +357,7 @@ export class EnrollmentService {
       };
       if (existing) {
         // Kaldırılmış cihaz yeni davetle yeniden eşleşir (aynı kurulum, aynı deviceId). enrolledAt yenilenir:
-        // iptalden önce verilmiş token'lar geçersiz kalır (authenticate: iat >= enrolledAt).
+        // iptalden önce verilmiş token'lar geçersiz kalır (authenticate: kayıt sürümü `er`).
         await tx
           .update(device)
           .set({ ...fields, ...FRESH_PAIRING })
@@ -361,7 +376,7 @@ export class EnrollmentService {
         { add: req.deviceId, remove: retired },
         now,
       );
-      return { created: true, personId: inv.protectedPersonId };
+      return { created: true, personId: inv.protectedPersonId, enrolledAt: now };
     });
   }
 
@@ -485,7 +500,7 @@ export class EnrollmentService {
   /** Cihaz token'ı üretir (kayıt, yenileme ve telefonun saat kaydı — CompanionService). */
   issueToken(p: DevicePrincipal, now: Date): TokenResponse {
     const { token, claims } = signDeviceToken(
-      { sub: p.deviceId, pp: p.protectedPersonId, kind: p.kind },
+      { sub: p.deviceId, pp: p.protectedPersonId, kind: p.kind, er: p.enrolledAtMs },
       this.secret,
       now,
     );
@@ -518,13 +533,17 @@ export class EnrollmentService {
       .from(device)
       .where(eq(device.id, claims.sub));
     if (!row || row.revokedAt || row.personId !== claims.pp) throw fail(UnauthorizedException, 'P-ERR-TOKEN-INVALID');
-    // Yeniden eşleşmeden önce verilmiş token (iptal edilmiş eşleşmeden kalma) geçersiz.
-    if (row.enrolledAt && claims.iat < Math.floor(row.enrolledAt.getTime() / 1000))
+    // Yeniden eşleşmeden önce verilmiş token (iptal edilmiş eşleşmeden kalma) geçersiz. Kayıt sürümü taşımayan eski
+    // token saniyeyle karşılaştırılır. Eşitlik değil "daha eski": yedekten dönen veritabanında enrolled_at token'dan eski
+    // kalabilir; o cihazın SOS'u reddedilmez.
+    const enrolled = row.enrolledAt?.getTime();
+    if (enrolled !== undefined && (claims.er ?? claims.iat * 1000 + 999) < enrolled)
       throw fail(UnauthorizedException, 'P-ERR-TOKEN-INVALID');
     return {
       deviceId: claims.sub,
       protectedPersonId: claims.pp,
       kind: row.kind,
+      ...(enrolled === undefined ? {} : { enrolledAtMs: enrolled }),
       ...(claims.exp <= Math.floor(now.getTime() / 1000) ? { tokenExpired: true as const } : {}),
     };
   }

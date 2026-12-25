@@ -182,20 +182,20 @@ describe('cihaz sınırı', () => {
     expect(await etkin()).toHaveLength(6);
   });
 
-  // Ürün hatası: device-limits.ts:106 tekilleştirme anahtarı kişinin gününe değil UTC gününe göre.
+  // Karar H59: "günde bir" kişinin yerel günüdür (eskiden UTC günü).
   const reddet = async (an: string) => {
     const now = new Date(an);
     const { code } = await d.enrollment.createInvite(p, now);
     expect(await sonuc(d.enrollment.enroll(govde(code), `ip-${an}`, now))).toBe('409:F-DEVICE-LIMIT');
   };
   const anahtar = async () => new Set((await bildirimler(u.h, 'F-DEVICE-LIMIT')).map((x) => x.key)).size;
-  it.fails('S-C-119: TR 23:59 ve 00:01 iki ayrı gün → iki bildirim', async () => {
+  it('S-C-119: TR 23:59 ve 00:01 iki ayrı gün → iki bildirim', async () => {
     await ekle(6, 'SIMULATOR', 'RING', 'C');
     await reddet('2026-12-01T20:59:00Z');
     await reddet('2026-12-01T21:01:00Z');
     expect(await anahtar()).toBe(2);
   });
-  it.fails('S-C-119: TR 02:59 ve 03:01 aynı gün → tek bildirim', async () => {
+  it('S-C-119: TR 02:59 ve 03:01 aynı gün → tek bildirim', async () => {
     await ekle(6, 'SIMULATOR', 'RING', 'C');
     await reddet('2026-12-01T23:59:00Z');
     await reddet('2026-12-02T00:01:00Z');
@@ -254,18 +254,17 @@ describe('kaldırma ve geri ekleme', () => {
   const yenidenKayit = async (farkSn: number) => {
     const T = new Date(Math.floor(Date.now() / SN) * SN);
     const c = await cihaz(d, p, 'WEAROS_WATCH', new Date(T.getTime() - 60 * SN));
-    const eski = d.enrollment.issueToken(
-      { deviceId: c.id, protectedPersonId: p, kind: 'WEAROS_WATCH' },
-      new Date(T.getTime() + 100),
-    ).token;
+    // Gerçek yol: kayıtlı token'la yenileme (elle kurulan principal eşleşme bilgisini taşımazdı).
+    const kimlik = await d.enrollment.authenticate(`Bearer ${c.token}`, T);
+    const eski = d.enrollment.refresh(kimlik, new Date(T.getTime() + 100)).token;
     await d.enrollment.revoke(c.id, new Date(T.getTime() + 300));
     const an = new Date(T.getTime() + 600 + farkSn * SN);
     const { code } = await d.enrollment.createInvite(p, an);
     await d.enrollment.enroll(govde(code, c.id), 'ip', an);
     return sonuc(d.enrollment.authenticate(`Bearer ${eski}`, new Date(an.getTime() + 2 * SN)));
   };
-  // Ürün hatası: enrollment.service.ts authenticate iat'i saniyeye yuvarlanmış enrolledAt ile karşılaştırır.
-  it.fails('S-C-086: yenilenen token aynı saniyedeki yeniden kayıttan sonra geçersiz', async () => {
+  // Karar H58: token eşleşmenin sürümünü (`er`) taşır; saniyeye yuvarlanmış iat'e güvenilmez.
+  it('S-C-086: yenilenen token aynı saniyedeki yeniden kayıttan sonra geçersiz', async () => {
     expect(await yenidenKayit(0)).toBe('401:P-ERR-TOKEN-INVALID');
   });
   it('S-C-086: yeniden kayıt 1 sn sonra → eski token 401', async () => {

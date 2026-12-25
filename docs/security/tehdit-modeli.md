@@ -113,7 +113,7 @@ flowchart LR
 | D2 | 2 | Hizmet engelleme / maliyet | Kayıt akışında SMS bombalama, test SOS ile arama maliyeti | Kayıt IP başına 10/sa, SMS kodu 5/sa, test SOS kişi başına 6/sa (ve 10 dk kuralı), davet 10/sa | — |
 | D3 | 5 | Hizmet engelleme | Redis / Postgres kesintisi | Outbox (olay kaybı 0), Postgres kapalıyken 503 + cihaz tamponu; kaos testleri CI'da | — |
 | E1 | 3 | **Yetki yükseltme** | OPERATOR'ün yönetim uçlarına erişmesi | Rol denetimi (`Roles`, `MANAGEMENT_ROLES`); 403 güvenlik olayı olarak loglanır | — |
-| E2 | — | Yetki yükseltme | `ADMIN_TOKEN` sızıntısı → tüm profiller | Üretimde yol kapalı: `NODE_ENV=production` iken başlık yok sayılır, `ADMIN_TOKEN` doluysa API açılmaz (`admin-token.guard.ts`, CI imaj adımı) | — (G-4 kapandı; betikler OIDC ADMIN hizmet hesabı) |
+| E2 | — | Yetki yükseltme | `ADMIN_TOKEN` sızıntısı → tüm profiller | Geliştirme / test dışında yol kapalı: `NODE_ENV` `development` ya da `test` değilse başlık yok sayılır, `ADMIN_TOKEN` doluysa API açılmaz (`admin-token.guard.ts`, CI imaj adımı) | — (G-4 kapandı; betikler OIDC ADMIN hizmet hesabı) |
 | I6 | 2 | Bilgi ifşası | Çalınan aile oturumuyla `GET /family/data-export` → tüm kişilerin verisi tek dosyada | Yeni yetki yok (yalnız aile uçlarının gösterdiği); tıbbi özet içeriği, tam numara, konum geçmişi yok; kullanıcı başına 5/sa; her indirme audit'te | Oturum süreleri (R-2, `risk-kabulleri.md`) |
 | T3 | 5 | Kurcalama / kayıp | Yanlış saklama ayarıyla (`*_RETENTION_DAYS=1`) erken veri silinmesi | Okuyan kodun penceresi taban: altı açılışı durdurur; DLQ / işlenmemiş outbox / audit hiç silinmez; tur özeti audit'te (`saklama.md`) | — |
 
