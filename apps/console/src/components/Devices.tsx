@@ -1,12 +1,12 @@
 import type { CoverageView, DevicePromptView, DeviceSummary } from '@yanimda/contracts';
 import { useCallback, useEffect, useState } from 'react';
 
-import { type Api, type DeviceCommandType, errorText, type EventRecord } from '../lib/api';
+import type { Api, DeviceCommandType, EventRecord } from '../lib/api';
 import {
   bodyCode,
   bodyIcon,
   categoryCode,
-  commandResultCode,
+  type CommandLine,
   deviceLabel,
   followUpReasonCode,
   gapReasonCode,
@@ -17,6 +17,7 @@ import {
   reasonCode,
   ringAllTargets,
   seenText,
+  sendCommands,
   stripOrder,
   voiceText,
 } from '../lib/devices';
@@ -40,7 +41,6 @@ export function DevicePanel({
   now,
   prompts,
   onSent,
-  onError,
 }: {
   api: Api;
   event: EventRecord;
@@ -51,12 +51,11 @@ export function DevicePanel({
   prompts?: DevicePromptView[];
   /** Komut gönderildi: olay ayrıntısı yenilensin (soru satırı). */
   onSent?(): void;
-  onError(message: string): void;
 }) {
   const personId = event.protectedPersonId;
   const [view, setView] = useState<CoverageView | null>(null);
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [lines, setLines] = useState<CommandLine[]>([]);
 
   const load = useCallback(
     () =>
@@ -75,21 +74,11 @@ export function DevicePanel({
 
   const send = async (targets: DeviceSummary[], type: DeviceCommandType) => {
     setBusy(true);
-    setNote(null);
-    try {
-      const lines: string[] = [];
-      for (const d of targets) {
-        const r = await api.deviceCommand(d.id, type, event.id);
-        lines.push(t(commandResultCode(r), { device: deviceLabel(d) }));
-      }
-      setNote(lines.join(' · '));
-      void load();
-      onSent?.();
-    } catch (e) {
-      onError(t('O-UI-ERROR', { detail: errorText(e) }));
-    } finally {
-      setBusy(false);
-    }
+    setLines([]);
+    setLines(await sendCommands(api, targets, type, event.id));
+    setBusy(false);
+    void load();
+    onSent?.();
   };
 
   const gap = event.type === 'COVERAGE_GAP' ? gapReasonCode(event.transitions) : null;
@@ -103,7 +92,7 @@ export function DevicePanel({
       prompts={prompts}
       mine={mine}
       busy={busy}
-      note={note}
+      lines={lines}
       gap={gap}
       followUp={followUp}
       onCommand={(targets, type) => void send(targets, type)}
@@ -120,13 +109,15 @@ export function DeviceStrip(p: {
   prompts?: DevicePromptView[];
   mine: boolean;
   busy: boolean;
-  note: string | null;
+  /** Son komutun sonucu, cihaz başına. */
+  lines?: CommandLine[];
   gap: string | null;
   /** S4.10 kronik boşluk takibinin nedeni (katalog kodu); yoksa null. */
   followUp?: string | null;
   onCommand(targets: DeviceSummary[], type: DeviceCommandType): void;
 }) {
-  const { view, event, now, mine, busy, note, gap } = p;
+  const { view, event, now, mine, busy, gap } = p;
+  const lines = p.lines ?? [];
   const location = locationLine(event.location, event.createdAt ?? new Date(now).toISOString(), now);
   const devices = stripOrder(view.devices);
   const labels = new Map(devices.map((d) => [d.id, deviceLabel(d)]));
@@ -172,10 +163,16 @@ export function DeviceStrip(p: {
           {t(p.followUp)}
         </p>
       )}
-      {note && (
-        <p className="muted small" role="status">
-          {note}
-        </p>
+      {lines.length > 0 && (
+        <div role="status" data-testid="command-lines">
+          <ul className="command-lines small">
+            {lines.map((l) => (
+              <li key={l.id} className={l.ok ? 'muted' : 'warn'}>
+                {l.text}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {devices.length === 0 ? (
         <p className="muted">{t('O-UI-DEV-NONE')}</p>

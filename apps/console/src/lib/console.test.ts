@@ -9,10 +9,21 @@ import { ApiError, type EventRecord, type QueueItem } from './api';
 import { t } from './i18n';
 import { commandFor, type KeyInput } from './keys';
 import { deadline112LeftSec, isDeviceStep, resultCode, systemReason } from './ladder';
-import { canTakeOver, keepSelection, newOffer, offerFor, queueReducer, stateLabel, waitingAlarms } from './queue';
+import {
+  canTakeOver,
+  heldBy,
+  keepSelection,
+  newOffer,
+  offerFor,
+  queueReducer,
+  stateLabel,
+  waitingAlarms,
+} from './queue';
 import { clock, slaOf } from './sla';
 import { viewportOf } from './viewport';
 
+/** Sunucu, yürütülen olayda her zaman kilit süresi verir; null, kilidin düştüğünü söyler (T-113). */
+const LOCK = '2027-01-01T00:00:00Z';
 const item = (id: string, priority: number, createdAt: string, state = 'OPERATOR_QUEUE'): QueueItem =>
   ({
     eventId: id,
@@ -42,7 +53,10 @@ describe('canlı kuyruk', () => {
     let s = queueReducer({ items: [] }, { type: 'snapshot', items: [a] });
     s = queueReducer(s, { type: 'upsert', item: b });
     expect(s.arrived?.eventId).toBe('b');
-    s = queueReducer(s, { type: 'upsert', item: { ...b, lockedBy: 'op', state: 'OPERATOR_ASSIGNED' } });
+    s = queueReducer(s, {
+      type: 'upsert',
+      item: { ...b, lockedBy: 'op', lockUntil: LOCK, state: 'OPERATOR_ASSIGNED' },
+    });
     expect(s.arrived).toBeUndefined();
     expect(s.items.find((i) => i.eventId === 'b')?.lockedBy).toBe('op');
     expect(queueReducer(s, { type: 'remove', eventId: 'b' }).items.map((i) => i.eventId)).toEqual(['a']);
@@ -51,9 +65,13 @@ describe('canlı kuyruk', () => {
     let s = queueReducer({ items: [] }, { type: 'snapshot', items: [a, { ...b, priority: 4, type: 'CALLBACK' }] });
     s = queueReducer(s, { type: 'upsert', item: { ...b, priority: 1, type: 'SOS' } });
     expect(s.arrived?.eventId).toBe('b'); // kuyruktaki P4 olay SOS'a yükseldi
-    s = queueReducer(s, { type: 'upsert', item: { ...b, state: 'CONTACT_CHAIN', lockedBy: 'op' } });
+    s = queueReducer(s, { type: 'upsert', item: { ...b, state: 'CONTACT_CHAIN', lockedBy: 'op', lockUntil: LOCK } });
     expect(s.arrived).toBeUndefined();
-    s = queueReducer(s, { type: 'upsert', item: { ...b, state: 'CONTACT_CHAIN', lockedBy: 'op' }, alarm: 'FALL' });
+    s = queueReducer(s, {
+      type: 'upsert',
+      item: { ...b, state: 'CONTACT_CHAIN', lockedBy: 'op', lockUntil: LOCK },
+      alarm: 'FALL',
+    });
     expect(s.arrived?.eventId).toBe('b');
     expect(s.alarm).toBe('FALL');
   });
@@ -77,7 +95,7 @@ describe('canlı kuyruk', () => {
     expect(s.arrived?.eventId).toBe('c'); // en acil yeni olay
     s = queueReducer(s, { type: 'snapshot', items: [a, b, c] });
     expect(s.arrived).toBeUndefined();
-    const taken = { ...b, state: 'OPERATOR_ASSIGNED', lockedBy: 'op' } as QueueItem;
+    const taken = { ...b, state: 'OPERATOR_ASSIGNED', lockedBy: 'op', lockUntil: LOCK } as QueueItem;
     s = queueReducer(s, { type: 'upsert', item: taken });
     expect(s.arrived).toBeUndefined();
     s = queueReducer(s, { type: 'upsert', item: b }); // kilit düştü, kuyruğa döndü
@@ -85,13 +103,19 @@ describe('canlı kuyruk', () => {
   });
   it('T-101 bekleyen alarm: sahipsiz P1/P2 üstlenilene kadar; P3, test ve başkasının olayı çalmaz; bana teklif çalar', () => {
     const now = Date.parse('2026-11-09T10:06:00Z');
-    const held = { ...c, state: 'CONTACT_CHAIN', lockedBy: 'op' } as QueueItem;
+    const held = { ...c, state: 'CONTACT_CHAIN', lockedBy: 'op', lockUntil: LOCK } as QueueItem;
     const ringing = (xs: QueueItem[], me: string, at: number) => waitingAlarms(xs, me, at)[0] ?? null;
     expect(ringing([held, b, a], 'me', now)?.eventId).toBe('b');
     expect(ringing([held], 'me', now)).toBeNull();
     expect(ringing([{ ...a, priority: 3 }], 'me', now)).toBeNull();
     expect(ringing([{ ...b, isTest: true }], 'me', now)).toBeNull();
-    const offer = { ...b, state: 'OPERATOR_ASSIGNED', lockedBy: 'me', offerUntil: '2026-11-09T10:06:10Z' } as QueueItem;
+    const offer = {
+      ...b,
+      state: 'OPERATOR_ASSIGNED',
+      lockedBy: 'me',
+      lockUntil: LOCK,
+      offerUntil: '2026-11-09T10:06:10Z',
+    } as QueueItem;
     expect(ringing([offer], 'me', now)?.eventId).toBe('b');
     expect(ringing([offer], 'diger', now)).toBeNull();
   });
@@ -135,6 +159,20 @@ describe('otomatik atama (0039)', () => {
     expect(newOffer([a, o], [a, { ...o, offerUntil: '2026-11-13T10:05:00Z' }], 'me')?.eventId).toBe('x');
     expect(newOffer([a], [a, offered('2026-11-13T10:00:15Z', 'other')], 'me')).toBeNull();
   });
+  it.each(['CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH'] as const)(
+    'T-113 teyitli olayın devri (%s): durum değişmez ama tekliftir; çalar, açılır, kabul edilmeden benim sayılmaz',
+    (state) => {
+      const lockUntil = '2026-11-13T10:01:30Z';
+      const before = { ...item('x', 1, '2026-11-13T09:59:00Z', state), lockedBy: 'opA', lockUntil };
+      const o = { ...offered('2026-11-13T10:00:15Z'), state, lockUntil } as QueueItem;
+      expect(offerFor(o, 'me', now)).toBe(true);
+      expect(newOffer([before], [o], 'me')?.eventId).toBe('x');
+      expect(waitingAlarms([o], 'me', now)).toHaveLength(1);
+      expect(heldBy([o], 'me', now)).toEqual([]); // kalp atışı kabul edilmemiş olayı tutmasın
+      expect(offerFor({ ...o, offerUntil: null }, 'me', now)).toBe(false);
+      expect(stateLabel(o, now)).toBe(`O-STATE-${state}`); // 112 arandığı rozette kalır; teklifi bant söyler
+    },
+  );
 });
 
 describe('SLA sayaçları', () => {

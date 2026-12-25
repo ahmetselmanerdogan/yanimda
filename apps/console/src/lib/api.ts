@@ -659,7 +659,9 @@ export function createApi(token: TokenSource, base: string = runtimeConfig().api
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
     if (!r.ok) throw await problemError(r);
-    return (r.status === 204 || r.status === 202 ? undefined : await r.json()) as T; // 202: gövdesiz
+    // Boş gövde (204, gövdesiz 202, Nest'in null dönüşü) undefined'dır; 202 gövde de taşıyabilir (cihaz komutu).
+    const text = await r.text();
+    return (text ? JSON.parse(text) : undefined) as T;
   }
   const ev = (id: string) => `/events/${encodeURIComponent(id)}`;
   const tc = (callId: string) => `/telephony/calls/${encodeURIComponent(callId)}`;
@@ -674,7 +676,7 @@ export function createApi(token: TokenSource, base: string = runtimeConfig().api
       req<EventWithChain>('POST', `${ev(id)}/chain/steps/${n}/result`, b),
     escalate: (id: string, reason: EscalateReason) => req<EventWithChain>('POST', `${ev(id)}/escalate-112`, { reason }),
     dispatchScript: (id: string) => req<DispatchScript>('GET', `${ev(id)}/script?kind=dispatch112`),
-    personCard: (id: string) => req<PersonCard | null>('GET', `${ev(id)}/person`),
+    personCard: async (id: string) => (await req<PersonCard | null | undefined>('GET', `${ev(id)}/person`)) ?? null,
     close: (
       id: string,
       outcome: CloseOutcome,

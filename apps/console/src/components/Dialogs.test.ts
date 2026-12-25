@@ -161,7 +161,7 @@ describe('kapanış', () => {
   describe('aileye yanlış özet önerilmez (seçilebilenler: close-rules.test)', () => {
     const facts: CloseFacts = { reached: false, okConfirmed: false, kinReached: false, dispatched: false };
     const none = { ...facts, notified112: false };
-    it('kimseye ulaşılmadıysa "yakınlarına haber verdik" seçili gelmez', () => {
+    it('kimseye ulaşılmadıysa "ulaşamadık" seçili gelmez', () => {
       expect(suggestedSummary('UNREACHABLE', none)).toBe('');
       expect(suggestedSummary('UNREACHABLE', { ...none, kinReached: true })).toBe('F-SUM-UNREACHABLE');
       expect(suggestedSummary('UNREACHABLE', { ...none, kinReached: true, notified112: true })).toBe('F-SUM-112');

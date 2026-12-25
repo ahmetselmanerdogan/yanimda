@@ -109,6 +109,18 @@ describe('eski API yanıtı', () => {
   });
 });
 
+describe('T-113 adımlar bitti', () => {
+  it.each([
+    ['CONTACT_CHAIN', 'O-UI-CHAIN-DONE'],
+    ['DISPATCH', 'O-UI-CHAIN-DONE-112'], // 112 süreci sürerken "olayı kapatın" denmez
+  ] as const)('%s → %s', (state, code) => {
+    const d = detail({}, [step(1, { result: 'REACHED' })]);
+    const html = render({ ...d, event: { ...d.event, state } });
+    for (const c of ['O-UI-CHAIN-DONE', 'O-UI-CHAIN-DONE-112'])
+      expect(html.includes(renderToStaticMarkup(createElement('i', null, t(c))).slice(3, -4)), c).toBe(c === code);
+  });
+});
+
 describe('adımdaki kişi ve notlar', () => {
   it('yakınlık, ad, anahtar, varış süresi; eksik olan atlanır', () => {
     const p = { name: 'Zeynep', relation: 'Kızı', hasKey: true, arrivalMin: 10 };

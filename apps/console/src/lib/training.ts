@@ -46,6 +46,8 @@ export const DRILL_CHAINS: Partial<Record<EventType, string[]>> = {
   INACTIVITY: ['CALL_WATCH', 'CALL_PHONE', 'CALL_CONTACT:1', 'CALL_NEIGHBOR', 'CALL_112'],
 };
 const PRIORITY: Partial<Record<EventType, number>> = { SOS: 1, FALL: 1, INACTIVITY: 2 };
+/** Eğitimde kilit düşmez: sunucudaki gibi bir süre gösterilir, kalp atışı gerekmez. */
+const LOCK_MS = 86_400_000;
 const CONTACTS = new Set<StepTarget>(['CONTACT', 'NEIGHBOR', 'KEY_HOLDER']);
 const OPEN: EventState[] = ['OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH'];
 
@@ -500,7 +502,7 @@ export class TrainingSim {
       createdAt: d.ev.createdAt,
       escalatedAt: d.ev.escalatedAt ?? null,
       lockedBy: d.ev.operatorId ?? null,
-      lockUntil: null,
+      lockUntil: d.ev.operatorId ? new Date(Date.now() + LOCK_MS).toISOString() : null,
       isTest: false,
       person: d.person,
     };

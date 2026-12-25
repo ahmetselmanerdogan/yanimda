@@ -126,6 +126,25 @@ h3 {
   grid-template-rows: 48px auto minmax(0, 1fr) 56px;
   grid-template-areas: 'top top top' 'banners banners banners' 'queue card person' 'phone phone phone';
 }
+/* pano öndeyken konsol arkada bağlı kalır (T-113) */
+.layout[hidden] {
+  display: none;
+}
+.behind {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-bottom: 2px solid var(--help);
+}
+.behind p {
+  margin: 0;
+}
 .topbar {
   grid-area: top;
   display: flex;
@@ -1458,6 +1477,11 @@ button.link {
 .gap-reason {
   margin: 8px 0 0;
   font-weight: 600;
+}
+.command-lines {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
 }
 .device-strip {
   list-style: none;

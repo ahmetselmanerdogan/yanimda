@@ -16,7 +16,7 @@ import { asksWithPerson, busyBefore112, canRetryBusy, canSayOk, isOutOfHours, pa
 import { action, t } from '../lib/i18n';
 import { isEditing, type Mode } from '../lib/keys';
 import { deadline112LeftSec, isDeviceStep, resultCode, systemReason } from '../lib/ladder';
-import { canTakeOver, isOffered, offerFor, stateLabel } from '../lib/queue';
+import { canTakeOver, offerFor, stateLabel } from '../lib/queue';
 import { clock, slaOf } from '../lib/sla';
 import { LocationRow, PersonBands, ReopenStep, RevealNumber, SubscriptionBadge, Timeline } from './CardFacts';
 import { ScriptPanel } from './Panels';
@@ -104,6 +104,7 @@ export function EventCard(p: EventCardProps) {
   const firstCalled = chain?.steps.find((s) => s.calledAt)?.calledAt;
   const sla = slaOf(item, ev, firstCalled, now);
   const state = ev?.state ?? item.state;
+  const label = stateLabel({ state, offerUntil: item.offerUntil }, now);
   const open = ['OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH'].includes(
     state,
   );
@@ -129,9 +130,7 @@ export function EventCard(p: EventCardProps) {
           {t(`O-TYPE-${item.type}`)}
           {item.isTest && <span className="badge-test">{t('O-UI-TEST')}</span>}
         </h1>
-        <span className={`state s-${isOffered({ state, offerUntil: item.offerUntil }, now) ? 'OFFERED' : state}`}>
-          {t(stateLabel({ state, offerUntil: item.offerUntil }, now))}
-        </span>
+        <span className={`state s-${label === 'O-UI-STATE-OFFERED' ? 'OFFERED' : state}`}>{t(label)}</span>
       </header>
 
       <PersonBands item={item} detail={detail} />
@@ -235,7 +234,9 @@ export function EventCard(p: EventCardProps) {
               />
             ))}
           </ol>
-          {chain.current === null && open && <p className="muted">{t('O-UI-CHAIN-DONE')}</p>}
+          {chain.current === null && open && (
+            <p className="muted">{t(state === 'DISPATCH' ? 'O-UI-CHAIN-DONE-112' : 'O-UI-CHAIN-DONE')}</p>
+          )}
         </section>
       )}
 
