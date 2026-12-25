@@ -246,9 +246,17 @@ test('hesabım: telefon doğrulanmadan ödeme → doğrulama adımı; hesabı ka
         verified = true;
         return r.fulfill({ json: { phoneVerified: true } });
       case 'terminate':
-        view.status = 'CANCELED';
-        view.closed = { reason: r.request().postDataJSON().reason, pending: false, purgeAt: new Date().toISOString() };
+        // OTHER: süren acil olayı bekleyen kapatma; DECEASED: hemen kapanır.
+        view.closed = {
+          reason: r.request().postDataJSON().reason,
+          pending: r.request().postDataJSON().reason === 'OTHER',
+          purgeAt: new Date().toISOString(),
+        };
+        if (r.request().postDataJSON().reason !== 'OTHER') view.status = 'CANCELED';
         return r.fulfill({ status: 204 });
+      case 'subscription/restart':
+        view.closed = null;
+        return r.fulfill({ json: view });
       default:
         return r.fulfill({
           json: { items: [{ id: 'm', role: 'MEMBER', relation: 'Oğlu', createdAt: view.trialEndsAt, isMe: false }] },
@@ -273,6 +281,14 @@ test('hesabım: telefon doğrulanmadan ödeme → doğrulama adımı; hesabı ka
   await expect(page.getByText(t('F-WEB-PHONE-OK'))).toBeVisible();
   await order.click();
   await expect(page.getByText('form', { exact: true })).toBeVisible();
+
+  await page.getByRole('radio', { name: t('F-WEB-CLOSE-OTHER') }).check();
+  await page.getByRole('button', { name: t('F-WEB-CLOSE'), exact: true }).click();
+  await expect(page.getByText(t('F-WEB-CLOSE-PENDING'))).toBeVisible();
+  await axe(page);
+  await page.getByRole('button', { name: t('F-WEB-CLOSE-UNDO') }).click();
+  await expect(page.getByText(t('F-WEB-CLOSE-UNDONE'))).toBeVisible();
+  await page.getByText(t('F-WEB-CLOSE'), { exact: true }).first().click();
 
   await page.getByRole('radio', { name: t('F-WEB-CLOSE-DECEASED') }).check();
   await page.getByRole('button', { name: t('F-WEB-CLOSE'), exact: true }).click();

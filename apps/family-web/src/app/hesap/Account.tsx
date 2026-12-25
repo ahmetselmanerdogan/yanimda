@@ -16,9 +16,11 @@ import {
   cancelNotice,
   cancelQuestion,
   closedLine,
+  closeUndoable,
   needsPayment,
   planLines,
   restartable,
+  restartHint,
   statusLine,
   type SubscriptionView,
 } from '@/lib/flow';
@@ -108,7 +110,7 @@ export function Account() {
     }
   }
 
-  /** İptali geri al ya da iptal edilmiş aboneliği yeniden başlat. */
+  /** İptali geri al, iptal edilmiş aboneliği yeniden başlat ya da bekleyen kapatmadan vazgeç. */
   async function resume(it: Item, action: 'undoCancel' | 'restart') {
     if (!token) return;
     setBusy(it.personId);
@@ -117,6 +119,8 @@ export function Account() {
     try {
       setSub(it.personId, await api[action](token, it.personId));
       if (action === 'undoCancel') setNotice({ code: 'F-CANCEL-UNDONE' });
+      else if (it.sub && closeUndoable(it.sub)) setNotice({ code: 'F-WEB-CLOSE-UNDONE' });
+      else if (it.sub?.closed) setNotice({ code: restartHint(it.sub) });
     } catch (e) {
       const r = accountError(e, 'other');
       if (r.relogin) setToken(null);
@@ -282,9 +286,16 @@ export function Account() {
                 </button>
               </div>
             )}
+            {it.owner && it.sub && closeUndoable(it.sub) && (
+              <div className="row">
+                <button type="button" disabled={busy === it.personId} onClick={() => void resume(it, 'restart')}>
+                  {t('F-WEB-CLOSE-UNDO')}
+                </button>
+              </div>
+            )}
             {it.owner && it.sub && restartable(it.sub) && (
               <>
-                <p>{t('F-WEB-RESTART-HINT')}</p>
+                <p>{t(restartHint(it.sub))}</p>
                 <div className="row">
                   <button type="button" disabled={busy === it.personId} onClick={() => void resume(it, 'restart')}>
                     {t('F-WEB-RESTART')}

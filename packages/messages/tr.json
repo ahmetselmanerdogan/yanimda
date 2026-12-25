@@ -2578,6 +2578,10 @@
     "channel": "family",
     "text": "Kişi, adres ve aranacak kişiler korunur. Koruma ödeme tamamlanınca açılır."
   },
+  "F-WEB-RESTART-HINT-CLOSED": {
+    "channel": "family",
+    "text": "Kişi, adres, aranacak kişiler ve düzenli arama ayarları korunur. Saatin bağlantısı kesildi: koruma, ödemeyi tamamlayıp saati uygulamadan yeniden eşleştirince açılır."
+  },
   "F-WEB-PLAN-AMOUNT": {
     "channel": "family",
     "text": "Paket: {plan}, {amount}"
@@ -2625,6 +2629,14 @@
   "F-WEB-CLOSE-PENDING": {
     "channel": "family",
     "text": "Hesap, süren acil durum kapanınca kapatılacak."
+  },
+  "F-WEB-CLOSE-UNDO": {
+    "channel": "family",
+    "text": "Kapatmaktan vazgeç"
+  },
+  "F-WEB-CLOSE-UNDONE": {
+    "channel": "family",
+    "text": "Hesap kapatılmayacak. Abonelik sürüyor."
   },
   "F-WEB-COMPLETE-PAYMENT": {
     "channel": "family",

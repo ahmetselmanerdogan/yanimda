@@ -189,6 +189,11 @@ export const cancellable = (v: Actionable) => !v.closed && !v.cancelAt && v.stat
 export const restartable = (v: Actionable) =>
   v.status === 'CANCELED' && (!v.closed || (!v.closed.pending && v.closed.reason !== 'DECEASED'));
 
+/** Kapatma isteği süren acil olayı bekliyor: henüz hiçbir şey kapanmadı, istekten vazgeçilebilir. */
+export const closeUndoable = (v: Actionable) => !!v.closed?.pending && v.status !== 'CANCELED';
+/** "Yeniden başlat" açıklaması: kapatılmış hesapta saatin bağlantısı kesilmiştir. */
+export const restartHint = (v: Actionable) => (v.closed ? 'F-WEB-RESTART-HINT-CLOSED' : 'F-WEB-RESTART-HINT');
+
 /** İptalden önce sorulacak soru: ödenmiş dönem varsa koruma o güne kadar sürer. */
 export function cancelQuestion(v: Pick<SubscriptionView, 'status' | 'renewsAt'>): {
   code: string;

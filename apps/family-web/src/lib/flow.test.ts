@@ -7,12 +7,14 @@ import {
   cancelNotice,
   cancelQuestion,
   closedLine,
+  closeUndoable,
   errorCode,
   formatPrice,
   needsPayment,
   normalizePhone,
   planLines,
   restartable,
+  restartHint,
   statusLine,
   type SubscriptionView,
   validateAccount,
@@ -133,6 +135,17 @@ describe('kayıt akışı yardımcıları', () => {
     expect(restartable(view({ status: 'CANCELED', closed }))).toBe(true);
     expect(restartable(view({ status: 'CANCELED', closed: { ...closed, pending: true } }))).toBe(false);
     expect(restartable(view({ status: 'CANCELED', closed: { ...closed, reason: 'DECEASED' } }))).toBe(false);
+  });
+
+  it('kapatmaktan vazgeçme yalnız istek beklerken; kapatılmış hesapta saat yeniden eşleştirilir', () => {
+    const closed = { reason: 'OTHER', pending: true, purgeAt: '2026-12-20T09:00:00Z' } as const;
+    expect(closeUndoable(view({ closed }))).toBe(true);
+    expect(closeUndoable(view({ closed: null }))).toBe(false);
+    expect(closeUndoable(view({ status: 'CANCELED', closed: { ...closed, pending: false } }))).toBe(false);
+    expect(restartHint(view({ status: 'CANCELED' }))).toBe('F-WEB-RESTART-HINT');
+    expect(restartHint(view({ status: 'CANCELED', closed: { ...closed, pending: false } }))).toBe(
+      'F-WEB-RESTART-HINT-CLOSED',
+    );
   });
 
   it('iptal sorusu ve bildirimi: ödenmiş dönemde koruma sonuna kadar sürer, denemede hemen kapanır', () => {
