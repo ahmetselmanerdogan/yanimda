@@ -24,6 +24,20 @@ export const AUTH_STATE = 'test-results/.auth/operator.json';
  * yalnız "Giriş yap" ile döner. Oturum yoksa kullanıcı adı/parola ve OTP girilir (aynı OTP iki kez kullanılamaz).
  */
 export async function login(page: Page, username = 'operator1') {
+  await signIn(page, username);
+  await passSoundCheck(page);
+}
+
+/** T-108 vardiya başı hoparlör testi: alarm çalınır, "Evet, duydum" denir (oturumda bir kez). */
+async function passSoundCheck(page: Page) {
+  const dialog = page.getByRole('dialog', { name: 'Alarm sesini duydunuz mu?' });
+  if (!(await dialog.isVisible())) return;
+  await dialog.getByRole('button', { name: 'Alarm sesini çal' }).click();
+  await dialog.getByRole('button', { name: 'Evet, duydum' }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+async function signIn(page: Page, username: string) {
   await page.goto('/');
   await page.getByRole('button', { name: 'Giriş yap' }).click();
   const form = page.locator('#username');

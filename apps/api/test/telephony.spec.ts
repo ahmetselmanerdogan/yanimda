@@ -11,6 +11,7 @@ import { MemoryRecordingStore, S3RecordingStore } from '../src/modules/telephony
 import { CpaasWebhookController } from '../src/modules/telephony/telephony.controller';
 import {
   mapStatus,
+  providerErrorOf,
   suggestionFor,
   TelephonyService,
   type WebhookKind,
@@ -117,10 +118,22 @@ describe('durum → öneri', () => {
     ['completed', false, 'NO_ANSWER'],
     ['busy', false, 'BUSY'],
     ['no-answer', false, 'NO_ANSWER'],
-    ['failed', false, 'WRONG_NUMBER'],
+    ['failed', false, 'NO_ANSWER'], // T-113 (S-B-044): kapalı telefon ya da ağ hatası da "failed" gelir
     ['canceled', false, null],
     ['ringing', false, null],
   ] as const)('%s (açıldı=%s) → %s', (s, a, r) => expect(suggestionFor(s, a)).toBe(r));
+  it.each([
+    [{ ErrorCode: '21211' }, '21211', 'WRONG_NUMBER'],
+    [{ DialSipResponseCode: '404' }, 'sip:404', 'WRONG_NUMBER'],
+    [{ ErrorCode: '31005', SipResponseCode: '404' }, 'sip:404', 'WRONG_NUMBER'],
+    [{ SipResponseCode: '480' }, 'sip:480', 'NO_ANSWER'],
+    [{ ErrorCode: '21214' }, '21214', 'NO_ANSWER'],
+    [{ ErrorCode: '+905550000001 geçersiz' }, null, 'NO_ANSWER'],
+    [{}, null, 'NO_ANSWER'],
+  ])('T-113: failed + %j → kod %s, öneri %s', (p, code, suggestion) => {
+    expect(providerErrorOf(p as Record<string, string>)).toBe(code);
+    expect(suggestionFor('failed', false, code)).toBe(suggestion);
+  });
   it('Twilio durumları eşlenir', () => {
     expect(['initiated', 'ringing', 'answered', 'in-progress', 'x'].map(mapStatus)).toEqual([
       'queued',
@@ -167,18 +180,18 @@ describe('sahte CPaaS ile tam akış', () => {
     );
   });
 
-  it('meşgul / cevap yok / hatalı numara adım sonucunu önerir; kayıt yok', async () => {
+  it('meşgul / cevap yok / arama başarısız adım sonucunu önerir; kayıt yok', async () => {
     await tel.setContacts(PERSON, [
       { role: 'WATCH', phone: '+905550000001' }, // 1 → meşgul
       { role: 'ELDER', phone: '+905550000000' }, // 0 → cevap yok
-      { role: 'CONTACT', priority: 1, phone: '+905550000009' }, // 9 → hatalı
+      { role: 'CONTACT', priority: 1, phone: '+905550000009' }, // 9 → failed
     ]);
     const id = await claimed();
     for (const [n, expected] of [
       [1, 'BUSY'],
       [2, 'NO_ANSWER'],
       [3, 'BUSY'], // T-087 en iyi cihaza yeniden: cihaz kaydı yok → saat numarası
-      [4, 'WRONG_NUMBER'],
+      [4, 'NO_ANSWER'],
     ] as const) {
       await chain.call(id, n, 'op-1');
       await fake.settled;
@@ -186,6 +199,19 @@ describe('sahte CPaaS ile tam akış', () => {
       await chain.stepResult(id, n, 'op-1', { result: expected }); // operatör onaylar
     }
     expect(store.objects.size).toBe(0);
+  });
+
+  it('T-113: hata kodu ikinci webhook ile gelse de satıra yazılır ve öneriyi düzeltir; kod yoksa "cevap yok"', async () => {
+    fake = new FakeProvider({ stepMs: 1, talkMs: 1, transport: async () => undefined });
+    const quiet = new TelephonyService(h.db, h.outbox, fake, null, ENV);
+    const ch = new ChainService(h.db, h.events(new InMemoryTimers()), loadProcedures(), quiet);
+    const id = await claimed();
+    const { calls } = await ch.call(id, 1, 'op-1');
+    const last = async () => (await callsOf(id)).at(-1);
+    await quiet.webhook('status', calls[0]!.id, { CallSid: 'leg', CallStatus: 'failed' });
+    expect(await last()).toMatchObject({ status: 'failed', suggestedResult: 'NO_ANSWER', error: null });
+    await quiet.webhook('dial', calls[0]!.id, { DialCallStatus: 'failed', DialSipResponseCode: '404' });
+    expect(await last()).toMatchObject({ status: 'failed', suggestedResult: 'WRONG_NUMBER', error: 'sip:404' });
   });
 
   it('süren aramada tekrar "Ara" yeni arama açmaz; bittikten sonra yeniden aranabilir', async () => {
@@ -207,6 +233,126 @@ describe('sahte CPaaS ile tam akış', () => {
     await chain.call(id, 1, 'op-1');
     await slow.settled;
     expect((await callsOf(id)).map((c) => c.status)).toEqual(['completed', 'completed']);
+  });
+
+  it('T-105: süren araması olan operatör başka adımı ya da başka olayı arayamaz; sonuç yazılınca arar', async () => {
+    const id = await claimed();
+    // Sağlayıcı araması hiç bitmez (webhook gelmez): satır "canlı" kalır.
+    const stuck = new FakeProvider({ stepMs: 1, talkMs: 1, transport: async () => undefined });
+    tel = new TelephonyService(h.db, h.outbox, stuck, store, ENV);
+    chain = new ChainService(h.db, h.events(new InMemoryTimers()), loadProcedures(), tel);
+    await chain.call(id, 1, 'op-1');
+    await stuck.settled;
+    await tel.setContacts('pp-diger', [{ role: 'WATCH', phone: '+905550000006' }]);
+    const other = await claimed('pp-diger');
+    await expect(chain.call(other, 1, 'op-1')).rejects.toMatchObject({ status: 409 });
+    expect(await callsOf(other)).toEqual([]);
+    // "Cevap yok" yazıldı: geç kalan durum bildirimi sıradaki aramayı bekletmez.
+    await chain.stepResult(id, 1, 'op-1', { result: 'NO_ANSWER' });
+    expect((await chain.call(id, 2, 'op-1')).calls).toHaveLength(2);
+    await stuck.settled;
+  });
+
+  describe("T-105: webhook'u kaybolmuş arama operatörü kilitlemez", () => {
+    /** 1. adımda görüşme bağlandı, `completed` bildirimi hiç gelmedi: satır "in-progress" kalır. */
+    const lost = async () => {
+      const id = await claimed();
+      const silent = new FakeProvider({ stepMs: 1, talkMs: 1, transport: async () => undefined });
+      tel = new TelephonyService(h.db, h.outbox, silent, store, ENV);
+      chain = new ChainService(h.db, h.events(new InMemoryTimers()), loadProcedures(), tel);
+      await chain.call(id, 1, 'op-1');
+      await silent.settled;
+      const [c] = await callsOf(id);
+      await tel.webhook('status', c!.id, { CallSid: 'CA-leg', CallStatus: 'in-progress' });
+      await tel.setContacts('pp-diger', [{ role: 'WATCH', phone: '+905550000006' }]);
+      return { id, callId: c!.id, other: await claimed('pp-diger') };
+    };
+    const calls = async (id: string) => (await chain.call(id, 1, 'op-1')).calls;
+
+    it.each([{ result: 'REACHED' }, { result: 'SILENT' }])(
+      'adımına $result yazılmış arama engel sayılmaz',
+      async (body) => {
+        const { id, other } = await lost();
+        await expect(chain.call(other, 1, 'op-1')).rejects.toMatchObject({ status: 409 });
+        await chain.stepResult(id, 1, 'op-1', body);
+        expect(await calls(other)).toHaveLength(1);
+      },
+    );
+
+    it.each([
+      ['kapanmış', "state = 'CLOSED'"],
+      ['başka operatöre geçmiş', "operator_id = 'op-2'"],
+    ])('olayı %s arama engel sayılmaz', async (_, set) => {
+      const { id, other } = await lost();
+      await h.pg.query(`UPDATE event.event SET ${set} WHERE id = $1`, [id]);
+      expect(await calls(other)).toHaveLength(1);
+    });
+
+    it('sonuç yazılmasa da 15 dakikadan eski görüşme engel sayılmaz', async () => {
+      const { callId, other } = await lost();
+      const age = (min: number) =>
+        h.pg.query('UPDATE telephony.call SET created_at = now() - make_interval(mins => $2) WHERE id = $1', [
+          callId,
+          min,
+        ]);
+      await age(14);
+      await expect(chain.call(other, 1, 'op-1')).rejects.toMatchObject({ status: 409 });
+      await age(16);
+      expect(await calls(other)).toHaveLength(1);
+    });
+
+    it('"Kapat" satırı hemen bitirir; geç gelen bildirim yalnız süreyi tamamlar', async () => {
+      const { id, callId, other } = await lost();
+      expect(await tel.hangup(callId, 'op-1')).toMatchObject({ status: 'completed', suggestedResult: 'REACHED' });
+      expect(await calls(other)).toHaveLength(1);
+      await tel.webhook('status', callId, { CallStatus: 'completed', CallDuration: '42' });
+      expect((await callsOf(id))[0]).toMatchObject({ status: 'completed', durationSec: 42 });
+      await tel.webhook('status', callId, { CallStatus: 'completed', CallDuration: '99' });
+      expect((await callsOf(id))[0]!.durationSec).toBe(42);
+    });
+
+    it('sağlayıcıda çoktan bitmiş arama (HTTP 400/404) da kapanır; başka hatada satır sürer', async () => {
+      const { callId } = await lost();
+      const down = (msg: string) => {
+        tel.provider!.hangup = () => Promise.reject(new Error(msg));
+      };
+      down('Twilio HTTP 503');
+      await expect(tel.hangup(callId, 'op-1')).rejects.toMatchObject({ status: 502 });
+      down('Twilio HTTP 400');
+      expect((await tel.hangup(callId, 'op-1')).status).toBe('completed');
+    });
+
+    it('geri açılan adım eski aramaya takılmaz: yeniden aranır', async () => {
+      const { id, callId } = await lost();
+      await chain.stepResult(id, 1, 'op-1', { result: 'SKIPPED', reason: 'yanlış tuş' });
+      await chain.reopen(id, 1, 'op-1', { reason: 'saat geri geldi' });
+      const list = (await chain.call(id, 1, 'op-1')).calls;
+      expect(list).toHaveLength(2);
+      expect(list.find((c) => c.id === callId)).toMatchObject({ status: 'failed', error: 'stale' });
+    });
+  });
+
+  it('T-105 numarayı göster: yalnız yürüten operatöre, gerekçeyle; 112 adımında kişinin numarası; denetimde numara yok', async () => {
+    const id = await claimed();
+    const show = (n: number, body: unknown, op = 'op-1') => chain.revealNumber(id, n, op, body);
+    await expect(show(4, {})).rejects.toMatchObject({ status: 400 });
+    await expect(show(4, { reason: 'MERAK' })).rejects.toMatchObject({ status: 400 });
+    await expect(show(4, { reason: 'CPAAS_DOWN' }, 'op-2')).rejects.toMatchObject({ status: 409 });
+    expect(await show(4, { reason: 'CPAAS_DOWN' })).toEqual({ number: NUM.contact1, expiresInSec: 60 });
+    expect(await show(1, { reason: 'CALL_FAILED' })).toMatchObject({ number: NUM.watch });
+    expect(await show(6, { reason: 'OTHER', note: '112 hattı istedi' }).catch((e) => e.status)).toBe(409); // anahtar sahibi yok
+    const r = await chain.escalate112(id, 'op-1', { reason: 'UNREACHABLE' });
+    const n112 = r.chain!.current!;
+    expect(await show(n112, { reason: 'ASKED_BY_112', note: 'geri arayacaklar' })).toMatchObject({ number: NUM.elder });
+    expect((await chain.get(id, 'op-1')).chain!.steps.at(-1)!.note).toBe('geri arayacaklar');
+    const audit = await h.rows<{ data: unknown }>(
+      "SELECT data FROM audit.log WHERE action = 'contact.number_revealed' ORDER BY id",
+    );
+    expect(audit.map((a) => a.data)).toEqual([
+      { n: 4, kind: 'CALL_CONTACT', reason: 'CPAAS_DOWN' },
+      { n: 1, kind: 'CALL_WATCH', reason: 'CALL_FAILED' },
+      { n: n112, kind: 'CALL_112', reason: 'ASKED_BY_112', note: true },
+    ]);
   });
 
   it('webhook sırası bozuk gelirse durum geri gitmez; bilinmeyen arama sessizce yok sayılır', async () => {

@@ -1,11 +1,12 @@
 import { ForbiddenException, Inject, Injectable } from '@nestjs/common';
 import type { DataExport, DataExportPerson, DataExportWithheld, EventState, EventType } from '@yanimda/contracts';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, or } from 'drizzle-orm';
 
 import { fail } from '../../common/catalog-error';
 import { DB, type Db } from '../../db/client';
 import {
   auditLog,
+  consent,
   dailySummary,
   device,
   event,
@@ -34,6 +35,11 @@ const WITHHELD: DataExportWithheld[] = [
   'LOCATION_HISTORY',
 ];
 
+/** Operatörün aileye bıraktığı kapanış özeti (aile olay ekranında da görünür). */
+const summaryOf = (v: unknown) => {
+  const s = v as { code?: string; note?: string | null } | null;
+  return s?.code ? { code: s.code, note: s.note ?? null } : null;
+};
 const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
 
 /**
@@ -42,7 +48,8 @@ const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
  * aile uçlarından (profil, üyeler, rehber, cihazlar, olaylar, günlük özet, abonelik) zaten okuyabildiğinin toplamıdır.
  * Bu yüzden tıbbi özet içeriği verilmez (CLAUDE.md: sağlık verisi yalnız olay anında, olayı yürüten operatöre
  * çözülür; aile ucu da yalnız var/yok + rıza zamanı döner), rehberde numaranın son 2 hanesi, olayda konum / operatör /
- * not yoktur. Bilerek verilmeyenler `withheld` kodlarıyla listelenir (docs/security/saklama.md "Dışa aktarma").
+ * operatör notu / durum soruları yoktur (aileye bırakılan kapanış özeti vardır).
+ * Bilerek verilmeyenler `withheld` kodlarıyla listelenir (docs/security/saklama.md "Dışa aktarma").
  * Her indirme audit.log'a yazılır: yalnız hesap ve kişi kimlikleri + sayılar.
  */
 @Injectable()
@@ -183,6 +190,12 @@ export class DataExportService {
       .from(vendorLink)
       .where(eq(vendorLink.protectedPersonId, id))
       .orderBy(asc(vendorLink.createdAt));
+    // Kendi onayları ve kişinin cihaz izinleri; başka aile üyesinin kaydı verilmez.
+    const records = await this.db
+      .select()
+      .from(consent)
+      .where(and(eq(consent.personId, id), or(eq(consent.subjectId, actor.id ?? ''), eq(consent.subjectKind, 'ELDER'))))
+      .orderBy(asc(consent.at));
 
     return {
       profile,
@@ -212,6 +225,7 @@ export class DataExportService {
         createdAt: e.createdAt.toISOString(),
         closedAt: iso(e.closedAt),
         outcome: e.confirmedOutcome,
+        familySummary: summaryOf(e.familySummary),
       })),
       dailySummaries: days.map((s) => ({
         day: String(s.day).slice(0, 10),
@@ -233,6 +247,14 @@ export class DataExportService {
       consents: {
         kvkk: subs.map((s) => ({ noticeVersion: s.kvkkNoticeVersion, explicitConsentAt: iso(s.explicitConsentAt) })),
         medicalConsentAt: iso(med?.consentAt),
+        records: records.map((c) => ({
+          subjectKind: c.subjectKind,
+          purpose: c.purpose,
+          textVersion: c.textVersion,
+          accepted: c.accepted,
+          channel: c.channel,
+          at: c.at.toISOString(),
+        })),
         vendorLinks: links.map((l) => ({
           partner: l.partner,
           dataRegion: l.dataRegion,

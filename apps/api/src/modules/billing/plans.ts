@@ -1,7 +1,8 @@
 /**
  * T-060 paketler. Fiyatın kendisi sağlayıcı panosundadır (Stripe Price / iyzico fiyat planı); burada web'de
  * gösterilecek tutar ve sağlayıcı referansının ortam değişkeni adı durur.
- * YER TUTUCU: tutarlar ürün/finans onayı bekliyor (yanıtta `placeholder: true`).
+ * YER TUTUCU: tutarlar ürün/finans onayı bekliyor (`placeholder: true`). Üretimde yer tutucu paket varken yeni kayıt
+ * kapalıdır (launch-gate.ts); fiyat kesinleşince tutarla birlikte `placeholder: false` yapılır.
  */
 export type Country = 'TR' | 'US';
 export const COUNTRIES: readonly Country[] = ['TR', 'US'];
@@ -12,6 +13,8 @@ export interface Plan {
   /** Katalog kodu (paket adı, web). */
   nameCode: string;
   prices: Record<Country, { currency: string; amountMinor: number }>;
+  /** Tutar onaylı değil. */
+  placeholder: boolean;
 }
 
 export const PLANS: readonly Plan[] = [
@@ -20,12 +23,14 @@ export const PLANS: readonly Plan[] = [
     interval: 'month',
     nameCode: 'F-WEB-PLAN-STANDARD',
     prices: { TR: { currency: 'TRY', amountMinor: 39_900 }, US: { currency: 'USD', amountMinor: 2_900 } },
+    placeholder: true,
   },
   {
     code: 'STANDARD_YEARLY',
     interval: 'year',
     nameCode: 'F-WEB-PLAN-STANDARD_YEARLY',
     prices: { TR: { currency: 'TRY', amountMinor: 399_000 }, US: { currency: 'USD', amountMinor: 29_000 } },
+    placeholder: true,
   },
 ];
 
@@ -49,6 +54,40 @@ export function publicPlans(country: Country) {
     nameCode: p.nameCode,
     currency: p.prices[country].currency,
     amountMinor: p.prices[country].amountMinor,
-    placeholder: true,
+    placeholder: p.placeholder,
   }));
 }
+
+/** Bir dönem sonrası (takvim ayı / yılı; 31 Ocak + 1 ay = 28 Şubat). */
+export function addInterval(at: Date, interval: Plan['interval'], n = 1): Date {
+  const d = new Date(at);
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + (interval === 'year' ? 12 : 1) * n);
+  const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
+  d.setUTCDate(Math.min(day, last));
+  return d;
+}
+
+/** Ödenmiş dönemin kalan kısmının tutarı (kuruş / sent, aşağı yuvarlanır). Yalnız bilgi: iade yapmaz. */
+export function refundMinor(
+  sub: { plan: string; countryCode: string; renewsAt: Date | null },
+  at: Date,
+): number | null {
+  const plan = planOf(sub.plan);
+  if (!plan || !isCountry(sub.countryCode) || !sub.renewsAt || sub.renewsAt <= at) return null;
+  const start = addInterval(sub.renewsAt, plan.interval, -1);
+  const left =
+    (sub.renewsAt.getTime() - Math.max(at.getTime(), start.getTime())) / (sub.renewsAt.getTime() - start.getTime());
+  return Math.floor(plan.prices[sub.countryCode].amountMinor * left);
+}
+
+const LOCALE = 'tr-TR';
+export function amountText(planCode: string, country: string): string {
+  const plan = planOf(planCode);
+  if (!plan || !isCountry(country)) return '';
+  const p = plan.prices[country];
+  return new Intl.NumberFormat(LOCALE, { style: 'currency', currency: p.currency }).format(p.amountMinor / 100);
+}
+export const dateText = (d: Date, timeZone = 'Europe/Istanbul') =>
+  new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'long', year: 'numeric', timeZone }).format(d);

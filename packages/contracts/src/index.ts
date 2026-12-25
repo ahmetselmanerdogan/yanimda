@@ -68,6 +68,31 @@ export interface SignalSource {
   batteryLifeH?: number | null;
   /** T-085 OEM: kayıttaki bağlantı yolu (ev ünitesi üzerinden gelen kolye, hattı düşen ev ünitesiyle birlikte düşer). */
   connectionPath?: ConnectionPath;
+  /** T-103: düşme algılama aile onayı bekliyor (Galaxy Watch); kapsamada düşme yeteneği sayılmaz. */
+  fallUnverified?: boolean;
+}
+
+/** T-103: saatin düşme algılama kaydının sonucu (HEARTBEAT `payload.health.fall`). */
+export type DeviceHealthFall = 'registered' | 'unsupported' | 'no-permission' | 'failed';
+/**
+ * T-103 cihaz sağlığı: HEARTBEAT `payload.health` (isteğe bağlı). Saat hepsini, telefon `missingPerms` ve `freeMb`
+ * gönderir; alan hiç gelmemişse sunucu davranışı değişmez.
+ */
+export interface DeviceHealth {
+  fall?: DeviceHealthFall;
+  missingPerms: string[];
+  screenLock?: boolean;
+  ttsTr?: boolean;
+  freeMb?: number;
+}
+/** Cihaz kartındaki sağlık özeti; bildirilmeyen alan null. */
+export interface DeviceHealthSummary {
+  fall: DeviceHealthFall | null;
+  missingPerms: string[];
+  screenLock: boolean | null;
+  ttsTr: boolean | null;
+  freeMb: number | null;
+  at: string | null;
 }
 
 /** Cihazın sunucuya ulaştığı yol (S1.6; device.device.connection_path). */
@@ -152,12 +177,14 @@ export type CoverageLevel = 'FULL' | 'BASIC' | 'PHONE_ONLY' | 'NIGHT' | 'NONE';
  * T-085 OEM (S2.7, S4.9): PARTNER_LATENCY ortağın gecikmesi 1 sa boyunca p99 60 sn'yi aştı, o ortağın cihazları
  * "zayıf"; HOME_UNIT_POWER_LOSS ev ünitesinin elektriği kesildi (yedek pilde); LINE_LOSS kolyenin / ev ünitesinin
  * hattı düştü (cihaz ve ona bağlı radyo kolye çevrimdışı). Üçü de seviyeden bağımsız bilgi nedenidir.
+ * T-103: FALL_UNCONFIRMED takılı Galaxy Watch'ta düşme algılamanın açık olduğunu aile henüz onaylamadı (seviye TAM değil).
  */
 export type CoverageReason =
   | 'WATCH_CHARGING'
   | 'NO_ALARM_DEVICE_WORN'
   | 'ALARM_DEVICE_OFFLINE'
   | 'PHONE_OFFLINE'
+  | 'FALL_UNCONFIRMED'
   | 'NIGHT_WINDOW'
   | 'ON_HOLD'
   | 'PARTNER_LATENCY'
@@ -197,6 +224,12 @@ export interface DeviceSummary {
    * etkindir. Kaldırılmış WEAROS_WATCH aile tarafından yeniden eklenebilir (POST /devices/{id}/restore).
    */
   removedAt?: string | null;
+  /** T-103: son bildirilen cihaz sağlığı; hiç bildirmemiş (eski) cihazda null. */
+  health?: DeviceHealthSummary | null;
+  /** T-103: düşme algılama aile onayı aldı ya da onay gerekmiyor. false: Galaxy Watch, onay bekliyor. */
+  fallConfirmed?: boolean;
+  /** T-103: yeni cihazla değiştirilmiş cihazın geri alınabileceği son an (yoksa null; yalnız kaldırılmış cihazda). */
+  restorableUntil?: string | null;
 }
 
 /** GET /protected-persons/{id}/coverage */
@@ -416,15 +449,23 @@ export const TOPICS = {
   supervisorAlert: 'supervisor.alert',
   /** T-071 (D-07): yanlış alarm kaydı (kişi, olay, neden). */
   eventFalseAlarm: 'event.false_alarm',
+  /** T-102: alarm işlenirken hata veren yan işler (kapsama, konum, soru cevabı) alarmdan ayrı yeniden denenir. */
+  coverageRecompute: 'coverage.recompute',
+  /** T-102: outbox işçisinin işleyemediği SOS / düşme (süreç içi; outbox'a yazılmaz) → olay motoru ham olay açar. */
+  signalDead: 'signal.dead',
 } as const;
 
 /** Bildirim isteği (T-012 üretir, T-053 notify modülü tüketir). Metin değil, katalog kodu taşır. */
 export interface NotifyRequest {
   code: string;
   audience: 'ELDER' | 'FAMILY';
+  /** T-103: yalnız bu roldeki aile üyelerine (push); verilmezse hepsine. Yalnız sahibin yapabileceği eylem için. */
+  memberRole?: 'OWNER' | 'MEMBER';
   protectedPersonId: string;
   /** Tüketici tekrarı ayıklasın: aynı kaynak + kod bir kez gönderilir. */
   dedupeKey: string;
+  /** Aynı bildirimin önceki sürümdeki anahtarı: kişiye onunla planlandıysa ikinci kez planlanmaz (sürüm geçişi). */
+  legacyDedupeKey?: string;
   eventId?: string;
   vars?: Record<string, string | number>;
 }
@@ -450,6 +491,22 @@ export type StepAssessment = 'OK' | 'EMERGENCY';
 export type StepTarget =
   'WATCH' | 'ELDER_PHONE' | 'VOICE_DEVICE' | 'CONTACT' | 'KEY_HOLDER' | 'NEIGHBOR' | 'EMERGENCY' | 'FAMILY';
 
+/** T-105 kişiye ya da yanındakine sorulan dört soru (operatör işaretler). */
+export type TriageAnswer = 'YES' | 'NO' | 'UNKNOWN';
+export interface StepTriage {
+  conscious: TriageAnswer;
+  breathing: TriageAnswer;
+  bleedingOrPain: TriageAnswer;
+  fell: TriageAnswer;
+}
+/** T-105 adımda aranan yakın / komşu / anahtar sahibi. Numara yok; yalnız olayı yürüten operatöre döner. */
+export interface StepParty {
+  name: string | null;
+  relation: string | null;
+  hasKey: boolean;
+  arrivalMin: number | null;
+}
+
 export interface ChainStep {
   n: number;
   /** Kural paketindeki adım türü (CALL_WATCH, CALL_CONTACT, CALL_112 …). */
@@ -472,6 +529,61 @@ export interface ChainStep {
   operatorId?: string;
   completedAt?: string;
   scriptReadAt?: string;
+  /** Yakın / komşu / anahtar sahibi kişinin yanında (aksi halde "iyi" teyit sayılmaz). */
+  withPerson?: boolean;
+  /** Atlanmış adımı operatör geri açtı; sistem bir daha kendiliğinden atlamaz. */
+  reopenedAt?: string;
+  /** Yalnız olayı yürüten operatöre. */
+  triage?: StepTriage;
+  party?: StepParty;
+}
+
+/**
+ * T-105 olay anındaki konum. HOME / AWAY yalnız konum taze (≤ 10 dk) ve isabetliyse (≤ 100 m) söylenir; aksi halde
+ * UNKNOWN: komşu ve anahtar sahibi adımları atlanmaz. Konum hiç yoksa görünümde null.
+ */
+export interface EventLocationView {
+  state: 'HOME' | 'AWAY' | 'UNKNOWN';
+  /** Kayıtlı ev konumuna uzaklık (m); ev konumu yoksa null. */
+  distanceM: number | null;
+  accuracyM: number | null;
+  ageMin: number;
+  lat: number;
+  lon: number;
+}
+/** T-105 operatör kartındaki kişi uyarıları. */
+export interface PersonFlags {
+  noAddress: boolean;
+  noContacts: boolean;
+  /** Aranacak komşu var ama yakın yok: aile bildirimi kimseye gitmez. */
+  neighborOnly: boolean;
+  /** Kişinin ili merkezin ilinden farklı ve anlaşmalı iller içinde değil: 112 çağrısı başka ile düşer. */
+  outOfProvince: boolean;
+  city: string | null;
+  /** Kişinin ilindeki 112 merkezinin doğrudan numarası (kural paketi dispatchCenters). */
+  directNumber: string | null;
+}
+export interface EventTimelineItem {
+  at: string;
+  from: EventState | null;
+  to: EventState;
+  /** İşlemi yapan: operatör kimliği, yoksa SYSTEM / USER / FAMILY. */
+  actor: string;
+  note: string | null;
+}
+/** 112'nin aranma nedeni. */
+export const DISPATCH_REASONS = ['UNREACHABLE', 'EMERGENCY_CONFIRMED', 'CONTACT_REQUESTED'] as const;
+export type DispatchReason = (typeof DISPATCH_REASONS)[number];
+/** Kapanışta aileye bırakılan özet (katalog kodları). */
+export const FAMILY_SUMMARY_CODES = ['F-SUM-OK', 'F-SUM-112', 'F-SUM-FALSE', 'F-SUM-UNREACHABLE'] as const;
+export type FamilySummaryCode = (typeof FAMILY_SUMMARY_CODES)[number];
+
+/** T-104 devir hedefi (`GET /v1/operators/available`): müsait, bağlı, bekleyen teklifi yok. */
+export interface AvailableOperator {
+  subject: string;
+  name: string | null;
+  /** Elindeki kapanmamış olay sayısı (test hariç). */
+  openEvents: number;
 }
 
 export interface ChainView {
@@ -483,7 +595,7 @@ export interface ChainView {
 
 /** T-087/T-088 (docs/07 S5, S3.3): konsolun olay ekranındaki merdiven özeti. */
 export interface LadderView {
-  /** Kuyruğa düşüş + kural paketinin 112 son sınırı; sınır yoksa (tür/test) null. */
+  /** Kuyruğa düşüş + kural paketinin 112 son sınırı; sınır yoksa (tür/test) ya da kişiye ulaşıldıysa null. */
   call112DeadlineAt: string | null;
   call112DeadlineSec: number | null;
   /** İki farklı cihaz 90 sn içinde düşme bildirdi. */
@@ -522,12 +634,20 @@ export interface DevicePromptView {
 
 export interface SupervisorAlert {
   code: string;
-  /** Olay kimliği; T-085 OEM ortak uyarısında (O-OEM-LATENCY) `partner:<kod>`. */
-  eventId: string;
-  /** Olay türü; ortak uyarısında PARTNER (konsol O-TYPE-PARTNER). */
-  eventType: EventType | 'PARTNER';
+  /**
+   * Olay kimliği; T-085 OEM ortak uyarısında (O-OEM-LATENCY) `partner:<kod>`, T-103 sistem uyarısında
+   * `system:<ad>`; olaysız uyarıda (O-NO-OPERATOR; araması hiç başlamamış O-WELLNESS-MISSED) null. Ödeme uyarısında
+   * (O-PAYMENT-REVIEW) `subscription:<id>` ya da `payment:<sağlayıcı>:<olay>`.
+   */
+  eventId: string | null;
+  /** Olay türü; ortak uyarısında PARTNER, olaysız / sistem uyarısında SYSTEM (konsol O-TYPE-*). */
+  eventType: EventType | 'PARTNER' | 'SYSTEM';
   operatorId?: string;
+  /** T-102: olayı olmayan uyarıda (O-ALARM-NO-EVENT; eventId `signal:<anahtar>`) aranacak kişi. */
+  protectedPersonId?: string;
   at: string;
+  /** T-104: "Gördüm" kapatmaz; koşul bitince sistem kapatır (resolvedAt). */
+  persistent?: boolean;
 }
 
 // ---- T-071 yanlış alarm (D-07, C-12) ----
@@ -683,15 +803,45 @@ export interface DataExportProfile {
   /** Yalnız var/yok ve rıza zamanı; içerik dışa aktarılmaz (MEDICAL_CONTENT). */
   medical: { present: boolean; consentAt: string | null; updatedAt: string | null };
   createdAt: string;
+  // T-107
+  setup: {
+    address: boolean;
+    contacts: boolean;
+    device: boolean;
+    test: boolean;
+    complete: boolean;
+    consentRenewal: boolean;
+  };
+  subscription: {
+    effectiveStatus: 'TRIAL' | 'ACTIVE' | 'PAYMENT_PENDING' | 'CANCELING' | 'SUSPENDED' | 'CANCELED' | 'NONE';
+    protectionActive: boolean;
+    until: string | null;
+    payUrl: string | null;
+  };
+  role: 'OWNER' | 'MEMBER';
+  fullName: string | null;
+  medicalUpdatedAt: string | null;
 }
 
 export interface DataExportPerson {
   profile: DataExportProfile;
   /** GET /protected-persons/{id}/members ile aynı (başka üyenin kimliği yok). */
-  members: { id: string; role: 'OWNER' | 'MEMBER'; relation: string | null; createdAt: string; isMe: boolean }[];
+  members: {
+    id: string;
+    role: 'OWNER' | 'MEMBER';
+    relation: string | null;
+    displayName: string | null;
+    createdAt: string;
+    isMe: boolean;
+  }[];
   /** GET /protected-persons/{id}/contacts ile aynı (numaranın son 2 hanesi). */
   contacts: {
     id: string;
+    /** T-107: false ise kişi listeden çıktı, aranmaz. */
+    active: boolean;
+    name: string | null;
+    relation: string | null;
+    phoneMasked: string;
     role: 'ELDER' | 'WATCH' | 'CONTACT' | 'NEIGHBOR';
     priority: number;
     displayName: string | null;
@@ -716,7 +866,7 @@ export interface DataExportPerson {
     revokedAt: string | null;
     retiredAt: string | null;
   }[];
-  /** Olay özeti (en yeni önce, en çok 1000): konum, operatör ve notlar yok. */
+  /** Olay özeti (en yeni önce, en çok 1000): konum, operatör ve operatör notları yok. */
   events: {
     id: string;
     type: EventType;
@@ -726,6 +876,8 @@ export interface DataExportPerson {
     createdAt: string;
     closedAt: string | null;
     outcome: string | null;
+    /** Operatörün aileye bıraktığı kapanış özeti (katalog kodu ve isteğe bağlı not). */
+    familySummary: { code: string; note: string | null } | null;
   }[];
   /** Günlük özet (saklama süresi içindeki günler). */
   dailySummaries: {
@@ -750,6 +902,15 @@ export interface DataExportPerson {
     kvkk: { noticeVersion: string | null; explicitConsentAt: string | null }[];
     /** Tıbbi özet rızası (özet silinince rıza kaydı da kalkar). */
     medicalConsentAt: string | null;
+    /** T-107 rıza kayıtları: hesabın kendi onayları ve kişinin cihazında verdiği izinler (başka üyeninki yok). */
+    records: {
+      subjectKind: string;
+      purpose: string;
+      textVersion: string;
+      accepted: boolean;
+      channel: string;
+      at: string;
+    }[];
     /** Üretici bulutu bağlantıları: aktarım dayanağı ve bölge (hesap kimliği yok). */
     vendorLinks: {
       partner: string;

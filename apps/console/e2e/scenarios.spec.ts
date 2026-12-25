@@ -18,11 +18,22 @@ async function claimNew(page: Page, before: string[]) {
   return id;
 }
 
-async function closeWith(page: Page, outcome: string) {
+/** T-108: doğrudan 112'de gerekçe seçilir (1 ulaşılamadı, 2 acil doğrulandı, 3 yakını istedi). */
+async function escalate(page: Page, key: '1' | '2' | '3') {
+  await page.keyboard.press('Control+1');
+  const dlg = page.getByRole('dialog', { name: "Doğrudan 112'ye aktar" });
+  await expect(dlg).toBeVisible();
+  await page.keyboard.press(key);
+  await dlg.getByRole('button', { name: /112/ }).click();
+  await expect(dlg).toHaveCount(0);
+}
+
+async function closeWith(page: Page, outcome: string, note?: string) {
   await page.keyboard.press('c');
   const dialog = page.getByRole('dialog', { name: 'Olayı kapat' });
   const choice = dialog.getByLabel(outcome);
   if (!(await choice.isChecked())) await choice.check();
+  if (note) await dialog.getByLabel('Gerekçe (zorunlu)').fill(note);
   await dialog.getByRole('button', { name: 'Kapat' }).click();
   await expect(dialog).toHaveCount(0);
 }
@@ -42,12 +53,23 @@ test.describe('senaryolar', () => {
       .poll(async () => (await rowIds(page)).length, { timeout: PROMPT_WAIT_MS })
       .toBeGreaterThan(before.length);
     const id = await claimNew(page, before);
+    // Adımlar sırasıyla değil adıyla sınanır: yakından önce kişinin kendisi üç kez denenir (S5.2: saat, telefon, en iyi
+    // cihaza yeniden) ve kişinin kendi cihazında "yanında mı" sorulmaz.
+    const step = page.locator('.step.current');
     await page.keyboard.press('a');
-    await page.keyboard.press('2'); // saat: cevap yok
-    await expect(page.locator('.step.current .step-n')).toHaveText('2');
-    await page.keyboard.press('2'); // telefon: cevap yok
-    await expect(page.locator('.step.current .step-n')).toHaveText('3');
-    await page.keyboard.press('1'); // 1. yakın: ulaşıldı
+    for (const [label, next] of [
+      ['Saati ara', '2'],
+      ['Telefonu ara', '3'],
+      ['En iyi cihazı yeniden ara', '4'],
+    ] as const) {
+      await expect(step).toContainText(label);
+      await page.keyboard.press('2'); // cevap yok
+      await expect(step.locator('.step-n')).toHaveText(next);
+    }
+    await expect(step).toContainText('1. yakını ara');
+    await page.keyboard.press('1'); // ulaşıldı
+    await expect(page.getByText('Kişinin yanında mı?')).toBeVisible();
+    await page.keyboard.press('e'); // T-108: yakını kişinin yanında
     await page.keyboard.press('2'); // → acil
     await expect(page.locator('.state')).toHaveText('Acil');
     await expect(page.locator('.step.current')).toContainText("112'yi ara");
@@ -55,9 +77,10 @@ test.describe('senaryolar', () => {
     await expect(page.locator('.step.current .badge-manual')).toHaveText('MANUEL');
     await expect(page.getByTestId('desk-112')).toContainText('masadaki sabit hattan');
     await expect(page.getByRole('button', { name: /Sabit hattan aradım/ })).toBeVisible();
-    await expect(page.locator('.script')).toContainText('Olay: Düşme');
+    // T-105: 112 metni satır satır; acil olduğunu yakını söyledi, "kendisine ulaşamadık" denmez.
+    await expect(page.getByTestId('script-lines')).toContainText('Yakınıyla görüştük, acil yardım istiyor.');
     await page.keyboard.press('1'); // 112 ulaşıldı
-    await expect(page.locator('.state')).toHaveText('112 yönlendirildi');
+    await expect(page.locator('.state')).toHaveText('112 arandı');
     // Uçtan uca bulgu (2026-11-13): DISPATCH'te cihaz paneli her yenilemede çoğalıyordu (aynı React anahtarı).
     await page.waitForTimeout(2500);
     await expect(page.locator('section.devices')).toHaveCount(1);
@@ -108,10 +131,7 @@ test.describe('senaryolar', () => {
     await sendSignal(page, 'SOS');
     const id = await claimNew(page, before);
     await page.keyboard.press('a');
-    await page.keyboard.press('Control+1');
-    const dlg = page.getByRole('dialog', { name: "Doğrudan 112'ye aktar" });
-    await dlg.getByLabel('Gerekçe (zorunlu)').fill('sessiz hat, nefes sesi');
-    await dlg.getByLabel('Gerekçe (zorunlu)').press('Enter');
+    await escalate(page, '2');
     await expect(page.locator('.state')).toHaveText('Acil');
     await expect(page.locator('.step').nth(1)).toContainText('Atla');
     const read = page.getByRole('button', { name: 'Okundu olarak işaretle' });
@@ -119,12 +139,31 @@ test.describe('senaryolar', () => {
     await expect(read).toBeDisabled(); // istek bitmeden "1" basılırsa (busy) yok sayılıyordu: kararsız test
     await page.locator('main').click({ position: { x: 5, y: 5 } });
     await page.keyboard.press('1');
-    await expect(page.locator('.state')).toHaveText('112 yönlendirildi');
+    await expect(page.locator('.state')).toHaveText('112 arandı');
     await page.keyboard.press('c');
     const close = page.getByRole('dialog', { name: 'Olayı kapat' });
     await expect(close.getByRole('checkbox', { name: 'Takip araması planla' })).toBeDisabled();
     await expect(close.getByRole('checkbox', { name: 'Takip araması planla' })).toBeChecked();
     await close.getByRole('button', { name: 'Kapat' }).click();
+    await expect(page.locator(`.queue-row[data-event-id="${id}"]`)).toHaveCount(0);
+  });
+  test('T-113 kapatma penceresi açıkken yeni SOS → seçim silinir, operatör yeniden karar verir → kapanır', async ({
+    page,
+  }) => {
+    const before = await rowIds(page);
+    const person = await sendSignal(page, 'SOS');
+    const id = await claimNew(page, before);
+    await page.keyboard.press('c');
+    const dialog = page.getByRole('dialog', { name: 'Olayı kapat' });
+    const outcome = dialog.getByLabel('Ulaşılamadı');
+    await outcome.check();
+    await sendSignal(page, 'SOS', person);
+    await expect(dialog.getByTestId('close-new-alarm')).toContainText('SOS');
+    await expect(outcome).not.toBeChecked();
+    await expect(dialog.getByRole('button', { name: 'Kapat' })).toBeDisabled();
+    await page.waitForTimeout(500); // yenilenen ayrıntı
+    await outcome.check();
+    await dialog.getByRole('button', { name: 'Kapat' }).click();
     await expect(page.locator(`.queue-row[data-event-id="${id}"]`)).toHaveCount(0);
   });
   test('T-040 kişi kartı: tıbbi özet yalnız olay üstlenilince, adres ve kapı notuyla görünür', async ({ page }) => {
@@ -170,7 +209,7 @@ test.describe('senaryolar', () => {
     await expect(medical).toContainText('A+');
     await expect(panel).toContainText('Bağdat Cd. No:1, Kadıköy, İstanbul');
     await expect(panel).toContainText('Anahtar saksıda');
-    await closeWith(page, 'Yanlış alarm');
+    await closeWith(page, 'Yanlış alarm', 'test: kişiyle görüşülmedi');
     await expect(page.locator(`.queue-row[data-event-id="${id}"]`)).toHaveCount(0);
   });
 });
@@ -189,9 +228,7 @@ test('eğitim modu: giriş ve ağ isteği yok, sahte olaylar yürütülür', asy
   await expect(page.locator('.state')).toHaveText('Üstlenildi');
   await page.keyboard.press('2');
   await expect(page.locator('.step.current .step-n')).toHaveText('2');
-  await page.keyboard.press('Control+1');
-  await page.getByLabel('Gerekçe (zorunlu)').fill('tatbikat');
-  await page.getByLabel('Gerekçe (zorunlu)').press('Enter');
+  await escalate(page, '1');
   await expect(page.locator('.script')).toContainText('Tatbikat kişisi');
   await page.locator('main').click({ position: { x: 5, y: 5 } });
   await page.keyboard.press('1');
@@ -236,9 +273,7 @@ test('T-052 112 adımı (eğitim modu): masa sabit hattı uyarısı, MANUEL etik
   await page.locator('main').click({ position: { x: 5, y: 5 } });
   await page.keyboard.press('Enter');
   await expect(page.locator('.state')).toHaveText('Üstlenildi');
-  await page.keyboard.press('Control+1');
-  await page.getByLabel('Gerekçe (zorunlu)').fill('tatbikat');
-  await page.getByLabel('Gerekçe (zorunlu)').press('Enter');
+  await escalate(page, '1');
   await expect(page.locator('.step.current')).toContainText("112'yi ara");
   await expect(page.locator('.step.current .badge-manual')).toHaveText('MANUEL');
   const desk = page.getByTestId('desk-112');
@@ -249,7 +284,7 @@ test('T-052 112 adımı (eğitim modu): masa sabit hattı uyarısı, MANUEL etik
   await expect(page.locator('.step.current .step-result')).toContainText('Aranıyor');
   await page.locator('main').click({ position: { x: 5, y: 5 } });
   await page.keyboard.press('1'); // sonucu elle gir: ulaşıldı
-  await expect(page.locator('.state')).toHaveText('112 yönlendirildi');
+  await expect(page.locator('.state')).toHaveText('112 arandı');
   await page.waitForTimeout(2500); // DISPATCH'te cihaz paneli çoğalmaz (aynı React anahtarı bulgusu)
   await expect(page.locator('section.devices')).toHaveCount(1);
 });
@@ -259,6 +294,10 @@ test('operatör durumu (eğitim modu): üst barda Müsait / Molada', async ({ pa
   const group = page.getByRole('group', { name: 'Durumum' });
   await expect(group.getByRole('button', { name: 'Müsait' })).toHaveAttribute('aria-pressed', 'true');
   await group.getByRole('button', { name: 'Molada' }).click();
+  const reason = page.getByRole('dialog', { name: 'Mola nedeni' });
+  await expect(reason.getByRole('button', { name: 'Molaya çık' })).toBeDisabled();
+  await reason.getByRole('radio').first().check();
+  await reason.getByRole('button', { name: 'Molaya çık' }).click();
   await expect(group.getByRole('button', { name: 'Molada' })).toHaveAttribute('aria-pressed', 'true');
   await expect(group.getByRole('button', { name: 'Müsait' })).toHaveAttribute('aria-pressed', 'false');
 });

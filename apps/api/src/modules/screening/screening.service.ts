@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-import { t } from '@yanimda/messages';
+import { catalogs, t } from '@yanimda/messages';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { v7 as uuidv7, validate as isUuid } from 'uuid';
 
@@ -21,7 +21,11 @@ const TERMINAL = new Set(['completed', 'busy', 'no-answer', 'failed', 'canceled'
 /** Kişinin aranacak ucu: önce telefonu, yoksa (LTE) saati. */
 const TARGET_ROLES = ['ELDER', 'WATCH'] as const;
 
-type StoredConfig = ScreeningConfig & { phrase: string };
+type StoredConfig = ScreeningConfig & { phrase: string; speech?: boolean };
+
+/** Konuşma kapalıysa soru "iyiyim deyin" demez: tuşlu metin (`<kod>-KEYS`) varsa o okunur. */
+const askCode = (c: StoredConfig) =>
+  c.speech === false && catalogs.tr[`${c.phrase}-KEYS`] ? `${c.phrase}-KEYS` : c.phrase;
 
 export interface ScreeningStats {
   since: string;
@@ -82,8 +86,11 @@ export class ScreeningService implements VoiceScreener, OnModuleInit {
       phrase: cfg.phrase,
       acceptIf: cfg.acceptIf,
       helpIf: cfg.helpIf ?? [],
+      harmlessWords: cfg.harmlessWords ?? [],
       acceptDigits: cfg.acceptDigits ?? ['1'],
+      helpDigits: cfg.helpDigits ?? ['2'],
       ...(cfg.minConfidence !== undefined ? { minConfidence: cfg.minConfidence } : {}),
+      speech: cfg.speech ?? true,
     };
     await tx.insert(voiceScreening).values({
       id: uuidv7(),
@@ -103,13 +110,19 @@ export class ScreeningService implements VoiceScreener, OnModuleInit {
       const [row] = await this.db.select().from(voiceScreening).where(eq(voiceScreening.eventId, eventId));
       if (!row || row.status !== 'PENDING' || row.providerCallId) return;
       if (!provider) throw new Error('Telefoni kapalı');
-      const [c] = row.contactId ? await this.db.select().from(contact).where(eq(contact.id, row.contactId)) : [];
+      const [c] = row.contactId
+        ? await this.db
+            .select()
+            .from(contact)
+            .where(and(eq(contact.id, row.contactId), eq(contact.active, true)))
+        : [];
       if (!c) throw new Error('Numara bulunamadı');
       const cfg = row.config as StoredConfig;
       const { providerCallId } = await provider.screenCall({
         screeningId: row.id,
         to: c.phoneE164,
-        ask: t(cfg.phrase),
+        ask: t(askCode(cfg)),
+        ...(cfg.speech === false ? { speech: false } : { listen: t('V-SCREEN-LISTEN') }),
         hints: [...cfg.acceptIf, ...(cfg.helpIf ?? [])],
         digits: 1,
         ringTimeoutSec: RING_TIMEOUT_SEC,
@@ -255,7 +268,7 @@ export class ScreeningService implements VoiceScreener, OnModuleInit {
       const [c] = await tx
         .select({ id: contact.id })
         .from(contact)
-        .where(and(eq(contact.protectedPersonId, personId), eq(contact.role, role)))
+        .where(and(eq(contact.protectedPersonId, personId), eq(contact.role, role), eq(contact.active, true)))
         .orderBy(asc(contact.priority))
         .limit(1);
       if (c) return c.id;

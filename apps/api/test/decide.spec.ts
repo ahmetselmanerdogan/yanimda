@@ -123,6 +123,16 @@ describe('T-085 / T-086: şarj ve çoklu cihaz bağlamı', () => {
       action: 'ignore',
       reason: 'CHARGING_FALL',
     });
+    // Takılı olmayan cihazın düşmesi de P1'dir; not düşer. Sinyaldeki bilgi kapsama olgusundan önce gelir.
+    const notWorn = { action: 'create', type: 'FALL', notes: ['O-NOTE-NOT-WORN'] };
+    expect(decide({ kind: 'FALL', device: { onWrist: false } }, day)).toEqual(notWorn);
+    expect(decide({ kind: 'FALL' }, { ...day, onBody: false })).toEqual(notWorn);
+    for (const onBody of [null, undefined, true])
+      expect(decide({ kind: 'FALL' }, { ...day, onBody })).toEqual({ action: 'create', type: 'FALL' });
+    expect(decide({ kind: 'FALL', device: { onWrist: true } }, { ...day, onBody: false })).toEqual({
+      action: 'create',
+      type: 'FALL',
+    });
     expect(decide({ kind: 'FALL', device: { charging: false } }, { ...day, charging: true })).toEqual({
       action: 'create',
       type: 'FALL',

@@ -6,9 +6,11 @@ import { v7 as uuidv7 } from 'uuid';
 
 import type { OutboxBus } from '../../common/outbox';
 import type { Db, Tx } from '../../db/client';
-import { deviceModel } from '../../db/schema';
+import { deviceModel, protectedPerson } from '../../db/schema';
 import { DEFAULT_TIER, isWearable } from '../event/coverage';
-import { activeDeviceCounts } from '../event/coverage.service';
+import { activeDevices, countDevices } from '../event/coverage.service';
+import { DEFAULT_TIMEZONE } from '../event/night';
+import { localParts } from '../report/daily-summary';
 
 /**
  * T-085 (S1.7) kişi başına cihaz sınırları: en çok 6 etkin cihaz, en çok 3 alarm sınıfı (A) giyilebilir, tam 1 yaşlı
@@ -41,6 +43,24 @@ export class DeviceLimitError extends ConflictException {
   }
 }
 
+/**
+ * Kişi satırını kilitler (S-C-082): aynı anda gelen iki kayıt birbirini görmeden sınırı aşamaz. NO KEY UPDATE: kişiye
+ * başvuran satır eklemeleri (sinyal, olay) beklemez. Cihaz satırlarından ÖNCE alınır (kilit sırası: kişi → cihaz →
+ * kapsama).
+ */
+export async function lockPerson(tx: Pick<Tx, 'select'>, protectedPersonId: string): Promise<void> {
+  await tx
+    .select({ id: protectedPerson.id })
+    .from(protectedPerson)
+    .where(eq(protectedPerson.id, protectedPersonId))
+    .for('no key update');
+}
+
+const exceeds = (c: ReturnType<typeof countDevices>, cls: DeviceClass) =>
+  c.total + 1 > DEVICE_LIMITS.total ||
+  (cls.category === 'PHONE' && c.phones + 1 > DEVICE_LIMITS.phones) ||
+  (cls.tier === 'A' && isWearable(cls) && c.alarmWearables + 1 > DEVICE_LIMITS.alarmWearables);
+
 /** Yeni cihaz eklenince sınır aşılıyor mu (transaction içinde çağrılır; `deviceId` yeniden kayıtta hariç tutulur). */
 export async function assertDeviceLimits(
   tx: Pick<Tx, 'select'>,
@@ -48,21 +68,61 @@ export async function assertDeviceLimits(
   cls: DeviceClass,
   deviceId: string,
 ): Promise<void> {
-  const c = await activeDeviceCounts(tx, protectedPersonId, deviceId);
-  const over =
-    c.total + 1 > DEVICE_LIMITS.total ||
-    (cls.category === 'PHONE' && c.phones + 1 > DEVICE_LIMITS.phones) ||
-    (cls.tier === 'A' && isWearable(cls) && c.alarmWearables + 1 > DEVICE_LIMITS.alarmWearables);
-  if (over) throw new DeviceLimitError(protectedPersonId);
+  await lockPerson(tx, protectedPersonId);
+  if (exceeds(countDevices(await activeDevices(tx, protectedPersonId, deviceId)), cls))
+    throw new DeviceLimitError(protectedPersonId);
 }
 
-/** Aileye F-DEVICE-LIMIT (gün başına bir kez; dağıtım T-053). Reddedilen kaydın transaction'ı dışında yazılır. */
-export async function notifyDeviceLimit(outbox: Pick<OutboxBus, 'publish'>, protectedPersonId: string, now: Date) {
+/**
+ * T-103 (cihaz-13) aile eşleştirme koduyla gelen yeni cihaza yer açar: sınır doluysa aynı kategorideki etkin cihaz
+ * emekli edilecek demektir (yaşlının yeni telefonu eskisinin yerine geçer; 4. saat en uzun süredir görülmeyeninin).
+ * Sınır dolu değilse boş — ikinci saat birincisini düşürmez. Aynı kategoriden yer açılamıyorsa DeviceLimitError.
+ */
+export async function devicesToReplace(
+  tx: Pick<Tx, 'select'>,
+  protectedPersonId: string,
+  cls: DeviceClass,
+  deviceId: string,
+): Promise<string[]> {
+  await lockPerson(tx, protectedPersonId);
+  let rows = await activeDevices(tx, protectedPersonId, deviceId);
+  const out: string[] = [];
+  const same = rows
+    .filter((d) => d.category === cls.category)
+    .sort((a, b) => (a.lastSeenAt?.getTime() ?? 0) - (b.lastSeenAt?.getTime() ?? 0));
+  while (exceeds(countDevices(rows), cls)) {
+    const oldest = same.shift();
+    if (!oldest) throw new DeviceLimitError(protectedPersonId);
+    out.push(oldest.id);
+    rows = rows.filter((d) => d.id !== oldest.id);
+  }
+  return out;
+}
+
+/** Kişinin yerel günü (YYYY-MM-DD): "günde bir" bildirimlerin tekillik anahtarı (H59; UTC günü TR'de 03:00'te değişir). */
+export async function personDay(db: Pick<Db, 'select'>, protectedPersonId: string, now: Date): Promise<string> {
+  const [p] = await db
+    .select({ timezone: protectedPerson.timezone })
+    .from(protectedPerson)
+    .where(eq(protectedPerson.id, protectedPersonId));
+  return localParts(now, p?.timezone ?? DEFAULT_TIMEZONE).day;
+}
+
+/**
+ * Aileye F-DEVICE-LIMIT (kişinin yerel günü başına bir kez; dağıtım T-053). Reddedilen kaydın transaction'ı dışında
+ * yazılır.
+ */
+export async function notifyDeviceLimit(
+  db: Pick<Db, 'select'>,
+  outbox: Pick<OutboxBus, 'publish'>,
+  protectedPersonId: string,
+  now: Date,
+) {
   const payload: NotifyRequest = {
     code: 'F-DEVICE-LIMIT',
     audience: 'FAMILY',
     protectedPersonId,
-    dedupeKey: `device-limit:${protectedPersonId}:${now.toISOString().slice(0, 10)}`,
+    dedupeKey: `device-limit:${protectedPersonId}:${await personDay(db, protectedPersonId, now)}`,
   };
   await outbox.publish(TOPICS.notifyRequested, {
     eventId: uuidv7(),

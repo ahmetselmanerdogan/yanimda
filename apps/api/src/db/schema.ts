@@ -147,6 +147,14 @@ export const device = deviceSchema.table('device', {
       'voice_number',
     ) /** 0037 (T-092): BLE köprülü cihazın adres özeti (HMAC; ham MAC tutulmaz). Köprü telefon bridgeDeviceId. */,
   bridgeAddressHash: text('bridge_address_hash'),
+  /** 0041 (T-103): son HEARTBEAT payload.health ve sinyalin zamanı; hiç bildirmemiş cihazda null. */
+  health: jsonb('health'),
+  healthAt: timestamptz('health_at'),
+  /** 0041 (docs/07 S2): aile Galaxy Watch'ta düşme algılamayı açtığını onayladı (hesap kimliği; ad yok). */
+  fallConfirmedAt: timestamptz('fall_confirmed_at'),
+  fallConfirmedBy: text('fall_confirmed_by'),
+  /** 0041: eşleştirme koduyla gelen yeni cihaz bunu emekli etti (24 saat içinde geri alınabilir). */
+  replacedBy: uuid('replaced_by'),
 });
 
 /** T-085 (0030) cihaz modeli kataloğu: yetenekler, pil ömrü. Kimlik bugün cihaz türüyle aynı. */
@@ -185,8 +193,10 @@ export const protectedPerson = profileSchema.table('protected_person', {
   geocodedAt: timestamptz('geocoded_at'),
   doorAccessNoteEnc: text('door_access_note_enc'),
   dailySummaryEnabled: boolean('daily_summary_enabled').notNull().default(true),
-  /** T-061: aile uygulaması son konumu görebilir mi. */
-  locationSharing: boolean('location_sharing').notNull().default(true),
+  /** T-061: aile uygulaması son konumu görebilir mi (0041: varsayılan kapalı). */
+  locationSharing: boolean('location_sharing').notNull().default(false),
+  /** 0041 (T-103): yaşlı telefonundan aileye konumu kapattı; ailenin ayarını ezer, olay anındaki konumu etkilemez. */
+  elderLocationOptout: boolean('elder_location_optout').notNull().default(false),
   /** 0031 (T-087, S5.9): işitme/konuşma güçlüğü — otomatik cevap "ulaşılamadı" sayılır. */
   hearingSpeechImpaired: boolean('hearing_speech_impaired').notNull().default(false),
   /** 0031 (S4.10): "hastanede / seyahatte" modu (HOSPITAL | TRAVEL) ve bitişi; ikisi birlikte dolu/boş. */
@@ -194,6 +204,10 @@ export const protectedPerson = profileSchema.table('protected_person', {
   holdUntil: timestamptz('hold_until'),
   /** 0035 (S4.10): kişiye özel tolerans (dk), kapsama boşluğu olay eşiğine eklenir. */
   coverageToleranceMin: integer('coverage_tolerance_min').notNull().default(0),
+  /** 0044 (T-107): 112'ye okunacak ad soyad; displayName ekranda görünen ad. */
+  fullName: text('full_name'),
+  /** 0044: kurulum hatırlatmasının son gönderilen sırası. */
+  setupNoticeSlot: integer('setup_notice_slot').notNull().default(0),
   createdAt: timestamptz('created_at').notNull().defaultNow(),
   updatedAt: timestamptz('updated_at').notNull().defaultNow(),
 });
@@ -206,6 +220,23 @@ export const familyMember = profileSchema.table('family_member', {
   role: text('role').notNull(),
   relation: text('relation'),
   createdAt: timestamptz('created_at').notNull().defaultNow(),
+  /** 0044 (T-107): üyenin daveti kabul ederken yazdığı görünen ad. */
+  displayName: text('display_name'),
+});
+
+/** 0044 (T-107) rıza kaydı: metin sürümü + sha256, sunucu zamanı. Kişi silinince kalır (yabancı anahtar yok). */
+export const consent = profileSchema.table('consent', {
+  id: uuid('id').primaryKey(),
+  personId: uuid('person_id'),
+  subjectKind: text('subject_kind').notNull(),
+  subjectId: text('subject_id').notNull(),
+  purpose: text('purpose').notNull(),
+  textVersion: text('text_version').notNull(),
+  textHash: text('text_hash').notNull(),
+  accepted: boolean('accepted').notNull().default(true),
+  channel: text('channel').notNull(),
+  appVersion: text('app_version'),
+  at: timestamptz('at').notNull().defaultNow(),
 });
 
 /** T-040 tıbbi özet: tek şifreli JSON; rıza zamanı zorunlu. */
@@ -239,6 +270,62 @@ export const subscription = profileSchema.table('subscription', {
   kvkkNoticeVersion: text('kvkk_notice_version'),
   explicitConsentAt: timestamptz('explicit_consent_at'),
   updatedAt: timestamptz('updated_at').notNull().defaultNow(),
+  // 0045 (T-107)
+  cancelAt: timestamptz('cancel_at'),
+  trialUsed: boolean('trial_used').notNull().default(false),
+  trialSubject: text('trial_subject'),
+  trialEndNoticeAt: timestamptz('trial_end_notice_at'),
+  renewNoticeAt: timestamptz('renew_notice_at'),
+  reconciledAt: timestamptz('reconciled_at'),
+  refundMinor: integer('refund_minor'),
+});
+
+/** 0045 (T-107) açılan her ödeme sayfası; iki sekmede açılanların ikisi de tamamlanabilir. */
+export const checkoutSession = profileSchema.table(
+  'checkout_session',
+  {
+    provider: text('provider').notNull(),
+    ref: text('ref').notNull(),
+    subscriptionId: uuid('subscription_id').notNull(),
+    createdAt: timestamptz('created_at').notNull().defaultNow(),
+    completedAt: timestamptz('completed_at'),
+    providerSubscriptionRef: text('provider_subscription_ref'),
+    doubleCharge: boolean('double_charge').notNull().default(false),
+    /** 0048: ödeyen sağlayıcı müşterisi (iade / ters ibraz eşlemesi). */
+    providerCustomerRef: text('provider_customer_ref'),
+    /** 0048: sonucu bilinmeyen sayfanın yeniden sorulması. */
+    checkAttempts: integer('check_attempts').notNull().default(0),
+    nextCheckAt: timestamptz('next_check_at'),
+  },
+  (t) => [primaryKey({ columns: [t.provider, t.ref] })],
+);
+
+/** 0045 (T-107) sağlayıcıda sonlandırılacak abonelikler (yeniden denemeli). */
+export const providerCancel = profileSchema.table(
+  'provider_cancel',
+  {
+    provider: text('provider').notNull(),
+    providerSubscriptionRef: text('provider_subscription_ref').notNull(),
+    subscriptionId: uuid('subscription_id'),
+    reason: text('reason').notNull(),
+    requestedAt: timestamptz('requested_at').notNull().defaultNow(),
+    nextAttemptAt: timestamptz('next_attempt_at').notNull().defaultNow(),
+    attempts: integer('attempts').notNull().default(0),
+    doneAt: timestamptz('done_at'),
+  },
+  (t) => [primaryKey({ columns: [t.provider, t.providerSubscriptionRef] })],
+);
+
+/** 0045 (T-107) hizmeti sonlandırma ve 30 gün sonraki silme işi. */
+export const accountTermination = profileSchema.table('account_termination', {
+  protectedPersonId: uuid('protected_person_id').primaryKey(),
+  reason: text('reason').notNull(),
+  requestedAt: timestamptz('requested_at').notNull().defaultNow(),
+  requestedBy: text('requested_by').notNull(),
+  completedAt: timestamptz('completed_at'),
+  purgeAt: timestamptz('purge_at').notNull(),
+  purgedAt: timestamptz('purged_at'),
+  restore: jsonb('restore'),
 });
 
 /** T-060 ödeme webhook'u tekrar ayıklama: (sağlayıcı, olay kimliği) bir kez. */
@@ -251,6 +338,9 @@ export const paymentWebhook = profileSchema.table(
     subscriptionId: uuid('subscription_id'),
     outcome: text('outcome').notNull(),
     receivedAt: timestamptz('received_at').notNull().defaultNow(),
+    providerSubscriptionRef: text('provider_subscription_ref'),
+    /** 0048: para alındı, abonelik bulunamadı; taramada yeniden eşlenir, olmazsa O-PAYMENT-REVIEW. */
+    needsReview: boolean('needs_review').notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.provider, t.providerEventId] })],
 );
@@ -292,6 +382,11 @@ export const contact = profileSchema.table('contact', {
   hasKey: boolean('has_key').notNull().default(false),
   arrivalMin: integer('arrival_min'),
   reachableHours: text('reachable_hours'),
+  /** 0044 (T-107): kişi "Beni çıkar" dediyse false (satır silinmez, öncelik 101+). */
+  active: boolean('active').notNull().default(true),
+  relation: text('relation'),
+  noticeDue: boolean('notice_due').notNull().default(false),
+  noticeSentAt: timestamptz('notice_sent_at'),
 });
 
 export const notifySchema = pgSchema('notify');
@@ -367,6 +462,14 @@ export interface InboundAttempt {
   at: string;
   result: 'ringing' | 'answered' | 'no-answer' | 'busy' | 'failed' | 'canceled';
 }
+/** 0043: cevapsız gelen aramanın geri aranması (numara yok). */
+export interface InboundCallback {
+  by: string;
+  at: string;
+  sid?: string;
+  answeredAt?: string;
+  endedAt?: string;
+}
 export const inboundCall = telephonySchema.table('inbound_call', {
   id: uuid('id').primaryKey(),
   provider: text('provider').notNull(),
@@ -384,6 +487,14 @@ export const inboundCall = telephonySchema.table('inbound_call', {
   recordingProviderId: text('recording_provider_id'),
   createdAt: timestamptz('created_at').notNull().defaultNow(),
   updatedAt: timestamptz('updated_at').notNull().defaultNow(),
+  /** 0043: arayanın rehberdeki rolü (ELDER | CONTACT | NEIGHBOR | KEY_HOLDER). */
+  callerRole: text('caller_role'),
+  /** 0043: bağlanamayan arayanın numarası, yalnız şifreli ve en çok 24 saat (`caller_expires_at`). */
+  callerEnc: text('caller_enc'),
+  callerExpiresAt: timestamptz('caller_expires_at'),
+  /** 0043: arayan numara birden çok korunan kişide kayıtlıysa adaylar; operatör seçer (`caller_expires_at`). */
+  candidateIds: text('candidate_ids').array(),
+  callback: jsonb('callback').$type<InboundCallback>(),
 });
 
 /** 0034 (T-089, S7.1): operatörün "Soru gönder" komutu ve cihazın cevabı (OK / HELP; boşsa bekliyor / cevapsız). */
@@ -423,6 +534,11 @@ export const voiceScreening = eventSchema.table('voice_screening', {
 
 export const auditSchema = pgSchema('audit');
 
+/** 0043: olay notu. `code` katalog anahtarıdır (O-NOTE-*). */
+export interface EventNote {
+  code: string;
+  at: string;
+}
 export const event = eventSchema.table('event', {
   id: uuid('id').primaryKey(),
   protectedPersonId: text('protected_person_id').notNull(),
@@ -446,6 +562,17 @@ export const event = eventSchema.table('event', {
   cancelledByDeviceId:
     text('cancelled_by_device_id') /** 0037 (T-092, S6.4): P2 değer kombinasyonu aynı öncelikte kuyruğun başına. */,
   headOfQueue: boolean('head_of_queue').notNull().default(false),
+  /** 0042 (T-105): kapanışta aileye bırakılan özet { code, note }. */
+  familySummary: jsonb('family_summary'),
+  /** 0043: alarmın cihazda verildiği an (alım anından ileri değilse). */
+  signalAt: timestamptz('signal_at'),
+  /** 0043: operatöre gösterilecek sistem notları (katalog kodu + an; serbest metin yok). */
+  notes: jsonb('notes').$type<EventNote[]>().notNull().default([]),
+  /** 0046 (T-106): acil bildirim için hiçbir aile kanalına ulaşılamadığı ilk an. */
+  familyUnreachableAt: timestamptz('family_unreachable_at'),
+  /** 0050: alarm sayısı ve son alarm eklendiğindeki kaynak sayısı. */
+  alarmCount: integer('alarm_count').notNull().default(0),
+  lastAlarmSource: integer('last_alarm_source').notNull().default(0),
 });
 
 export const transition = eventSchema.table('transition', {
@@ -521,6 +648,12 @@ export const chainStep = chainSchema.table(
     scriptReadAt: timestamptz('script_read_at'),
     /** 0031 (T-087): P1 sesli cihaz adımında otomatik cevap süresi (sn). */
     autoAnswerSec: integer('auto_answer_sec'),
+    /** 0042 (T-105): dört soru, yakının kişinin yanında olması, operatörün geri açtığı adım. */
+    triage: jsonb('triage'),
+    withPerson: boolean('with_person'),
+    reopenedAt: timestamptz('reopened_at'),
+    /** 0042: 112 betiğinin operatöre gösterdiği yer (yalnız 112 adımında; '' = yer yoktu). Kişisel veri. */
+    spokenPlace: text('spoken_place'),
   },
   (t) => [primaryKey({ columns: [t.runId, t.n] })],
 );
@@ -645,6 +778,17 @@ export const operator = identitySchema.table('operator', {
   statusAt: timestamptz('status_at').notNull().defaultNow(),
   statusBy: text('status_by'),
   lastSeenAt: timestamptz('last_seen_at'),
+  /** 0040: amirin nöbet numarası (FieldCipher, AAD `oncall:<subject>`); log'a ve denetime yazılmaz. */
+  oncallPhone: text('oncall_phone'),
+  /** 0040: durum nedeni (MEAL | TRAINING | TECH | ASSIGN_MISSED). */
+  statusReason: text('status_reason'),
+});
+
+/** 0040: kimlik sunucusu kapalıyken soğuk başlangıç için son başarılı JWKS (açık anahtarlar). */
+export const jwksCache = identitySchema.table('jwks_cache', {
+  issuer: text('issuer').primaryKey(),
+  jwks: jsonb('jwks').notNull(),
+  fetchedAt: timestamptz('fetched_at').notNull(),
 });
 
 /** T-074 amir bayrakları (ör. `overflow`: yedek merkeze taşma; v2.0'da gerçek yönlendirme). */
@@ -686,6 +830,9 @@ export const dispatch = eventSchema.table('dispatch', {
   checks: integer('checks').notNull().default(0),
   lastCheckAt: timestamptz('last_check_at'),
   updatedAt: timestamptz('updated_at').notNull().defaultNow(),
+  /** 0042 (T-105): aranma nedeni ve 112'ye söylenen yer. */
+  reason: text('reason'),
+  spokenPlace: text('spoken_place'),
 });
 
 export const dispatchUpdate = eventSchema.table('dispatch_update', {
@@ -733,12 +880,30 @@ export const supervisorAlert = eventSchema.table('supervisor_alert', {
   id: uuid('id').primaryKey(),
   dedupeKey: text('dedupe_key').notNull().unique(),
   code: text('code').notNull(),
-  eventId: text('event_id').notNull(),
+  /** 0040: olayı olmayan uyarıda (O-NO-OPERATOR) boş. */
+  eventId: text('event_id'),
   eventType: text('event_type').notNull(),
   operatorId: text('operator_id'),
   at: timestamptz('at').notNull(),
   ackedAt: timestamptz('acked_at'),
   ackedBy: text('acked_by'),
+  /** 0040: "Gördüm" kapatmaz; koşul bitince sistem `resolvedAt` yazar. */
+  persistent: boolean('persistent').notNull().default(false),
+  resolvedAt: timestamptz('resolved_at'),
+  /** 0043: olayı olmayan alarm uyarısında aranacak kişi. */
+  protectedPersonId: text('protected_person_id'),
+});
+
+/** 0040: nöbetçi araması (olay + kod başına bir); numara burada tutulmaz. */
+export const oncallCall = eventSchema.table('oncall_call', {
+  dedupeKey: text('dedupe_key').primaryKey(),
+  code: text('code').notNull(),
+  eventId: uuid('event_id'),
+  createdAt: timestamptz('created_at').notNull(),
+  nextAt: timestamptz('next_at').notNull(),
+  attempts: integer('attempts').notNull().default(0),
+  status: text('status').notNull().default('PENDING'),
+  decidedAt: timestamptz('decided_at'),
 });
 
 /** 0024: personel web push aboneliği (amir uyarıları). */

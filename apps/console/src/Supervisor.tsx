@@ -1,8 +1,11 @@
 import type { CoverageLevel, SupervisorCoverage, SupervisorCoverageBoard } from '@yanimda/contracts';
 import { useCallback, useEffect, useState } from 'react';
 
+import { AlertList, OncallTile } from './components/Alerts';
+import { Banners } from './components/Banners';
 import { CoverageBoardView } from './components/CoverageBoard';
 import { DispatchPanel } from './components/Dispatch';
+import { useLogoutGuard } from './components/LogoutGuard';
 import { PartnerOpsPanel } from './components/PartnerOps';
 import { VitalReviewsPanel } from './components/VitalReviews';
 import type { DispatchView, SupervisorAlertView } from './lib/api';
@@ -17,11 +20,14 @@ import {
 } from './lib/api';
 import type { Backend } from './lib/backend';
 import { action, t } from './lib/i18n';
+import { bannersOf, useOpsStatus } from './lib/ops';
 import { disablePush, enablePush, type PushState, pushState } from './lib/push';
 import { stateLabel } from './lib/queue';
 import { clock } from './lib/sla';
 
 const COVERAGE_LEVELS: CoverageLevel[] = ['FULL', 'BASIC', 'PHONE_ONLY', 'NIGHT', 'NONE'];
+/** Yedek merkeze taşma: sunucuda bayrak var, yönlendirme yok. Çalışmayan düğme gösterilmez (T-108). */
+const OVERFLOW_ROUTING: boolean = false;
 const pct = (x: number) => `%${Math.round(x * 100)}`;
 const sec = (n: number | null | undefined) => (n === null || n === undefined ? null : t('O-UI-SUP-SECONDS', { n }));
 const hhmm = (iso: string) =>
@@ -30,7 +36,7 @@ const hour = (iso: string) => new Date(iso).toLocaleTimeString('tr-TR', { hour: 
 
 /**
  * T-074 amir panosu (E-11): kuyruk derinliği (24 saat), operatör kartları, SLA ihlalleri, olay dağılımı, yanlış
- * alarm oranı; eylemler: olayı kuyruğa döndür, operatör durumu, yedek merkeze taşma bayrağı. Veri WS'den 5 sn'de
+ * alarm oranı; eylemler: uyarılar (aç, üstlen, ata), olayı kuyruğa döndür, operatör durumu, nöbetçi numarası. Veri WS'den 5 sn'de
  * bir (`dashboard`); ilk yükleme ve eylem sonrası REST.
  */
 export function SupervisorBoard({
@@ -39,6 +45,9 @@ export function SupervisorBoard({
   onBack,
   onLogout,
   onAdmin,
+  onOpenEvent,
+  onMissed,
+  me,
 }: {
   backend: Backend;
   operatorName: string;
@@ -46,6 +55,11 @@ export function SupervisorBoard({
   onLogout(): void;
   /** Yönetim paneline geçiş. */
   onAdmin?(): void;
+  /** Olayı operatör konsolunda aç (`/konsol?event=<id>`). */
+  onOpenEvent(eventId: string): void;
+  /** Konsolda cevapsız aramalar listesi (`/konsol?missed=1`). */
+  onMissed(): void;
+  me: string;
 }) {
   const api = backend.api;
   const [d, setD] = useState<SupervisorDashboard | null>(null);
@@ -110,9 +124,10 @@ export function SupervisorBoard({
         onStatus: setOnline,
         onMessage: (m) => {
           if (m.type === 'dashboard') setD(m.dashboard);
+          else if (m.type === 'alert') loadAlerts();
         },
       }),
-    [backend],
+    [backend, loadAlerts],
   );
 
   const act = async (fn: () => Promise<unknown>) => {
@@ -123,13 +138,19 @@ export function SupervisorBoard({
       await reload();
     } catch (e) {
       setError(
-        e instanceof ApiError && e.status === 409 ? t('O-UI-CONFLICT') : t('O-UI-ERROR', { detail: errorText(e) }),
+        e instanceof ApiError && e.status === 409
+          ? e.code
+            ? errorText(e)
+            : t('O-UI-CONFLICT')
+          : t('O-UI-ERROR', { detail: errorText(e) }),
       );
     } finally {
       setBusy(false);
     }
   };
 
+  const guard = useLogoutGuard({ api, me, onLogout }); // amir de olay üstlenebilir
+  const banners = bannersOf({ status: useOpsStatus(api), authGrace: backend.authGrace?.() ?? false });
   const waiting = d?.queue.reduce((a, q) => a + q.waiting, 0) ?? 0;
   return (
     <div className="supervisor">
@@ -155,10 +176,12 @@ export function SupervisorBoard({
           {t('O-UI-SUP-BACK')}
         </button>
         <span className="operator">{operatorName}</span>
-        <button type="button" onClick={onLogout}>
+        <button type="button" onClick={guard.logout}>
           {t('O-UI-LOGOUT')}
         </button>
       </header>
+      <Banners items={banners} />
+      {guard.dialog}
       {error && (
         <p className="error pad" role="alert">
           {error}
@@ -166,6 +189,33 @@ export function SupervisorBoard({
       )}
       {d && (
         <main className="sup-grid">
+          <AlertList
+            alerts={alerts}
+            operators={d.operators}
+            busy={busy}
+            onAck={ackAlert}
+            onOpen={onOpenEvent}
+            onClaim={(id) =>
+              void act(async () => {
+                await api.claim(id);
+                onOpenEvent(id);
+              })
+            }
+            onAssign={(id, operatorId) =>
+              void act(async () => {
+                await api.assignEvent(id, operatorId);
+                loadAlerts();
+              })
+            }
+            onManual={(a, personId, type) =>
+              void act(async () => {
+                const { eventId } = await api.manualEvent(personId, type, t('O-UI-ALERT-MANUAL-REASON'));
+                void api.ackAlert(a.id).catch(() => undefined); // kişiyle artık bu amir ilgileniyor
+                onOpenEvent(eventId);
+              })
+            }
+            onMissed={onMissed}
+          />
           <section className="sup-tiles" aria-label={t('O-UI-SUP-TITLE')}>
             <Tile label={t('O-UI-SUP-WAITING')} value={waiting} testId="tile-waiting" />
             <Tile
@@ -220,17 +270,20 @@ export function SupervisorBoard({
                 {action(d.autoAssign.enabled ? 'O-UI-SUP-AUTO-ASSIGN-ON' : 'O-UI-SUP-AUTO-ASSIGN-OFF')}
               </button>
             </div>
-            <div className={`tile overflow${d.overflow.enabled ? ' on' : ''}`} data-testid="overflow">
-              <span className="muted small">{t('O-UI-SUP-OVERFLOW')}</span>
-              <strong>{t(d.overflow.enabled ? 'O-UI-SUP-OVERFLOW-ON' : 'O-UI-SUP-OVERFLOW-OFF')}</strong>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void act(() => api.setOverflow(!d.overflow.enabled))}
-              >
-                {action(d.overflow.enabled ? 'O-UI-SUP-OVERFLOW-ON' : 'O-UI-SUP-OVERFLOW-OFF')}
-              </button>
-            </div>
+            <OncallTile oncall={d.oncall} busy={busy} onSave={(p) => act(() => api.setOncall(p))} />
+            {OVERFLOW_ROUTING && (
+              <div className={`tile overflow${d.overflow.enabled ? ' on' : ''}`} data-testid="overflow">
+                <span className="muted small">{t('O-UI-SUP-OVERFLOW')}</span>
+                <strong>{t(d.overflow.enabled ? 'O-UI-SUP-OVERFLOW-ON' : 'O-UI-SUP-OVERFLOW-OFF')}</strong>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void act(() => api.setOverflow(!d.overflow.enabled))}
+                >
+                  {action(d.overflow.enabled ? 'O-UI-SUP-OVERFLOW-ON' : 'O-UI-SUP-OVERFLOW-OFF')}
+                </button>
+              </div>
+            )}
           </section>
 
           {coverage && (
@@ -266,27 +319,6 @@ export function SupervisorBoard({
               rows={Object.entries(d.byType24h).map(([k, n]) => ({ label: t(`O-TYPE-${k}`), n }))}
               empty={t('O-UI-SUP-BY-TYPE-NONE')}
             />
-          </section>
-
-          <section className="sup-panel wide" data-testid="alerts" aria-labelledby="alerts-title">
-            <h2 id="alerts-title">
-              {t('O-UI-ALERTS')} ({alerts.length})
-            </h2>
-            {alerts.length === 0 ? (
-              <p className="muted">{t('O-UI-ALERTS-NONE')}</p>
-            ) : (
-              <ul className="alert-list">
-                {alerts.map((a) => (
-                  <li key={a.id} className={`alert-item a-${a.code}`}>
-                    <time className="muted small">{hhmm(a.at)}</time>
-                    <span>{t(a.code, { type: t(`O-TYPE-${a.eventType}`) })}</span>
-                    <button type="button" onClick={() => ackAlert(a.id)}>
-                      {t('O-UI-ALERT-ACK')}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
           </section>
 
           <PartnerOpsPanel api={api} onError={setError} />
@@ -462,6 +494,11 @@ function OperatorTile({
         <strong>{o.name ?? o.subject}</strong>
         <span className="muted small">{t(o.online ? 'O-UI-SUP-CONNECTED' : 'O-UI-SUP-DISCONNECTED')}</span>
       </header>
+      {o.notResponding && (
+        <p className="warn small" data-testid="not-responding">
+          {t('O-UI-SUP-NOT-RESPONDING')}
+        </p>
+      )}
       <label className="small">
         {t('O-UI-SUP-STATUS')}{' '}
         <select value={o.status} disabled={busy} onChange={(e) => onStatus(e.target.value as OperatorStatus)}>

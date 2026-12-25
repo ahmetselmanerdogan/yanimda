@@ -15,18 +15,37 @@ import type { Redis } from 'ioredis';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import { bus as globalBus, type LocalBus } from '../../common/bus';
+import { withTimeout } from '../../common/redis';
 import { safeError } from '../../common/safe-error';
 import { EventService } from '../event/event.service';
+import { loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { OidcVerifier, type Role, type UserPrincipal } from '../identity/oidc-verifier';
 import { type SupervisorDashboard, SupervisorService } from '../metrics/supervisor.service';
+import { SyntheticService } from '../metrics/synthetic.service';
 import { REDIS } from '../signal/idempotency.store';
+import { queueRow, queueRows, visibleQueue } from './queue-view';
 
 export const QUEUE_WS_PATH = '/v1/ws/queue';
 const CHANNEL = 'yanimda:queue';
 const AUTH_TIMEOUT_MS = 5_000;
 const PING_MS = 30_000;
+/** Yayın çekirdek teslimin içindedir: Redis susarsa SOS'un olayı bunu beklemesin, yerel istemcilere geçilir. */
+const PUBLISH_TIMEOUT_MS = 500;
 const SNAPSHOT_LIMIT = 200;
 const ALLOWED: Role[] = ['OPERATOR', 'SUPERVISOR'];
+/** Kimlik sunucusu kapalıyken süresi dolan bağlantı bu aralıkla yeniden denetlenir (sunucu dönünce uzatma biter). */
+const GRACE_RECHECK_MS = 30_000;
+/** Tüm personele giden uyarılar: sahipsiz iş ya da servis durumu; üstlenebilecek herkes görmeli. */
+const EVERYONE: ReadonlySet<string> = new Set([
+  'O-QUEUE-UNCLAIMED',
+  'O-P1-UNCLAIMED',
+  'O-NO-OPERATOR',
+  'O-CPAAS-DOWN',
+  'O-INBOUND-WAITING',
+  'O-ALARM-DLQ',
+]);
+/** Amirle birlikte olayın operatörüne de giden uyarılar; olay sahipsizse herkese. */
+const OWNER_TOO: ReadonlySet<string> = new Set(['O-112-DEADLINE', 'O-FIRST-CALL-LATE', 'O-EMERGENCY-NO-112']);
 export const QUEUE_ENV = Symbol('QUEUE_ENV');
 
 /** Sunucu → istemci mesajları (T-022). */
@@ -42,14 +61,19 @@ export type QueueMessage =
    * İnceleme bulgusu 8: tüm personele kuyrukta bekleyen gelen SOS araması sayısı (bağlanınca ve değişince;
    * SUPERVISOR_PUSH_MS aralıkla denetlenir). Kişi adı / numara yok.
    */
-  | { type: 'inbound'; queued: number; oldestQueuedSec: number | null };
+  | { type: 'inbound'; queued: number; oldestQueuedSec: number | null }
+  /**
+   * T-101: `SUPERVISOR_PUSH_MS` aralıkla kuyruk veritabanıyla eşitlenir; liste değiştiyse `snapshot`, değişmediyse
+   * `tick`. Konsol 20 sn hiçbir mesaj almazsa bağlantıyı kopmuş sayar (donmuş ekran "Canlı" görünmesin).
+   */
+  | { type: 'tick'; at: string };
 
 /** Örnekler arası yayın: değişen olay kimliği veya amir uyarısı. */
 type Fanout = { eventId: string; alarm?: string } | { alert: SupervisorAlert };
 
 /**
- * Denetim bulgu 9: mevcut olaya gelen yeni / yükselen alarm (operatördeki olaya NEW_ALARM, kuyruktaki olayın türü
- * yükseldi veya SOS ile öncelik yükseldi) → konsol ses ve uyarı verir. Diğer güncellemeler sessiz.
+ * Denetim bulgu 9: mevcut olaya gelen yeni / yükselen alarm (operatördeki ya da kuyruktaki olaya NEW_ALARM, kuyruktaki olayın türü
+ * yükseldi veya SOS ile öncelik yükseldi, kişi yardım istedi) → konsol ses ve uyarı verir. Diğer güncellemeler sessiz.
  */
 export function alarmOf(payload: unknown): string | undefined {
   const p = (payload ?? {}) as {
@@ -61,6 +85,7 @@ export function alarmOf(payload: unknown): string | undefined {
   };
   if (p.reason === 'NEW_ALARM') return p.alarm;
   if (p.reason === 'UPGRADED') return p.type;
+  if (p.reason === 'HELP_ASKED') return p.reason; // zaten P1 olan olayda öncelik değişmez, yine de uyarır
   if (typeof p.previousPriority === 'number' && typeof p.priority === 'number' && p.priority < p.previousPriority)
     return p.reason;
   return undefined;
@@ -92,6 +117,7 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
   private push?: NodeJS.Timeout;
   private pushing = false;
   private server?: Server;
+  private readonly rules: RulesProvider;
   private readonly onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => this.upgrade(req, socket, head);
 
   constructor(
@@ -101,7 +127,11 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     @Optional() @Inject(HttpAdapterHost) private readonly host?: HttpAdapterHost,
     @Optional() @Inject(SupervisorService) private readonly supervisor?: SupervisorService,
     @Optional() @Inject(QUEUE_ENV) private readonly env: NodeJS.ProcessEnv = process.env,
-  ) {}
+    @Optional() @Inject(RULES) rules?: RulesProvider,
+    @Optional() @Inject(SyntheticService) private readonly synthetic?: SyntheticService,
+  ) {
+    this.rules = rules ?? staticRules(loadRulePack());
+  }
 
   onApplicationBootstrap() {
     const server = this.host?.httpAdapter?.getHttpServer() as Server | undefined;
@@ -128,8 +158,9 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     this.ping = setInterval(() => this.heartbeat(), PING_MS);
     this.ping.unref();
     const every = Number(this.env.SUPERVISOR_PUSH_MS ?? 5_000);
-    if (this.supervisor && every > 0) {
+    if (every > 0) {
       this.push = setInterval(() => {
+        void this.syncQueue();
         void this.pushDashboard();
         void this.pushInbound();
       }, every);
@@ -183,7 +214,7 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     let user: UserPrincipal;
     let exp: number;
     try {
-      user = await this.verifier.verify(msg.token);
+      user = await this.verifier.verify(msg.token, new Date(), { grace: true });
       exp = expOf(msg.token);
     } catch {
       return c.ws.close(4401, 'auth');
@@ -191,15 +222,68 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     if (!user.roles.some((r) => ALLOWED.includes(r))) return c.ws.close(4403, 'role');
     const first = !c.user;
     c.user = user;
-    clearTimeout(c.expiry);
-    c.expiry = setTimeout(() => c.ws.close(4401, 'expired'), Math.max(0, exp * 1000 - Date.now()));
+    await this.verifier.auditGrace(user, GRACE_USE);
+    this.watchExpiry(c, msg.token, user.graceExp === undefined ? exp * 1000 - Date.now() : GRACE_RECHECK_MS);
     if (!first) return; // token yenileme
     this.send(c, { type: 'ready', user: { sub: user.sub, roles: user.roles } });
-    const { items, total } = await this.events.queuePage({ limit: SNAPSHOT_LIMIT, offset: 0 });
-    this.send(c, { type: 'snapshot', items, total });
+    this.send(c, { type: 'snapshot', ...(await this.snapshot()) });
     await this.markSeen(c);
     if (isSupervisor(c)) await this.pushDashboard(c);
     await this.pushInbound(c);
+  }
+
+  private async snapshot() {
+    const { items, total } = await visibleQueue(this.events, { limit: SNAPSHOT_LIMIT, offset: 0 }, this.synthetic);
+    return { items: queueRows(items, this.rules.current()), total };
+  }
+
+  /**
+   * Token süresi dolunca bağlantı 4401 ile kapanır. Kimlik sunucusu kapalıysa (T-104) kapanmaz: operatör elindeki olayı
+   * kaybetmesin; en çok AUTH_GRACE_SEC, 30 sn'de bir yeniden denetlenerek sürer.
+   */
+  private watchExpiry(c: Client, token: string, ms: number) {
+    clearTimeout(c.expiry);
+    c.expiry = setTimeout(
+      () => {
+        void this.verifier
+          .verify(token, new Date(), { grace: true })
+          .then(async (u) => {
+            if (c.ws.readyState !== WebSocket.OPEN) return;
+            // exp anında token saat kayması payıyla (30 sn) hâlâ geçerlidir: kararı sunucunun durumu verir.
+            if (u.graceExp === undefined && !(await this.verifier.idpDown())) return c.ws.close(4401, 'expired');
+            await this.verifier.auditGrace(u, GRACE_USE);
+            this.watchExpiry(c, token, GRACE_RECHECK_MS);
+          })
+          .catch(() => c.ws.close(4401, 'expired'));
+      },
+      Math.max(0, ms),
+    );
+    c.expiry.unref?.();
+  }
+
+  private lastQueue = '';
+  private syncing = false;
+
+  /**
+   * T-101: canlı yayın Redis pub/sub'a bağlı ve outbox işçisi ayrı kapta çalışır; Redis kesilirse yeni SOS hiçbir
+   * ekrana düşmezdi. Bu yüzden her örnek kuyruğu aralıkla veritabanından okur. Hata fırlatmaz (veritabanı da yoksa
+   * mesaj gitmez, konsol bunu bağlantı kaybı olarak gösterir).
+   */
+  private async syncQueue() {
+    if (this.syncing || ![...this.clients].some((c) => c.user)) return;
+    this.syncing = true;
+    try {
+      const { items, total } = await this.snapshot();
+      const key = JSON.stringify(items);
+      this.broadcast(
+        key === this.lastQueue ? { type: 'tick', at: new Date().toISOString() } : { type: 'snapshot', items, total },
+      );
+      this.lastQueue = key;
+    } catch (e) {
+      this.log.warn(`Kuyruk eşitlemesi başarısız: ${safeError(e)}`);
+    } finally {
+      this.syncing = false;
+    }
   }
 
   private lastInbound = '';
@@ -253,7 +337,7 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     if ('eventId' in f && !f.eventId) return;
     if (this.redis && this.redis.status === 'ready') {
       try {
-        await this.redis.publish(CHANNEL, JSON.stringify(f));
+        await withTimeout(this.redis.publish(CHANNEL, JSON.stringify(f)), PUBLISH_TIMEOUT_MS);
         return;
       } catch (e) {
         this.log.warn(`Redis yayını başarısız, yalnız yerel: ${safeError(e)}`);
@@ -282,18 +366,24 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
   private async deliver(f: Fanout) {
     if (!this.clients.size) return;
     try {
-      // Amir uyarıları yalnız SUPERVISOR/ADMIN'e; üstlenilmeyen kuyruk uyarısı herkese (operatör üstlenebilir).
-      if ('alert' in f)
+      // Amir uyarıları SUPERVISOR/ADMIN'e; sahipsiz iş ve servis durumu herkese; geciken olay sahibine de.
+      if ('alert' in f) {
+        const { code, operatorId } = f.alert;
+        const all = EVERYONE.has(code) || (OWNER_TOO.has(code) && !operatorId);
         return this.broadcast(
           { type: 'alert', alert: f.alert },
-          f.alert.code === 'O-QUEUE-UNCLAIMED' || f.alert.code === 'O-P1-UNCLAIMED'
+          all
             ? undefined
-            : (c) => !!c.user?.roles.some((r) => r === 'SUPERVISOR' || r === 'ADMIN'),
+            : (c) =>
+                !!c.user?.roles.some((r) => r === 'SUPERVISOR' || r === 'ADMIN') ||
+                (OWNER_TOO.has(code) && c.user?.sub === operatorId),
         );
+      }
       const item = await this.events.queueItem(f.eventId);
+      if (item?.isTest && (await this.synthetic?.among([item]))?.size) return; // sentetik sonda ekrana çıkmaz
       this.broadcast(
         item
-          ? { type: 'upsert', item, ...(f.alarm ? { alarm: f.alarm } : {}) }
+          ? { type: 'upsert', item: queueRow(item, this.rules.current()), ...(f.alarm ? { alarm: f.alarm } : {}) }
           : { type: 'remove', eventId: f.eventId },
       );
     } catch (e) {
@@ -312,6 +402,8 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
   }
 
   private heartbeat() {
+    // Abone bağlantısı komut göndermez: yarı açık kalırsa yalnız bu yoklama fark eder (cevap yoksa soket yenilenir).
+    if (this.sub?.status === 'ready') void this.sub.ping().catch(() => undefined);
     for (const c of this.clients) {
       if (!c.alive) {
         c.ws.terminate();
@@ -323,6 +415,9 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     }
   }
 }
+
+/** Denetim: canlı kuyruk bağlantısının uzatılması (okuma sayılır, dakikada bir). */
+const GRACE_USE = { method: 'GET', what: 'QueueGateway' };
 
 const isSupervisor = (c: Client) => !!c.user?.roles.includes('SUPERVISOR');
 

@@ -2,7 +2,13 @@
 # (tr.yaml → rules[].chain, stepTimeoutSec); burada her adım türünün etiketi, operatör metni (katalog kodu) ve
 # atlanabilirliği tanımlanır. Metinler packages/messages kataloğundadır.
 country: TR
-version: 3
+version: 4
+# T-105 konuşma sırasında gösterilen metinler: ulaşılınca dört soru (cevapları adım sonucunda `triage` ile girilir),
+# yola çıkan yakına "varınca arayın", sessiz hatta tekrar sorma.
+scripts:
+  triage: [O-SCRIPT-TRIAGE-1, O-SCRIPT-TRIAGE-2, O-SCRIPT-TRIAGE-3, O-SCRIPT-TRIAGE-4]
+  arrive: O-SCRIPT-ARRIVE
+  silent: O-SCRIPT-SILENT
 steps:
   CALL_WATCH:
     label: O-STEP-WATCH

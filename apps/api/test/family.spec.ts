@@ -13,6 +13,7 @@ import { signal } from '../src/db/schema';
 import { ChainService } from '../src/modules/chain/chain.service';
 import { loadProcedures } from '../src/modules/chain/procedures';
 import type { EventService } from '../src/modules/event/event.service';
+import { ProtectionController } from '../src/modules/event/protection.controller';
 import { ProtectionService } from '../src/modules/event/protection.service';
 import { FAMILY_WS_PATH, FamilyGateway, type FamilyMessage } from '../src/modules/family/family.gateway';
 import { FamilyService } from '../src/modules/family/family.service';
@@ -53,7 +54,7 @@ beforeEach(async () => {
   learning = new LearningService(h.db, h.outbox, profile);
   events = h.events(new InMemoryTimers());
   chain = new ChainService(h.db, events, loadProcedures());
-  family = new FamilyService(h.db, profile);
+  family = new FamilyService(h.db, profile, h.outbox);
 });
 afterAll(async () => {
   await idp.close();
@@ -127,6 +128,93 @@ describe('olaylar (C-06)', () => {
   });
 });
 
+describe('T-105 aile olay görünümü', () => {
+  const dispatchedAt = async (p: string, place: string) => {
+    await deliver(sig('SOS', { protectedPersonId: p }));
+    const id = await idOf(p);
+    await h.pg.query(
+      `INSERT INTO event.dispatch (event_id, protected_person_id, notified_at, spoken_place) VALUES ($1, $2, now(), $3)`,
+      [id, p, place],
+    );
+    return id;
+  };
+
+  it('ekibin yönlendirildiği yer; koordinat konum paylaşımı kapalıysa dönmez', async () => {
+    const p = await person();
+    await profile.update(ALICE, p, { locationSharing: true });
+    const id = await dispatchedAt(p, '41.05000, 29.00000');
+    expect((await family.event(ALICE, p, id)).dispatch).toMatchObject({ place: '41.05000, 29.00000' });
+    await profile.update(ALICE, p, { locationSharing: false });
+    expect((await family.event(ALICE, p, id)).dispatch).toMatchObject({ place: null });
+    await h.pg.query("UPDATE event.dispatch SET spoken_place = 'Çınar Sk. 4, Konya'");
+    expect((await family.event(ALICE, p, id)).dispatch).toMatchObject({ place: 'Çınar Sk. 4, Konya' });
+  });
+
+  it('operatörün özeti katalog metniyle döner', async () => {
+    const p = await person();
+    await deliver(sig('SOS', { protectedPersonId: p }));
+    const id = await idOf(p);
+    await chain.claim(id, 'op-1');
+    expect((await family.event(ALICE, p, id)).familySummary).toBeNull();
+    await chain.stepResult(id, 1, 'op-1', { result: 'REACHED', assessment: 'OK' });
+    await chain.close(id, 'op-1', { outcome: 'OK', familySummary: { code: 'F-SUM-OK', note: 'Çay içiyordu' } });
+    expect((await family.event(ALICE, p, id)).familySummary).toEqual({
+      text: 'Durumun iyi olduğunu öğrendik.',
+      note: 'Çay içiyordu',
+    });
+  });
+
+  it('kişinin yanında olmayan yakının "iyi" demesi aileye "iyi" görünmez', async () => {
+    const p = await person();
+    await deliver(sig('SOS', { protectedPersonId: p }));
+    const id = await idOf(p);
+    await chain.claim(id, 'op-1');
+    for (const n of [1, 2, 3]) await chain.stepResult(id, n, 'op-1', { result: 'NO_ANSWER' });
+    await chain.stepResult(id, 4, 'op-1', { result: 'REACHED', assessment: 'OK' });
+    expect((await family.event(ALICE, p, id)).steps[3]).toMatchObject({ result: 'REACHED', assessment: null });
+  });
+
+  it('"Yoldayım" operatör kartına düşer; tekrarı yeni not açmaz; kapanmış olayda 409; başka aile 404', async () => {
+    const p = await person();
+    await h.pg.query("UPDATE profile.family_member SET relation = 'Kızı' WHERE subject = $1", [ALICE.id]);
+    await deliver(sig('SOS', { protectedPersonId: p }));
+    const id = await idOf(p);
+    await family.onMyWay(ALICE, p, id);
+    await family.onMyWay(ALICE, p, id);
+    const notes = (await chain.get(id)).timeline.filter((x) => x.actor === 'FAMILY');
+    expect(notes).toEqual([
+      expect.objectContaining({ note: 'Kızı yolda', from: 'OPERATOR_QUEUE', to: 'OPERATOR_QUEUE' }),
+    ]);
+    const live = await h.rows<{ r: string }>(
+      `SELECT envelope->'payload'->>'reason' AS r FROM event.outbox WHERE topic = 'event.updated'`,
+    );
+    expect(live.filter((x) => x.r === 'FAMILY_ON_MY_WAY')).toHaveLength(1);
+    await expect(family.onMyWay(BOB, p, id)).rejects.toMatchObject({ status: 404 });
+    await expect(family.onMyWay({ kind: 'ADMIN', id: 'adm' }, p, id)).rejects.toMatchObject({ status: 403 });
+    await chain.claim(id, 'op-1');
+    await chain.close(id, 'op-1', { outcome: 'OK', note: 'Kızı yanında' });
+    await expect(family.onMyWay(ALICE, p, id)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('kişinin numarası yalnız üyeye; denetimde numara yok; numara yoksa 409', async () => {
+    const p = await person();
+    await deliver(sig('SOS', { protectedPersonId: p }));
+    const id = await idOf(p);
+    await expect(family.callLink(ALICE, p, id)).rejects.toMatchObject({ status: 409 });
+    await profile.setContacts(ALICE, p, [
+      { role: 'WATCH', phone: '+905550000005' },
+      { role: 'ELDER', phone: '+905550000011' },
+      { role: 'CONTACT', phone: '+905551112233' },
+    ]);
+    expect(await family.callLink(ALICE, p, id)).toEqual({ tel: '+905550000011' });
+    await expect(family.callLink(BOB, p, id)).rejects.toMatchObject({ status: 404 });
+    await expect(family.callLink({ kind: 'ADMIN' }, p, id)).rejects.toMatchObject({ status: 403 });
+    const audit = await h.rows<{ data: object }>("SELECT data FROM audit.log WHERE action = 'family.call_link'");
+    expect(audit.length).toBeGreaterThan(0);
+    expect(JSON.stringify(audit)).not.toContain('555');
+  });
+});
+
 describe('koruma durumu ve konum (C-08)', () => {
   it('aile yalnız kendi kişisini görür; konum paylaşımı kapalıysa konum yok', async () => {
     const p = await person();
@@ -141,6 +229,8 @@ describe('koruma durumu ve konum (C-08)', () => {
       payload: { location: { lat: 41.01, lng: 28.97, accuracyM: 20 } },
       idempotencyKey: `loc:${p}`,
     });
+    expect(await protection.locationOf(p)).toBeNull(); // 0041 (T-103): yeni kişide paylaşım varsayılan kapalı
+    await profile.update(ALICE, p, { locationSharing: true });
     expect((await protection.locationOf(p))!).toMatchObject({ lat: 41.01, lng: 28.97 });
     // Bulgu 14: daha yeni ama konumu null sinyal son bilinen konumu gizlemez.
     await h.db.insert(signal).values({
@@ -156,6 +246,19 @@ describe('koruma durumu ve konum (C-08)', () => {
     await profile.update(ALICE, p, { locationSharing: false });
     expect(await protection.locationOf(p)).toBeNull();
     expect((await profile.get(ALICE, p)).locationSharing).toBe(false);
+    // T-103: aile ekranı konumun neden gizli olduğunu görür.
+    await h.pg.query(
+      `INSERT INTO event.protection_state (protected_person_id, state, since) VALUES ($1, 'PROTECTED_WATCH', now())
+       ON CONFLICT DO NOTHING`,
+      [p],
+    );
+    const ctl = new ProtectionController(protection);
+    const seen = () => ctl.status(p, { user: { sub: 'fam-alice', realm: 'consumers', roles: ['FAMILY'] } } as never);
+    expect(await seen()).toMatchObject({ location: null, locationHiddenBy: 'FAMILY' });
+    await profile.update(ALICE, p, { locationSharing: true });
+    expect(await seen()).toMatchObject({ location: { lat: 41.01 }, locationHiddenBy: null });
+    await h.pg.query('UPDATE profile.protected_person SET elder_location_optout = true WHERE id = $1', [p]);
+    expect(await seen()).toMatchObject({ location: null, locationHiddenBy: 'ELDER' });
   });
 });
 

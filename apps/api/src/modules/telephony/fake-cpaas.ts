@@ -6,6 +6,7 @@ import {
   cpaasSignature,
   type DialRequest,
   type ScreenRequest,
+  type TtsOptions,
   verifySignature,
 } from './cpaas';
 
@@ -30,7 +31,8 @@ const httpTransport: FakeTransport = async (url, params, signature) => {
  * bacağını açar (`party` webhook'ları), `hold` kaydedilir.
  *
  * Ön eleme (T-072) `screenCall`: son hane 0/1/9 yukarıdaki gibi; açılan aramada 8 sessiz kalır, 7 "yardım edin",
- * 6 anlaşılmaz konuşma, 5 tuş 1, 4 düşük güvenli "evet", diğerleri "evet iyiyim" der.
+ * 6 anlaşılmaz konuşma, 5 tuş 1, 4 düşük güvenli "iyiyim", 3 "Evet, buyurun" (telefonu açma sözü), diğerleri
+ * "Evet iyiyim" der. Konuşma kapalıysa (`speech: false`) diğerleri 1'e basar.
  */
 export class FakeProvider implements CpaasProvider {
   readonly name = 'fake';
@@ -183,11 +185,17 @@ export class FakeProvider implements CpaasProvider {
         '7': { SpeechResult: 'Yardım edin.', Confidence: '0.91' },
         '6': { SpeechResult: 'şey ne dediniz', Confidence: '0.80' },
         '5': { Digits: '1' },
-        '4': { SpeechResult: 'evet', Confidence: '0.30' },
+        '4': { SpeechResult: 'iyiyim', Confidence: '0.30' },
+        '3': { SpeechResult: 'Evet, buyurun.', Confidence: '0.93' },
       };
       steps.push(st('in-progress'), [
         r.urls.gather,
-        { CallSid: sid, ...(reply[last!] ?? { SpeechResult: 'Evet iyiyim.', Confidence: '0.92' }) },
+        {
+          CallSid: sid,
+          ...(r.speech === false && last !== '8'
+            ? { Digits: last === '7' ? '2' : '1' }
+            : (reply[last!] ?? { SpeechResult: 'Evet iyiyim.', Confidence: '0.92' })),
+        },
       ]);
       steps.push([r.urls.status, { CallSid: sid, CallStatus: 'completed', CallDuration: '9' }]);
     }
@@ -207,10 +215,36 @@ export class FakeProvider implements CpaasProvider {
     return { providerCallId: sid };
   }
 
+  /**
+   * Sesli bildirimler; `ttsOptions` aynı sırada. Durum webhook'u istenirse son hane kuralıyla gelir: 0/1/9 yukarıdaki
+   * gibi, 8 telesekreter, 6 açar ama tuşa basmaz, diğerleri açıp 1'e basar (tuş onayı isteniyorsa).
+   */
   readonly tts: { to: string; text: string }[] = [];
-  async ttsCall(to: string, text: string) {
+  readonly ttsOptions: TtsOptions[] = [];
+  ttsSettled: Promise<void> = Promise.resolve();
+
+  async ttsCall(to: string, text: string, opts: TtsOptions = {}) {
     this.tts.push({ to, text });
-    return { providerCallId: `CAfake${randomUUID()}` };
+    this.ttsOptions.push(opts);
+    const sid = `CAfake${randomUUID()}`;
+    const { statusUrl, ask } = opts;
+    if (statusUrl) {
+      const last = to.at(-1)!;
+      const end = { '0': 'no-answer', '1': 'busy', '9': 'failed' }[last];
+      const steps: [string, Record<string, string>][] = [[statusUrl, { CallStatus: end ?? 'in-progress' }]];
+      if (!end) {
+        if (ask && last === '8') steps.push([statusUrl, { AnsweredBy: 'machine_start' }]);
+        else if (ask && last !== '6') steps.push([ask.url, { Digits: '1' }]);
+        steps.push([statusUrl, { CallStatus: 'completed' }]);
+      }
+      this.ttsSettled = (async () => {
+        for (const [url, params] of steps) {
+          await new Promise((res) => setTimeout(res, this.step));
+          await this.send(url, { CallSid: sid, ...params });
+        }
+      })();
+    }
+    return { providerCallId: sid };
   }
 
   verify(url: string, params: Record<string, string>, signature: string | undefined) {

@@ -17,7 +17,7 @@ export const DATA_EXPORT_CODES = [
   'F-WEB-ERROR-TOO-MANY',
 ] as const;
 
-/** Hata → katalog kodu; 401 → yeniden giriş (token süresi 5 dk, yenileme yok). */
+/** Hata → katalog kodu; 401 → yeniden giriş (sessiz yenileme de olmadı). */
 export function dataExportError(e: unknown): { code: string | null; relogin: boolean } {
   if (e instanceof ApiError && e.status === 401) return { code: null, relogin: true };
   if (e instanceof ApiError && e.status === 429) return { code: 'F-WEB-ERROR-TOO-MANY', relogin: false };

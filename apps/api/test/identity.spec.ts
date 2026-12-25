@@ -2,9 +2,17 @@ import type { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
+import { DbJwksStore } from '../src/modules/identity/jwks-store';
 import { AdminGuard, OidcGuard, Roles, type UserRequest } from '../src/modules/identity/oidc.guard';
-import { oidcConfigFromEnv, OidcVerifier } from '../src/modules/identity/oidc-verifier';
+import {
+  graceSecFromEnv,
+  IdpResponseError,
+  oidcConfigFromEnv,
+  OidcVerifier,
+  type VerifierOptions,
+} from '../src/modules/identity/oidc-verifier';
 import { type FakeOidc, startFakeOidc } from './support/fake-oidc';
+import { createHarness, type Harness } from './support/harness';
 
 /**
  * T-020 kimlik ve erişim. Kabul:
@@ -28,8 +36,12 @@ class QueueLike {
   open() {}
 }
 
-const ctx = (headers: Record<string, string>, handler: keyof QueueLike = 'queue') => {
-  const req: UserRequest = { headers };
+const ctx = (
+  headers: Record<string, string>,
+  handler: keyof QueueLike = 'queue',
+  at: { method?: string; originalUrl?: string } = {},
+) => {
+  const req: UserRequest = { headers, ...at };
   return {
     req,
     c: {
@@ -91,6 +103,147 @@ describe('OidcVerifier', () => {
     } finally {
       await own.close();
     }
+  });
+});
+
+/** Kimlik sunucusu benzetimi: açık (gerçek sahte sağlayıcı), ağ hatası ya da HTTP durum kodu. */
+function switchable(opts: VerifierOptions = {}) {
+  const st = { mode: 'up' as 'up' | 'net' | number, calls: 0 };
+  const v = new OidcVerifier(
+    oidcConfigFromEnv({ ...idp.env, NODE_ENV: 'test' }),
+    async (url) => {
+      st.calls++;
+      if (st.mode === 'net') throw new TypeError('fetch failed');
+      if (st.mode !== 'up') throw new IdpResponseError(`HTTP ${st.mode}`, st.mode);
+      return (await fetch(url)).json();
+    },
+    { graceSec: 900, ...opts },
+  );
+  return { v, st };
+}
+const after = (sec: number) => new Date(Date.now() + sec * 1000);
+
+describe('kimlik sunucusu kesintisi (T-104, sistem-12)', () => {
+  it('ağ hatasında süresi dolan operatör token’ı en çok 900 sn daha geçer; yalnız istenirse', async () => {
+    const { v, st } = switchable();
+    const t = idp.token({ sub: 'op-1', expInSec: 60 });
+    expect(await v.verify(t)).not.toHaveProperty('graceExp');
+    st.mode = 'net';
+    await expect(v.verify(t, after(120))).rejects.toThrow('exp');
+    expect(await v.verify(t, after(120), { grace: true })).toMatchObject({ sub: 'op-1', roles: ['OPERATOR'] });
+    expect((await v.verify(t, after(950), { grace: true })).graceExp).toBeTypeOf('number');
+    await expect(v.verify(t, after(965), { grace: true })).rejects.toThrow('exp');
+    expect(v.authState(after(120))).toBe('grace');
+  });
+  it.each([401, 403, 404, 500])('sunucu %i dönüyorsa ayaktadır: uzatma yok', async (code) => {
+    const { v, st } = switchable();
+    const t = idp.token({ expInSec: 60 });
+    await v.verify(t);
+    st.mode = code;
+    await expect(v.verify(t, after(120), { grace: true })).rejects.toThrow('exp');
+    expect(v.authState(after(120))).toBe('ok');
+  });
+  it('vekil arkadaki kimlik sunucusuna ulaşamıyorsa (502–504) kapalı sayılır', async () => {
+    for (const code of [502, 503, 504]) {
+      const { v, st } = switchable();
+      const t = idp.token({ expInSec: 60 });
+      await v.verify(t);
+      st.mode = code;
+      expect((await v.verify(t, after(120), { grace: true })).graceExp).toBeTypeOf('number');
+    }
+  });
+  it('sunucu geri gelince uzatma biter ve durum "ok" olur', async () => {
+    const { v, st } = switchable();
+    const t = idp.token({ expInSec: 60 });
+    await v.verify(t);
+    st.mode = 'net';
+    await v.verify(t, after(120), { grace: true });
+    st.mode = 'up';
+    await expect(v.verify(t, after(140), { grace: true })).rejects.toThrow('exp');
+    expect(v.authState(after(200))).toBe('ok');
+  });
+  it('bozuk imza, OTP’siz token ve tüketici token’ı kesintide de reddedilir', async () => {
+    const { v, st } = switchable();
+    await v.verify(idp.token());
+    await v.verify(idp.token({ realm: 'consumers', roles: ['FAMILY'] }));
+    st.mode = 'net';
+    for (const o of [{ foreignKey: true }, { amr: ['pwd'] }, { aud: 'x' }, { realm: 'consumers', roles: ['FAMILY'] }])
+      await expect(v.verify(idp.token({ ...o, expInSec: 60 }), after(120), { grace: true })).rejects.toThrow();
+  });
+  it('kapalı sunucu her istekte yeniden denenmez (istek 5 sn beklemesin)', async () => {
+    const { v, st } = switchable();
+    const t = idp.token({ expInSec: 60 });
+    await v.verify(t);
+    st.mode = 'net';
+    await v.verify(t, after(700), { grace: true });
+    const n = st.calls;
+    for (let i = 0; i < 5; i++) await v.verify(t, after(701 + i), { grace: true });
+    expect(st.calls).toBe(n);
+  });
+  it('AUTH_GRACE_SEC: varsayılan 900, üst sınır 900', () => {
+    expect(graceSecFromEnv({})).toBe(900);
+    expect(graceSecFromEnv({ AUTH_GRACE_SEC: '0' })).toBe(0);
+    expect(() => graceSecFromEnv({ AUTH_GRACE_SEC: '3600' })).toThrow('AUTH_GRACE_SEC');
+  });
+
+  it('guard: yalnız olay yürütme uçlarında uzatır; kabul denetlenir, okuma dakikada bir', async () => {
+    const uses: { sub: string; use: string }[] = [];
+    const { v, st } = switchable({
+      onGrace: async (g) => {
+        uses.push(g);
+      },
+    });
+    const g = new OidcGuard(v, new Reflector());
+    const t = idp.token({ sub: 'op-9', expInSec: -120 }); // 2 dk önce doldu
+    await v.verify(idp.token());
+    st.mode = 'net';
+    await v.verify(idp.token(), after(700)).catch(() => undefined); // yoklama: kapalı
+    const call = (method: string, originalUrl: string) =>
+      status(g.canActivate(ctx(bearer(t), 'queue', { method, originalUrl }).c));
+    st.mode = 'net';
+    expect(await call('GET', '/v1/queue?limit=50')).toBe('ok');
+    expect(await call('GET', '/v1/ops/status')).toBe('ok');
+    expect(await call('POST', '/v1/events/e1/chain/steps/1/call')).toBe('ok');
+    expect(await call('POST', '/v1/events/e1/chain/steps/1/result')).toBe('ok');
+    // Açık görüşme yürüsün: yazılım telefonu token'ı, bekletme, konferans, kapatma
+    expect(await call('GET', '/v1/telephony/token')).toBe('ok');
+    for (const a of ['hold', 'conference', 'hangup'])
+      expect(await call('POST', `/v1/telephony/calls/c1/${a}`)).toBe('ok');
+    for (const u of ['/v1/telephony/tokens', '/v1/telephony/config', '/v1/webhooks/cpaas/status'])
+      expect(await call('GET', u)).toBe(401);
+    for (const u of ['/v1/supervisor/dashboard', '/v1/queue-x', '/v1/operator/persons/search', '/x/v1/events/1', ''])
+      expect(await call('GET', u)).toBe(401);
+    expect(uses.map((u) => u.use)).toEqual([
+      'GET QueueLike.queue',
+      ...Array.from({ length: 5 }, () => 'POST QueueLike.queue'),
+    ]);
+    expect(uses.every((u) => u.sub === 'op-9')).toBe(true);
+  });
+});
+
+describe('soğuk başlangıç: kalıcı JWKS (S-C-114)', () => {
+  let h: Harness;
+  beforeAll(async () => {
+    h = await createHarness();
+  });
+  afterAll(async () => {
+    await h.close();
+  });
+  it('kimlik sunucusu kapalıyken yeni süreç 24 saate kadar son JWKS ile açılır; sonrası ve boş kopya 401', async () => {
+    const store = new DbJwksStore(h.db);
+    const cold = () => {
+      const x = switchable({ store });
+      x.st.mode = 'net';
+      return x.v;
+    };
+    const t = idp.token({ sub: 'op-1' });
+    await expect(cold().verify(t)).rejects.toThrow('jwks'); // hiç kopya yok
+    await switchable({ store }).v.verify(t); // çalışan süreç kopyayı yazar
+    expect(await cold().verify(t)).toMatchObject({ sub: 'op-1' });
+    await expect(cold().verify(idp.token({ foreignKey: true }))).rejects.toThrow('imza');
+    await h.pg.query("UPDATE identity.jwks_cache SET fetched_at = now() - interval '25 hours'");
+    await expect(cold().verify(t)).rejects.toThrow('jwks');
+    expect(JSON.stringify(await h.rows('SELECT jwks FROM identity.jwks_cache'))).not.toMatch(/"(d|p|q)":/);
   });
 });
 

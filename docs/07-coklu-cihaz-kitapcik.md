@@ -34,7 +34,7 @@ Karar: "birincil cihaz" yoktur. Her cihaz bir kategori, bir sınıf (A/B/C), bir
 
 Bir yetenek ancak şu an geçerliyse sayılır: modelde var, izin verilmiş, cihaz takılı (vücut yetenekleri için), bağlı, şarjda değil ve pil %5'in üzerinde.
 
-**S1.5 — Aynı saat neden iki farklı sınıfta olabilir?** Galaxy Watch bizim uygulamamızla çalışırken alarm sınıfıdır (A); yalnız Samsung Health üzerinden okunursa sadece eğilim verisidir (C). Yetenek cihaz türüne değil, model × entegrasyon yoluna aittir. Galaxy Watch'ta sert düşme algılama varsayılan kapalıdır; aile açtığını onaylayana kadar düşme yeteneği sayılmaz.
+**S1.5 — Aynı saat neden iki farklı sınıfta olabilir?** Galaxy Watch bizim uygulamamızla çalışırken alarm sınıfıdır (A); yalnız Samsung Health üzerinden okunursa sadece eğilim verisidir (C). Yetenek cihaz türüne değil, model × entegrasyon yoluna aittir. Galaxy Watch'ta sert düşme algılama varsayılan kapalıdır; aile açtığını onaylayana kadar düşme yeteneği sayılmaz (`POST /protected-persons/{id}/devices/{deviceId}/fall-confirm`; kapsama o ana kadar en çok TEMEL). Onaysız saatten gelen düşme sinyali yine de olay açar; hiçbir alarm bu yüzden reddedilmez.
 
 **S1.6 — Cihazlar sunucuya nasıl ulaşır?**
 
@@ -49,6 +49,8 @@ Bir yetenek ancak şu an geçerliyse sayılır: modelde var, izin verilmiş, cih
 Köprü ilişkisi (örneğin yüzük → telefon) artık kayıtlı tutulur. Köprülü bir cihaz, köprüsü çevrimiçiyse çevrimiçi sayılır. Bu yüzden telefonun pili ve şarjı artık tüm BLE cihazların korumasını belirler ve kendi uyarıları vardır.
 
 **S1.7 — Kişi başına üst sınır nedir?** En çok 6 etkin cihaz: en çok 3 alarm sınıfı giyilebilir, tam 1 yaşlı telefonu (sesli arama yolu tek ve net kalsın; ev sabit hattı yakın numarası olarak girilir), en çok 2 bulut kaynağı. Üç alarm cihazı gerçek bir senaryodur: gündüz saati, hücresel kolye, gece radyo kolye. Sınır aşılırsa aileye F-DEVICE-LIMIT gösterilir.
+
+Aile koduyla eşleşen yeni telefon ya da saat, sınır doluysa aynı kategorideki eskisinin yerine geçer: telefon her zaman, saat sınır doluysa en uzun süredir görülmeyenle değişir. Açık P1 / P2 olay varken yerine geçme reddedilir (alarm veren telefonun bağlantısı kesilmesin); aynı kod olay kapanınca çalışır. Hesap sahibine F-DEVICE-REPLACED, diğer üyelere F-DEVICE-REPLACED-MEMBER gider; yalnız hesap sahibi 24 saat içinde eski cihazı geri alabilir (`POST /protected-persons/{id}/devices/{deviceId}/restore`). Eşlikçi telefon üzerinden kayıt kimsenin yerine geçmez, sınır doluysa reddedilir.
 
 **S1.8 — Sesli arama sırası nasıl belirlenir?** Varsayılan sıra hesaplanır: şu an takılı olan, en son görülen, iki yönlü ses > ev ünitesi hoparlörü > telefon. Aile veya operatör bu sırayı elle değiştirebilir. İşitme veya konuşma güçlüğü olan kişide otomatik cevap "ulaşılamadı" sayılır ve yakınlara daha erken geçilir.
 
@@ -96,11 +98,12 @@ Kulaklıklar yalnız B sınıfıdır (bağlıyken nabız) ve pil ömrü \~6 saat
 **Ortak devreye alma notu (T-085).** Listenin otomatikleşebilen kısmı sahte ortağa (FAKE_PENDANT) karşı API test paketidir (`apps/api/test/oem-partner.spec.ts`); gerçek ortak aynı paketi kendi test ortamında geçmelidir:
 
 - İmzalı webhook `POST /v1/webhooks/partners/{ortak}`: `X-Partner-Timestamp` (±5 dk), `X-Partner-Nonce` (teslim başına tek), `X-Partner-Signature: v1=<HMAC-SHA256(sır, "ts.nonce.gövde")>`. Sır ortamdan (`PARTNER_<KOD>_WEBHOOK_SECRET`), kodda yok.
+- Yeniden deneme: her denemede zaman damgası, nonce ve imza yenilenir, üretici olay kimliği aynı kalır. Eski imzayla deneme 5 dakikadan sonra 401 alır ve içindeki SOS alınmaz; imzası doğru ama süresi geçmiş teslim denetime yazılır, amire O-OEM-STALE gider ve ortağın hattı aranır.
 - Tekrar koruması: aynı nonce 409. Idempotency: aynı üretici olay kimliği yeni teslimle gelirse tekrar sayılır, olay ikinci kez açılmaz.
 - Sinyal başına ret ve denetim: bilinmeyen cihaz, okunamayan olay, model profili dışındaki sinyal (ör. radyo kolyeden konum, C sınıfından düşme).
 - SOS uçtan uca ≤15 sn: 20 SOS (ortak gecikmesi 1–10 sn) %95 zamanında kuyrukta; 10 düşme kolyeden iptalle kapanıyor.
 - Sınıf kapısı: C sınıfı hiçbir olay açmıyor, kapsamayı değiştirmiyor; B sınıfı SOS / düşme açmıyor (`oem-class.spec.ts`).
-- Canlılık: ortak, A sınıfı cihaz için en geç 15 dk'da bir canlılık (HEARTBEAT veya takılı kanıtı) göndermeli; yoksa cihaz kapsamada çevrimdışı sayılır.
+- Canlılık: ortak, A sınıfı cihaz için en geç 10 dk'da bir canlılık (HEARTBEAT veya takılı kanıtı) göndermeli; 15 dk sinyal gelmezse cihaz kapsamada çevrimdışı sayılır.
 
 Gerçek donanım ister ve elle yapılır: 20 senaryolu düşme duyarlılığı, 7 günlük giyme testi, pil ömrü ve takılı algılama doğruluğu, ses / ev ünitesi sesi, %99,9 erişilebilirlik ve 7/24 irtibat, KVKK aktarım dayanağı (bağlantı kaydında `consent` olarak tutulur), güncelleme bildirimi. Bağlantı amir / yönetici tarafından `POST /v1/vendor-links` ile kurulur, `DELETE /v1/devices/{id}` ile kaldırılır.
 
@@ -122,11 +125,13 @@ Karar: "saat koruması / telefon koruması" yerine kişi başına bir **kapsama 
 | GECE | Uyku penceresi ve seviye TAM'ın altında | Gece |
 | YOK | Hiçbir SOS yolu yok | Korumasız |
 
+Takılı Galaxy Watch'ta düşme algılamanın açık olduğunu aile onaylayana kadar düşme karşılanmış sayılmaz: gündüz TEMEL, gece GECE, neden FALL_UNCONFIRMED; hesap sahibine cihaz başına bir kez F-FALL-CONFIRM gider (gece ertelenir). Saatten gelen düşme sinyali onaydan bağımsız işlenir.
+
 Gece takılı bir kolye veya saat seviyeyi TAM tutar; bugünkü kod bunu ifade edemiyor. TEMEL ile YALNIZ TELEFON ayrı tutulur: takılı bir SOS düğmesi çekmecedeki telefondan çok daha iyidir ve bekleme süreleri farklıdır. Aile uygulaması için eski durum alanı bir sürüm boyunca türetilerek verilir.
 
-**S3.2 — Kapsama ne zaman yeniden hesaplanır?** Her cihaz durumu değişikliğinde ve dakikada bir taramada. A sınıfı cihaz son 15 dk içinde görülmediyse çevrimdışı, B sınıfı 30 dk. Konum yaşı kapsamayı etkilemez (kural paketi v10'dan beri değerlendirilmez; konsol konum yaşını ayrıca gösterir). Kapsama geçmişi tutulur; "uyanık zamanın yüzde kaçı korundu" buradan çıkar.
+**S3.2 — Kapsama ne zaman yeniden hesaplanır?** Her cihaz durumu değişikliğinde ve dakikada bir taramada. A sınıfı cihaz son 15 dk içinde görülmediyse çevrimdışı, B sınıfı 30 dk. Görülme anı sunucunun sinyali aldığı andır: geç gelen eski sinyal cihazı canlı saydırır, cihaz saatinin hatası etkilemez. Cihaz canlılığı 5 dk'da bir üretir, en çok 5 dk bekletir (`coverage.heartbeat`); kural paketi bu toplamın 15 dk'dan en az 5 dk kısa olmasını zorunlu tutar. Sessiz iPhone en geç 9. dakikada, sessiz Android telefon 15. dakikadan sonra uyandırma bildirimi alır. Kapsama satırı ilk cihaz kaydıyla açılır; hiç sinyal göndermeyen cihaz da YOK olarak görünür. Konum yaşı kapsamayı etkilemez (kural paketi v10'dan beri değerlendirilmez; konsol konum yaşını ayrıca gösterir). Kapsama geçmişi tutulur; "uyanık zamanın yüzde kaçı korundu" buradan çıkar.
 
-**S3.3 — Aynı düşmeyi kolye ve saat birlikte bildirirse?** Kişi başına tek açık olay kuralı zaten tekilleştirir; ikinci sinyal olaya kaynak olarak eklenir. Farklı vücut konumundaki iki cihaz 90 sn içinde düşme bildirirse olay **doğrulanmış** sayılır: kişiye soru süresi 60 sn yerine 30 sn olur (daha kısa değil), operatör "2 cihaz" ibaresini görür ve ilk sesli arama doğrulayan cihaza yapılır. Pencere geniş tutuldu çünkü kolye ve saat algoritmaları aynı düşmeyi farklı anlarda bildirir; geniş pencere yalnız yardımı hızlandırır.
+**S3.3 — Aynı düşmeyi kolye ve saat birlikte bildirirse?** Kişi başına tek açık olay kuralı zaten tekilleştirir; ikinci sinyal olaya kaynak olarak eklenir. Farklı vücut konumundaki iki cihaz 90 sn içinde düşme bildirirse olay **doğrulanmış** sayılır: kişiye soru süresi 60 sn yerine 30 sn olur (daha kısa değil), operatör "2 cihaz" ibaresini görür ve ilk sesli arama doğrulayan cihaza yapılır. Pencere geniş tutuldu çünkü kolye ve saat algoritmaları aynı düşmeyi farklı anlarda bildirir; geniş pencere yalnız yardımı hızlandırır. 90 sn sunucuya ulaşma anıyla ölçülür; düşmelerin cihazdaki anları da 90 sn + 2 dk (saat farkı payı) içinde olmalıdır. Tamponda beklemiş daha eski bir düşme kaynak olarak eklenir ama olayı doğrulamaz, soru süresini kısaltmaz.
 
 **S3.4 — Çelişen sinyallerde ne olur?**
 
@@ -142,14 +147,14 @@ Gece takılı bir kolye veya saat seviyeyi TAM tutar; bugünkü kod bunu ifade e
 | --- | --- |
 | SOS | SOS düğmeli A sınıfı cihaz, telefon uygulaması (basılı tut), ev ünitesi |
 | Düşme | Yalnız otomatik düşme algılamalı A sınıfı cihaz |
-| Hareketsizlik | Sunucu hesaplar: hiçbir takılı cihazda eşik süresince hareket yok (cihazın kendi hareketsizlik sinyali yalnız ipucu) |
+| Hareketsizlik | Kendi eşiğini aşan A/B sınıfı cihaz. Sunucu yalnız o cihazın süresini kişinin eşiğiyle karşılaştırır, başka cihazdaki hareketi hesaba katmaz: önce kişiye sorulur, fazladan bir soru kaçırılan bir alarmdan iyidir |
 | Anormal değer | A/B sınıfı, Bölüm 6 kurallarıyla |
 | Rutin sapması | B veya C sınıfı, yalnız aileye |
 | Kapsama boşluğu | Sunucu (saat çıkarıldı, pil bitti, bağlantı yok bunun nedenleri olur) |
 
-**S3.6 — "İyiyim" (iptal) hangi cihazdan kabul edilir?** Alarmı açan cihazdan, takılı herhangi bir A sınıfı cihazdan veya telefonda özel "İyiyim" ekranına dokunulunca; soru penceresi içinde ve soru açıldıktan sonra gelmek şartıyla. Aile uygulamasından ve B/C sınıfından asla. Doğrulanmış bir düşme başka bir cihazdan iptal edildiyse olay kapanır ama aynı gün P4 takip araması planlanır (ucuz sigorta).
+**S3.6 — "İyiyim" (iptal) hangi cihazdan kabul edilir?** Alarmı açan cihazdan, takılı herhangi bir A sınıfı cihazdan veya telefonda özel "İyiyim" ekranına dokunulunca; soru penceresi içinde ve soru açıldıktan sonra gelmek şartıyla. Alarmı veren tek cihaz o değilse ve cevap bu alarma bağlı değilse, sorudan 2 dk'dan fazla önce verilmiş eski cevap (telefonun tamponunda kalmış "İyiyim") yok sayılır. İstisna: çevrimdışı saat düşmeyi ve kendi iptalini birlikte getirirse iptal sorudan önce ulaşmış görünür; aynı cihazdan geliyorsa, bu olayın düşmesini gösteriyorsa (`sourceSignalId`) ve düşmeden sonraki soru süresi + 2 dk içinde verildiyse kabul edilir. Olay yine açılır, yanlış alarm olarak kapanır ve denetime yazılır (`event.answer_accepted`). Aile uygulamasından ve B/C sınıfından asla. Doğrulanmış bir düşme başka bir cihazdan iptal edildiyse olay kapanır ama aynı gün P4 takip araması planlanır (ucuz sigorta).
 
-**S3.7 — Konum hangi cihazdan alınır?** En taze ve en doğru olan: 2 dk'dan yeni GPS önce, telefonun ağ konumu en son. Açık P1/P2 olay süresince konum 60 sn'de bir yeniden birleştirilir.
+**S3.7 — Konum hangi cihazdan alınır?** En taze ve en doğru olan: 2 dk'dan yeni GPS önce, telefonun ağ konumu en son. Açık P1/P2 olay süresince konum 60 sn'de bir yeniden birleştirilir. _Uygulama (T-113):_ olayın konumu 60 sn'den eskiyse sistem konum verebilen cihazlardan 60 sn'de bir konum ister (`ladder.locate`), taze konum gelince durur, kuyruğa girişten 15 dk sonra bırakır. Bu konumu yalnız operatör görür; aileye gizlenen konum gizli kalır.
 
 ## 4. Şarj ve pil
 
@@ -193,7 +198,7 @@ Aileye 60 dk yerine 90 dk'da gidilmesinin nedeni: normal 60–90 dk'lık şarjda
 
 **S4.9 — 12 ay pilli kolyede ne yapılır?** Yaşlı hiç rahatsız edilmez. Pil haftalık bildirilir; %20'nin altında veya tahmini bitimden 30 gün önce operasyon iş emri açılır (14 gün içinde yerinde değişim), aile bilgilendirilir. 30 gündür düğme testi yapılmadıysa aylık test hatırlatması. Üreticinin "3/5/7 gündür takılmadı" uyarısı KAPSAMA BOŞLUĞU P3 olur. Ev ünitesinin elektriği kesilirse veya hücresel kolyenin hattı düşerse bu da kapsama nedenidir.
 
-**S4.10 — Saati sürekli çıkaran kişi (örneğin demans)?** 7 günde 5 boşluktan sonra her seferinde P3 açmak yerine aileyle bir plan yapılır (kişiye özel tolerans, kolyeye geçiş, bakıcı hatırlatması). Aile "hastanede / seyahatte" modunu bitiş tarihiyle açabilir; bu sürede kapsama uyarıları durur, SOS ve düşme her zaman çalışır.
+**S4.10 — Saati sürekli çıkaran kişi (örneğin demans)?** 7 günde 5 boşluktan sonra her seferinde P3 açmak yerine aileyle bir plan yapılır (kişiye özel tolerans, kolyeye geçiş, bakıcı hatırlatması). Aile "hastanede / seyahatte" modunu bitiş tarihiyle açabilir; bu sürede kapsama uyarıları durur, SOS ve düşme her zaman çalışır. Bu modda yanınızdayız araması da açılmaz, kuyrukta bekleyen geri çekilir (dönem "atlandı", neden ON_HOLD) ve uyum oranını düşürmez: hastanedeki kişinin açmadığı telefon aileyi boşuna korkutur. Mod bitince sıradaki dönem olağan akışıyla aranır. 112 ekibi kişiyi hastaneye ulaştırınca (T-113) mod kendiliğinden açılmaz: hastane bilgisi yanlış ya da kişi aynı gün eve dönmüş olabilir. Bunun yerine aileye bir kez öneri gider (`F-112-HOSPITAL-MODE`) ve olayın operatörü 112 panelinde 3 günlük öneriyi görür (`hospitalModeSuggestion`). Mod açılmazsa yerinde kontrol kuralı (S4) her zamanki gibi işler.
 
 **S4.11 — Akşam herkes aynı anda şarj ederse?** 19:00–21:00'de filonun büyük bölümü YALNIZ TELEFON seviyesine iner. Bu beklenen bir durumdur: amir panosu bunu "planlı şarj" olarak ayırır, operatör kapasitesi bu saatlere göre planlanır. P3 zamanlayıcıları canlıya almadan önce gerçek veriyle olay hacmi modellenir.
 
@@ -201,7 +206,7 @@ Aileye 60 dk yerine 90 dk'da gidilmesinin nedeni: normal 60–90 dk'lık şarjda
 
 Karar: SOS'ta kuyruğa düşüşten 180 sn, düşmede 300 sn içinde kişiye ulaşılamadıysa operatör 112'yi aramak zorundadır. Sistem cihazları çaldırır, aileye haber verir ve çevrimdışı adımları atlar; 112'yi kendisi aramaz ve bir P1 olayı kendisi kapatmaz.
 
-**S5.1 — "Ulaşılamadı" tam olarak ne demek?** Her arama denemesi şu sonuçlardan biriyle biter: ulaşıldı, cevap yok (süre doldu), meşgul, ağ hatası veya **çevrimdışı — atlandı**. Bir cihazı aramadan önce son 15 dk içinde görülüp görülmediğine bakılır; ölü cihazı aramak her adımda 15–30 sn kaybettirir. Otomatik cevapla bağlanıp 20 sn sessiz kalan arama "cevap yok" değil, olası acil durum sayılır. Yüzük ve kulaklık aranmaz; yalnız titreşimle soru gösterilebilir.
+**S5.1 — "Ulaşılamadı" tam olarak ne demek?** Her arama denemesi şu sonuçlardan biriyle biter: ulaşıldı, cevap yok (süre doldu), meşgul, ağ hatası veya **çevrimdışı — atlandı**. Bir cihazı aramadan önce son 15 dk içinde görülüp görülmediğine bakılır; ölü cihazı aramak her adımda 15–30 sn kaybettirir. P1'de süzgeç gevşektir (T-105): cihaz ancak 45 dk'dır görülmediyse atlanır (kural paketi `ladder.p1OfflineSkipMin`); uyku kipindeki saat bildirim göndermese de çalabilir. Yanlış atlanan adımı operatör gerekçeyle geri açabilir. Otomatik cevapla bağlanıp 20 sn sessiz kalan arama "cevap yok" değil, olası acil durum sayılır. Yüzük ve kulaklık aranmaz; yalnız titreşimle soru gösterilebilir.
 
 **S5.2 — SOS ve düşmede (P1) merdiven nasıl?** Süreler olayın kuyruğa düştüğü andan.
 
@@ -222,29 +227,46 @@ Kişiye yönelik denemeler en fazla \~75 sn sürer; ardından yakınlar ve anaht
 | **112 son sınırı** | SOS 180 sn, düşme 300 sn | Ekranda geri sayım; kişiye ulaşılmadıysa operatör 112'yi arar |
 | 112 sonrası | — | Ekip yoldayıken yakınlara bir tur daha |
 
-"Aile yolda" demek 112'yi durdurmaz; aile kişiye bizzat ulaştıysa durur. 112'ye anahtar sahibinin varma süresi ve kapı notu okunur; kapıyı kırma kararı 112'nindir. Mevcut kural sürer: 112 aranmadan "ulaşılamadı" kapanış amire uyarı üretir.
+"Aile yolda" demek 112'yi durdurmaz; aile kişiye bizzat ulaştıysa durur. Yakının, komşunun ya da anahtar sahibinin "iyidir" demesi de ancak kişinin yanındaysa teyittir; uzaktan söylenirse zincir sürer (T-105). "İyi" teyidinden sonra durum kötüleşirse operatör yine doğrudan 112'ye geçebilir (gerekçe zorunlu). 112'ye anahtar sahibinin varma süresi ve kapı notu okunur; kapıyı kırma kararı 112'nindir. Mevcut kural sürer: 112 aranmadan "ulaşılamadı" kapanış amire uyarı üretir.
 
-**S5.3 — Operatör olayı hiç üstlenmezse?** 90 sn'de amir çağrılır. 180 sn'de hâlâ üstlenilmemişse (öneri, kararı sizde) sistem 1. yakını sesli mesajla arar: "Acil durum; lütfen 112'yi arayın." Üstlenilmemiş bir P1 hizmet hatasıdır ve sessizlik bu mesajdan kötüdür.
+**S5.3 — Operatör olayı hiç üstlenmezse?** 90 sn'de amir çağrılır. 180 sn'de hâlâ üstlenilmemişse (öneri, kararı sizde) sistem 1. yakını sesli mesajla arar: "Acil durum; lütfen 112'yi arayın." Üstlenilmemiş bir P1 hizmet hatasıdır ve sessizlik bu mesajdan kötüdür. _Uygulama (T-104):_ ilk sahip kararı kapalıydı, kurul açtı (`ladder.unclaimedVoiceContact.enabled: true`). Amir uyarısı üstlenilene kadar 60 sn'de bir yinelenir, nöbetçi telefonu aranır; 180 sn'de aileye `F-NO-OPERATOR` gider (kişiye bu arada ulaşıldıysa gitmez). _T-113:_ üstlenilmeyen P2'de 300 sn'de bir amire `O-P2-UNCLAIMED` (`ladder.unclaimedP2Sec`); nöbetçi telefonu aranmaz.
 
 **S5.4 — Olay türüne göre merdiven nasıl değişir?**
 
 | Olay | Merdiven | 112 |
 | --- | --- | --- |
-| Hareketsizlik (P2) | Sessiz soru 120 sn → sesli ön eleme 120 sn → cihaz/telefon → yakınlar → anahtar sahibine "gidip bakar mısınız" | Kuyruğa düşüşten 20 dk sonra kimseye ulaşılamadıysa ve 30 dk içinde kimse yanına varamayacaksa operatör 112'yi arar. Konum fark etmez; evde değilse GPS konumu verilir. Amir bilgilendirilir, onay beklenmez |
+| Hareketsizlik (P2) | 1 sn tonla başlayan soru, 120 sn → sesli ön eleme 120 sn → cihaz/telefon → yakınlar → anahtar sahibine "gidip bakar mısınız" | Kuyruğa düşüşten 20 dk sonra kimseye ulaşılamadıysa ve 30 dk içinde kimse yanına varamayacaksa operatör 112'yi arar. Konum fark etmez; evde değilse GPS konumu verilir. Amir bilgilendirilir, onay beklenmez |
 | Kapsama boşluğu (P3) | Sesli ön eleme → telefon → 1. yakın | Hayır; S4.7'deki koşullarda YERİNDE KONTROL (P2) olur |
 | Yerinde kontrol (P2) | Telefon → yakınlar → anahtar sahibi ziyareti | Ziyaret 30 dk içinde mümkün değilse operatör kararıyla |
 | Anormal değer (P2/P3) | Cihaz → telefon → 1. yakın | Kişiye ulaşılıp belirti anlatırsa. Ulaşılamaz ve 10 dk hareket yoksa P2 hareketsizlik merdivenine geçer |
-| Yanınızdayız araması (P4) | 30 dk ve 2 sa sonra yeniden → aileye F-WELLNESS-MISSED | Hayır; 24 sa hiçbir cihaz hareketi de yoksa YERİNDE KONTROL (P2) |
+| Sesli ön elemede yardım istendi (her tür) | Olay P1 olur, kuyruğun başına geçer (T-102); türün kendi merdiveni + 112 adımı | SOS gibi: kuyruğa düşüşten 3 dk sonra |
+| Yanınızdayız araması (P4) | İlk denemeden 30 dk ve 2 sa sonra yeniden, yalnız planın penceresi içinde → aileye F-WELLNESS-MISSED. Hiç aranamadan pencere dolarsa F-WELLNESS-NOT-CALLED | Hayır; 24 sa hiçbir cihaz hareketi de yoksa YERİNDE KONTROL (P2). Kişi hiç aranamadıysa (pencere doldu) yalnız eşli etkin cihazı varsa açılır, tarama turunda (60 sn) en çok 5; kalanlar sonraki turda |
 
-**S5.5 — Kişi evden uzaktaysa?** Evden 200 m'den uzaktaysa komşu ve anahtar sahibi adımları atlanır; 112'ye canlı GPS konumu ve son konum komutunun sonucu okunur.
+Yanınızdayız aramasında pencere (`windowMin`, varsayılan 120 dk) uzamaz: aile sonucu en geç pencere sonunda öğrenir. Arama saati pencerenin ilk yarısına yayıldığı için 2 sa sonraki deneme ancak pencere 4 saatten uzunsa her zaman sığar; sığmayan deneme yapılmaz, aileye hemen haber gider.
 
-**S5.6 — Anahtar sahibi nasıl tanımlanır?** Ayrı bir rol değil, yakın kaydına eklenen özelliktir: anahtarı var mı, eve varma süresi (dk), ulaşılabilir saatleri. Çünkü kızı genellikle hem 1. yakın hem anahtar sahibidir. Anahtar sahiplerinin KVKK rızasını kimin alacağı sizin kararınızdır.
+**S5.5 — Kişi evden uzaktaysa?** Evden 200 m'den uzaktaysa komşu ve anahtar sahibi adımları atlanır; 112'ye canlı GPS konumu ve son konum komutunun sonucu okunur. "Evden uzakta" demek için konum en çok 10 dk'lık ve en çok 100 m isabetli olmalı, uzaklık isabet payı düşüldükten sonra da 200 m'yi geçmelidir (T-105). Değilse durum "bilinmiyor"dur: adımlar atlanmaz. 112'ye okunan yerin sırası ayrı karardır: evden uzaktaysa önce konum, sonra "Kayıtlı ev adresi" okunur; konum isabetli ve uzak ama 10 dk'dan eskiyse de sıra aynıdır, yalnız "bilinen son konumu" denir ve kaç dakika önce olduğu söylenir (cihaz sustu diye ekip boş eve gitmesin). Konum kabaysa ya da eve yakınsa önce ev adresi, ardından bilinen son konum okunur. Adres konumdan tahmin edilmez. 112 kaydına, betiğin operatöre gösterdiği yer yazılır.
+
+**S5.6 — Anahtar sahibi nasıl tanımlanır?** Ayrı bir rol değil, yakın kaydına eklenen özelliktir: anahtarı var mı, eve varma süresi (dk), ulaşılabilir saatleri. Saat süzgeci yalnız P2 ve altındadır; P1'de ve 112 arandıktan sonra saate bakılmaz (T-105). Saat dışı diye atlanan adımın gerekçesi "anahtar sahibi yok"tan ayrı yazılır. Çünkü kızı genellikle hem 1. yakın hem anahtar sahibidir. Anahtar sahiplerinin KVKK rızasını kimin alacağı sizin kararınızdır. _T-113:_ gerçek olayda bir numara yanlış çıkarsa hesap sahibine `F-NUMBER-WRONG-*` gider ve olay kapanınca kişiye P4 geri arama açılır; numara kaydı böylece sonraki olaydan önce düzeltilir.
 
 **S5.7 — Apple 112'yi zaten aradıysa?** Operatör 112'yi yeniden aramaz; "Apple 112'yi aradı mı?" sorusuyla başlayıp kişiyi veya yakını doğrular, gerekirse 112'yle teyit eder.
 
 **S5.8 — Sistem kendi başına neyi yapar, neyi asla yapmaz?** Yapar: cihazı çaldırmak, soru göstermek, sesli ön eleme, otomatik cevap (yalnız P1; yanınızdayız aramasında gizlilik nedeniyle asla), aile bildirimi, konum, çevrimdışı adımı atlamak, yeni kanıtla olayı yükseltmek. Yapmaz: 112'yi aramak, komşuyu veya anahtar sahibini aramak, P1 olayı kapatmak.
 
 **S5.9 — İşitme veya konuşma güçlüğü olan kişi?** Profilde işaretlenir. Otomatik cevapla bağlanılsa bile "ulaşılamadı" sayılır ve yakınlara daha erken geçilir; mümkünse cihaza yazılı "İyi misiniz? Evet / Yardım" sorusu gönderilir.
+
+**S5.10 — Aile sonucu nasıl öğrenir?** Operatörün kapattığı gerçek olayda aileye sonuç gider. Sistemin kapattığı olayda (yeni alarm eskisinin yerine geçti) ve test olayında bu bildirimler gitmez.
+
+| Sonuç | Hangi olay | Bildirim | Teslim |
+| --- | --- | --- | --- |
+| İyi | SOS, düşme, yardım istenen her tür | F-EVT-RESOLVED | Uygulama; alarmı SMS ya da aramayla öğrenene SMS |
+| Yanlış alarm | aynı | F-EVT-FALSE | aynı |
+| İyi ya da yanlış alarm | hareketsizlik, yalnız aileye F-EVT-INACTIVITY gittiyse | F-EVT-RESOLVED / F-EVT-FALSE | aynı |
+| Her sonuç | saat takılı değil, yalnız aileye F-WATCH-OFF-4H ("operatörümüz arayacak") gittiyse | Sonuca göre F-EVT-RESOLVED / F-EVT-FALSE / F-EVT-UNREACHABLE / F-EVT-EMERGENCY | Sonucun kendi teslimi |
+| Ulaşılamadı, 112 yok | aynı + hareketsizlik, yerinde kontrol | F-EVT-UNREACHABLE: "hemen arayın ya da yanına gidin; ulaşamazsanız 112'yi arayın" | Acil: uygulama, bütün yakınlara SMS, 1. yakına arama |
+| Acil, 112 yok | aynı + hareketsizlik, yerinde kontrol | F-EVT-EMERGENCY | Acil |
+| 112 arandı | hepsi | Yeni bildirim yok | F-EVT-112 ve 112 süreci bildirimleri anlatır |
+
+İyi haber, kişinin yeni bir P1/P2 olayı açıkken gönderilmez: yeni alarmı gölgelemesin.
 
 ## 6. Değerlerde anormallik
 
@@ -356,7 +378,8 @@ Karar: olay motoru yine cihaz ve ülke bilmez. Yenilikler cihaz kataloğu, adapt
 **S8.3 — Hangi API uçları eklenecek?** (OpenAPI'ye işlenir)
 
 - `GET /protected-persons/{id}/devices`, `GET /protected-persons/{id}/coverage`
-- `PATCH /devices/{id}` (vücut konumu, sesli arama sırası, takma ad), `DELETE /devices/{id}` (kayıp/çalıntı: kapsama anında yeniden hesaplanır)
+- `PATCH /devices/{id}` (vücut konumu, sesli arama sırası, takma ad), `DELETE /devices/{id}` (kayıp/çalıntı: kapsama anında yeniden hesaplanır; ailede yalnız hesap sahibi, tüm üyelere F-DEVICE-REMOVED; açık P1/P2 olay varken 409)
+- `PATCH /devices/{id}/location-sharing` (yaşlının kendi telefonundan kararı; aile konumu ancak hem profil ayarı hem yaşlı izin veriyorsa görür. Acil durumda operatör her zaman görür)
 - `POST /devices/{id}/commands` (çaldır, soru, konum, test), `POST /devices/{id}/charging-intent`
 - `GET|PUT /protected-persons/{id}/charging-plan`
 - `GET /device-models`, `POST /vendor-links/{vendor}/oauth/callback`, `POST /webhooks/vendors/{vendor}` (imza doğrulamalı)
@@ -365,7 +388,7 @@ Karar: olay motoru yine cihaz ve ülke bilmez. Yenilikler cihaz kataloğu, adapt
 **S8.4 — Kural paketine (tr.yaml) neler girer?**
 
 ```yaml
-coverage: { onlineMin: { A: 15, B: 30 } }
+coverage: { onlineMin: { A: 15, B: 30 }, heartbeat: { everySec: 300, maxHoldSec: 300 } }
 battery: { planPct: 30, familyPct: 15, criticalPct: 10, deadPct: 5, planHour: "18:00" }
 charging: { defaultWindow: "19:00-21:00", chargeDonePct: 80, chargeDoneMin: 20,
             putOnMin: [15, 30], familyGapMin: 90, familyGapOffPlanMin: 60, maxGapMin: 120, intentMin: 90 }
@@ -381,8 +404,8 @@ vitals: { learnDays: 14, minValidDays: 7, sustainedMin: 10, comboMin: 5, cooldow
 - Saat/kolye: W-CHARGE-DONE, W-WEAR-REMIND, W-BAT-PLAN
 - Telefon: P-CHARGE-COVER, P-CHARGE-DONE, P-WEAR-REMIND, P-CHARGE-NOW, P-COVERAGE-\*
 - Aile: F-CHARGE-GAP, F-COVERAGE-NONE, F-COVERAGE-BACK, F-PENDANT-BATTERY, F-DEVICE-LIMIT, F-VITAL-TREND, F-UI-COVERAGE-\*, F-UI-NIGHT-CHARGE-WARN, F-UI-DEVICES
-- Operatör: O-TYPE-COVERAGE\_GAP, O-TYPE-WELFARE\_CHECK, O-SCRIPT-COVERAGE, O-SCRIPT-VITALS, O-SCRIPT-APPLE-112, O-UI-DEVICES, O-UI-112-DEADLINE, O-RES-SKIPPED\_OFFLINE, O-OEM-LATENCY, O-SERVICE-BATTERY
-- Sesli: V-VITAL-ASK, V-NO-OPERATOR
+- Operatör: O-TYPE-COVERAGE\_GAP, O-TYPE-WELFARE\_CHECK, O-SCRIPT-COVERAGE, O-SCRIPT-VITALS, O-SCRIPT-APPLE-112, O-UI-DEVICES, O-UI-112-DEADLINE, O-RES-SKIPPED\_OFFLINE, O-OEM-LATENCY, O-OEM-STALE, O-SERVICE-BATTERY
+- Sesli: V-VITAL-ASK (V-NO-OPERATOR'ın yerine T-106'dan beri aileye F-NO-OPERATOR, push + SMS + sesli arama; aranan 1'e basmazsa sıradaki yakın)
 
 ## 9. Güvenlik, KVKK, tıbbi cihaz mevzuatı ve OEM sözleşmeleri
 

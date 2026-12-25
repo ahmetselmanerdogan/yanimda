@@ -1,6 +1,6 @@
 # 03-teknik-mimari.md "Kural paketi" — Türkiye varsayılanları (v1.0)
 country: TR
-version: 10
+version: 12
 # D-06 öğrenme modu (T-070): kişi oluşturulunca 30 gün; günlük iş son 14 güne bakar, en az 7 gün veri ister.
 learning: { days: 30, historyDays: 14, minDays: 7, inactivityPercentile: 95 }
 # D-07 yanlış alarm (T-071): 30 günde 3. yanlış alarmda aileye eşik önerisi + konsolda eşik görüşmesi (CALLBACK P4).
@@ -8,6 +8,13 @@ falseAlarm: { windowDays: 30, reviewAfter: 3 }
 # T-052 resmi hatlar (operatör masadaki sabit hattan arar; CPaaS bu numaraları aramaz). Servisin ana ve yedek numarası
 # hesaba bağlıdır: CPAAS_INBOUND_NUMBER / CPAAS_BACKUP_NUMBER (.env.example).
 numbers: { emergency: '112', social: '183', health: '182' }
+# T-105: 112 il bazlıdır; masa hattından aranan 112, merkezin ilindeki merkeze düşer.
+#  center.city: çağrı merkezinin ili (canlıya çıkmadan doldurulur; boşken "il dışı" uyarısı verilmez)
+#  serviceProvinces: merkezin ili dışında, 112 ile aktarma protokolü olan iller (uyarı verilmez)
+#  dispatchCenters: il → o ildeki 112 merkezinin doğrudan numarası (ör. { Konya: '+90332…' }); operatör kartında görünür
+center: { city: null }
+serviceProvinces: []
+dispatchCenters: {}
 # docs/07 S5.2 / S5.4 (T-087): kuyruğa düşüşten 112 son sınırı (sn). Kişiye ulaşılmadıysa operatör 112'yi arar; sistem
 # 112'yi asla kendisi aramaz ve P1 olayı kendisi kapatmaz (S5.8).
 call112DeadlineSec: { SOS: 180, FALL: 300, INACTIVITY: 1200 }
@@ -15,16 +22,31 @@ call112DeadlineSec: { SOS: 180, FALL: 300, INACTIVITY: 1200 }
 #  Çevrimdışı atlama (S5.1) kapsamanın çevrimiçi kuralını kullanır (coverage.onlineMin: A 15 dk, B 30 dk; köprü).
 #  autoAnswerSec: P1'de sesli cihaz bu sürede kendiliğinden cevaplar (yanınızdayız aramasında asla); sessiz kalan
 #  otomatik cevaplı aramayı operatör "Bağlandı, ses yok" (SILENT) diye girer: "cevap yok" değil olası acil durum
-#  unclaimedSupervisorSec: kuyrukta üstlenilmeyen P1 → amir çağrılır (O-P1-UNCLAIMED)
-#  unclaimedVoiceContact: üstlenilmeyen P1'de 1. yakına sesli mesaj (S5.3; sahip kararı, varsayılan kapalı)
+#  unclaimedSupervisorSec: kuyrukta üstlenilmeyen P1 → amir çağrılır (O-P1-UNCLAIMED), 60 sn'de bir yinelenir
+#  unclaimedP2Sec (T-113): üstlenilmeyen P2 (hareketsizlik, yerinde kontrol) → amire O-P2-UNCLAIMED, aynı aralıkla yinelenir
+#  unclaimedVoiceContact: üstlenilmeyen ve kişiye ulaşılmamış P1'de aileye F-NO-OPERATOR (S5.3). İlk sahip kararı
+#  kapalıydı; T-104 kurulu açtı: operatör yokken ailenin haberi olmaması, gereksiz bir aramadan kötüdür. phrase: eski
+#  yalnız-ses metni (geriye uyum)
+#  maxOpenPerOperator: bir operatörde bundan çok açık P1/P2 → amire O-OPERATOR-OVERLOAD (üstlenme reddedilmez)
 #  awayFromHomeM: kişi evden bu kadar uzaktaysa komşu ve anahtar sahibi adımları atlanır (S5.5)
+#   (T-105: yalnız konum 10 dk'dan yeni ve 100 m'den isabetliyse; yoksa adımlar atlanmaz)
+#  p1OfflineSkipMin (T-105): P1'de sesli cihaz ancak bu kadar dk'dır görülmediyse "çevrimdışı" diye atlanır; daha
+#  yakında görülen cihaz aranır
+#  locate (T-113, S3.7): açık P1/P2'de konum staleSec'ten eskiyse everySec'te bir cihazlardan konum istenir; taze konum
+#  gelince durur, kuyruğa girişten maxMin dk sonra bırakılır (pil). Yalnız operatöre; aileye gizlenen konum gizli kalır
 #  operatorPrompt (T-089, S7.1): operatörün "Soru gönder" komutu; olay türünün cihaz sorusu yoksa (SOS) bu metin ve süre
+#  deviceFallbackCallSec (T-103): SOS bu sürede sunucu onayı almazsa cihaz merkezi arar (config `emergency.afterSec`)
 ladder:
   autoAnswerSec: 10
   unclaimedSupervisorSec: 90
-  unclaimedVoiceContact: { enabled: false, afterSec: 180, phrase: V-NO-OPERATOR }
+  unclaimedP2Sec: 300
+  unclaimedVoiceContact: { enabled: true, afterSec: 180, phrase: V-NO-OPERATOR }
+  maxOpenPerOperator: 2
   awayFromHomeM: 200
+  p1OfflineSkipMin: 45
+  locate: { staleSec: 60, everySec: 60, maxMin: 15 }
   operatorPrompt: { windowSec: 60, tts: W-OP-PROMPT }
+  deviceFallbackCallSec: 20
 # docs/07 S3.3–S3.7 (T-088) sinyal birleştirme. İki farklı cihaz corroborateSec içinde düşme bildirirse olay
 # doğrulanmış: soru süresi corroboratedPromptSec; doğrulanmış düşme başka cihazdan iptal edilirse aynı gün takip
 # araması (crossCancelFollowUp, followUpMin sonra). Açık P1/P2'de konum: gpsFreshSec'ten yeni GPS önce.
@@ -36,7 +58,15 @@ fusion:
   gpsFreshSec: 120
 # T-085/T-086 (docs/07 S3.2, S4, S8.4): kapsama, pil ve şarj eşikleri. Kodda sabit pil eşiği kalmaz.
 # coverage.onlineMin: A sınıfı cihaz bu kadar dk görülmezse çevrimdışı, B sınıfı daha uzun (S3.2).
-coverage: { onlineMin: { A: 15, B: 30 } }
+# coverage.heartbeat (T-103): cihazın canlılık sıklığı ve en çok bekletme süresi (config `heartbeat`). everySec + maxHoldSec,
+# onlineMin.A'dan en az 5 dk kısa olmalı; değilse paket yüklenmez (A sınıfı cihaz en geç 10 dk'da bir sinyal gönderir).
+# coverage.phoneWake (T-103): sessiz telefona uyandırma bildirimi (dk). iPhone 7 dk'da uyandırılır ki 15 dk'lık eşikten
+# önce yanıt verebilsin; yanıtsız telefon retryMin, yanıt veren minGapMin bekler. Apple sık arka plan bildirimini kısar:
+# gerçek cihazda ölçülünce iosStaleMin / minGapMin buradan ayarlanır.
+coverage:
+  onlineMin: { A: 15, B: 30 }
+  heartbeat: { everySec: 300, maxHoldSec: 300 }
+  phoneWake: { iosStaleMin: 7, androidStaleMin: 15, retryMin: 15, minGapMin: 7 }
 # battery: warnPct (W-BAT-20) ve criticalPct (W-BAT-10 + F-BAT-10) sinyal anında; planPct/familyPct 18:00
 # planlı şarj kontrolünde (S4.6); deadPct ve altı "pil bitti" (yetenek sayılmaz).
 battery: { warnPct: 20, planPct: 30, familyPct: 15, criticalPct: 10, deadPct: 5, planHour: '18:00' }
@@ -61,7 +91,7 @@ charging:
 # (V-COVERAGE-NONE, boşluk başına bir), aile 45 dk, KAPSAMA BOŞLUĞU 60 dk. YERİNDE KONTROL (P2, T-087):
 #  welfareDroppedH: takılı bir A sınıfı cihaz pili battery.warnPct'nin (%20) üzerindeyken birden sustu, 2 sa (uyanık)
 #  welfareSilentH: telefon dahil tüm cihazlar sessiz ve boşluk başından beri kimseye "iyi" ile ulaşılamadı, 6 sa (uyanık)
-#  welfareNoMovementH (S5.4): yanınızdayız araması iki denemede cevapsız (F-WELLNESS-MISSED) ve bu kadar saattir hiçbir
+#  welfareNoMovementH (S5.4): yanınızdayız araması cevapsız ya da yapılamadı (MISSED) ve bu kadar saattir hiçbir
 #  cihaz hareketi yok. Hastanede / seyahatte modunda (S4.10) hiçbiri çalışmaz; SOS ve düşme her zaman çalışır.
 coverageNone:
   { remindMin: 20, familyMin: 45, eventMin: 60, welfareSilentH: 6, welfareDroppedH: 2, welfareNoMovementH: 24 }
@@ -91,7 +121,7 @@ pendant:
 chronicGap: { gaps: 5, days: 7, toleranceMaxMin: 240, protectedPct: 80 }
 # T-092 (docs/07 S6, S8.4) değer kuralları — BAYRAKLA KAPALI. Yazılı mevzuat görüşü (S6 giriş, S9, S10.2) alınmadan
 # `enabled: true` yapılmaz; ortam değişkeni VITALS_ENABLED (true/false) varsa paketin yerine geçer. Kapalıyken
-# davranış bugünküyle aynıdır: HEART_RATE / STEPS / SPO2 / SKIN_TEMP_DEVIATION yalnız kaydedilir, health şemasına
+# HEART_RATE / STEPS yalnız kaydedilir, SPO2 / SKIN_TEMP_DEVIATION ölçümü saklanmaz (T-103), health şemasına
 # örnek yazılmaz, olay ve bildirim yok. Anormal değer teşhis değil, "kişiyi arayalım" tetikleyicisidir.
 #  learnDays / minValidDays / baselineDays / validDaySamples: kişisel taban çizgisi (S6.3) — ilk örnekten sonra 14 gün
 #   öğrenme (bu sürede değer olayı yok), en az 7 geçerli gün; dilim (uyku / uyanık-dinlenme / uyanık-hareketli)
@@ -174,14 +204,67 @@ rules:
     # Uyku penceresi cihaza yapılandırmayla gider (GET /devices/{id}/config → sleepWindow); sunucuda gece bastırma
     # istenirse suppressIn: [NIGHT].
     devicePrompt: { enabled: true, windowSec: 120, silent: true, tts: W-INACT-1 }
-    # D-12 (T-072): soru cevapsızsa operatörden önce kişiye sesli arama; "evet/iyiyim/1" → OK, diğer → kuyruk.
+    # D-12 (T-072): soru cevapsızsa operatörden önce kişiye sesli arama; "iyiyim" ya da 1 → OK, diğer → kuyruk.
+    # T-106: "evet" kabul değildir (telefonu "Evet, buyurun" diye açan kişi iyi olduğunu söylemiş sayılmaz). Yardım
+    # sözleri kabulden önce bakılır. speech: false → konuşma tanıma sağlayıcıya gitmez, yalnız tuş.
+    # T-113: kabul sözünün yanında harmlessWords dışında bir sözcük varsa ("iyiyim diyemem", "iyiyim ama başım
+    # dönüyor") cevap operatöre düşer. "ama", "yok", "sayılır" gibi sözler bu listeye girmez.
     autoVoiceScreening: &screening
       enabled: true
       phrase: V-SCREEN-ASK
-      acceptIf: [evet, iyiyim]
-      helpIf: [hayır, yardım, imdat, değil, kötü]
+      acceptIf: [iyiyim]
+      helpIf:
+        - hayır
+        - yardım
+        - imdat
+        - değil
+        - kötü
+        - düştüm
+        - düşdüm
+        - düştü
+        - kalkamıyorum
+        - kalkamadım
+        - ambulans
+        - ağrı
+        - ağrım
+        - nefes
+        - fena
+        - hasta
+        - kan
+      harmlessWords:
+        &harmlessWords [
+          evet,
+          alo,
+          efendim,
+          buyurun,
+          merhaba,
+          ben,
+          çok,
+          gayet,
+          tamam,
+          tabii,
+          teşekkür,
+          teşekkürler,
+          ederim,
+          sağ,
+          sağol,
+          sağolun,
+          ol,
+          olun,
+          şükür,
+          hamdolsun,
+          kızım,
+          oğlum,
+          evladım,
+          yavrum,
+          canım,
+          hanım,
+          bey,
+        ]
       acceptDigits: ['1']
-      minConfidence: 0.5
+      helpDigits: ['2']
+      minConfidence: 0.6
+      speech: true
       timeoutSec: 120
       operatorSampleRate: 0.2
     learningMode: { extraSilentAsks: 1 }
@@ -217,7 +300,8 @@ rules:
     priority: 3
     autoVoiceScreening: *screening
     chain: [CALL_PHONE, CALL_CONTACT:1]
-    operatorScript: O-SCRIPT-COVERAGE
+    # T-105: elder kişiye (saat, telefon), contact yakına ve komşuya okunur; anahtar sahibi ve 112 kendi metnini korur.
+    operatorScript: { elder: O-SCRIPT-COVERAGE, contact: O-SCRIPT-COVERAGE-CONTACT }
   # T-087 (S4.7, S5.4) YERİNDE KONTROL: kapsama YOK iken takılı cihaz birden sustu (2 sa) / tüm cihazlar sessiz (6 sa),
   # yanınızdayız araması cevapsız + 24 sa hareket yok. Telefon → yakınlar → anahtar sahibi ziyareti; cihaz sorusu ve
   # sesli ön eleme yok. 112 adımı yok: ziyaret 30 dk içinde mümkün değilse operatör kararıyla (Ctrl+1, gerekçeli).
@@ -225,32 +309,52 @@ rules:
     priority: 2
     chain: [CALL_PHONE, CALL_CONTACT:1, CALL_CONTACT:2, CALL_KEY_HOLDER]
     stepTimeoutSec: { CALL_PHONE: 20, CALL_CONTACT: 25, CALL_KEY_HOLDER: 25 }
-    operatorScript: O-SCRIPT-WELFARE
+    operatorScript: { elder: O-SCRIPT-COVERAGE, contact: O-SCRIPT-WELFARE-CONTACT }
   # T-092 (S6.4, S5.4) değer olayları — yalnız vitals.enabled açıkken açılır. Öncelik kuraldan gelir (düşük nabız +
   # hareketsizlik P2, kuyruğun başına; diğerleri P3). Cihaz sorusu ve sesli ön eleme yok; merdiven cihaz → telefon →
   # 1. yakın. Ulaşılamaz ve 10 dk hareket yoksa P2 hareketsizlik merdivenine geçer (vitals.unreachableMin).
   - type: HEART_ANOMALY
     priority: 3
-    # T-092 (S6.4, S8.5, v9): P3 değer olayında önce kişiye sesli ön eleme (V-VITAL-ASK); "evet/iyiyim/1" → OK kapanır
+    # T-092 (S6.4, S8.5, v9): P3 değer olayında önce kişiye sesli ön eleme (V-VITAL-ASK); "iyiyim" ya da 1 → OK kapanır
     # (24 sa sessizlik, %20 kötüleşme deler), diğer / cevapsız → operatör. P2 kombinasyonları ön elemeyi atlar.
     autoVoiceScreening: &vitalScreening
       enabled: true
       phrase: V-VITAL-ASK
-      acceptIf: [evet, iyiyim]
-      helpIf: [hayır, yardım, imdat, değil, kötü]
+      acceptIf: [iyiyim]
+      helpIf:
+        - hayır
+        - yardım
+        - imdat
+        - değil
+        - kötü
+        - düştüm
+        - düşdüm
+        - düştü
+        - kalkamıyorum
+        - kalkamadım
+        - ambulans
+        - ağrı
+        - ağrım
+        - nefes
+        - fena
+        - hasta
+        - kan
+      harmlessWords: *harmlessWords
       acceptDigits: ['1']
-      minConfidence: 0.5
+      helpDigits: ['2']
+      minConfidence: 0.6
+      speech: true
       timeoutSec: 120
       operatorSampleRate: 0.2
     chain: [CALL_WATCH, CALL_PHONE, CALL_CONTACT:1]
     stepTimeoutSec: { CALL_WATCH: 20, CALL_PHONE: 20, CALL_CONTACT: 25 }
-    operatorScript: O-SCRIPT-VITALS
+    operatorScript: { elder: O-SCRIPT-VITALS, contact: O-SCRIPT-VITALS-CONTACT }
   - type: SPO2_LOW
     priority: 3
     autoVoiceScreening: *vitalScreening
     chain: [CALL_WATCH, CALL_PHONE, CALL_CONTACT:1]
     stepTimeoutSec: { CALL_WATCH: 20, CALL_PHONE: 20, CALL_CONTACT: 25 }
-    operatorScript: O-SCRIPT-VITALS
+    operatorScript: { elder: O-SCRIPT-VITALS, contact: O-SCRIPT-VITALS-CONTACT }
   - type: CALLBACK
     priority: 4
     chain: [CALL_PHONE]

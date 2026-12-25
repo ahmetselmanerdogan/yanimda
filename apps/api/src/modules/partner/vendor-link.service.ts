@@ -159,7 +159,7 @@ export class VendorLinkService {
       });
     } catch (e) {
       if (e instanceof DeviceLimitError)
-        await notifyDeviceLimit(this.outbox, personId, now).catch((err) =>
+        await notifyDeviceLimit(this.db, this.outbox, personId, now).catch((err) =>
           this.log.warn(`F-DEVICE-LIMIT yazılamadı: ${safeError(err)}`),
         );
       throw e;

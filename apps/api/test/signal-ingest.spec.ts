@@ -52,6 +52,34 @@ describe('POST /v1/signals → kalıcı kayıt', () => {
     expect(outbox[0].envelope.payload.receivedAt).toBeTruthy();
   });
 
+  it('T-100: cihaz saati ileri → olay anı alım anına çekilir; Redis kaybında bile tekrar çift yazılmaz', async () => {
+    const ahead = new Date(Date.now() + 3 * 86_400_000).toISOString();
+    const s = sig('SOS', { occurredAt: ahead });
+    expect(await h.signals.accept([s])).toMatchObject({ accepted: 1 });
+    const [row] = await h.rows<{ time: Date; received_at: Date }>('SELECT time, received_at FROM signal.signal');
+    expect(new Date(row!.time).getTime()).toBe(new Date(row!.received_at).getTime());
+    await h.redis.flushall();
+    expect(await h.signals.accept([s])).toMatchObject({ accepted: 0, duplicates: 1 });
+    // 1 dk'ya kadar fark olağandır: cihazın kendi anı korunur.
+    const near = sig('SOS', { occurredAt: new Date(Date.now() + 30_000).toISOString() });
+    await h.signals.accept([near]);
+    const rows = await h.rows<{ time: Date }>('SELECT time FROM signal.signal ORDER BY time');
+    expect(rows.map((r) => new Date(r.time).toISOString())).toContain(near.occurredAt);
+  });
+
+  it('T-100: API yazım sırasında ölmüş (Redis anahtarı "pending") → SOS yeniden denemede bekletilmez, bir kez yazılır', async () => {
+    const s = sig('SOS');
+    await h.redis.set(`idem:d:${s.deviceId}:${s.idempotencyKey}`, 'pending', 'EX', 60);
+    expect(await h.signals.accept([s])).toMatchObject({ accepted: 1, duplicates: 0 });
+    expect(await h.signals.accept([s])).toMatchObject({ accepted: 0, duplicates: 1 });
+    // Eş zamanlı kopyalar: biri yazar, hiçbiri hata almaz.
+    const t = sig('SOS');
+    const r = await Promise.all([1, 2, 3, 4].map(() => h.signals.accept([t])));
+    expect(r.reduce((n, x) => n + x.accepted, 0)).toBe(1);
+    expect(await count('signal.signal')).toBe(2);
+    expect(await count('event.outbox')).toBe(2);
+  });
+
   it('outbox zarfı kafka-envelope şemasına uyar (v2.0 Kafka geçişi için)', async () => {
     await h.signals.accept([sig('SOS')]);
     const [{ envelope }] = await h.rows<{ envelope: unknown }>('SELECT envelope FROM event.outbox');
@@ -188,7 +216,7 @@ describe('Idempotency', () => {
   it('anahtar 24 saat tutulur', async () => {
     const s = sig('HEARTBEAT');
     await h.signals.accept([s]);
-    const ttl = await h.redis.ttl(`idem:${s.idempotencyKey}`);
+    const ttl = await h.redis.ttl(`idem:d:${s.deviceId}:${s.idempotencyKey}`);
     expect(ttl).toBeGreaterThan(86400 - 5);
     expect(ttl).toBeLessThanOrEqual(86400);
   });
@@ -197,7 +225,7 @@ describe('Idempotency', () => {
     const s = sig('FALL');
     await h.pg.exec('ALTER TABLE event.outbox RENAME TO outbox_off');
     await expect(h.signals.accept([s])).rejects.toMatchObject({ status: 503 });
-    expect(await h.redis.get(`idem:${s.idempotencyKey}`)).toBeNull();
+    expect(await h.redis.get(`idem:d:${s.deviceId}:${s.idempotencyKey}`)).toBeNull();
     expect(await count('signal.signal')).toBe(0); // signal insert de geri alındı (tek transaction)
     await h.pg.exec('ALTER TABLE event.outbox_off RENAME TO outbox');
     expect(await h.signals.accept([s])).toEqual({ accepted: 1, duplicates: 0, rejected: [] });
@@ -339,10 +367,10 @@ describe('OutboxWorker', () => {
   it('5 denemede başarısız satır outbox_dlq tablosuna taşınır, kuyruk ilerler', async () => {
     const seen: string[] = [];
     h.bus.subscribe<Signal>('signal.received', (e) => {
-      if (e.payload.kind === 'SOS') throw new Error('zehirli mesaj');
+      if (e.payload.kind === 'BATTERY') throw new Error('zehirli mesaj'); // SOS / düşme olaysız DLQ'ya gitmez
       seen.push(e.payload.kind);
     });
-    await h.signals.accept([sig('SOS'), sig('HEARTBEAT')]);
+    await h.signals.accept([sig('BATTERY', { value: 50 }), sig('HEARTBEAT')]);
     let t = Date.now();
     for (let i = 0; i < 5; i++) {
       t += 10 * 60_000;

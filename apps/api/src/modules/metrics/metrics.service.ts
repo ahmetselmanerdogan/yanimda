@@ -16,8 +16,9 @@ import { bus as globalBus, type LocalBus } from '../../common/bus';
 import { safeError } from '../../common/safe-error';
 import { setSecurityEventSink } from '../../common/security-events';
 import { DB, type Db } from '../../db/client';
-import { EventService } from '../event/event.service';
+import { type EventRecord, EventService } from '../event/event.service';
 import { falseAlarmStats } from '../false-alarm/stats';
+import { respondingOperator, unclaimedEvent } from './operators';
 
 const BUCKETS = [0.25, 0.5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600];
 const CONFIRMED: EventState[] = ['CONFIRMED_OK', 'CONFIRMED_EMERGENCY'];
@@ -86,7 +87,7 @@ export class MetricsService implements OnModuleInit, OnApplicationBootstrap, OnA
       async collect() {
         this.reset();
         const r = (await store.execute(sql`
-          SELECT priority, count(*)::int AS n FROM event.event WHERE state = 'OPERATOR_QUEUE' GROUP BY priority`)) as unknown as Rows<{
+          SELECT e.priority, count(*)::int AS n FROM event.event e WHERE ${unclaimedEvent(new Date())} GROUP BY e.priority`)) as unknown as Rows<{
           priority: number;
           n: number;
         }>;
@@ -114,6 +115,17 @@ export class MetricsService implements OnModuleInit, OnApplicationBootstrap, OnA
       registers,
       async collect() {
         this.set((await falseAlarmStats(store, new Date(), 30, 3)).ratio);
+      },
+    });
+    new Gauge({
+      name: 'yanimda_operators_available',
+      help: 'T-104: müsait (AVAILABLE, konsolu bağlı, tekliflere yanıt veren) operatör sayısı',
+      registers,
+      async collect() {
+        const r = (await store.execute(
+          sql`SELECT count(*)::int AS n FROM identity.operator o WHERE ${respondingOperator(new Date())}`,
+        )) as unknown as Rows<{ n: number }>;
+        this.set(Number(r.rows[0]?.n ?? 0));
       },
     });
     const security = new Counter({
@@ -177,7 +189,7 @@ export class MetricsService implements OnModuleInit, OnApplicationBootstrap, OnA
       const sec = (from: number) => (now.getTime() - from) / 1000;
       if (first) {
         const prompted = ev.transitions.some((x) => x.to === 'DEVICE_PROMPT');
-        const start = prompted ? at(ev.escalatedAt) : await this.firstSignalAt(ev.sourceSignalIds[0], at(ev.createdAt));
+        const start = prompted ? at(ev.escalatedAt) : await this.firstSignalAt(ev, at(ev.createdAt));
         if (Number.isFinite(start)) this.signalToScreen.observe({ priority }, Math.max(0, sec(start)));
       } else if (claimed) {
         const queuedAt = [...ev.transitions].reverse().find((x) => x.to === 'OPERATOR_QUEUE')?.at;
@@ -195,10 +207,17 @@ export class MetricsService implements OnModuleInit, OnApplicationBootstrap, OnA
     }
   }
 
-  private async firstSignalAt(key: string | undefined, fallback: number): Promise<number> {
+  /** Olayı açan sinyalin alım anı; kişinin kendi sinyali (H13: aynı anahtarı başka kişinin cihazı da üretebilir). */
+  private async firstSignalAt(
+    ev: Pick<EventRecord, 'sourceSignalIds' | 'protectedPersonId'>,
+    fallback: number,
+  ): Promise<number> {
+    const key = ev.sourceSignalIds[0];
     if (!key) return fallback;
     const r = (await this.db.execute(
-      sql`SELECT received_at FROM signal.signal WHERE idempotency_key = ${key} ORDER BY received_at LIMIT 1`,
+      sql`SELECT received_at FROM signal.signal
+          WHERE idempotency_key = ${key} AND protected_person_id = ${ev.protectedPersonId}
+          ORDER BY received_at LIMIT 1`,
     )) as unknown as Rows<{ received_at: Date | string }>;
     const row = r.rows[0];
     return row ? new Date(row.received_at).getTime() : fallback;

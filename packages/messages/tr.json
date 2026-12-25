@@ -1,11 +1,36 @@
 {
   "W-SOS-1": {
     "channel": "watch",
-    "text": "Yardım çağrılıyor. Operatörümüz birazdan arayacak."
+    "text": "Yardım çağrılıyor. Lütfen bekleyin."
+  },
+  "W-SOS-SENT": {
+    "channel": "watch",
+    "text": "Yardım isteğiniz ulaştı. Sizi arayacağız."
+  },
+  "W-SOS-NOLINK": {
+    "channel": "watch",
+    "text": "Bağlantı yok. Telefonunuzdan 112'yi arayın."
+  },
+  "W-SOS-CALLING": {
+    "channel": "watch",
+    "text": "Operatör aranıyor.",
+    "action": "Vazgeç"
+  },
+  "W-PROMPT-HELP": {
+    "channel": "watch",
+    "text": "Yardım çağır"
+  },
+  "W-LOCKED": {
+    "channel": "watch",
+    "text": "Korumayı başlatmak için kilidi açın."
+  },
+  "W-SENDING": {
+    "channel": "watch",
+    "text": "İletiliyor. Lütfen bekleyin."
   },
   "W-FALL-1": {
     "channel": "watch",
-    "text": "Düşme algılandı. İyi misiniz? İyiyseniz dokunun.",
+    "text": "Düşmüş olabilirsiniz. İyiyseniz dokunun. Dokunmazsanız sizi arayacağız.",
     "action": "İyiyim"
   },
   "W-FALL-2": {
@@ -14,7 +39,7 @@
   },
   "W-INACT-1": {
     "channel": "watch",
-    "text": "İyi misiniz? Dokunun.",
+    "text": "İyi misiniz? İyiyseniz dokunun.",
     "action": "İyiyim"
   },
   "W-BAT-20": {
@@ -74,7 +99,7 @@
   },
   "W-STATUS-NO-LINK": {
     "channel": "watch",
-    "text": "Bağlantı yok. Sinyaller saklanıyor."
+    "text": "Bağlantı yok. Telefonunuz yanınızda olsun. Acil durumda 112'yi arayın."
   },
   "W-STATUS-NOT-PAIRED": {
     "channel": "watch",
@@ -95,35 +120,43 @@
   },
   "W-TEST-MENU": {
     "channel": "watch",
-    "text": "Test menüsü"
+    "text": "Test menüsü",
+    "dev": true
   },
   "W-TEST-FALL": {
     "channel": "watch",
-    "text": "Sahte düşme"
+    "text": "Sahte düşme",
+    "dev": true
   },
   "W-TEST-SOS": {
     "channel": "watch",
-    "text": "Sahte SOS"
+    "text": "Sahte SOS",
+    "dev": true
   },
   "W-TEST-QUEUE": {
     "channel": "watch",
-    "text": "Sinyal kuyruğunu göster"
+    "text": "Sinyal kuyruğunu göster",
+    "dev": true
   },
   "W-TEST-QUEUE-EMPTY": {
     "channel": "watch",
-    "text": "Kuyruk boş"
+    "text": "Kuyruk boş",
+    "dev": true
   },
   "W-TEST-QUEUE-ITEM": {
     "channel": "watch",
-    "text": "{kind} · {state} · {attempts} deneme"
+    "text": "{kind} · {state} · {attempts} deneme",
+    "dev": true
   },
   "W-TEST-SENT": {
     "channel": "watch",
-    "text": "gönderildi"
+    "text": "gönderildi",
+    "dev": true
   },
   "W-TEST-PENDING": {
     "channel": "watch",
-    "text": "bekliyor"
+    "text": "bekliyor",
+    "dev": true
   },
   "P-HOME-OK": {
     "channel": "phone",
@@ -131,7 +164,7 @@
   },
   "P-HOME-PHONE": {
     "channel": "phone",
-    "text": "Saatiniz bağlı değil. Telefonunuz sizi koruyor."
+    "text": "Yardım düğmesi telefonunuzda çalışıyor. Düşme algılama kapalı: saatinizi takın."
   },
   "P-WATCH-OFF-2H": {
     "channel": "phone",
@@ -139,15 +172,15 @@
   },
   "P-WELLNESS": {
     "channel": "phone",
-    "text": "Merhaba, bugün nasılsınız? Yanımda her zaman yanınızda. Bir ihtiyacınız olursa SOS'a basın; birazdan sizi arayabiliriz."
+    "text": "Merhaba, bugün nasılsınız? Yanımda her zaman yanınızda. Yardım gerekirse yardım düğmesine basılı tutun. Sizi arayabiliriz."
   },
   "P-PERM": {
     "channel": "phone",
-    "text": "Bir izin eksik. Sorun yok, yardım edeceğiz."
+    "text": "Bir izin eksik. Dokunun, birlikte tamamlayalım."
   },
   "P-HOME-PHONE-ONLY": {
     "channel": "phone",
-    "text": "Telefonunuz sizi koruyor. Yardım gerekirse düğmeye basılı tutun."
+    "text": "Yardım düğmesi telefonunuzda çalışıyor. Düşme algılama kapalı: saatinizi takın."
   },
   "P-HOME-NIGHT": {
     "channel": "phone",
@@ -155,7 +188,7 @@
   },
   "P-HOME-UNPROTECTED": {
     "channel": "phone",
-    "text": "Bağlantı yok. Koruma şu an çalışmıyor."
+    "text": "Bağlantı yok. Koruma şu an çalışmıyor. Acil durumda 112'yi arayın."
   },
   "P-PERM-NOTIF": {
     "channel": "phone",
@@ -174,7 +207,7 @@
   },
   "P-PERM-HEALTH": {
     "channel": "phone",
-    "text": "Adım ve nabız bilgileriniz korumanıza yardım etsin diye Sağlık verilerine izin verin.",
+    "text": "Adım ve nabız bilgilerinizi görebilmemiz için Sağlık verilerine izin verin. Bu bilgiler yalnız sizi korumak için kullanılır.",
     "action": "İzin ver"
   },
   "P-PERM-LATER": {
@@ -187,6 +220,25 @@
     "text": "Hazırsınız. Yanımda sizi koruyor.",
     "action": "Başla"
   },
+  "P-LOC-FAMILY": {
+    "channel": "phone",
+    "text": "Konumunuzu aileniz görebiliyor.",
+    "action": "Kapat"
+  },
+  "P-LOC-FAMILY-OFF": {
+    "channel": "phone",
+    "text": "Konumunuzu aileniz göremiyor."
+  },
+  "P-LOC-ELDER-OFF": {
+    "channel": "phone",
+    "text": "Konumunuzu ailenizden gizlediniz.",
+    "action": "Aç"
+  },
+  "P-LOC-HIDE-ASK": {
+    "channel": "phone",
+    "text": "Konumunuz ailenizden gizlensin mi? Buradan yeniden açabilirsiniz.",
+    "action": "Gizle"
+  },
   "P-SOS-HOLD": {
     "channel": "phone",
     "text": "Yardım için 3 saniye basılı tutun.",
@@ -196,13 +248,55 @@
     "channel": "phone",
     "text": "Yardım çağırmak için iki kez dokunun."
   },
+  "P-SOS-WAIT": {
+    "channel": "phone",
+    "text": "Yardım çağrılıyor. Lütfen bekleyin."
+  },
   "P-SOS-SENT": {
     "channel": "phone",
     "text": "Yardım çağrılıyor. Operatörümüz birazdan arayacak."
   },
   "P-SOS-QUEUED": {
     "channel": "phone",
-    "text": "İnternet yok. Yardım isteğiniz saklandı, bağlanınca hemen gönderilecek."
+    "text": "İnternet yok. Yardım isteğiniz henüz gönderilemedi, bağlanınca hemen gönderilecek. Acil durumda 112'yi arayın."
+  },
+  "P-SOS-FAILED": {
+    "channel": "phone",
+    "text": "Yardım isteğiniz ulaşmadı. Operatörümüzü ya da 112'yi arayın."
+  },
+  "P-SOS-WITHDRAW": {
+    "channel": "phone",
+    "text": "Yardım aldıysanız isteğinizi geri çekebilirsiniz. Geri çekilen istek operatöre gönderilmez.",
+    "action": "İsteği geri çek"
+  },
+  "P-SOS-CALLING": {
+    "channel": "phone",
+    "text": "Yardım isteğiniz ulaşmadı. Operatörümüz {sec} saniye içinde aranacak.",
+    "action": "Vazgeç"
+  },
+  "P-SOS-IN-CALL": {
+    "channel": "phone",
+    "text": "Operatörümüz aranıyor."
+  },
+  "P-SOS-CALLED": {
+    "channel": "phone",
+    "text": "Operatörümüz arandı. Görüşemediyseniz yeniden arayın."
+  },
+  "P-CALL-CENTER": {
+    "channel": "phone",
+    "text": "Operatörü ara"
+  },
+  "P-CALL-BACKUP": {
+    "channel": "phone",
+    "text": "Operatörün diğer numarasını ara"
+  },
+  "P-CALL-112": {
+    "channel": "phone",
+    "text": "112'yi ara"
+  },
+  "P-CANCEL": {
+    "channel": "phone",
+    "text": "Vazgeç"
   },
   "P-INACT-1": {
     "channel": "phone",
@@ -219,7 +313,7 @@
   },
   "P-PAIR": {
     "channel": "phone",
-    "text": "Aileniz size 6 haneli bir kod gönderdi. Kodu buraya yazın.",
+    "text": "Ailenizin verdiği 6 haneli kodu buraya yazın.",
     "action": "Eşleştir"
   },
   "P-PAIR-CODE": {
@@ -251,6 +345,30 @@
     "text": "Merhaba. Yanımda, yardım gerektiğinde sizi operatörümüze bağlar. Birlikte kuralım.",
     "action": "Başla"
   },
+  "P-CONSENT-TITLE": {
+    "channel": "phone",
+    "text": "Bilgilendirme ve onay"
+  },
+  "P-CONSENT-BODY": {
+    "channel": "phone",
+    "text": "[YER TUTUCU] Aydınlatma metni hukuk onayı bekliyor."
+  },
+  "P-CONSENT-LOCATION": {
+    "channel": "phone",
+    "text": "Konum bilgimin acil durumda kullanılmasını kabul ediyorum."
+  },
+  "P-CONSENT-HEALTH": {
+    "channel": "phone",
+    "text": "Sağlık bilgimin acil durumda kullanılmasını kabul ediyorum."
+  },
+  "P-CONSENT-ACCEPT": {
+    "channel": "phone",
+    "text": "Kabul ediyorum"
+  },
+  "P-CONSENT-READ": {
+    "channel": "phone",
+    "text": "Sesli oku"
+  },
   "P-PERM-LOC-BG": {
     "channel": "phone",
     "text": "Son adım: açılan ekranda \"Her zaman izin ver\" seçeneğine dokunun.",
@@ -258,12 +376,37 @@
   },
   "P-PERM-BATTERY": {
     "channel": "phone",
-    "text": "Yanımda'nın her zaman çalışabilmesi için pil kısıtlamasını kaldırın.",
-    "action": "Kaldır"
+    "text": "Yanımda'nın her zaman çalışabilmesi için bu uygulamada pil tasarrufunu kapatın.",
+    "action": "Ayarı aç"
+  },
+  "P-PERM-OEM-XIAOMI": {
+    "channel": "phone",
+    "text": "Bu telefon uygulamayı arka planda kapatabilir. Ayarlar'da Yanımda için pil kısıtlamasını kaldırın ve otomatik başlatmaya izin verin.",
+    "action": "Ayarları aç"
+  },
+  "P-PERM-OEM-HUAWEI": {
+    "channel": "phone",
+    "text": "Bu telefon uygulamayı arka planda kapatabilir. Ayarlar'da Yanımda için pil kısıtlamasını kaldırın ve otomatik başlatmaya izin verin.",
+    "action": "Ayarları aç"
+  },
+  "P-PERM-OEM-OPPO": {
+    "channel": "phone",
+    "text": "Bu telefon uygulamayı arka planda kapatabilir. Ayarlar'da Yanımda için pil kısıtlamasını kaldırın ve otomatik başlatmaya izin verin.",
+    "action": "Ayarları aç"
+  },
+  "P-PERM-OEM-SAMSUNG": {
+    "channel": "phone",
+    "text": "Bu telefon uygulamayı arka planda kapatabilir. Ayarlar'da Yanımda için pil kısıtlamasını kaldırın ve otomatik başlatmaya izin verin.",
+    "action": "Ayarları aç"
   },
   "P-PERM-CALLS": {
     "channel": "phone",
     "text": "Operatörümüz aradığında tanıyabilmemiz için arama izni verin.",
+    "action": "İzin ver"
+  },
+  "P-PERM-CALL-CENTER": {
+    "channel": "phone",
+    "text": "Yardım isteğiniz ulaşmazsa telefonunuz operatörümüzü kendisi arasın diye arama başlatma izni verin.",
     "action": "İzin ver"
   },
   "P-PERM-FIX": {
@@ -336,13 +479,17 @@
     "channel": "phone",
     "text": "Acil sorular"
   },
+  "P-LOCKED": {
+    "channel": "phone",
+    "text": "Korumayı başlatmak için kilidi açın."
+  },
   "P-HOME-WATCH-OFF": {
     "channel": "phone",
-    "text": "Saatiniz takılı değil. Telefonunuz sizi koruyor."
+    "text": "Yardım düğmesi telefonunuzda çalışıyor. Düşme algılama kapalı: saatinizi takın."
   },
   "P-HOME-WATCH-BATTERY": {
     "channel": "phone",
-    "text": "Saatinizin pili bitti. Telefonunuz sizi koruyor."
+    "text": "Yardım düğmesi telefonunuzda çalışıyor. Düşme algılama kapalı: saatinizi şarja takın."
   },
   "P-CALLBACK": {
     "channel": "phone",
@@ -376,67 +523,265 @@
   },
   "F-EVT-FALL": {
     "channel": "family",
-    "text": "{name} düşmüş olabilir. Operatörümüz arıyor. Sizi bilgilendireceğiz.",
+    "text": "{name} düşmüş olabilir. Operatörümüz şimdi kendisini arayacak.",
+    "sms": "Yanımda: {name} düşmüş olabilir. Operatörümüz şimdi arayacak.",
+    "voice": "Yanımda acil yardım servisinden arıyoruz. {name} düşmüş olabilir. Operatörümüz şimdi kendisini arayacak. Tekrar ediyorum: {name} düşmüş olabilir. Operatörümüz şimdi kendisini arayacak.",
     "action": "Olayı aç"
   },
   "F-EVT-SOS": {
     "channel": "family",
-    "text": "{name} yardım istedi. Operatör hatta.",
+    "text": "{name} yardım istedi. Operatörümüz şimdi kendisini arayacak.",
+    "sms": "Yanımda: {name} yardım istedi. Operatörümüz şimdi arayacak.",
+    "voice": "Yanımda acil yardım servisinden arıyoruz. {name} yardım istedi. Operatörümüz şimdi kendisini arayacak. Tekrar ediyorum: {name} yardım istedi. Operatörümüz şimdi kendisini arayacak.",
+    "action": "Olayı aç"
+  },
+  "F-EVT-INACTIVITY": {
+    "channel": "family",
+    "text": "{name} bir süredir hareketsiz ve sorumuza yanıt vermedi. Operatörümüz arayacak.",
     "action": "Olayı aç"
   },
   "F-EVT-OK": {
     "channel": "family",
-    "text": "{name} iyi. Yanlış alarm, saatini iptal etti."
+    "text": "{name} uyarıyı kendisi kapattı ve \"İyiyim\" dedi."
   },
   "F-EVT-112": {
     "channel": "family",
-    "text": "Operatör 112'yi aradı. Ambulans yolda. Adres: {address}",
+    "text": "Operatörümüz {name} için 112'yi aradı ve ekip istedi. Gelişmeleri bildireceğiz.",
+    "sms": "Yanımda: {name} için 112'yi aradık, ekip istedik. Haber vereceğiz.",
+    "voice": "Yanımda acil yardım servisinden arıyoruz. Operatörümüz {name} için 112'yi aradı ve ekip istedi. Gelişmeleri bildireceğiz. Tekrar ediyorum: Operatörümüz {name} için 112'yi aradı ve ekip istedi. Gelişmeleri bildireceğiz.",
     "action": "Olayı aç"
+  },
+  "F-EVT-RESOLVED": {
+    "channel": "family",
+    "text": "Operatörümüz {name} için durumun iyi olduğunu öğrendi ve olayı kapattı.",
+    "sms": "Yanımda: {name} için durum iyi. Olay kapandı.",
+    "action": "Olayı aç"
+  },
+  "F-EVT-FALSE": {
+    "channel": "family",
+    "text": "{name} için gelen uyarı yanlış alarm çıktı. Operatörümüz olayı kapattı.",
+    "sms": "Yanımda: {name} için gelen uyarı yanlış alarmdı.",
+    "action": "Olayı aç"
+  },
+  "F-EVT-UNREACHABLE": {
+    "channel": "family",
+    "text": "Operatörümüz {name} ile görüşemedi ve 112 ekibi istemedi. Lütfen kendisini hemen arayın ya da yanına gidin; ulaşamazsanız 112'yi arayın.",
+    "sms": "Yanımda: {name} ile görüşemedik, 112 ekibi istemedik. Hemen arayın; ulaşamazsanız 112'yi arayın.",
+    "voice": "Yanımda acil yardım servisinden arıyoruz. Operatörümüz {name} ile görüşemedi ve 112 ekibi istemedi. Lütfen kendisini hemen arayın ya da yanına gidin; ulaşamazsanız 112'yi arayın. Tekrar ediyorum: Operatörümüz {name} ile görüşemedi ve 112 ekibi istemedi. Lütfen kendisini hemen arayın ya da yanına gidin; ulaşamazsanız 112'yi arayın.",
+    "action": "Olayı aç"
+  },
+  "F-EVT-EMERGENCY": {
+    "channel": "family",
+    "text": "Operatörümüz {name} için durumun acil olduğunu öğrendi ama 112 ekibi istemedi. Yanında kimse yoksa hemen 112'yi arayın.",
+    "sms": "Yanımda: {name} için durum acil, 112 ekibi istemedik. Yanında kimse yoksa hemen 112'yi arayın.",
+    "voice": "Yanımda acil yardım servisinden arıyoruz. Operatörümüz {name} için durumun acil olduğunu öğrendi ama 112 ekibi istemedi. Yanında kimse yoksa hemen 112'yi arayın. Tekrar ediyorum: Operatörümüz {name} için durumun acil olduğunu öğrendi ama 112 ekibi istemedi. Yanında kimse yoksa hemen 112'yi arayın.",
+    "action": "Olayı aç"
+  },
+  "F-NO-OPERATOR": {
+    "channel": "family",
+    "text": "Operatörümüz henüz {name} ile görüşemedi. Lütfen kendisini hemen arayın; ulaşamazsanız 112'yi arayın.",
+    "sms": "Yanımda: {name} ile henüz görüşemedik. Lütfen hemen arayın; ulaşamazsanız 112'yi arayın.",
+    "voice": "Yanımda acil yardım servisinden arıyoruz. Operatörümüz henüz {name} ile görüşemedi. Lütfen kendisini hemen arayın; ulaşamazsanız 112'yi arayın. Tekrar ediyorum: Operatörümüz henüz {name} ile görüşemedi. Lütfen kendisini hemen arayın; ulaşamazsanız 112'yi arayın."
   },
   "F-112-ON-SCENE": {
     "channel": "family",
-    "text": "112 ekibi {name} yanına ulaştı.",
+    "text": "112 ekibi {name} için adrese ulaştı.",
     "action": "Olayı aç"
   },
   "F-112-TRANSPORT": {
     "channel": "family",
-    "text": "{name} {hospital} hastanesine götürülüyor.",
+    "text": "{name} hastaneye götürülüyor: {hospital}.",
     "action": "Olayı aç"
   },
   "F-112-HOSPITAL": {
     "channel": "family",
-    "text": "{name} {hospital} hastanesine ulaştı.",
+    "text": "{name} hastaneye ulaştı: {hospital}.",
     "action": "Olayı aç"
+  },
+  "F-112-TRANSPORT-UNNAMED": {
+    "channel": "family",
+    "text": "{name} hastaneye götürülüyor.",
+    "action": "Olayı aç"
+  },
+  "F-112-HOSPITAL-UNNAMED": {
+    "channel": "family",
+    "text": "{name} hastaneye ulaştı.",
+    "action": "Olayı aç"
+  },
+  "F-112-HOSPITAL-MODE": {
+    "channel": "family",
+    "text": "{name} hastanedeyken uygulamada \"Hastanede\" modunu açabilirsiniz (ör. {days} gün). Bu sürede koruma hatırlatmaları gelmez; yardım düğmesi çalışmayı sürdürür.",
+    "sms": "Yanımda: {name} hastanedeyken uygulamada \"Hastanede\" modunu açabilirsiniz (ör. {days} gün)."
+  },
+  "F-112-EN-ROUTE": {
+    "channel": "family",
+    "text": "{name} için 112 ekibi yola çıktı.",
+    "action": "Olayı aç"
+  },
+  "F-112-CANCELED": {
+    "channel": "family",
+    "text": "{name} için 112 kaydı kapatıldı. Ayrıntı için olayı açın.",
+    "action": "Olayı aç"
+  },
+  "F-SUM-OK": {
+    "channel": "family",
+    "text": "Durumun iyi olduğunu öğrendik."
+  },
+  "F-SUM-112": {
+    "channel": "family",
+    "text": "112'yi aradık ve ekip istedik."
+  },
+  "F-SUM-FALSE": {
+    "channel": "family",
+    "text": "Yanlış alarm olduğunu doğruladık."
+  },
+  "F-SUM-UNREACHABLE": {
+    "channel": "family",
+    "text": "Kendisine ulaşamadık."
   },
   "F-WELLNESS-MISSED": {
     "channel": "family",
-    "text": "Bugünkü \"yanınızdayız\" aramamızda {name} ile iki denemede görüşemedik. Lütfen siz de arayın; endişe varsa uygulamadan bize ulaşın.",
+    "text": "Bugünkü hal hatır aramamızda {name} telefonu açmadı. Lütfen siz de arayın. Acil bir durum görürseniz 112'yi arayın.",
+    "action": "Ara"
+  },
+  "F-WELLNESS-NOT-CALLED": {
+    "channel": "family",
+    "text": "{name} için planlanan hal hatır aramasını yapamadık. Lütfen kendisini siz arayın. Acil bir durum görürseniz 112'yi arayın.",
     "action": "Ara"
   },
   "F-DAILY": {
     "channel": "family",
-    "text": "Bugün iyi: {steps} adım, saat {wristHours} saat takılı."
+    "text": "Bugün: {steps} adım, saat {wristHours} saat takılı kaldı."
   },
   "F-BAT-10": {
     "channel": "family",
-    "text": "{name}'ın saat pili %10."
+    "text": "{name}: saatin pili %10'a düştü. Şarj etmesini hatırlatır mısınız?"
   },
   "F-WATCH-OFF-4H": {
     "channel": "family",
-    "text": "Saat 4 saattir takılı değil. Operatör arıyor."
-  },
-  "F-CONN-LOST": {
-    "channel": "family",
-    "text": "6 saattir bağlantı yok. Operatör arıyor."
+    "text": "{name}: saat {hours} saattir takılı değil. Operatörümüz şimdi kendisini arayacak."
   },
   "F-SUB-PAY": {
     "channel": "family",
-    "text": "Ödeme alınamadı. Koruma 7 gün daha devam eder.",
+    "text": "Ödeme alınamadı. Koruma 7 gün daha sürer. Kesilmemesi için ödemeyi tamamlayın.",
     "action": "Ödeme"
+  },
+  "F-SUB-TRIAL-7D": {
+    "channel": "family",
+    "text": "Deneme süreniz 7 gün sonra bitiyor. Korumanın sürmesi için ödeme adımını tamamlayın.",
+    "action": "Ödeme"
+  },
+  "F-SUB-TRIAL-1D": {
+    "channel": "family",
+    "text": "Deneme süreniz yarın bitiyor. Korumanın sürmesi için ödeme adımını tamamlayın.",
+    "action": "Ödeme"
+  },
+  "F-SUB-TRIAL-ENDED": {
+    "channel": "family",
+    "text": "Deneme süreniz sona erdi. Koruma {days} gün daha sürer; devam için ödeme adımını tamamlayın.",
+    "action": "Ödeme"
+  },
+  "F-SUB-PROVIDER-ENDED": {
+    "channel": "family",
+    "text": "Aboneliğiniz ödeme kuruluşu tarafından sonlandırıldı. Koruma {days} gün daha sürer; devam için ödeme adımını tamamlayın.",
+    "action": "Ödeme"
+  },
+  "F-SUB-RENEW-SOON": {
+    "channel": "family",
+    "text": "Yıllık aboneliğiniz {date} günü {amount} ile yenilenecek. İstemezseniz hesabınızdan iptal edin.",
+    "action": "Hesabım"
+  },
+  "F-CANCEL-CONFIRM": {
+    "channel": "family",
+    "text": "Aboneliğiniz iptal edildi. Koruma {date} gününe kadar sürer."
+  },
+  "F-CANCEL-CONFIRM-NOW": {
+    "channel": "family",
+    "text": "Aboneliğiniz iptal edildi. Koruma durdu. Yardım düğmesi çalışır. Acil durumda 112'yi arayın."
+  },
+  "F-CANCEL-MEMBERS": {
+    "channel": "family",
+    "text": "{name} için koruma {date} günü sona erecek."
+  },
+  "F-CANCEL-ENDED": {
+    "channel": "family",
+    "text": "{name} için koruma bugün sona erdi. Yeniden açmak için aboneliği hesabınızdan başlatın."
+  },
+  "F-CANCEL-UNDONE": {
+    "channel": "family",
+    "text": "İptal geri alındı. Abonelik ve koruma sürüyor."
+  },
+  "F-SETUP-INCOMPLETE": {
+    "channel": "family",
+    "text": "Kurulum bitmedi: {missing} eksik. Tamamlanana kadar {name} tam korunmuyor.",
+    "action": "Kurulum"
+  },
+  "F-SETUP-MISSING-ADDRESS": {
+    "channel": "family",
+    "text": "adres"
+  },
+  "F-SETUP-MISSING-CONTACTS": {
+    "channel": "family",
+    "text": "aranacak kişi"
+  },
+  "F-SETUP-MISSING-DEVICE": {
+    "channel": "family",
+    "text": "saat"
+  },
+  "F-CONTACT-OPTOUT": {
+    "channel": "family",
+    "text": "{contact}, {name} için aranacak kişiler listesinden çıktı. Yeni bir kişi ekleyin.",
+    "action": "Aranacak kişiler"
+  },
+  "F-NUMBER-WRONG-PERSON": {
+    "channel": "family",
+    "text": "{name} için kayıtlı telefon ya da saat numarası yanlış çıktı. Acil durumda arayabilmemiz için numarayı düzeltin.",
+    "sms": "Yanımda: {name} için kayıtlı numara yanlış çıktı. Uygulamadan düzeltin.",
+    "action": "Aranacak kişiler"
+  },
+  "F-NUMBER-WRONG-CONTACT": {
+    "channel": "family",
+    "text": "{name} için aranacak {n}. yakının numarası yanlış çıktı. Acil durumda arayabilmemiz için numarayı düzeltin.",
+    "sms": "Yanımda: {name} için aranacak {n}. yakının numarası yanlış çıktı. Uygulamadan düzeltin.",
+    "action": "Aranacak kişiler"
+  },
+  "F-NUMBER-WRONG-NEIGHBOR": {
+    "channel": "family",
+    "text": "{name} için aranacak komşunun numarası yanlış çıktı. Acil durumda arayabilmemiz için numarayı düzeltin.",
+    "sms": "Yanımda: {name} için aranacak komşunun numarası yanlış çıktı. Uygulamadan düzeltin.",
+    "action": "Aranacak kişiler"
+  },
+  "F-UI-SUB-PENDING": {
+    "channel": "family",
+    "text": "Ödeme bekleniyor. Koruma {date} gününe kadar sürer.",
+    "action": "Ödemeyi tamamla"
+  },
+  "F-UI-SUB-PENDING-NODATE": {
+    "channel": "family",
+    "text": "Ödeme bekleniyor. Koruma şu an açık.",
+    "action": "Ödemeyi tamamla"
+  },
+  "F-UI-SUB-SUSPENDED": {
+    "channel": "family",
+    "text": "Koruma durduruldu. Yardım düğmesi çalışır; diğer korumalar kapalı.",
+    "action": "Ödemeyi tamamla"
+  },
+  "F-UI-SUB-CANCELING": {
+    "channel": "family",
+    "text": "Koruma {date} gününe kadar sürer."
+  },
+  "F-UI-SUB-CANCELING-NODATE": {
+    "channel": "family",
+    "text": "Abonelik iptal edildi. Koruma şu an açık."
+  },
+  "F-UI-SUB-CANCELED": {
+    "channel": "family",
+    "text": "Abonelik sona erdi.",
+    "action": "Yeniden başlat"
   },
   "F-FOLLOWUP": {
     "channel": "family",
-    "text": "Dünkü olayla ilgili operatörümüz {name}'ı aradı: iyi.",
+    "text": "Operatörümüz önceki olay için {name} hakkında yeniden bilgi aldı. Durumu iyi.",
     "action": "Notu oku"
   },
   "F-LEARN-REPORT": {
@@ -453,21 +798,50 @@
     "channel": "family",
     "text": "Yakınınız"
   },
-  "F-ADDRESS-UNKNOWN": {
-    "channel": "family",
-    "text": "konum bilinmiyor"
-  },
   "F-TEST-QUEUED": {
     "channel": "family",
     "text": "Test: {name} için test çağrısı operatörümüze ulaştı."
   },
   "F-TEST-DONE": {
     "channel": "family",
-    "text": "Test tamamlandı. {name} için koruma çalışıyor."
+    "text": "{name} için test tamamlandı. Sonucu uygulamada görebilirsiniz."
+  },
+  "F-TEST-FAILED": {
+    "channel": "family",
+    "text": "{name} için test tamamlanamadı. Yeniden deneyin ya da bizi arayın."
   },
   "F-PERM": {
     "channel": "family",
-    "text": "{name} telefonunda bir izin eksik. Koruma tam çalışmayabilir; uygulamadan bakabilirsiniz."
+    "text": "{name}: telefonda bir izin eksik. Koruma tam çalışmayabilir. Yanına gidince telefondaki Yanımda uygulamasını açıp izni verin."
+  },
+  "F-PERM-WATCH": {
+    "channel": "family",
+    "text": "{name}: saatte bir izin eksik. Koruma tam çalışmayabilir; uygulamadan bakabilirsiniz."
+  },
+  "F-FALL-OFF": {
+    "channel": "family",
+    "text": "{name}: saatte düşme algılama çalışmıyor. Saati ve izinleri kontrol edin."
+  },
+  "F-FALL-UNSUPPORTED": {
+    "channel": "family",
+    "text": "{name}: bu saat düşmeyi algılayamıyor. Yardım istemek için saatteki yardım düğmesi kullanılmalı."
+  },
+  "F-FALL-CONFIRM": {
+    "channel": "family",
+    "text": "{name}: saatte düşme algılama kapalı olabilir. Saatin ayarlarından açın, sonra uygulamada onaylayın.",
+    "action": "Açtım"
+  },
+  "F-WATCH-LOCK": {
+    "channel": "family",
+    "text": "{name}: saatte ekran kilidi var. Saat yeniden açılınca kilit açılmadan koruma başlamaz."
+  },
+  "F-TTS-MISSING": {
+    "channel": "family",
+    "text": "{name}: saatte Türkçe ses yok. Sesli uyarılar ton ve titreşimle verilir."
+  },
+  "F-STORAGE-LOW": {
+    "channel": "family",
+    "text": "{name}: cihazın boş alanı azaldı. Yer açın; yardım isteği saklanamayabilir."
   },
   "O-NEW-SOS": {
     "channel": "console",
@@ -512,11 +886,11 @@
   },
   "O-SCRIPT-ELDER": {
     "channel": "console",
-    "text": "Merhaba, ben Yanımda'dan {operator}. {name} ile mi görüşüyorum? Sizden bir uyarı aldık. İyi misiniz, yardıma ihtiyacınız var mı?"
+    "text": "Merhaba {name}, ben Yanımda'dan {operator}. Sizden bir uyarı aldık. İyi misiniz? Yardıma ihtiyacınız var mı?"
   },
   "O-SCRIPT-CONTACT": {
     "channel": "console",
-    "text": "Merhaba, ben Yanımda'dan {operator}. {name} için bir uyarı aldık ve kendisine ulaşamadık. Şu an yanında mısınız, ona ulaşabilir misiniz?"
+    "text": "Merhaba, ben Yanımda acil yardım servisinden {operator}. {name} için bir uyarı aldık ve kendisine ulaşamadık. Şu an yanında mısınız? Değilseniz kaç dakikada yanına gidebilirsiniz?"
   },
   "O-SCRIPT-TEST": {
     "channel": "console",
@@ -524,7 +898,7 @@
   },
   "O-SCRIPT-NEIGHBOR": {
     "channel": "console",
-    "text": "Merhaba, ben Yanımda acil yardım servisinden {operator}. Komşunuz {name} için bir uyarı aldık ve ulaşamıyoruz. Kapısını çalıp bakabilir misiniz?"
+    "text": "Merhaba, ben Yanımda acil yardım servisinden {operator}. Komşunuz {name} için bir uyarı aldık ve kendisine ulaşamıyoruz. Şimdi kapısını çalıp bakabilir misiniz? Ben hatta bekliyorum."
   },
   "O-SCRIPT-KEY-HOLDER": {
     "channel": "console",
@@ -536,7 +910,155 @@
   },
   "O-SCRIPT-112": {
     "channel": "console",
-    "text": "Yanımda acil yardım servisinden arıyorum. Olay: {type}. Kişi: {name}, {age} yaşında. Adres: {address}. Hastalıklar: {conditions}. İlaçlar: {medications}. Alerjiler: {allergies}. Kapı notu: {doorNote}."
+    "text": "Yanımda acil yardım servisinden arıyorum; olay yerinde değilim. Adres: {address}. Kişi: {name}, {age} yaşında. Olay: {type}. Hastalıklar: {conditions}. İlaçlar: {medications}. Alerjiler: {allergies}. Kapı notu: {doorNote}."
+  },
+  "O-112-OPEN": {
+    "channel": "console",
+    "text": "Yanımda acil yardım servisinden arıyorum. {city} ilindeki bir kişi için arıyorum, olay yerinde değilim."
+  },
+  "O-112-OPEN-NO-CITY": {
+    "channel": "console",
+    "text": "Yanımda acil yardım servisinden arıyorum. Olay yerinde değilim."
+  },
+  "O-112-AWAY": {
+    "channel": "console",
+    "text": "Kişi evinde değil. Son konumu: {coords}, yaklaşık {accuracy} metre, {min} dakika önce."
+  },
+  "O-112-HOME-REGISTERED": {
+    "channel": "console",
+    "text": "Kayıtlı ev adresi: {address}."
+  },
+  "O-112-ADDRESS": {
+    "channel": "console",
+    "text": "Adres: {address}."
+  },
+  "O-112-LAST-LOCATION": {
+    "channel": "console",
+    "text": "Bilinen son konumu: {coords}, {min} dakika önce."
+  },
+  "O-112-LAST-LOCATION-ACC": {
+    "channel": "console",
+    "text": "Bilinen son konumu: {coords}, yaklaşık {accuracy} metre, {min} dakika önce."
+  },
+  "O-112-HOME-LOCATION": {
+    "channel": "console",
+    "text": "Kayıtlı ev konumu: {coords}."
+  },
+  "O-112-HOLD-TRAVEL": {
+    "channel": "console",
+    "text": "Kişi seyahatte olabilir."
+  },
+  "O-112-HOLD-HOSPITAL": {
+    "channel": "console",
+    "text": "Kişi hastanede olabilir."
+  },
+  "O-112-PERSON": {
+    "channel": "console",
+    "text": "Kişi: {name}, {age} yaşında."
+  },
+  "O-112-PERSON-NO-AGE": {
+    "channel": "console",
+    "text": "Kişi: {name}."
+  },
+  "O-112-WHAT-SOS": {
+    "channel": "console",
+    "text": "Yardım düğmesine bastı, kendisine ulaşamadık."
+  },
+  "O-112-WHAT-FALL": {
+    "channel": "console",
+    "text": "Saati düşme algıladı, kendisine ulaşamadık."
+  },
+  "O-112-WHAT-INACTIVITY": {
+    "channel": "console",
+    "text": "Uzun süredir hareketsiz, kendisine ulaşamadık."
+  },
+  "O-112-WHAT-WELFARE": {
+    "channel": "console",
+    "text": "Uzun süredir cihazlarından haber alamıyoruz, kendisine ulaşamadık."
+  },
+  "O-112-WHAT-VITALS": {
+    "channel": "console",
+    "text": "Cihazı alışılmadık bir ölçüm bildirdi, kendisine ulaşamadık."
+  },
+  "O-112-WHAT-OTHER": {
+    "channel": "console",
+    "text": "Kendisine ulaşamadık."
+  },
+  "O-112-WHAT-CONFIRMED": {
+    "channel": "console",
+    "text": "Kendisiyle görüştük, acil yardım istiyor."
+  },
+  "O-112-WHAT-CONTACT": {
+    "channel": "console",
+    "text": "Yakınıyla görüştük, acil yardım istiyor."
+  },
+  "O-112-WHAT-AFTER-OK": {
+    "channel": "console",
+    "text": "Daha önce iyi olduğu bildirildi, şimdi acil yardım gerekiyor."
+  },
+  "O-112-CONSCIOUS-YES": {
+    "channel": "console",
+    "text": "Bilinci açık."
+  },
+  "O-112-CONSCIOUS-NO": {
+    "channel": "console",
+    "text": "Bilinci kapalı."
+  },
+  "O-112-BREATHING-YES": {
+    "channel": "console",
+    "text": "Rahat nefes alıyor."
+  },
+  "O-112-BREATHING-NO": {
+    "channel": "console",
+    "text": "Rahat nefes alamıyor."
+  },
+  "O-112-BLEEDING": {
+    "channel": "console",
+    "text": "Kanaması ya da şiddetli ağrısı var."
+  },
+  "O-112-FELL": {
+    "channel": "console",
+    "text": "Düşmüş."
+  },
+  "O-112-CONDITIONS": {
+    "channel": "console",
+    "text": "Hastalıkları: {conditions}."
+  },
+  "O-112-MEDICATIONS": {
+    "channel": "console",
+    "text": "Kullandığı ilaçlar: {medications}."
+  },
+  "O-112-ALLERGIES": {
+    "channel": "console",
+    "text": "Alerjileri: {allergies}."
+  },
+  "O-112-DOOR": {
+    "channel": "console",
+    "text": "Kapı notu: {doorNote}."
+  },
+  "O-SCRIPT-TRIAGE-1": {
+    "channel": "console",
+    "text": "Beni duyuyor musunuz?"
+  },
+  "O-SCRIPT-TRIAGE-2": {
+    "channel": "console",
+    "text": "Rahat nefes alabiliyor musunuz?"
+  },
+  "O-SCRIPT-TRIAGE-3": {
+    "channel": "console",
+    "text": "Kanamanız ya da şiddetli ağrınız var mı?"
+  },
+  "O-SCRIPT-TRIAGE-4": {
+    "channel": "console",
+    "text": "Düştünüz mü?"
+  },
+  "O-SCRIPT-ARRIVE": {
+    "channel": "console",
+    "text": "Yanına varınca bizi {serviceNumber} numarasından arayın, kapıyı açık bırakın."
+  },
+  "O-SCRIPT-SILENT": {
+    "channel": "console",
+    "text": "Hat açık ama ses yok. {name}, beni duyuyorsanız bir ses verin ya da ekrana dokunun."
   },
   "O-SCRIPT-112-FOLLOWUP": {
     "channel": "console",
@@ -544,7 +1066,7 @@
   },
   "O-SCRIPT-WELLNESS": {
     "channel": "console",
-    "text": "Merhaba, ben Yanımda'dan {operator}. {name} ile mi görüşüyorum? Sizi her zamanki hal hatır aramamız için arıyorum. Nasılsınız, bugün kendinizi nasıl hissediyorsunuz? İlaçlarınızı aldınız mı, yemeğinizi yediniz mi? Bir ihtiyacınız ya da konuşmak istediğiniz bir şey var mı? Her zaman yanınızdayız; bir şey olursa yardım düğmesine basmanız yeterli."
+    "text": "Merhaba, ben Yanımda'dan {operator}. {name} ile mi görüşüyorum? Hal hatır sormak için aradım. Bugün nasılsınız? İlaçlarınızı aldınız mı? Yemeğinizi yediniz mi? Bir ihtiyacınız var mı? Bir şey olursa yardım düğmesine basılı tutmanız yeterli."
   },
   "O-RES-REACHED": {
     "channel": "console",
@@ -590,6 +1112,10 @@
     "channel": "console",
     "text": "Anahtar sahibi kayıtlı değil"
   },
+  "O-SKIP-OUT-OF-HOURS": {
+    "channel": "console",
+    "text": "Anahtar sahibi şu an ulaşılabilir saat dışında."
+  },
   "O-ASSESS-OK": {
     "channel": "console",
     "text": "Kişi iyi"
@@ -598,6 +1124,10 @@
     "channel": "console",
     "text": "Acil durum"
   },
+  "O-STEP-OK-NOT-WITH": {
+    "channel": "console",
+    "text": "Yakını iyi dedi ama kişinin yanında değil. İyi sayılmadı, sıradaki adıma geçin."
+  },
   "O-LOCK-LOST": {
     "channel": "console",
     "text": "Olay bırakıldı (operatör kilidi doldu): {type}",
@@ -605,12 +1135,16 @@
   },
   "O-ASSIGN-MISSED": {
     "channel": "console",
-    "text": "Atanan olay ({type}) süresinde açılmadı; kuyruğa döndü ve operatör molaya alındı.",
+    "text": "Atanan olay ({type}) süresinde açılmadı ve kuyruğa döndü.",
     "action": "Üstlen"
   },
   "O-DISPATCH-NO-ARRIVAL": {
     "channel": "console",
     "text": "112 ekibi henüz ulaşmadı ({type}). 112'yi arayıp durumu sorun ve aşamayı girin."
+  },
+  "O-DISPATCH-REMIND": {
+    "channel": "console",
+    "text": "112 ekibi henüz ulaşmadı ({type}). Önce yakını ya da anahtar sahibini arayıp durumu sorun; ulaşamazsanız 112'ye sorun."
   },
   "O-DISPATCH-OPEN": {
     "channel": "console",
@@ -625,13 +1159,70 @@
     "text": "Acil olay ({type}) hâlâ üstlenilmedi. Amir: hemen üstlenin ya da bir operatöre verin.",
     "action": "Üstlen"
   },
+  "O-P2-UNCLAIMED": {
+    "channel": "console",
+    "text": "Öncelikli olay ({type}) hâlâ üstlenilmedi. Amir: üstlenin ya da bir operatöre verin.",
+    "action": "Üstlen"
+  },
+  "O-112-DEADLINE": {
+    "channel": "console",
+    "text": "112 süresi doldu: kişiye ulaşılamadı. 112'yi arayın."
+  },
+  "O-FIRST-CALL-LATE": {
+    "channel": "console",
+    "text": "Olay üstlenildi ama arama başlamadı."
+  },
+  "O-EMERGENCY-NO-112": {
+    "channel": "console",
+    "text": "Acil teyit edildi, 112 adımı başlamadı."
+  },
+  "O-NO-OPERATOR": {
+    "channel": "console",
+    "text": "Müsait operatör yok."
+  },
+  "O-OPERATOR-OVERLOAD": {
+    "channel": "console",
+    "text": "Bir operatörde ikiden çok açık olay var."
+  },
   "O-DISPATCH-ESCALATE": {
     "channel": "console",
     "text": "112 ekibi hâlâ ulaşmadı ({type}). 112'yi tekrar arayın, gecikmenin nedenini ve tahmini varışı girin."
   },
+  "O-DISPATCH-CANCELED": {
+    "channel": "console",
+    "text": "112 süreci iptal edildi ({type}). Operatörle görüşün; ekip hâlâ gerekiyorsa 112'yi yeniden arayın."
+  },
+  "O-DISPATCH-HOSPITAL-MODE": {
+    "channel": "console",
+    "text": "Kişi hastanede. Aileye uygulamadan \"Hastanede\" modunu açmasını önerin (önerilen bitiş: {until})."
+  },
+  "O-112-UNREACHED": {
+    "channel": "console",
+    "text": "112'ye art arda ulaşılamadı ({type}). Operatöre başka bir hattan 112'yi aratın."
+  },
   "O-DISPATCH-NOT-OWNER": {
     "channel": "console",
     "text": "Bu 112 sürecini yalnız olayı yürüten operatör ya da amir güncelleyebilir."
+  },
+  "O-112-REASON-UNREACHABLE": {
+    "channel": "console",
+    "text": "Kişiye ulaşılamadı"
+  },
+  "O-112-REASON-EMERGENCY_CONFIRMED": {
+    "channel": "console",
+    "text": "Acil durum doğrulandı"
+  },
+  "O-112-REASON-CONTACT_REQUESTED": {
+    "channel": "console",
+    "text": "Yakını 112 istedi"
+  },
+  "O-NOTE-ON-MY-WAY": {
+    "channel": "console",
+    "text": "{name} yolda"
+  },
+  "O-NOTE-FAMILY-MEMBER": {
+    "channel": "console",
+    "text": "Aile üyesi"
   },
   "O-CLOSE-NO-112": {
     "channel": "console",
@@ -640,6 +1231,62 @@
   "O-CLOSE-UNREACHABLE-NO-112": {
     "channel": "console",
     "text": "Ulaşılamayan {type} olayı 112 aranmadan kapatıldı. Kişiye ulaşıldığını veya 112'nin gerekmediğini doğrulayın."
+  },
+  "O-CLOSE-UNVERIFIED": {
+    "channel": "console",
+    "text": "Kişinin kendisiyle konuşulmadan \"iyi\" kapatıldı ({type}). Gerekçeyi kontrol edin."
+  },
+  "O-ALARM-DLQ": {
+    "channel": "console",
+    "text": "İşlenemeyen alarm: olay elle açıldı. Kişiyi hemen arayın."
+  },
+  "O-ALARM-NO-EVENT": {
+    "channel": "console",
+    "text": "Alarm geldi ama olay açılamadı. Kişiyi hemen arayın."
+  },
+  "O-INBOUND-WAITING": {
+    "channel": "console",
+    "text": "Gelen arama 1 dakikadır bekliyor."
+  },
+  "O-INBOUND-AMBIGUOUS-LOST": {
+    "channel": "console",
+    "text": "Birden çok kişide kayıtlı numara aradı, bağlanamadan kapattı. Cevapsız aramalardan hemen geri arayın."
+  },
+  "O-CPAAS-DOWN": {
+    "channel": "console",
+    "text": "Telefon sistemi çalışmıyor. Masa hattından arayın."
+  },
+  "O-PAYMENT-REVIEW": {
+    "channel": "console",
+    "text": "Ödeme elle incelenmeli: iki kez alınmış ya da hiçbir aboneliğe bağlanamamış."
+  },
+  "O-NOTE-LATE-OK": {
+    "channel": "console",
+    "text": "Olay kuyruğa düştükten sonra kişi cihazdan \"İyiyim\" dedi. Yine de arayın."
+  },
+  "O-NOTE-NOT-WORN": {
+    "channel": "console",
+    "text": "Düşmeyi bildiren cihaz o sırada takılı görünmüyordu. Yine de arayın."
+  },
+  "O-NOTE-CLOCK-UNSURE": {
+    "channel": "console",
+    "text": "Alarmın saati kesin değil: cihazın saati yanlış olabilir. Alarmı yeni verilmiş sayın."
+  },
+  "O-NOTE-HELP-ASKED": {
+    "channel": "console",
+    "text": "Kişi otomatik aramada yardım istedi."
+  },
+  "O-NOTE-INBOUND-LOST": {
+    "channel": "console",
+    "text": "Kişi aradı, bağlanamadan kapattı."
+  },
+  "O-NOTE-WRONG-NUMBER": {
+    "channel": "console",
+    "text": "Son olayda bir numara yanlış çıktı. Doğru numarayı öğrenip kaydı güncelletin."
+  },
+  "O-NOTE-CONTACT-LOST": {
+    "channel": "console",
+    "text": "Yakını aradı, bağlanamadan kapattı."
   },
   "O-WELLNESS-MISSED": {
     "channel": "console",
@@ -675,7 +1322,7 @@
   },
   "O-UI-NO-ROLE": {
     "channel": "console",
-    "text": "Bu hesabın konsol yetkisi yok.",
+    "text": "Bu hesabın konsol yetkisi yok. Amirinize haber verin.",
     "action": "Çıkış"
   },
   "O-UI-LOGOUT": {
@@ -688,7 +1335,11 @@
   },
   "O-UI-OFFLINE": {
     "channel": "console",
-    "text": "Bağlantı yok, yeniden deneniyor"
+    "text": "Bağlantı yok, yeniden deneniyor. Yeni olayları göremeyebilirsiniz; amire haber verin."
+  },
+  "O-NOTE-FAMILY-UNREACHABLE": {
+    "channel": "console",
+    "text": "Aileye bildirim ulaşmadı. Yakınları telefonla arayın."
   },
   "O-UI-QUEUE": {
     "channel": "console",
@@ -702,6 +1353,10 @@
     "channel": "console",
     "text": "Yeni olay: {type}"
   },
+  "O-UI-ORPHAN": {
+    "channel": "console",
+    "text": "Sahipsiz kalan olay: {type}"
+  },
   "O-UI-ASSIGNED": {
     "channel": "console",
     "text": "Size yeni olay atandı: {type}. Olay açıldı."
@@ -711,6 +1366,11 @@
     "text": "Bu olay size atandı. Kabul etmezseniz {time} sonra başka operatöre geçer.",
     "action": "Kabul et"
   },
+  "O-UI-CONSOLE-BEHIND": {
+    "channel": "console",
+    "text": "Konsol arkada açık. Elinizde {held} olay, bekleyen {waiting} alarm var.",
+    "action": "Konsolu aç"
+  },
   "O-UI-STATE-OFFERED": {
     "channel": "console",
     "text": "Teklif edildi"
@@ -719,13 +1379,93 @@
     "channel": "console",
     "text": "Atanan olayı süresinde açmadığınız için molaya alındınız. Hazır olduğunuzda durumunuzu Müsait yapın."
   },
+  "O-UI-NOT-RESPONDING": {
+    "channel": "console",
+    "text": "İki teklifi kaçırdınız; müsait sayılmıyorsunuz. Yeniden Müsait seçin.",
+    "action": "Müsait"
+  },
+  "O-UI-NO-OPERATOR": {
+    "channel": "console",
+    "text": "Müsait operatör yok."
+  },
+  "O-UI-CPAAS-DOWN": {
+    "channel": "console",
+    "text": "Telefon sistemi çalışmıyor. Masa hattından arayın."
+  },
+  "O-UI-AUTH-GRACE": {
+    "channel": "console",
+    "text": "Kimlik sunucusu yok. Oturum 15 dakika korunuyor."
+  },
+  "O-UI-WAITING-P1": {
+    "channel": "console",
+    "text": "Bekleyen acil olay: {n}"
+  },
+  "O-UI-BREAK-REASON": {
+    "channel": "console",
+    "text": "Mola nedeni"
+  },
+  "O-UI-BREAK-REASON-MEAL": {
+    "channel": "console",
+    "text": "Yemek"
+  },
+  "O-UI-BREAK-REASON-TRAINING": {
+    "channel": "console",
+    "text": "Eğitim"
+  },
+  "O-UI-BREAK-REASON-TECH": {
+    "channel": "console",
+    "text": "Teknik sorun"
+  },
+  "O-UI-BREAK-START": {
+    "channel": "console",
+    "text": "Molaya çık"
+  },
+  "O-UI-SOUND-CHECK": {
+    "channel": "console",
+    "text": "Alarm sesini duydunuz mu?",
+    "action": "Evet, duydum"
+  },
+  "O-UI-SOUND-PLAY": {
+    "channel": "console",
+    "text": "Alarm sesini çal"
+  },
+  "O-UI-SOUND-HINT": {
+    "channel": "console",
+    "text": "Hoparlörü açın ve sesi çalın. Duymuyorsanız ses düzeyini artırıp yeniden çalın."
+  },
+  "O-UI-SOUND-LATER": {
+    "channel": "console",
+    "text": "Sonra"
+  },
+  "O-UI-SOUND-PENDING": {
+    "channel": "console",
+    "text": "Hoparlör testi yapılmadı. Test bitmeden Müsait olamazsınız.",
+    "action": "Hoparlörü test et"
+  },
+  "O-UI-SOUND-BREAK": {
+    "channel": "console",
+    "text": "Hoparlör testi yapılmadığı için molaya alındınız. Testi yapıp Müsait seçin."
+  },
+  "O-UI-SOUND-OFF": {
+    "channel": "console",
+    "text": "Alarm sesi kapalı. Yeni olayları duyamazsınız.",
+    "action": "Sesi aç"
+  },
   "O-UI-NEW-ALARM": {
     "channel": "console",
     "text": "Açık olaya yeni alarm: {type}"
   },
+  "O-UI-HELP-ASKED": {
+    "channel": "console",
+    "text": "Kişi otomatik aramada yardım istedi: {type}"
+  },
   "O-UI-NO-SELECTION": {
     "channel": "console",
     "text": "Kuyruktan bir olay seçin (↑ ↓, Enter üstlenir)."
+  },
+  "O-UI-EVENT-GONE": {
+    "channel": "console",
+    "text": "Bu olay artık açık değil."
   },
   "O-UI-CLAIM": {
     "channel": "console",
@@ -736,10 +1476,50 @@
     "channel": "console",
     "text": "Başka operatörde"
   },
+  "O-UI-ROW-112": {
+    "channel": "console",
+    "text": "112: {time}"
+  },
+  "O-UI-ROW-112-PASSED": {
+    "channel": "console",
+    "text": "112 süresi geçti"
+  },
+  "O-UI-ROW-ORPHAN": {
+    "channel": "console",
+    "text": "Sahipsiz"
+  },
+  "O-UI-ROW-EMERGENCY": {
+    "channel": "console",
+    "text": "Acil teyitli"
+  },
+  "O-UI-EMERGENCY-WAITS": {
+    "channel": "console",
+    "text": "ACİL TEYİTLİ: 112 henüz aranmadı"
+  },
+  "O-UI-EMERGENCY-BACK": {
+    "channel": "console",
+    "text": "Acil teyitli olay kuyruğa döndü: {type}. Hemen üstlenin."
+  },
+  "O-UI-DELAYED": {
+    "channel": "console",
+    "text": "{min} dk önce basıldı"
+  },
+  "O-UI-DELAYED-DETECTED": {
+    "channel": "console",
+    "text": "{min} dk önce algılandı"
+  },
+  "O-UI-REPEAT": {
+    "channel": "console",
+    "text": "Yinelenen alarm: {n}"
+  },
   "O-UI-TAKEOVER": {
     "channel": "console",
     "text": "Operatör kilidi doldu; olayı devralabilirsiniz.",
     "action": "Devral"
+  },
+  "O-UI-TAKEOVER-ORPHAN": {
+    "channel": "console",
+    "text": "Bu olay sahipsiz, kimse yürütmüyor. Hemen devralın."
   },
   "O-UI-INBOUND-WAITING": {
     "channel": "console",
@@ -793,9 +1573,187 @@
     "channel": "console",
     "text": "Zincire devam"
   },
+  "O-UI-WITH-PERSON": {
+    "channel": "console",
+    "text": "Kişinin yanında mı?"
+  },
+  "O-UI-WITH-PERSON-NO-HINT": {
+    "channel": "console",
+    "text": "Yanında değilse \"iyi\" teyit sayılmaz; sıradaki adıma geçilir."
+  },
+  "O-UI-YES": {
+    "channel": "console",
+    "text": "Evet"
+  },
+  "O-UI-NO": {
+    "channel": "console",
+    "text": "Hayır"
+  },
+  "O-UI-TRIAGE": {
+    "channel": "console",
+    "text": "Durum soruları (112'ye okunur)"
+  },
+  "O-UI-TRIAGE-CONSCIOUS": {
+    "channel": "console",
+    "text": "Bilinci açık mı?"
+  },
+  "O-UI-TRIAGE-BREATHING": {
+    "channel": "console",
+    "text": "Nefes alıyor mu?"
+  },
+  "O-UI-TRIAGE-BLEEDING": {
+    "channel": "console",
+    "text": "Kanama ya da şiddetli ağrı var mı?"
+  },
+  "O-UI-TRIAGE-FELL": {
+    "channel": "console",
+    "text": "Düştü mü?"
+  },
+  "O-UI-TRIAGE-UNKNOWN": {
+    "channel": "console",
+    "text": "Bilinmiyor"
+  },
   "O-UI-CHAIN-DONE": {
     "channel": "console",
     "text": "Tüm adımlar tamamlandı. Olayı kapatın."
+  },
+  "O-UI-CHAIN-DONE-112": {
+    "channel": "console",
+    "text": "112 arandı. Ekip ulaşana kadar 112 sürecini güncelleyin."
+  },
+  "O-UI-PARTY-KEY": {
+    "channel": "console",
+    "text": "anahtarı var"
+  },
+  "O-UI-STEP-REOPEN": {
+    "channel": "console",
+    "text": "Adımı geri aç"
+  },
+  "O-UI-STEP-REOPEN-REASON": {
+    "channel": "console",
+    "text": "Neden geri açıyorsunuz? (zorunlu)"
+  },
+  "O-UI-RETRY-BUSY": {
+    "channel": "console",
+    "text": "Hattı meşgul çıkan adım: {step}. 112'den önce yeniden arayın.",
+    "action": "Yeniden ara"
+  },
+  "O-UI-RETRY-BUSY-REASON": {
+    "channel": "console",
+    "text": "Meşguldü, yeniden arandı"
+  },
+  "O-UI-REVEAL": {
+    "channel": "console",
+    "text": "Numarayı göster",
+    "action": "Göster"
+  },
+  "O-UI-REVEAL-REASON": {
+    "channel": "console",
+    "text": "Numarayı neden açıyorsunuz?"
+  },
+  "O-UI-REVEAL-CPAAS_DOWN": {
+    "channel": "console",
+    "text": "Telefon sistemi çalışmıyor"
+  },
+  "O-UI-REVEAL-ASKED_BY_112": {
+    "channel": "console",
+    "text": "112 numarayı istedi"
+  },
+  "O-UI-REVEAL-CALL_FAILED": {
+    "channel": "console",
+    "text": "Arama bağlanmadı"
+  },
+  "O-UI-REVEAL-OTHER": {
+    "channel": "console",
+    "text": "Diğer"
+  },
+  "O-UI-REVEAL-NOTE": {
+    "channel": "console",
+    "text": "Açıklama (isteğe bağlı)"
+  },
+  "O-UI-REVEAL-LEFT": {
+    "channel": "console",
+    "text": "{n} sn sonra gizlenir"
+  },
+  "O-UI-REVEAL-HIDE": {
+    "channel": "console",
+    "text": "Gizle"
+  },
+  "O-UI-FLAG-NO-ADDRESS": {
+    "channel": "console",
+    "text": "ADRES YOK"
+  },
+  "O-UI-FLAG-NO-CONTACTS": {
+    "channel": "console",
+    "text": "YAKIN YOK"
+  },
+  "O-UI-FLAG-NEIGHBOR-ONLY": {
+    "channel": "console",
+    "text": "YAKIN YOK, KOMŞU VAR"
+  },
+  "O-UI-FLAG-OUT-OF-PROVINCE": {
+    "channel": "console",
+    "text": "İL DIŞI: {city}"
+  },
+  "O-UI-FLAG-DIRECT": {
+    "channel": "console",
+    "text": "O ilin 112 merkezi: {number}"
+  },
+  "O-UI-HOLD-TRAVEL": {
+    "channel": "console",
+    "text": "Kişi seyahatte ({until} tarihine kadar)"
+  },
+  "O-UI-HOLD-HOSPITAL": {
+    "channel": "console",
+    "text": "Kişi hastanede ({until} tarihine kadar)"
+  },
+  "O-UI-SUB-TRIAL": {
+    "channel": "console",
+    "text": "Abonelik: deneme"
+  },
+  "O-UI-SUB-ACTIVE": {
+    "channel": "console",
+    "text": "Abonelik: etkin"
+  },
+  "O-UI-SUB-PAYMENT_PENDING": {
+    "channel": "console",
+    "text": "Abonelik: ödeme bekleniyor"
+  },
+  "O-UI-SUB-SUSPENDED": {
+    "channel": "console",
+    "text": "Abonelik: askıda"
+  },
+  "O-UI-SUB-CANCELED": {
+    "channel": "console",
+    "text": "Abonelik: iptal edildi"
+  },
+  "O-UI-SUB-UNPROTECTED": {
+    "channel": "console",
+    "text": "Koruma kapalı. Olayı yine yürütün."
+  },
+  "O-UI-TIMELINE": {
+    "channel": "console",
+    "text": "Zaman çizelgesi"
+  },
+  "O-UI-ACTOR-SYSTEM": {
+    "channel": "console",
+    "text": "Sistem"
+  },
+  "O-UI-ACTOR-USER": {
+    "channel": "console",
+    "text": "Kişi"
+  },
+  "O-UI-ACTOR-FAMILY": {
+    "channel": "console",
+    "text": "Aile"
+  },
+  "O-UI-ACTOR-ME": {
+    "channel": "console",
+    "text": "Siz"
+  },
+  "O-UI-ACTOR-OPERATOR": {
+    "channel": "console",
+    "text": "Operatör"
   },
   "O-UI-SCRIPT": {
     "channel": "console",
@@ -865,6 +1823,10 @@
     "channel": "console",
     "text": "Kaydet"
   },
+  "O-UI-DISPATCH-OTHER": {
+    "channel": "console",
+    "text": "Diğer aşamalar"
+  },
   "O-UI-DISPATCH-ARRIVAL": {
     "channel": "console",
     "text": "Varış {min} dk"
@@ -916,6 +1878,78 @@
   "O-UI-ALERT-ACK": {
     "channel": "console",
     "text": "Gördüm"
+  },
+  "O-UI-ALERT-PERSISTENT": {
+    "channel": "console",
+    "text": "Sorun sürüyor. Düzelince kendiliğinden kalkar."
+  },
+  "O-UI-ALERT-REF": {
+    "channel": "console",
+    "text": "Kayıt: {ref}"
+  },
+  "O-UI-ALERT-OPEN": {
+    "channel": "console",
+    "text": "Olayı aç"
+  },
+  "O-UI-ALERT-CLAIM": {
+    "channel": "console",
+    "text": "Üstlen"
+  },
+  "O-UI-ALERT-ASSIGN": {
+    "channel": "console",
+    "text": "Operatöre ata"
+  },
+  "O-UI-ALERT-ASSIGN-PICK": {
+    "channel": "console",
+    "text": "Operatör seçin"
+  },
+  "O-UI-ALERT-ASSIGN-NONE": {
+    "channel": "console",
+    "text": "Müsait operatör yok"
+  },
+  "O-UI-ALERT-PERSON": {
+    "channel": "console",
+    "text": "Kişi: {name}"
+  },
+  "O-UI-ALERT-PERSON-HIDDEN": {
+    "channel": "console",
+    "text": "Kişinin adı ve aranacak numaralar olay açılınca görünür."
+  },
+  "O-UI-ALERT-MANUAL": {
+    "channel": "console",
+    "text": "Olay aç ve ara"
+  },
+  "O-UI-ALERT-MANUAL-REASON": {
+    "channel": "console",
+    "text": "Alarm geldi ama olay açılamadı; amir uyarısından açıldı"
+  },
+  "O-UI-ALERT-CODE": {
+    "channel": "console",
+    "text": "Uyarı: {code}"
+  },
+  "O-UI-ONCALL": {
+    "channel": "console",
+    "text": "Nöbetçi numarası"
+  },
+  "O-UI-ONCALL-SET": {
+    "channel": "console",
+    "text": "Numara kayıtlı. Kimse müsait değilse bu numara aranır."
+  },
+  "O-UI-ONCALL-UNSET": {
+    "channel": "console",
+    "text": "Numara yok. Kimse müsait değilse aranacak kimse yok."
+  },
+  "O-UI-ONCALL-INPUT": {
+    "channel": "console",
+    "text": "Telefon (ör. 0532 000 00 00)"
+  },
+  "O-UI-ONCALL-SAVE": {
+    "channel": "console",
+    "text": "Kaydet"
+  },
+  "O-UI-ONCALL-CLEAR": {
+    "channel": "console",
+    "text": "Numarayı sil"
   },
   "O-UI-ALERTS-ACKED": {
     "channel": "console",
@@ -1361,6 +2395,10 @@
     "channel": "console",
     "text": "son 6 saatte görüşüldü"
   },
+  "O-UI-ADM-SKIP-ON_HOLD": {
+    "channel": "console",
+    "text": "hastanede / seyahatte"
+  },
   "O-UI-ADM-SKIP-NOT_PROTECTED": {
     "channel": "console",
     "text": "koruma kapalı"
@@ -1371,7 +2409,7 @@
   },
   "O-UI-ADM-MISS-UNREACHABLE": {
     "channel": "console",
-    "text": "iki denemede ulaşılamadı"
+    "text": "ulaşılamadı"
   },
   "O-UI-ADM-AUDIT-ACTION": {
     "channel": "console",
@@ -1492,7 +2530,8 @@
   },
   "O-UI-PHONE-FAKE": {
     "channel": "console",
-    "text": "Sahte telefon (gerçek arama yok)"
+    "text": "Sahte telefon (gerçek arama yok)",
+    "dev": true
   },
   "O-UI-PHONE-MIC-DENIED": {
     "channel": "console",
@@ -1504,11 +2543,20 @@
   },
   "O-UI-PHONE-ERROR": {
     "channel": "console",
-    "text": "Telefon bağlantısı kurulamadı. Sayfayı yenileyin."
+    "text": "Telefon bağlantısı kurulamadı. Sayfayı yenileyin. Masa hattından arayın."
   },
   "O-UI-PHONE-IDLE": {
     "channel": "console",
     "text": "Görüşme yok"
+  },
+  "O-UI-PHONE-CONNECTED": {
+    "channel": "console",
+    "text": "Görüşme sürüyor"
+  },
+  "O-UI-PHONE-OTHER-EVENT": {
+    "channel": "console",
+    "text": "Bu arama başka bir olayınızda.",
+    "action": "Olayı aç"
   },
   "O-UI-PHONE-HELD": {
     "channel": "console",
@@ -1559,6 +2607,94 @@
     "channel": "console",
     "text": "Gelen arama görüşülüyor"
   },
+  "O-UI-CALLER-ELDER": {
+    "channel": "console",
+    "text": "Arayan: kişinin kendisi"
+  },
+  "O-UI-CALLER-CONTACT": {
+    "channel": "console",
+    "text": "Arayan: yakını"
+  },
+  "O-UI-CALLER-NEIGHBOR": {
+    "channel": "console",
+    "text": "Arayan: komşusu"
+  },
+  "O-UI-CALLER-KEY_HOLDER": {
+    "channel": "console",
+    "text": "Arayan: anahtar sahibi"
+  },
+  "O-UI-CALLER-AMBIGUOUS": {
+    "channel": "console",
+    "text": "Numara {n} kişide kayıtlı. Kimin aradığını sorun."
+  },
+  "O-UI-CALLER-CALLBACK": {
+    "channel": "console",
+    "text": "Cevapsız aramayı geri arıyorsunuz. Kiminle konuştuğunuzu sorun."
+  },
+  "O-UI-CALLER-PICK": {
+    "channel": "console",
+    "text": "Kişiyi seç"
+  },
+  "O-UI-INBOUND-NO-EVENT": {
+    "channel": "console",
+    "text": "açık olayı yok"
+  },
+  "O-UI-MISSED": {
+    "channel": "console",
+    "text": "Cevapsız aramalar ({n})"
+  },
+  "O-UI-MISSED-TITLE": {
+    "channel": "console",
+    "text": "Cevapsız aramalar"
+  },
+  "O-UI-MISSED-NONE": {
+    "channel": "console",
+    "text": "Geri aranacak arama yok."
+  },
+  "O-UI-MISSED-ROW": {
+    "channel": "console",
+    "text": "{time} · {wait} bekledi"
+  },
+  "O-UI-MISSED-CALL": {
+    "channel": "console",
+    "text": "Geri ara"
+  },
+  "O-UI-MISSED-STARTED": {
+    "channel": "console",
+    "text": "Geri arama başladı. Telefonunuz bağlanınca görüşün."
+  },
+  "O-UI-SEARCH": {
+    "channel": "console",
+    "text": "Kişi ara"
+  },
+  "O-UI-SEARCH-QUERY": {
+    "channel": "console",
+    "text": "Telefonun son 4 hanesi ya da adın ilk 3 harfi"
+  },
+  "O-UI-SEARCH-NONE": {
+    "channel": "console",
+    "text": "Kişi bulunamadı. Başka bir ad ya da numara deneyin."
+  },
+  "O-UI-MANUAL-TYPE": {
+    "channel": "console",
+    "text": "Olay türü"
+  },
+  "O-UI-MANUAL-REASON": {
+    "channel": "console",
+    "text": "Olayı neden açıyorsunuz? (en az 5 karakter)"
+  },
+  "O-UI-MANUAL-OPEN": {
+    "channel": "console",
+    "text": "Olay aç"
+  },
+  "O-UI-CANDIDATES": {
+    "channel": "console",
+    "text": "Numara bu kişilerde kayıtlı. Arayan hangisi?"
+  },
+  "O-UI-CANDIDATES-REASON": {
+    "channel": "console",
+    "text": "Gelen arama; kişiyi arayan söyledi"
+  },
   "O-UI-MY-STATUS": {
     "channel": "console",
     "text": "Durumum"
@@ -1567,6 +2703,115 @@
     "channel": "console",
     "text": "Olayı kapat",
     "action": "Kapat"
+  },
+  "O-UI-HANDOVER": {
+    "channel": "console",
+    "text": "Olayı devret",
+    "action": "Devret"
+  },
+  "O-UI-HANDOVER-TO": {
+    "channel": "console",
+    "text": "Kime?"
+  },
+  "O-UI-HANDOVER-QUEUE": {
+    "channel": "console",
+    "text": "Kuyruğa bırak"
+  },
+  "O-UI-HANDOVER-PICK": {
+    "channel": "console",
+    "text": "Operatör seçin"
+  },
+  "O-UI-HANDOVER-ORPHAN": {
+    "channel": "console",
+    "text": "Sahipsiz bırak"
+  },
+  "O-UI-HANDOVER-ORPHAN-WARN": {
+    "channel": "console",
+    "text": "Bu olay kuyruğa dönmez: biri devralana kadar kimse ilgilenmez."
+  },
+  "O-UI-HANDOVER-EMERGENCY": {
+    "channel": "console",
+    "text": "Acil teyitli olay kuyruğun en başına döner. 112 aranmadıysa önce 112'yi arayın."
+  },
+  "O-UI-HANDOVER-TARGET": {
+    "channel": "console",
+    "text": "{name} · {n} açık olay"
+  },
+  "O-UI-LOGOUT-EMERGENCY": {
+    "channel": "console",
+    "text": "acil teyitli, kuyruğun başına dönecek"
+  },
+  "O-UI-HANDOVER-NOTE": {
+    "channel": "console",
+    "text": "Devir notu (zorunlu): ne yapıldı, sırada ne var?"
+  },
+  "O-UI-LOGOUT-HELD": {
+    "channel": "console",
+    "text": "Elinizde açık olay var. Çıkmadan önce devredin ya da kuyruğa bırakın."
+  },
+  "O-UI-LOGOUT-RELEASE": {
+    "channel": "console",
+    "text": "Kuyruğa bırak ve çık"
+  },
+  "O-UI-LOGOUT-RELEASE-ORPHAN": {
+    "channel": "console",
+    "text": "Sahipsiz bırak ve çık"
+  },
+  "O-UI-LOGOUT-ORPHAN": {
+    "channel": "console",
+    "text": "sahipsiz kalacak"
+  },
+  "O-UI-LOGOUT-ORPHAN-ACK": {
+    "channel": "console",
+    "text": "Olayın sahipsiz kalacağını biliyorum."
+  },
+  "O-UI-CLOSE-REASON": {
+    "channel": "console",
+    "text": "Gerekçe (zorunlu): kişinin kendisiyle görüşülmedi"
+  },
+  "O-UI-CLOSE-REASON-HINT": {
+    "channel": "console",
+    "text": "Kişinin kendisiyle ya da yanındaki yakınıyla görüşülmedi. İyi olduğunu nereden bildiğinizi yazın; gerekçe amire gider."
+  },
+  "O-UI-CLOSE-NEW-ALARM": {
+    "channel": "console",
+    "text": "Bu pencere açıkken yeni alarm geldi: {type}. Sonucu yeniden seçin."
+  },
+  "O-UI-CLOSE-NEW-SOURCE": {
+    "channel": "console",
+    "text": "Bu pencere açıkken olaya yeni sinyal eklendi. Sonucu yeniden seçin."
+  },
+  "O-UI-ALARM-HELP": {
+    "channel": "console",
+    "text": "kişi yardım istedi"
+  },
+  "O-UI-SUM": {
+    "channel": "console",
+    "text": "Aileye özet"
+  },
+  "O-UI-SUM-NONE": {
+    "channel": "console",
+    "text": "Özet gönderme"
+  },
+  "O-UI-SUM-OK": {
+    "channel": "console",
+    "text": "Durumu iyi"
+  },
+  "O-UI-SUM-112": {
+    "channel": "console",
+    "text": "112 arandı"
+  },
+  "O-UI-SUM-FALSE": {
+    "channel": "console",
+    "text": "Yanlış alarm"
+  },
+  "O-UI-SUM-UNREACHABLE": {
+    "channel": "console",
+    "text": "Ulaşılamadı"
+  },
+  "O-UI-SUM-NOTE": {
+    "channel": "console",
+    "text": "Aileye ek not (isteğe bağlı, sağlık bilgisi yazmayın)"
   },
   "O-UI-OUTCOME": {
     "channel": "console",
@@ -1588,6 +2833,22 @@
   "O-UI-112-REASON": {
     "channel": "console",
     "text": "Gerekçe (zorunlu)"
+  },
+  "O-UI-112-REASON-UNREACHABLE": {
+    "channel": "console",
+    "text": "Kişiye ulaşılamadı"
+  },
+  "O-UI-112-REASON-EMERGENCY_CONFIRMED": {
+    "channel": "console",
+    "text": "Acil durum doğrulandı"
+  },
+  "O-UI-112-REASON-CONTACT_REQUESTED": {
+    "channel": "console",
+    "text": "Yakını 112 istedi"
+  },
+  "O-UI-112-WORSE": {
+    "channel": "console",
+    "text": "Durum kötüleşti: 112"
   },
   "O-UI-112-DEADLINE": {
     "channel": "console",
@@ -1620,6 +2881,10 @@
   "O-UI-NETWORK": {
     "channel": "console",
     "text": "Sunucuya ulaşılamadı veya yanıt okunamadı. Bağlantıyı denetleyip tekrar deneyin."
+  },
+  "O-UI-UNSUPPORTED": {
+    "channel": "console",
+    "text": "Sunucu bu işlemi henüz desteklemiyor. Amire haber verin."
   },
   "O-UI-CONFLICT": {
     "channel": "console",
@@ -1723,7 +2988,7 @@
   },
   "O-STATE-DISPATCH": {
     "channel": "console",
-    "text": "112 yönlendirildi"
+    "text": "112 arandı"
   },
   "O-STATE-CLOSED": {
     "channel": "console",
@@ -1773,14 +3038,6 @@
     "channel": "console",
     "text": "Acil durumda takip araması zorunludur."
   },
-  "O-UI-COPY": {
-    "channel": "console",
-    "text": "Kopyala"
-  },
-  "O-UI-COPIED": {
-    "channel": "console",
-    "text": "Kopyalandı"
-  },
   "O-UI-TRAINING": {
     "channel": "console",
     "text": "EĞİTİM MODU · gerçek olay değil"
@@ -1795,15 +3052,27 @@
   },
   "V-INBOUND-WAIT": {
     "channel": "voice",
-    "text": "Yanımda acil yardım hattı. Sizi operatörümüze bağlıyoruz, lütfen hattan ayrılmayın."
+    "text": "Yanımda acil yardım hattı. Sizi operatörümüze bağlıyoruz. Lütfen telefonu kapatmayın."
+  },
+  "V-INBOUND-112": {
+    "channel": "voice",
+    "text": "Şu an bağlayamıyoruz. Durum acilse kapatıp 112'yi arayın. Bekliyorsanız hatta kalın."
   },
   "V-SCREEN-ASK": {
     "channel": "voice",
-    "text": "Yanımda: iyi misiniz? İyiyseniz 'evet' deyin veya 1'e basın."
+    "text": "Yanımda acil yardım servisinden arıyoruz. İyiyseniz 1'e basın ya da iyiyim deyin. Yardım gerekiyorsa yardım deyin."
+  },
+  "V-SCREEN-ASK-KEYS": {
+    "channel": "voice",
+    "text": "Yanımda acil yardım servisinden arıyoruz. İyiyseniz 1'e basın. Yardım gerekiyorsa 2'ye basın."
+  },
+  "V-SCREEN-LISTEN": {
+    "channel": "voice",
+    "text": "Sizi dinliyorum."
   },
   "V-SCREEN-OK": {
     "channel": "voice",
-    "text": "Teşekkür ederiz. İyi günler dileriz."
+    "text": "Teşekkürler, hoşça kalın."
   },
   "V-SCREEN-OK-WATCH": {
     "channel": "voice",
@@ -1811,19 +3080,39 @@
   },
   "V-SCREEN-HELP": {
     "channel": "voice",
-    "text": "Operatörümüz sizi birazdan arayacak."
+    "text": "Tamam. Operatörümüz sizi şimdi arayacak. Lütfen telefonunuzun yanında kalın."
   },
   "V-VITAL-ASK": {
     "channel": "voice",
-    "text": "Yanımda: saatiniz alışılmadık bir ölçüm gösterdi. İyi misiniz? İyiyseniz 'evet' deyin veya 1'e basın."
+    "text": "Yanımda acil yardım servisinden arıyoruz. İyiyseniz 1'e basın ya da iyiyim deyin. Yardım gerekiyorsa yardım deyin."
   },
-  "V-NO-OPERATOR": {
+  "V-VITAL-ASK-KEYS": {
     "channel": "voice",
-    "text": "Yanımda acil yardım servisi: {name} için acil durum uyarısı aldık. Lütfen hemen 112'yi arayın."
+    "text": "Yanımda acil yardım servisinden arıyoruz. İyiyseniz 1'e basın. Yardım gerekiyorsa 2'ye basın."
+  },
+  "V-NOTICE-KEYS": {
+    "channel": "voice",
+    "text": "Duyduysanız 1'e basın. Tekrar dinlemek için 2'ye basın."
+  },
+  "V-NOTICE-TAKEN": {
+    "channel": "voice",
+    "text": "Operatörümüz şu anda bu durumla ilgileniyor. Teşekkürler, hoşça kalın."
+  },
+  "V-ONCALL": {
+    "channel": "voice",
+    "text": "Yanımda: sahipsiz acil olay var. Konsolu açın."
+  },
+  "V-ONCALL-NO-OPERATOR": {
+    "channel": "voice",
+    "text": "Yanımda: müsait operatör yok. Konsolu açın."
+  },
+  "V-ONCALL-112": {
+    "channel": "voice",
+    "text": "Yanımda: 112 süresi dolan acil olay var. Konsolu açın."
   },
   "V-COVERAGE-NONE": {
     "channel": "voice",
-    "text": "Yanımda acil yardım servisi: şu an hiçbir cihazınızdan sinyal alamıyoruz, yardım çağıramayabilirsiniz. Lütfen saatinizi takın ve telefonunuzu açık tutun. İyi değilseniz yardım düğmesine basın veya 112'yi arayın."
+    "text": "Yanımda acil yardım servisinden arıyoruz. Saatinize ve telefonunuza ulaşamıyoruz. Lütfen saatinizi takın. Acil durumda 112'yi arayın."
   },
   "O-CALL-queued": {
     "channel": "console",
@@ -1895,7 +3184,7 @@
   },
   "S-INVITE": {
     "channel": "sms",
-    "text": "Yanımda davet kodunuz: {code}. Uygulamayı açıp bu kodu girin. Kod 15 dakika geçerlidir."
+    "text": "Yanımda kodunuz: {code}. Uygulamaya bu kodu yazın. 15 dakika geçerli."
   },
   "O-UI-SUP-TITLE": {
     "channel": "console",
@@ -2021,6 +3310,10 @@
     "channel": "console",
     "text": "Bağlı değil"
   },
+  "O-UI-SUP-NOT-RESPONDING": {
+    "channel": "console",
+    "text": "Yanıt vermiyor: iki teklif kaçırdı"
+  },
   "O-UI-SUP-OP-STATS": {
     "channel": "console",
     "text": "24 saat: {claims} üstlenme, ortalama {avg} sn, {closed} kapanış"
@@ -2080,20 +3373,25 @@
   },
   "P-SUB-OFF": {
     "channel": "phone",
-    "text": "Yanımda koruması kapalı. Ailenizle görüşün."
+    "text": "Koruma durdu. Yardım düğmesi çalışır. Acil durumda 112'yi arayın."
   },
   "W-SUB-OFF": {
     "channel": "watch",
-    "text": "Koruma kapalı."
+    "text": "Koruma durdu. Yardım düğmesi çalışır. Acil durumda 112'yi arayın."
   },
   "F-SUB-SUSPENDED": {
     "channel": "family",
-    "text": "Ödeme alınamadığı için {name} için koruma durduruldu. Ödemeyi tamamlayınca hemen açılır.",
-    "action": "Ödeme"
+    "text": "{name}: ödeme alınamadı, koruma durdu. Yardım düğmesi çalışır. Ödemeyi tamamlayınca koruma hemen açılır. Acil durumda 112'yi arayın.",
+    "action": "Ödeme",
+    "sms": "Yanımda: {name} için ödeme alınamadı, koruma durdu. Yardım düğmesi çalışır. Acil durumda 112'yi arayın."
   },
   "S-SIGNUP-CODE": {
     "channel": "sms",
     "text": "Yanımda doğrulama kodunuz: {code}. Kodu kimseyle paylaşmayın."
+  },
+  "S-CONTACT-ADDED": {
+    "channel": "sms",
+    "text": "Yanımda acil yardım servisi: {owner}, sizi {name} için acil durumda aranacak kişi olarak ekledi. Bilgi ve çıkış: {link}"
   },
   "F-WEB-TITLE": {
     "channel": "family",
@@ -2145,11 +3443,11 @@
   },
   "F-WEB-PLAN-INCLUDES": {
     "channel": "family",
-    "text": "7/24 operatör, düşme ve SOS algılama, aile bildirimleri"
+    "text": "7/24 operatör, yardım düğmesi, düşme algılama, aile bildirimleri"
   },
   "F-WEB-TRIAL": {
     "channel": "family",
-    "text": "İlk {days} gün ücretsiz deneme. Deneme ilk gerçek acil durumda (yardım çağrısı, düşme, hareketsizlik) ya da {days}. günde biter."
+    "text": "İlk {days} gün ücretsiz deneme. Operatörümüze gerçek bir yardım çağrısı ya da düşme ulaşırsa deneme daha erken biter, bitince size haber veririz. Koruma kesilmez; ödeme için 7 gün süreniz olur."
   },
   "F-WEB-PRICE-PLACEHOLDER": {
     "channel": "family",
@@ -2197,7 +3495,39 @@
   },
   "F-WEB-ELDER-NAME": {
     "channel": "family",
-    "text": "Adı (örn. Ayşe Teyze)"
+    "text": "Adı ve soyadının baş harfi (örn. Ayşe K.)"
+  },
+  "F-WEB-ELDER-FULL-NAME": {
+    "channel": "family",
+    "text": "Adı soyadı (112'ye bildirilir)"
+  },
+  "F-WEB-ADDRESS": {
+    "channel": "family",
+    "text": "Yaşadığı adres"
+  },
+  "F-WEB-ADDRESS-HINT": {
+    "channel": "family",
+    "text": "Acil durumda yardım bu adrese yönlendirilir."
+  },
+  "F-WEB-ADDRESS-CITY": {
+    "channel": "family",
+    "text": "İl"
+  },
+  "F-WEB-ADDRESS-DISTRICT": {
+    "channel": "family",
+    "text": "İlçe"
+  },
+  "F-WEB-ADDRESS-LINE": {
+    "channel": "family",
+    "text": "Açık adres (mahalle, sokak, kapı ve daire no)"
+  },
+  "F-WEB-LIMITS-TITLE": {
+    "channel": "family",
+    "text": "Bilmeniz gerekenler"
+  },
+  "F-WEB-LIMITS": {
+    "channel": "family",
+    "text": "Saat her düşmeyi algılamayabilir. Hareketsizlik uyarısı yaklaşık bir saat sürebilir; gece uyku saatinde sorulmaz. Yanımda 112'nin yerini tutmaz. Uyumlu saat ayrıca alınır."
   },
   "F-WEB-KVKK-NOTICE": {
     "channel": "family",
@@ -2227,6 +3557,30 @@
     "channel": "family",
     "text": "[YER TUTUCU] Sağlık verisi (tıbbi özet) ve konum verisinin yalnız acil durumda operatör ve 112 ile paylaşılmasına ilişkin açık rıza metni burada yer alacak."
   },
+  "F-WEB-PRECONTRACT": {
+    "channel": "family",
+    "text": "Ön bilgilendirme formu"
+  },
+  "F-WEB-PRECONTRACT-ACCEPT": {
+    "channel": "family",
+    "text": "Ön bilgilendirme formunu okudum."
+  },
+  "F-WEB-PRECONTRACT-BODY": {
+    "channel": "family",
+    "text": "[YER TUTUCU] Metin hukuk onayı bekliyor."
+  },
+  "F-WEB-CONTRACT": {
+    "channel": "family",
+    "text": "Mesafeli hizmet sözleşmesi"
+  },
+  "F-WEB-CONTRACT-ACCEPT": {
+    "channel": "family",
+    "text": "Mesafeli hizmet sözleşmesini kabul ediyorum."
+  },
+  "F-WEB-CONTRACT-BODY": {
+    "channel": "family",
+    "text": "[YER TUTUCU] Metin hukuk onayı bekliyor."
+  },
   "F-WEB-CREATE-ACCOUNT": {
     "channel": "family",
     "text": "Hesabı oluştur"
@@ -2251,9 +3605,30 @@
     "channel": "family",
     "text": "Telefon doğrulandı."
   },
+  "F-WEB-PHONE-LATER": {
+    "channel": "family",
+    "text": "Şu an kod gönderemiyoruz. Hesabınızı açtık; telefonu hesap sayfasından doğrulayabilirsiniz."
+  },
+  "F-WEB-PHONE-VERIFY-TITLE": {
+    "channel": "family",
+    "text": "Telefonu doğrula"
+  },
+  "F-WEB-PHONE-VERIFY-HINT": {
+    "channel": "family",
+    "text": "Ödemeden önce telefonunuzu doğrulayın. Kod, kayıttaki numaranıza SMS ile gelir."
+  },
+  "F-WEB-PHONE-SEND": {
+    "channel": "family",
+    "text": "Kod gönder"
+  },
+  "F-WEB-PHONE-SENT": {
+    "channel": "family",
+    "text": "Kod gönderildi."
+  },
   "F-WEB-DEV-CODE": {
     "channel": "family",
-    "text": "Geliştirme kodu: {code}"
+    "text": "Geliştirme kodu: {code}",
+    "dev": true
   },
   "F-WEB-EMAIL-SENT": {
     "channel": "family",
@@ -2271,9 +3646,9 @@
     "channel": "family",
     "text": "Adres"
   },
-  "F-WEB-PAY": {
+  "F-WEB-PAY-CONFIRM": {
     "channel": "family",
-    "text": "Ödemeye geç"
+    "text": "Ödeme yükümlülüğüyle sipariş ver"
   },
   "F-WEB-PAY-LATER": {
     "channel": "family",
@@ -2285,7 +3660,7 @@
   },
   "F-WEB-PAY-FAILED": {
     "channel": "family",
-    "text": "Ödeme tamamlanamadı. Tekrar deneyebilirsiniz."
+    "text": "Ödeme tamamlanamadı. Yeniden deneyebilirsiniz."
   },
   "F-WEB-PAY-WAITING": {
     "channel": "family",
@@ -2293,15 +3668,18 @@
   },
   "F-WEB-FAKE-TITLE": {
     "channel": "family",
-    "text": "Sahte ödeme sayfası (geliştirme)"
+    "text": "Sahte ödeme sayfası (geliştirme)",
+    "dev": true
   },
   "F-WEB-FAKE-PAY": {
     "channel": "family",
-    "text": "Öde"
+    "text": "Öde",
+    "dev": true
   },
   "F-WEB-FAKE-FAIL": {
     "channel": "family",
-    "text": "Reddet"
+    "text": "Reddet",
+    "dev": true
   },
   "F-WEB-DONE": {
     "channel": "family",
@@ -2339,6 +3717,42 @@
     "channel": "family",
     "text": "Çıkış"
   },
+  "F-WEB-SUPPORT": {
+    "channel": "family",
+    "text": "Destek"
+  },
+  "F-WEB-SERVICE-NUMBER": {
+    "channel": "family",
+    "text": "Yanımda'nın sizi aradığı numara: {phone}"
+  },
+  "F-WEB-SELLER": {
+    "channel": "family",
+    "text": "Satıcı"
+  },
+  "F-WEB-SELLER-MERSIS": {
+    "channel": "family",
+    "text": "MERSİS no: {mersis}"
+  },
+  "F-WEB-KVKK-CONTACT": {
+    "channel": "family",
+    "text": "KVKK başvurusu: {contact}"
+  },
+  "F-WEB-OPTOUT-TITLE": {
+    "channel": "family",
+    "text": "Aranacak kişiler listesinden çık"
+  },
+  "F-WEB-OPTOUT-HINT": {
+    "channel": "family",
+    "text": "Bir yakınınız sizi acil durumda aranacak kişi olarak ekledi. Çıkarsanız sizi aramayız ve hesap sahibine haber veririz."
+  },
+  "F-WEB-OPTOUT": {
+    "channel": "family",
+    "text": "Beni çıkar"
+  },
+  "F-WEB-OPTOUT-DONE": {
+    "channel": "family",
+    "text": "Listeden çıktınız. Sizi aramayacağız."
+  },
   "F-WEB-STATUS-TRIAL": {
     "channel": "family",
     "text": "Deneme"
@@ -2346,6 +3760,10 @@
   "F-WEB-STATUS-ACTIVE": {
     "channel": "family",
     "text": "Etkin"
+  },
+  "F-WEB-STATUS-CANCELING": {
+    "channel": "family",
+    "text": "İptal edildi — koruma {date} tarihine kadar sürer"
   },
   "F-WEB-STATUS-PAYMENT_PENDING": {
     "channel": "family",
@@ -2365,11 +3783,91 @@
   },
   "F-WEB-CANCEL-CONFIRM": {
     "channel": "family",
-    "text": "İptal edilsin mi? Koruma hemen kapanır."
+    "text": "Abonelik iptal edilsin mi? Koruma hemen durur. Yardım düğmesi çalışmaya devam eder."
   },
   "F-WEB-CANCELED": {
     "channel": "family",
-    "text": "Aboneliğiniz iptal edildi. Koruma kapandı."
+    "text": "Aboneliğiniz iptal edildi. Koruma durdu. Yardım düğmesi çalışır."
+  },
+  "F-WEB-CANCEL-CONFIRM-PAID": {
+    "channel": "family",
+    "text": "İptal edilsin mi? Koruma {date} tarihine kadar sürer; yeni ücret alınmaz."
+  },
+  "F-WEB-CANCELED-PAID": {
+    "channel": "family",
+    "text": "Aboneliğiniz iptal edildi. Koruma {date} tarihine kadar sürer."
+  },
+  "F-WEB-CANCEL-UNDO": {
+    "channel": "family",
+    "text": "İptali geri al"
+  },
+  "F-WEB-RESTART": {
+    "channel": "family",
+    "text": "Aboneliği yeniden başlat"
+  },
+  "F-WEB-RESTART-HINT": {
+    "channel": "family",
+    "text": "Kişi, adres ve aranacak kişiler korunur. Koruma ödeme tamamlanınca açılır."
+  },
+  "F-WEB-RESTART-HINT-CLOSED": {
+    "channel": "family",
+    "text": "Kişi, adres, aranacak kişiler ve düzenli arama ayarları korunur. Saatin bağlantısı kesildi: koruma, ödemeyi tamamlayıp saati uygulamadan yeniden eşleştirince açılır."
+  },
+  "F-WEB-PLAN-AMOUNT": {
+    "channel": "family",
+    "text": "Paket: {plan}, {amount}"
+  },
+  "F-WEB-TRIAL-END": {
+    "channel": "family",
+    "text": "Deneme bitişi: {date}"
+  },
+  "F-WEB-NEXT-CHARGE": {
+    "channel": "family",
+    "text": "Sonraki ödeme: {date}, {amount}"
+  },
+  "F-WEB-CLOSE": {
+    "channel": "family",
+    "text": "Hesabı kapat"
+  },
+  "F-WEB-CLOSE-HINT": {
+    "channel": "family",
+    "text": "Koruma kapanır, saat bağlantısı kesilir ve kişisel bilgiler 30 gün sonra silinir."
+  },
+  "F-WEB-CLOSE-REASON": {
+    "channel": "family",
+    "text": "Kapatma nedeni"
+  },
+  "F-WEB-CLOSE-DECEASED": {
+    "channel": "family",
+    "text": "Yakınımı kaybettim"
+  },
+  "F-WEB-CLOSE-CARE_HOME": {
+    "channel": "family",
+    "text": "Bakım evine yerleşti"
+  },
+  "F-WEB-CLOSE-OTHER": {
+    "channel": "family",
+    "text": "Diğer"
+  },
+  "F-WEB-CLOSE-CONFIRM": {
+    "channel": "family",
+    "text": "Hesap kapatılsın mı?"
+  },
+  "F-WEB-CLOSED": {
+    "channel": "family",
+    "text": "Hesap kapatıldı. Kişisel bilgiler {date} tarihinde silinecek."
+  },
+  "F-WEB-CLOSE-PENDING": {
+    "channel": "family",
+    "text": "Hesap, süren acil durum kapanınca kapatılacak."
+  },
+  "F-WEB-CLOSE-UNDO": {
+    "channel": "family",
+    "text": "Kapatmaktan vazgeç"
+  },
+  "F-WEB-CLOSE-UNDONE": {
+    "channel": "family",
+    "text": "Hesap kapatılmayacak. Abonelik sürüyor."
   },
   "F-WEB-COMPLETE-PAYMENT": {
     "channel": "family",
@@ -2381,7 +3879,7 @@
   },
   "F-WEB-ERROR": {
     "channel": "family",
-    "text": "Bir sorun oldu. Lütfen tekrar deneyin."
+    "text": "Bir sorun oldu. İnternetinizi kontrol edip yeniden deneyin."
   },
   "F-WEB-ERROR-EMAIL-TAKEN": {
     "channel": "family",
@@ -2389,11 +3887,11 @@
   },
   "F-WEB-ERROR-CODE": {
     "channel": "family",
-    "text": "Kod hatalı ya da süresi doldu."
+    "text": "Kod hatalı ya da süresi doldu. \"Kodu yeniden gönder\"e dokunup yeni kod alın."
   },
   "F-WEB-ERROR-TOO-MANY": {
     "channel": "family",
-    "text": "Çok fazla deneme. Biraz sonra tekrar deneyin."
+    "text": "Çok fazla deneme yapıldı. Birkaç dakika bekleyip yeniden deneyin."
   },
   "F-WEB-ERROR-INVALID": {
     "channel": "family",
@@ -2459,6 +3957,22 @@
     "channel": "family",
     "text": "Üyelikten ayrılmak istiyor musunuz? Artık bu kişinin olaylarını görmez, bildirim almazsınız."
   },
+  "F-WEB-MEMBERS-TRANSFER": {
+    "channel": "family",
+    "text": "Hesap sahibi yap"
+  },
+  "F-WEB-MEMBERS-TRANSFER-CONFIRM": {
+    "channel": "family",
+    "text": "Hesap sahipliği devredilsin mi? Ödeme ve güvenlik ayarlarını artık bu kişi yönetir."
+  },
+  "F-WEB-MEMBERS-TRANSFERRED": {
+    "channel": "family",
+    "text": "Hesap sahipliği devredildi."
+  },
+  "F-WEB-REAUTH": {
+    "channel": "family",
+    "text": "Yeniden giriş yap"
+  },
   "F-WEB-MEMBERS-REMOVED": {
     "channel": "family",
     "text": "Üyelik kaldırıldı."
@@ -2490,6 +4004,22 @@
   "F-WEB-MEMBERS-ACCEPT-HINT": {
     "channel": "family",
     "text": "Hesap sahibinin size ilettiği 10 karakterlik kod (örn. 7KQ2M-9XD4R)."
+  },
+  "F-WEB-MEMBERS-NAME": {
+    "channel": "family",
+    "text": "Adınız soyadınız"
+  },
+  "F-WEB-MEMBERS-NO-ACCOUNT": {
+    "channel": "family",
+    "text": "Hesabım yok"
+  },
+  "F-WEB-MEMBERS-SIGNUP": {
+    "channel": "family",
+    "text": "Hesap aç ve katıl"
+  },
+  "F-WEB-MEMBERS-SIGNED-UP": {
+    "channel": "family",
+    "text": "Hesabınız açıldı ve aileye katıldınız. E-postanızdaki bağlantıyla parolanızı belirleyip giriş yapın."
   },
   "F-WEB-MEMBERS-ACCEPT": {
     "channel": "family",
@@ -2550,7 +4080,7 @@
   "F-UI-ERROR": {
     "channel": "family",
     "text": "Bir sorun oldu: {detail}",
-    "action": "Tekrar dene"
+    "action": "Yeniden dene"
   },
   "F-UI-OFFLINE": {
     "channel": "family",
@@ -2590,7 +4120,7 @@
   },
   "F-UI-LOGIN-TITLE": {
     "channel": "family",
-    "text": "Yakınınız yanınızda olmasa da güvende"
+    "text": "Yakınınız yardım istediğinde hemen haberiniz olsun"
   },
   "F-UI-LOGIN-BODY": {
     "channel": "family",
@@ -2599,8 +4129,33 @@
   },
   "F-UI-LOGIN-FAILED": {
     "channel": "family",
-    "text": "Giriş yapılamadı. Lütfen tekrar deneyin.",
-    "action": "Tekrar dene"
+    "text": "Giriş yapılamadı. İnternetinizi kontrol edip yeniden deneyin.",
+    "action": "Yeniden dene"
+  },
+  "F-UI-LOGIN-EMERGENCY": {
+    "channel": "family",
+    "text": "Yakınınız için acil durum bildirimi var. Ayrıntılar için giriş yapın."
+  },
+  "F-UI-CALL-CENTER": {
+    "channel": "family",
+    "text": "Yanımda'yı ara"
+  },
+  "F-UI-CALL-FAILED": {
+    "channel": "family",
+    "text": "Arama başlatılamadı. Numara: {phone}"
+  },
+  "F-UI-LINK-FAILED": {
+    "channel": "family",
+    "text": "Sayfa açılamadı. Yeniden deneyin."
+  },
+  "F-UI-LOCK-REASON": {
+    "channel": "family",
+    "text": "Bu bilgileri görmek için kimliğinizi doğrulayın"
+  },
+  "F-UI-LOCKED": {
+    "channel": "family",
+    "text": "Bu bölüm kilitli.",
+    "action": "Kilidi aç"
   },
   "F-UI-LOGOUT": {
     "channel": "family",
@@ -2739,6 +4294,71 @@
     "channel": "family",
     "text": "En çok 5 yakın eklenebilir"
   },
+  "F-UI-CONTACT-OPTED-OUT": {
+    "channel": "family",
+    "text": "listeden çıktı"
+  },
+  "F-UI-CONTACT-EDIT": {
+    "channel": "family",
+    "text": "Kişiyi düzenle"
+  },
+  "F-UI-CONTACT-DELETE-CONFIRM": {
+    "channel": "family",
+    "text": "{name} listeden silinsin mi? Acil durumda aranmaz.",
+    "action": "Sil"
+  },
+  "F-UI-CONTACT-UP": {
+    "channel": "family",
+    "text": "{name}: önce ara"
+  },
+  "F-UI-CONTACT-DOWN": {
+    "channel": "family",
+    "text": "{name}: sonra ara"
+  },
+  "F-UI-CONTACT-PHONE-KEEP": {
+    "channel": "family",
+    "text": "Boş bırakırsanız kayıtlı numara kalır: {phone}"
+  },
+  "F-UI-CONTACT-RELATION": {
+    "channel": "family",
+    "text": "Yakınlığı (ör. oğlu)"
+  },
+  "F-UI-CONTACT-HAS-KEY": {
+    "channel": "family",
+    "text": "Evin anahtarı var"
+  },
+  "F-UI-CONTACT-ARRIVAL": {
+    "channel": "family",
+    "text": "Eve kaç dakikada varır"
+  },
+  "F-UI-CONTACT-ARRIVAL-INVALID": {
+    "channel": "family",
+    "text": "1 ile 600 arasında bir sayı yazın"
+  },
+  "F-UI-CONTACT-HOURS": {
+    "channel": "family",
+    "text": "Ulaşılabildiği saatler"
+  },
+  "F-UI-CONTACT-HOURS-FROM": {
+    "channel": "family",
+    "text": "Başlangıç: {time}"
+  },
+  "F-UI-CONTACT-HOURS-TO": {
+    "channel": "family",
+    "text": "Bitiş: {time}"
+  },
+  "F-UI-CONTACT-HOURS-ALWAYS": {
+    "channel": "family",
+    "text": "Her zaman"
+  },
+  "F-UI-HOURS-NOTE": {
+    "channel": "family",
+    "text": "Acil durumda bu saatler dışında da aranabilir."
+  },
+  "F-UI-CONTACTS-REPLACE-NOTE": {
+    "channel": "family",
+    "text": "Kaydedince listenin tamamı değişir. Numaraları yeniden yazın."
+  },
   "F-UI-HEALTH-HINT": {
     "channel": "family",
     "text": "Bu bilgiler şifreli saklanır ve yalnız acil durumda operatöre açılır. İsterseniz boş bırakabilirsiniz."
@@ -2773,7 +4393,7 @@
   },
   "F-UI-DEVICE-HINT": {
     "channel": "family",
-    "text": "Saatte ve telefonda Yanımda uygulamasını açın ve bu kodu girin. Kod 15 dakika geçerlidir."
+    "text": "Yakınınızın telefonunda Yanımda uygulamasını açın ve bu kodu girin. Saat, telefonla kendiliğinden eşleşir. Kod 15 dakika geçerlidir."
   },
   "F-UI-DEVICE-CODE": {
     "channel": "family",
@@ -2782,6 +4402,10 @@
   "F-UI-DEVICE-SHARE": {
     "channel": "family",
     "text": "Kodu SMS ile paylaş"
+  },
+  "F-UI-SHARE-CODE": {
+    "channel": "family",
+    "text": "Kodu paylaş"
   },
   "F-UI-DEVICE-NEW-CODE": {
     "channel": "family",
@@ -2826,8 +4450,35 @@
   },
   "F-UI-SETUP-FINISHED": {
     "channel": "family",
-    "text": "Kurulum tamamlandı. {name} artık Yanımda koruması altında.",
+    "text": "Kurulum tamamlandı. {name} için Yanımda koruması başladı. Saat takılı ve şarjlı oldukça korur.",
     "action": "Ana sayfaya git"
+  },
+  "F-UI-SETUP-PARTIAL": {
+    "channel": "family",
+    "text": "Kurulum bitmedi: {missing} eksik.",
+    "action": "Tamamla"
+  },
+  "F-UI-SETUP-LATER": {
+    "channel": "family",
+    "text": "Sonra tamamlarım"
+  },
+  "F-UI-SETUP-TEST-SUGGEST": {
+    "channel": "family",
+    "text": "Test yardım çağrısı yapın",
+    "action": "Başlat"
+  },
+  "F-UI-SETUP-TEST-WHY": {
+    "channel": "family",
+    "text": "Operatörümüz yakınınızı arar, kurulumu birlikte kontrol ederiz. 112 aranmaz."
+  },
+  "F-UI-CONSENT-RENEWAL": {
+    "channel": "family",
+    "text": "Aydınlatma metni yenilendi. Okuyup yeniden onaylayın.",
+    "action": "Oku ve onayla"
+  },
+  "F-UI-CONSENT-OUTDATED": {
+    "channel": "family",
+    "text": "Aydınlatma metni yenilendi. Uygulamadaki metin eski olduğu için buradan onaylanamaz. Uygulamayı güncelleyin."
   },
   "F-UI-HOME-NO-PERSON": {
     "channel": "family",
@@ -2922,7 +4573,7 @@
   },
   "F-UI-TYPE-SOS": {
     "channel": "family",
-    "text": "Yardım çağrısı (SOS)"
+    "text": "Yardım çağrısı"
   },
   "F-UI-TYPE-FALL": {
     "channel": "family",
@@ -2974,7 +4625,7 @@
   },
   "F-UI-STAGE-ASKING": {
     "channel": "family",
-    "text": "Saat kendisine soruyor"
+    "text": "Saat \"İyi misiniz?\" diye soruyor"
   },
   "F-UI-STAGE-CANCELLED": {
     "channel": "family",
@@ -3002,7 +4653,7 @@
   },
   "F-UI-STAGE-DISPATCH": {
     "channel": "family",
-    "text": "112 yönlendirildi"
+    "text": "112 arandı"
   },
   "F-UI-STAGE-FOLLOW_UP": {
     "channel": "family",
@@ -3106,11 +4757,71 @@
   },
   "F-UI-EVENT-PROMPT": {
     "channel": "family",
-    "text": "{name} saatinden \"İyiyim\" demesi bekleniyor ({sec} sn)"
+    "text": "{name} için saatte \"İyiyim\" yanıtı bekleniyor ({sec} sn)"
   },
   "F-UI-EVENT-REASSURE": {
     "channel": "family",
     "text": "Operatörümüz durumu takip ediyor. Size de ulaşabilir; telefonunuzu yakınınızda tutun."
+  },
+  "F-UI-CALL-ELDER": {
+    "channel": "family",
+    "text": "{name} ile görüş"
+  },
+  "F-UI-ON-MY-WAY": {
+    "channel": "family",
+    "text": "Yoldayım"
+  },
+  "F-UI-ON-MY-WAY-SENT": {
+    "channel": "family",
+    "text": "Operatöre iletildi"
+  },
+  "F-UI-EVENT-SUMMARY": {
+    "channel": "family",
+    "text": "Olayın özeti"
+  },
+  "F-UI-112-TITLE": {
+    "channel": "family",
+    "text": "112 ekibi"
+  },
+  "F-UI-112-PLACE": {
+    "channel": "family",
+    "text": "Ekibin yönlendirildiği yer: {place}"
+  },
+  "F-UI-112-HOSPITAL": {
+    "channel": "family",
+    "text": "Hastane: {hospital}"
+  },
+  "F-UI-112-NOTIFIED": {
+    "channel": "family",
+    "text": "112'ye haber verildi"
+  },
+  "F-UI-112-ACCEPTED": {
+    "channel": "family",
+    "text": "112 kaydı açtı"
+  },
+  "F-UI-112-EN_ROUTE": {
+    "channel": "family",
+    "text": "Ekip yola çıktı"
+  },
+  "F-UI-112-ON_SCENE": {
+    "channel": "family",
+    "text": "Ekip adrese ulaştı"
+  },
+  "F-UI-112-TRANSPORTING": {
+    "channel": "family",
+    "text": "Hastaneye götürülüyor"
+  },
+  "F-UI-112-AT_HOSPITAL": {
+    "channel": "family",
+    "text": "Hastaneye ulaştı"
+  },
+  "F-UI-112-COMPLETED": {
+    "channel": "family",
+    "text": "Ekip görevini tamamladı"
+  },
+  "F-UI-112-CANCELLED": {
+    "channel": "family",
+    "text": "112 kaydı kapatıldı"
   },
   "F-UI-EVENT-STEPS": {
     "channel": "family",
@@ -3159,6 +4870,18 @@
   "F-UI-PROFILE-HEALTH-NONE": {
     "channel": "family",
     "text": "Kayıtlı değil"
+  },
+  "F-UI-MEDICAL-UPDATED": {
+    "channel": "family",
+    "text": "En son {date} güncellendi."
+  },
+  "F-UI-HEALTH-REPLACE-NOTE": {
+    "channel": "family",
+    "text": "Kayıtlı bilgiler gizlilik için burada gösterilmez. Kaydederseniz yazdıklarınız eskisinin yerine geçer."
+  },
+  "F-UI-DOOR-NOTE-SHOW": {
+    "channel": "family",
+    "text": "Kapı notunu göster"
   },
   "F-UI-PROFILE-EDIT": {
     "channel": "family",
@@ -3234,11 +4957,23 @@
   },
   "F-UI-SETTINGS-LOCATION": {
     "channel": "family",
-    "text": "Konumu ailemle paylaş"
+    "text": "Konumu aile uygulamasında göster"
   },
   "F-UI-SETTINGS-LOCATION-HINT": {
     "channel": "family",
     "text": "Kapalıysa uygulamada konum görünmez; acil durumda operatör yine görür."
+  },
+  "F-UI-LOC-NOTE": {
+    "channel": "family",
+    "text": "Açarsanız {name} bunu telefonunda görür ve kapatabilir."
+  },
+  "F-UI-SETTINGS-HEARING": {
+    "channel": "family",
+    "text": "İşitme / konuşma güçlüğü"
+  },
+  "F-UI-SETTINGS-HEARING-HINT": {
+    "channel": "family",
+    "text": "Açıksa operatörümüz sesli yanıt beklemeden yakınlarını arar."
   },
   "F-UI-SETTINGS-DAILY": {
     "channel": "family",
@@ -3343,7 +5078,7 @@
   },
   "P-CHARGE-NOW": {
     "channel": "phone",
-    "text": "Saatinizin pili akşama yetmeyebilir. Şimdi şarj edin."
+    "text": "Saatinizin pili akşama yetmeyebilir. Şimdi şarja takın."
   },
   "P-CHARGE-INTENT": {
     "channel": "phone",
@@ -3360,11 +5095,11 @@
   },
   "P-COVERAGE-BASIC": {
     "channel": "phone",
-    "text": "Yardım düğmeniz takılı. Düşme algılama şu an kapalı."
+    "text": "Yardım düğmeniz çalışıyor. Düşme algılama şu an kapalı."
   },
   "P-COVERAGE-PHONE_ONLY": {
     "channel": "phone",
-    "text": "Telefonunuz sizi koruyor. Yardım gerekirse düğmeye basılı tutun."
+    "text": "Yardım düğmesi telefonunuzda çalışıyor. Düşme algılama kapalı: saatinizi takın."
   },
   "P-COVERAGE-NIGHT": {
     "channel": "phone",
@@ -3372,7 +5107,7 @@
   },
   "P-COVERAGE-NONE": {
     "channel": "phone",
-    "text": "Koruma şu an çalışmıyor. Saatinizi takın, telefonunuzu açık tutun."
+    "text": "Koruma şu an çalışmıyor. Saatinizi takın, telefonunuzu açık tutun. Acil durumda 112'yi arayın."
   },
   "P-COVERAGE-BY-WATCH": {
     "channel": "phone",
@@ -3392,7 +5127,7 @@
   },
   "P-FALL-PROMPT": {
     "channel": "phone",
-    "text": "Düşme algılandı. İyi misiniz?",
+    "text": "Düşmüş olabilirsiniz. İyi misiniz? Dokunmazsanız sizi arayacağız.",
     "action": "İyiyim"
   },
   "P-OP-PROMPT": {
@@ -3410,11 +5145,11 @@
   },
   "F-CHARGE-GAP": {
     "channel": "family",
-    "text": "{name}'ın saati {min} dakikadır şarjda ya da takılı değil. Takmasını hatırlatabilir misiniz?"
+    "text": "{name}: saat {min} dakikadır takılı değil. Lütfen takmasını hatırlatın."
   },
   "F-COVERAGE-NONE": {
     "channel": "family",
-    "text": "{name} şu an korunmuyor: saat ve telefon bağlı değil. Kendisine ulaşabilir misiniz?"
+    "text": "{name} şu an korunmuyor: saati ve telefonu bağlı değil. Lütfen kendisini arayın."
   },
   "F-COVERAGE-BACK": {
     "channel": "family",
@@ -3424,9 +5159,30 @@
     "channel": "family",
     "text": "Cihaz eklenemedi: kişi başına en çok 6 cihaz, 3 alarm cihazı ve 1 telefon olabilir. Önce eski cihazı kaldırın."
   },
+  "F-DEVICE-REPLACED": {
+    "channel": "family",
+    "text": "{name} için yeni cihaz bağlandı, eskisi kaldırıldı. Siz yapmadıysanız 24 saat içinde geri alın.",
+    "action": "Geri al"
+  },
+  "F-DEVICE-REPLACED-MEMBER": {
+    "channel": "family",
+    "text": "{name} için yeni cihaz bağlandı, eskisi kaldırıldı. Hesap sahibi 24 saat içinde geri alabilir."
+  },
+  "F-DEVICE-REMOVED": {
+    "channel": "family",
+    "text": "{actor}, {name} için bir cihazı kaldırdı."
+  },
+  "F-ACTOR-CENTER": {
+    "channel": "family",
+    "text": "Yanımda merkezi"
+  },
+  "F-LOC-OFF": {
+    "channel": "family",
+    "text": "{name} konum paylaşımını kapattı."
+  },
   "F-BAT-PLAN": {
     "channel": "family",
-    "text": "{name}'ın saat pili akşama yetmeyebilir (%{pct}). Şarj etmesini hatırlatabilir misiniz?"
+    "text": "{name}: saatin pili akşama yetmeyebilir (%{pct}). Şarj etmesini hatırlatabilir misiniz?"
   },
   "F-UI-DEVICES": {
     "channel": "family",
@@ -3500,6 +5256,10 @@
     "channel": "family",
     "text": "Telefon bağlı değil"
   },
+  "F-UI-COVERAGE-REASON-FALL_UNCONFIRMED": {
+    "channel": "family",
+    "text": "Saatte düşme algılama onaylanmadı"
+  },
   "F-UI-COVERAGE-REASON-NIGHT_WINDOW": {
     "channel": "family",
     "text": "Uyku saatleri"
@@ -3542,7 +5302,7 @@
   },
   "F-UI-COVERAGE-PLAN-HINT": {
     "channel": "family",
-    "text": "Saati her gün bu saatlerde şarj edin. Önerimiz 19:00–21:00: oturulan, düşme riskinin en düşük olduğu saatler."
+    "text": "Saati her gün aynı saatlerde şarj edin. Önerimiz 19:00–21:00: çoğu kişinin oturduğu saatler. Şarj sırasında telefon yanında olsun."
   },
   "F-UI-COVERAGE-NIGHT-CHARGE": {
     "channel": "family",
@@ -3687,11 +5447,19 @@
   },
   "O-SCRIPT-COVERAGE": {
     "channel": "console",
-    "text": "Merhaba, ben Yanımda'dan {operator}. {name} ile mi görüşüyorum? Bir süredir saatinizden sinyal alamıyoruz. İyi misiniz? Saatinizi takıp telefonunuzu yanınızda tutabilir misiniz?"
+    "text": "Merhaba, ben Yanımda'dan {operator}. {name} ile mi görüşüyorum? Bir süredir saatinize ulaşamıyoruz. İyi misiniz? Saatinizi takar mısınız? Telefonunuz da yanınızda olsun."
+  },
+  "O-SCRIPT-COVERAGE-CONTACT": {
+    "channel": "console",
+    "text": "Yanımda'dan arıyorum. {name} adına kayıtlı saat ve telefona ulaşamıyoruz. Kendisiyle görüşebilir misiniz?"
   },
   "O-SCRIPT-WELFARE": {
     "channel": "console",
-    "text": "Merhaba, ben Yanımda'dan {operator}. {name} için arıyorum: bir süredir hiçbir cihazından sinyal alamıyoruz ve kendisine ulaşamadık. Siz en son ne zaman görüştünüz? Yanına gidip bakabilecek biri var mı, kaç dakikada varabilir?"
+    "text": "Merhaba, ben Yanımda'dan {operator}. {name} için arıyorum: bir süredir saatine ve telefonuna ulaşamıyoruz, kendisi de açmıyor. En son ne zaman görüştünüz? Yanına gidip bakabilecek biri var mı? Kaç dakikada varabilir?"
+  },
+  "O-SCRIPT-WELFARE-CONTACT": {
+    "channel": "console",
+    "text": "Yanımda'dan arıyorum. {name} uzun süredir cihazlarını kullanmıyor. Kendisinden haberiniz var mı?"
   },
   "O-UI-DEVICES": {
     "channel": "console",
@@ -3763,7 +5531,7 @@
   },
   "O-UI-WELFARE-NO_MOVEMENT": {
     "channel": "console",
-    "text": "Yanınızdayız araması cevapsız ve 24 saattir cihaz hareketi yok"
+    "text": "Yanınızdayız aramasında görüşülemedi ve 24 saattir cihaz hareketi yok"
   },
   "O-UI-WELFARE-112": {
     "channel": "console",
@@ -3788,6 +5556,10 @@
   "O-UI-COVERAGE-REASON-PHONE_OFFLINE": {
     "channel": "console",
     "text": "Telefon bağlı değil"
+  },
+  "O-UI-COVERAGE-REASON-FALL_UNCONFIRMED": {
+    "channel": "console",
+    "text": "Saatte düşme algılama onaylanmadı"
   },
   "O-UI-COVERAGE-REASON-NIGHT_WINDOW": {
     "channel": "console",
@@ -3945,6 +5717,10 @@
     "channel": "console",
     "text": "{device}: ulaştırılamadı"
   },
+  "O-UI-DEV-FAILED": {
+    "channel": "console",
+    "text": "{device}: gönderilemedi. {detail}"
+  },
   "O-UI-SUP-COVERAGE": {
     "channel": "console",
     "text": "Filo kapsaması"
@@ -3955,11 +5731,15 @@
   },
   "O-TYPE-SPO2_LOW": {
     "channel": "console",
-    "text": "Alışılmadık oksijen okuması"
+    "text": "Düşük oksijen ölçümü"
   },
   "O-SCRIPT-VITALS": {
     "channel": "console",
-    "text": "Merhaba, ben Yanımda'dan {operator}. {name} ile mi görüşüyorum? Cihazınız alışılmadık bir okuma gösterdi, sizi kontrol etmek için arıyorum. Nasılsınız? Başınız dönüyor mu, nefes almakta zorlanıyor musunuz, göğsünüzde ağrı var mı?"
+    "text": "Merhaba, ben Yanımda'dan {operator}. {name} ile mi görüşüyorum? Sizi kontrol etmek için arıyorum. Nasılsınız? Başınız dönüyor mu? Nefes almakta zorlanıyor musunuz? Göğsünüzde ağrı var mı?"
+  },
+  "O-SCRIPT-VITALS-CONTACT": {
+    "channel": "console",
+    "text": "Yanımda'dan arıyorum. {name} için bir ölçüm uyarısı aldık ve kendisine ulaşamadık. Kendisiyle görüşebilir misiniz?"
   },
   "O-UI-VITALS": {
     "channel": "console",
@@ -4048,19 +5828,19 @@
   },
   "F-UI-TYPE-SPO2_LOW": {
     "channel": "family",
-    "text": "Oksijen okuması uyarısı"
+    "text": "Düşük oksijen ölçümü"
   },
   "F-VITAL-TREND": {
     "channel": "family",
-    "text": "{name}'ın dinlenme nabzı bir süredir kendi alışılmış değerinden uzak. Merak ederseniz kendisini arayabilirsiniz."
+    "text": "{name}: dinlenme nabzı bir süredir alışılmış değerinden farklı. Bu bir teşhis değildir. İsterseniz kendisini arayın."
   },
   "F-VITAL-RESULT": {
     "channel": "family",
-    "text": "{name} için alışılmadık bir cihaz okuması nedeniyle kontrol araması yapıldı. Operatörümüz sonucu not etti; ayrıntı için uygulamaya bakın."
+    "text": "{name} için bir cihaz ölçümü nedeniyle kontrol araması yaptık. Sonuç iyi değil ya da kendisine ulaşamadık. Lütfen kendisini arayın."
   },
   "F-VITAL-WELLNESS-NOTE": {
     "channel": "family",
-    "text": "Sağlık eğilimleri bilgi amaçlıdır: cihaz okumalarına dayanır ve bir sağlık değerlendirmesinin yerini tutmaz. Acil bir durumda 112'yi arayın."
+    "text": "Sağlık eğilimleri bilgi amaçlıdır: cihaz ölçümlerine dayanır ve bir sağlık değerlendirmesinin yerini tutmaz. Acil bir durumda 112'yi arayın."
   },
   "F-UI-VITAL-TRENDS": {
     "channel": "family",
@@ -4084,7 +5864,7 @@
   },
   "F-UI-VITAL-SPO2": {
     "channel": "family",
-    "text": "Oksijen okuması"
+    "text": "Oksijen ölçümü"
   },
   "F-UI-VITAL-BPM": {
     "channel": "family",
@@ -4092,11 +5872,11 @@
   },
   "F-UI-VITAL-NO-DATA": {
     "channel": "family",
-    "text": "Yeterli okuma yok"
+    "text": "Yeterli ölçüm yok"
   },
   "F-UI-VITAL-MEDIAN-DAYS": {
     "channel": "family",
-    "text": "Haftanın orta değeri, {days} günün okumasından"
+    "text": "Haftanın orta değeri, {days} günün ölçümünden"
   },
   "F-UI-VITAL-SKIN-TEMP-NIGHTS": {
     "channel": "family",
@@ -4104,7 +5884,7 @@
   },
   "F-UI-VITAL-OUTCOMES": {
     "channel": "family",
-    "text": "Cihaz okuması nedeniyle yapılan aramalar"
+    "text": "Cihaz ölçümü nedeniyle yapılan aramalar"
   },
   "F-UI-VITAL-TRENDS-EMPTY": {
     "channel": "family",
@@ -4136,7 +5916,7 @@
   },
   "F-UI-VITAL-SPO2-LOW": {
     "channel": "family",
-    "text": "Düşük oksijen okuması eşiği"
+    "text": "Düşük oksijen eşiği"
   },
   "F-UI-VITAL-DEFAULT": {
     "channel": "family",
@@ -4152,7 +5932,7 @@
   },
   "F-UI-VITAL-COPD-HINT": {
     "channel": "family",
-    "text": "KOAH tanısı varsa oksijen okuması için genel eşik {value} olur."
+    "text": "KOAH tanısı varsa oksijen için genel eşik {value} olur."
   },
   "F-UI-VITAL-CONSENT": {
     "channel": "family",
@@ -4180,7 +5960,7 @@
   },
   "F-UI-VITAL-LEARNING": {
     "channel": "family",
-    "text": "Saat {date} tarihine kadar alışılmış değerleri öğreniyor; bu sürede okumalar nedeniyle kontrol araması yapılmaz."
+    "text": "Saat {date} tarihine kadar alışılmış değerleri öğreniyor; bu sürede ölçümler nedeniyle kontrol araması yapılmaz."
   },
   "F-UI-VITAL-MUTE": {
     "channel": "family",
@@ -4188,7 +5968,7 @@
   },
   "F-UI-VITAL-MUTE-HINT": {
     "channel": "family",
-    "text": "Haftalık eğilim bildirimleri gelmez. Alışılmadık okuma nedeniyle yapılan kontrol aramaları ve sonuçları yine bildirilir."
+    "text": "Haftalık eğilim bildirimleri gelmez. Alışılmadık ölçüm nedeniyle yapılan kontrol aramaları ve sonuçları yine bildirilir."
   },
   "F-UI-VITAL-SETTINGS-INVALID": {
     "channel": "family",
@@ -4285,6 +6065,18 @@
     "channel": "console",
     "text": "Ortak cihaz"
   },
+  "O-OEM-STALE": {
+    "channel": "console",
+    "text": "Ortak cihaz merkezinden gelen bildirim eski olduğu için alınmadı; içinde alarm olabilir. Ortağın 7/24 hattını arayın, açık alarm olup olmadığını sorun."
+  },
+  "O-ENROLL-LIMIT": {
+    "channel": "console",
+    "text": "Cihaz eşleştirmede çok sayıda yanlış kod denendi. Yeni kayıtlar 15 dakika boyunca yavaşlatıldı; teknik ekibe haber verin."
+  },
+  "O-TYPE-SYSTEM": {
+    "channel": "console",
+    "text": "Sistem"
+  },
   "O-UI-GAP-NOT_WORN": {
     "channel": "console",
     "text": "Kolye günlerdir takılmadı (üretici bildirimi)"
@@ -4365,19 +6157,19 @@
   },
   "F-PENDANT-BATTERY": {
     "channel": "family",
-    "text": "{name}'ın kolye pili azalıyor (%{pct}). Ekibimiz {days} gün içinde pili evde değiştirecek; sizin bir şey yapmanız gerekmiyor."
+    "text": "{name}: kolyenin pili azalıyor (%{pct}). Ekibimiz {days} gün içinde pili evde değiştirecek. Sizin bir şey yapmanız gerekmiyor."
   },
   "F-PENDANT-TEST": {
     "channel": "family",
-    "text": "{name}'ın kolyesi bu ay denenmedi. Kolyedeki düğmeye bir kez basmasını hatırlatır mısınız? Merkezimiz arayıp doğrulayacak."
+    "text": "{name}: kolye bu ay denenmedi. Düğmesine bir kez basmasını hatırlatır mısınız? Operatörümüz arayıp doğrulayacak."
   },
   "P-PENDANT-TEST": {
     "channel": "phone",
-    "text": "Kolyenizi bu ay denemediniz. Düğmesine bir kez basın; merkezimiz sizi arayıp doğrulayacak."
+    "text": "Kolyenizi bu ay denemediniz. Düğmesine bir kez basın. Operatörümüz sizi arayıp doğrulayacak."
   },
   "F-COVERAGE-CHRONIC": {
     "channel": "family",
-    "text": "{name} son {days} günde {n} kez uzun süre korumasız kaldı. Birlikte bir plan yapalım: kişiye özel bekleme süresi, kolyeye geçiş veya bakıcı hatırlatması. Ekibimiz sizi arayacak."
+    "text": "{name} son {days} günde {n} kez uzun süre korumasız kaldı. Çözüm bulmak için sizi arayacağız."
   },
   "O-UI-FOLLOWUP-COVERAGE_CHRONIC": {
     "channel": "console",
@@ -4450,6 +6242,30 @@
   "O-UI-LOC-SRC-UNKNOWN": {
     "channel": "console",
     "text": "kaynak bilinmiyor"
+  },
+  "O-UI-LOC-HOME": {
+    "channel": "console",
+    "text": "Evde"
+  },
+  "O-UI-LOC-AWAY": {
+    "channel": "console",
+    "text": "Evden {m} m uzakta"
+  },
+  "O-UI-LOC-AWAY-KM": {
+    "channel": "console",
+    "text": "Evden {km} km uzakta"
+  },
+  "O-UI-LOC-UNSURE": {
+    "channel": "console",
+    "text": "Yeri belirsiz"
+  },
+  "O-UI-LOC-ACCURACY": {
+    "channel": "console",
+    "text": "±{m} m"
+  },
+  "O-UI-LOC-MAP": {
+    "channel": "console",
+    "text": "Haritada aç"
   },
   "O-UI-SAME-ADDRESS": {
     "channel": "console",
@@ -4641,7 +6457,7 @@
   },
   "F-UI-HOLD-HINT": {
     "channel": "family",
-    "text": "Bu sürede kapsama hatırlatmaları durur. Yardım düğmesi ve düşme algılama her zaman çalışır."
+    "text": "Bu sürede koruma hatırlatmaları durur. Yardım düğmesi ve düşme algılama, cihaz takılı ve bağlıyken çalışmayı sürdürür."
   },
   "F-UI-HOLD-OFF": {
     "channel": "family",
@@ -4689,11 +6505,15 @@
   },
   "A-ERR-INTERNAL": {
     "channel": "api",
-    "text": "Internal error"
+    "text": "Bir sorun oldu. Biraz sonra yeniden deneyin. Acil durumda 112'yi arayın."
   },
   "A-ERR-UNAVAILABLE": {
     "channel": "api",
     "text": "Hizmet geçici olarak kullanılamıyor, yeniden deneyin"
+  },
+  "A-ERR-BODY-TOO-LARGE": {
+    "channel": "api",
+    "text": "Gönderilen veri çok büyük"
   },
   "A-ERR-CONTENT-TYPE": {
     "channel": "api",
@@ -4722,6 +6542,14 @@
   "A-ERR-FORBIDDEN": {
     "channel": "api",
     "text": "Yetki yok"
+  },
+  "A-ERR-NOT-FOUND": {
+    "channel": "api",
+    "text": "Aradığınız kayıt bulunamadı"
+  },
+  "A-ERR-REQUEST-INVALID": {
+    "channel": "api",
+    "text": "İstek işlenemedi. Bilgileri kontrol edip yeniden deneyin."
   },
   "A-ERR-ADMIN-REQUIRED": {
     "channel": "api",
@@ -4843,6 +6671,14 @@
     "channel": "console",
     "text": "Olay sizde değil"
   },
+  "O-ERR-OPERATOR-UNAVAILABLE": {
+    "channel": "console",
+    "text": "Bu operatör şu an olay alamıyor. Başka operatör seçin."
+  },
+  "O-ERR-OPEN-URGENT": {
+    "channel": "console",
+    "text": "Açık acil olay var. Önce devredin ya da kuyruğa bırakın."
+  },
   "O-ERR-RESULT-INVALID": {
     "channel": "console",
     "text": "Geçersiz sonuç"
@@ -4857,11 +6693,23 @@
   },
   "O-ERR-CLOSE-EMERGENCY-ONLY": {
     "channel": "console",
-    "text": "Acil teyitli olay yalnız EMERGENCY ile kapanır"
+    "text": "Acil teyitli olay yalnız \"Acil durum (112)\" sonucuyla kapanır"
   },
   "O-ERR-CLOSE-STATE": {
     "channel": "console",
     "text": "Olay kapatılamaz"
+  },
+  "O-ERR-CLOSE-NOT-TEST": {
+    "channel": "console",
+    "text": "Bu gerçek bir olay, test olarak kapatılamaz."
+  },
+  "O-ERR-NEW-ALARM-SINCE": {
+    "channel": "console",
+    "text": "Bu sırada yeni alarm geldi, olay kapatılmadı. Yeni alarma bakın, sonra kapatın."
+  },
+  "O-ERR-CLOSE-REASON": {
+    "channel": "console",
+    "text": "Kişinin kendisiyle konuşulmadı. İyi olduğunu nereden bildiğinizi yazın."
   },
   "O-ERR-STEP-NONE": {
     "channel": "console",
@@ -4874,6 +6722,22 @@
   "O-ERR-STEP-STATE": {
     "channel": "console",
     "text": "Bu durumda adım işlenemez"
+  },
+  "O-ERR-STEP-NOT-SKIPPED": {
+    "channel": "console",
+    "text": "Yalnız atlanan adımlar ve meşgul çıkan yakınlar yeniden aranabilir."
+  },
+  "O-ERR-STEP-112-FIRST": {
+    "channel": "console",
+    "text": "Önce 112 adımını tamamlayın."
+  },
+  "O-ERR-TRIAGE-INVALID": {
+    "channel": "console",
+    "text": "Soru cevabı evet, hayır ya da bilinmiyor olmalı."
+  },
+  "O-ERR-SUMMARY-MISMATCH": {
+    "channel": "console",
+    "text": "Aileye bırakılan özet kapanış sonucuyla uyuşmuyor."
   },
   "O-ERR-SILENT-DEVICE-ONLY": {
     "channel": "console",
@@ -4947,6 +6811,22 @@
     "channel": "console",
     "text": "Görüşme sürmüyor"
   },
+  "O-ERR-CALL-IN-PROGRESS": {
+    "channel": "console",
+    "text": "Önce süren aramayı bitirin."
+  },
+  "O-ERR-CALLBACK-EXPIRED": {
+    "channel": "console",
+    "text": "Numaranın saklama süresi doldu. Bu arama geri aranamaz."
+  },
+  "O-ERR-CALLBACK-FAILED": {
+    "channel": "console",
+    "text": "Geri arama başlatılamadı. Yeniden deneyin."
+  },
+  "O-ERR-NUMBER-NOT-SET": {
+    "channel": "console",
+    "text": "Bu adım için kayıtlı numara yok."
+  },
   "O-ERR-CONFERENCE-FAILED": {
     "channel": "console",
     "text": "Konferans kurulamadı"
@@ -4978,6 +6858,30 @@
   "O-ERR-OPERATOR-NOT-FOUND": {
     "channel": "console",
     "text": "Operatör yok"
+  },
+  "O-ERR-LAST-OPERATOR": {
+    "channel": "console",
+    "text": "Yerinize bakacak operatör yok: diğerleri müsait değil ya da tekliflere yanıt vermiyor. Molaya çıkmak için amire haber verin."
+  },
+  "O-ERR-SEARCH-REASON": {
+    "channel": "console",
+    "text": "Süren aramanız yok. Kişiyi neden aradığınızı yazın (en az 5 karakter)."
+  },
+  "O-ERR-SEARCH-QUERY": {
+    "channel": "console",
+    "text": "Telefonun son 4 hanesini ya da adın ilk 3 harfini yazın."
+  },
+  "O-ERR-MANUAL-REASON": {
+    "channel": "console",
+    "text": "Olayı neden açtığınızı yazın (en az 5 karakter)."
+  },
+  "O-ERR-PERSON-NOT-FOUND": {
+    "channel": "console",
+    "text": "Kişi bulunamadı"
+  },
+  "O-ERR-ONCALL-PHONE": {
+    "channel": "console",
+    "text": "Geçerli bir telefon numarası girin."
   },
   "O-ERR-RECORDING-NOT-FOUND": {
     "channel": "console",
@@ -5026,6 +6930,10 @@
   "O-ERR-RULES-PROMPT-MISSING": {
     "channel": "console",
     "text": "Operatör sorusu mesaj kataloğunda (watch) yok: {code}"
+  },
+  "O-ERR-RULES-HEARTBEAT": {
+    "channel": "console",
+    "text": "Cihaz canlılık süresi (sıklık + bekletme {sum} sn) çevrimdışı eşiğine sığmıyor; en çok {max} sn olabilir"
   },
   "O-ERR-WORK-ORDER-NOT-FOUND": {
     "channel": "console",
@@ -5107,6 +7015,14 @@
     "channel": "family",
     "text": "Yalnız saat yeniden eklenebilir. Diğer cihazları yeniden kurun."
   },
+  "F-ERR-DEVICE-RESTORE-EXPIRED": {
+    "channel": "family",
+    "text": "Bu cihaz artık geri alınamaz. Yeni eşleştirme koduyla yeniden bağlayın."
+  },
+  "F-ERR-DEVICE-OPEN-EVENT": {
+    "channel": "family",
+    "text": "Açık bir acil durum varken cihaz kaldırılamaz. Durum kapanınca yeniden deneyin."
+  },
   "F-ERR-EVENT-NOT-FOUND": {
     "channel": "family",
     "text": "Olay bulunamadı"
@@ -5131,9 +7047,17 @@
     "channel": "family",
     "text": "Olay henüz kapanmadı"
   },
+  "F-ERR-EVENT-CLOSED": {
+    "channel": "family",
+    "text": "Bu olay kapandı."
+  },
+  "F-ERR-ELDER-NUMBER-NOT-SET": {
+    "channel": "family",
+    "text": "Kayıtlı telefon numarası yok."
+  },
   "F-ERR-EVENT-EMERGENCY": {
     "channel": "family",
-    "text": "Acil olarak teyit edilmiş olay"
+    "text": "Acil olarak doğrulanan olay yanlış alarm diye işaretlenemez"
   },
   "F-ERR-TEST-OPEN-EVENT": {
     "channel": "family",
@@ -5145,7 +7069,7 @@
   },
   "F-ERR-TEST-FAILED": {
     "channel": "family",
-    "text": "Test olayı açılamadı"
+    "text": "Test çağrısı başlatılamadı. Biraz sonra yeniden deneyin."
   },
   "F-ERR-INVITE-CODE-FAILED": {
     "channel": "family",
@@ -5153,19 +7077,27 @@
   },
   "F-ERR-CONSENT-AT-REQUIRED": {
     "channel": "family",
-    "text": "consentAt (rıza zamanı) gerekli"
+    "text": "Açık rızanın verildiği zaman gerekli"
   },
   "F-ERR-HOLD-UNTIL": {
     "channel": "family",
-    "text": "holdMode.until gelecekte ve en çok {days} gün olmalı"
+    "text": "Bitiş tarihi gelecekte olmalı; en çok {days} gün sonrası seçilebilir"
   },
   "F-ERR-ADDRESS-REQUIRED": {
     "channel": "family",
-    "text": "address.line ve address.city gerekli"
+    "text": "Açık adres ve il gerekli"
   },
   "F-ERR-ADDRESS-LATLNG": {
     "channel": "family",
-    "text": "address.lat/lng geçersiz"
+    "text": "Haritadaki konum geçersiz. Adresi kontrol edin."
+  },
+  "F-ERR-PROVINCE-OFF": {
+    "channel": "family",
+    "text": "Bu ilde henüz hizmet veremiyoruz."
+  },
+  "F-ERR-PERSON-LIMIT": {
+    "channel": "family",
+    "text": "Bir hesapla en çok {max} kişi korunabilir."
   },
   "F-ERR-CONTACT-ROLE": {
     "channel": "family",
@@ -5173,7 +7105,7 @@
   },
   "F-ERR-CONTACT-PHONE": {
     "channel": "family",
-    "text": "#{i}: numara E.164 olmalı"
+    "text": "#{i}: telefon numarasını +90 ile başlayarak yazın"
   },
   "F-ERR-CONTACT-PRIORITY": {
     "channel": "family",
@@ -5185,7 +7117,7 @@
   },
   "F-ERR-CONTACT-HAS-KEY": {
     "channel": "family",
-    "text": "#{i}: hasKey true/false"
+    "text": "#{i}: anahtarı olup olmadığını seçin"
   },
   "F-ERR-CONTACT-KEY-HOLDER": {
     "channel": "family",
@@ -5193,11 +7125,11 @@
   },
   "F-ERR-CONTACT-ARRIVAL": {
     "channel": "family",
-    "text": "#{i}: arrivalMin 1–600"
+    "text": "#{i}: eve varış süresi 1 ile 600 dakika arasında olmalı"
   },
   "F-ERR-CONTACT-HOURS": {
     "channel": "family",
-    "text": "#{i}: reachableHours SS:DD-SS:DD"
+    "text": "#{i}: ulaşılabilir saatleri 09:00-18:00 biçiminde yazın"
   },
   "F-ERR-CONTACT-MAX": {
     "channel": "family",
@@ -5211,25 +7143,53 @@
     "channel": "family",
     "text": "Aynı rolde aynı öncelik iki kez"
   },
+  "F-ERR-CONTACTS-EMPTY": {
+    "channel": "family",
+    "text": "Aranacak kişi listesi boş bırakılamaz. En az bir kişi ekleyin."
+  },
+  "F-ERR-CONTACT-NOT-FOUND": {
+    "channel": "family",
+    "text": "Aranacak kişi bulunamadı."
+  },
+  "F-ERR-CONTACT-EXISTS": {
+    "channel": "family",
+    "text": "Bu numara listede zaten var."
+  },
+  "F-ERR-CONTACT-OPTED-OUT": {
+    "channel": "family",
+    "text": "Bu kişi listeden çıkmak istedi. Yeniden eklemek için önce onayını alın, eski kaydı silin."
+  },
+  "F-ERR-CONTACT-ORDER": {
+    "channel": "family",
+    "text": "Sıralama, aranacak kişilerin tamamını birer kez içermeli."
+  },
+  "F-ERR-OPTOUT-INVALID": {
+    "channel": "family",
+    "text": "Bağlantı geçersiz. SMS'teki bağlantıyı eksiksiz açın."
+  },
+  "F-ERR-OPTOUT-USED": {
+    "channel": "family",
+    "text": "Bu bağlantı daha önce kullanıldı. Artık aranacak kişiler listesinde değilsiniz."
+  },
   "F-ERR-SLEEP-WINDOW-REQUIRED": {
     "channel": "family",
-    "text": "sleepWindow start ve end gerekli"
+    "text": "Yatış ve kalkış saati gerekli"
   },
   "F-ERR-SLEEP-WINDOW-TIMES": {
     "channel": "family",
-    "text": "sleepWindow saatleri SS:DD olmalı ve farklı olmalı"
+    "text": "Yatış ve kalkış saatleri saat:dakika biçiminde ve birbirinden farklı olmalı"
   },
   "F-ERR-SLEEP-WINDOW-MAX": {
     "channel": "family",
-    "text": "sleepWindow en çok {hours} saat olabilir"
+    "text": "Uyku saatleri en çok {hours} saat olabilir"
   },
   "F-ERR-LEARNING-FIELD-REQUIRED": {
     "channel": "family",
-    "text": "sleepWindow, inactivityMin veya fallPromptSec gerekli"
+    "text": "Uyku saatleri, hareketsizlik süresi ya da bekleme süresinden en az biri gerekli"
   },
   "F-ERR-WINDOW-SAME": {
     "channel": "family",
-    "text": "window başlangıcı ve bitişi farklı olmalı"
+    "text": "Başlangıç ve bitiş saati birbirinden farklı olmalı"
   },
   "F-ERR-TRENDS-OFF": {
     "channel": "family",
@@ -5241,11 +7201,11 @@
   },
   "F-ERR-VITAL-CUSTOM-CONSENT": {
     "channel": "family",
-    "text": "Kişiye özel eşik aile onayı (familyConsent) ve doktor notu (doctorNote) ister"
+    "text": "Kişiye özel eşik için aile onayı ve doktor notu gerekir"
   },
   "F-ERR-PUSH-ENDPOINT-HTTPS": {
     "channel": "family",
-    "text": "endpoint https olmalı"
+    "text": "Bildirim adresi güvenli (https) olmalı"
   },
   "F-ERR-COMMAND-OPERATOR-ONLY": {
     "channel": "family",
@@ -5262,6 +7222,30 @@
   "F-ERR-EXPLICIT-CONSENT": {
     "channel": "family",
     "text": "Açık rıza gerekli"
+  },
+  "F-ERR-CONTRACT-CONSENT": {
+    "channel": "family",
+    "text": "Ödemeden önce ön bilgilendirme formunu ve sözleşmeyi onaylayın."
+  },
+  "F-ERR-REAUTH": {
+    "channel": "family",
+    "text": "Güvenlik için çıkış yapıp yeniden girin, sonra bu işlemi yeniden yapın."
+  },
+  "F-ERR-ACCOUNT-CLOSED": {
+    "channel": "family",
+    "text": "Bu hesap kapatıldı."
+  },
+  "F-UI-CONDOLENCE": {
+    "channel": "family",
+    "text": "Başınız sağ olsun. Hesap kapatıldı; sizden başka bir işlem beklemiyoruz."
+  },
+  "F-UI-TERMINATE": {
+    "channel": "family",
+    "text": "Hizmeti sonlandır"
+  },
+  "F-UI-TERMINATE-DONE": {
+    "channel": "family",
+    "text": "Hizmet sonlandırıldı. Kişisel bilgiler 30 gün sonra silinir."
   },
   "F-ERR-PAYMENT-COUNTRY-OFF": {
     "channel": "family",
@@ -5291,6 +7275,10 @@
     "channel": "family",
     "text": "Kod hatalı"
   },
+  "F-ERR-SMS-DOWN": {
+    "channel": "family",
+    "text": "Doğrulama SMS'i şu an gönderilemiyor. Birkaç dakika sonra yeniden deneyin."
+  },
   "F-ERR-SUB-CANCELED": {
     "channel": "family",
     "text": "Abonelik iptal edilmiş"
@@ -5307,6 +7295,14 @@
     "channel": "family",
     "text": "Açık abonelik yok"
   },
+  "F-ERR-SUB-NOT-CANCELING": {
+    "channel": "family",
+    "text": "Geri alınacak bir iptal yok."
+  },
+  "F-ERR-CANCEL-UNDO-OFF": {
+    "channel": "family",
+    "text": "Bu iptal geri alınamıyor. Koruma bitince aboneliği yeniden başlatabilirsiniz."
+  },
   "F-ERR-SUB-OWNER-ONLY": {
     "channel": "family",
     "text": "Aboneliği yalnız hesap sahibi yönetir"
@@ -5321,7 +7317,7 @@
   },
   "F-ERR-PROVIDER-UNREACHABLE": {
     "channel": "family",
-    "text": "Ödeme sağlayıcısına ulaşılamadı, tekrar deneyin"
+    "text": "Ödeme sağlayıcısına ulaşılamadı, yeniden deneyin"
   },
   "F-ERR-PAYMENT-NOT-FOUND": {
     "channel": "family",
@@ -5329,7 +7325,8 @@
   },
   "F-ERR-FAKE-PROVIDER-OFF": {
     "channel": "family",
-    "text": "Sahte sağlayıcı kapalı"
+    "text": "Sahte sağlayıcı kapalı",
+    "dev": true
   },
   "F-ERR-SIGNUP-SESSION": {
     "channel": "family",
@@ -5337,7 +7334,7 @@
   },
   "F-ERR-SIGNUP-OFF": {
     "channel": "family",
-    "text": "Kayıt geçici olarak kapalı"
+    "text": "Kayıt şu an kapalı. Yakında açılacak."
   },
   "P-ERR-DEVICE-EXISTS": {
     "channel": "phone",
@@ -5358,6 +7355,10 @@
   "P-ERR-TOKEN-INVALID": {
     "channel": "phone",
     "text": "Cihaz token geçersiz"
+  },
+  "P-ERR-TOKEN-EXPIRED": {
+    "channel": "phone",
+    "text": "Cihaz bağlantısının süresi doldu. Bağlantı yenileniyor."
   },
   "P-ERR-TOKEN-REQUIRED": {
     "channel": "phone",
@@ -5382,6 +7383,14 @@
   "P-ERR-SELF-AS-WATCH": {
     "channel": "phone",
     "text": "Telefon kendini saat olarak kaydedemez"
+  },
+  "P-ERR-PAIR-OPEN-EVENT": {
+    "channel": "phone",
+    "text": "Açık bir acil durum var. Durum kapanınca aynı kodu yeniden deneyin."
+  },
+  "P-ERR-WATCH-LIMIT": {
+    "channel": "phone",
+    "text": "Saat eklenemedi. En çok 3 saat ya da kolye, toplam 6 cihaz bağlanabilir. Ailenizden kullanılmayan bir cihazı kaldırmasını isteyin."
   },
   "P-ERR-WATCH-REMOVED": {
     "channel": "phone",
@@ -5496,6 +7505,80 @@
   "F-UI-DEVICES-RESTORED": {
     "channel": "family",
     "text": "Cihaz yeniden eklendi"
+  },
+  "F-UI-DEVICES-UNDO-UNTIL": {
+    "channel": "family",
+    "text": "{device} {time} saatine kadar geri alınabilir."
+  },
+  "F-UI-DEVICES-UNDO-CONFIRM": {
+    "channel": "family",
+    "text": "{device} geri gelecek, yerine bağlanan yeni cihaz kaldırılacak. Devam edilsin mi?",
+    "action": "Geri al"
+  },
+  "F-UI-DEVICE-FALL-OFF": {
+    "channel": "family",
+    "text": "Düşme algılama kapalı"
+  },
+  "F-UI-DEVICE-FALL-UNSUPPORTED": {
+    "channel": "family",
+    "text": "Bu saat düşmeyi algılayamıyor; saatteki yardım düğmesi kullanılmalı"
+  },
+  "F-UI-DEVICE-FALL-UNVERIFIED": {
+    "channel": "family",
+    "text": "Düşme algılama doğrulanmadı"
+  },
+  "F-UI-DEVICE-SCREEN-LOCK": {
+    "channel": "family",
+    "text": "Ekran kilidi var: saat yeniden açılınca kilit açılmadan koruma başlamaz"
+  },
+  "F-UI-DEVICE-NO-TTS": {
+    "channel": "family",
+    "text": "Türkçe ses yok: uyarılar ton ve titreşimle verilir"
+  },
+  "F-UI-DEVICE-MISSING-PERMS": {
+    "channel": "family",
+    "text": "Eksik izinler: {perms}"
+  },
+  "F-UI-PERM-NOTIFICATIONS": {
+    "channel": "family",
+    "text": "bildirimler"
+  },
+  "F-UI-PERM-CALLS": {
+    "channel": "family",
+    "text": "telefon aramaları"
+  },
+  "F-UI-PERM-LOCATION": {
+    "channel": "family",
+    "text": "konum"
+  },
+  "F-UI-PERM-LOCATION_BACKGROUND": {
+    "channel": "family",
+    "text": "konum (her zaman)"
+  },
+  "F-UI-PERM-MOTION": {
+    "channel": "family",
+    "text": "hareket"
+  },
+  "F-UI-PERM-BATTERY": {
+    "channel": "family",
+    "text": "pil kısıtlaması"
+  },
+  "F-UI-PERM-WATCH": {
+    "channel": "family",
+    "text": "saat bağlantısı"
+  },
+  "F-UI-PERM-HEALTH": {
+    "channel": "family",
+    "text": "sağlık verileri"
+  },
+  "F-UI-PERM-OTHER": {
+    "channel": "family",
+    "text": "diğer izin"
+  },
+  "F-UI-FALL-CONFIRM": {
+    "channel": "family",
+    "text": "Samsung saatlerde düşme algılama kapalı gelir. Saatte Ayarlar'dan düşme algılamayı \"Her zaman\" yapın, sonra buradan onaylayın.",
+    "action": "Düşme algılamayı saatte açtım"
   },
   "W-WATCH-REMOVED": {
     "channel": "watch",

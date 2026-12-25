@@ -89,17 +89,23 @@ export class ProtectionService {
 
   /** T-061: aile üyesi (consumers FAMILY) bu kişiye bağlı mı. */
   async canFamilySee(subject: string, protectedPersonId: string): Promise<boolean> {
+    return (await this.familyRoleOf(subject, protectedPersonId)) !== null;
+  }
+
+  /** Aile hesabının bu kişideki rolü (bağlı değilse null). */
+  async familyRoleOf(subject: string, protectedPersonId: string): Promise<'OWNER' | 'MEMBER' | null> {
     const r = (await this.db.execute(sql`
-      SELECT 1 FROM profile.family_member
-      WHERE subject = ${subject} AND protected_person_id::text = ${protectedPersonId} LIMIT 1`)) as unknown as {
-      rows: unknown[];
-    };
-    return r.rows.length > 0;
+      SELECT role FROM profile.family_member
+      WHERE subject = ${subject} AND protected_person_id::text = ${protectedPersonId}
+      ORDER BY role DESC LIMIT 1`)) as unknown as { rows: { role: string }[] };
+    if (!r.rows[0]) return null;
+    return r.rows[0].role === 'OWNER' ? 'OWNER' : 'MEMBER';
   }
 
   /**
-   * T-061 (C-08): son konum (24 saat içindeki en yeni konumlu sinyal). Aile ayarı konum paylaşımı kapalıysa null.
-   * Yalnız aile ekranı için; olay anında operatör olayın kendi konumunu görür.
+   * T-061 (C-08): son konum (24 saat içindeki en yeni konumlu sinyal). Aile ayarı konum paylaşımı kapalıysa veya yaşlı
+   * kendi telefonundan kapattıysa (T-103, hukuk-11) null. Yalnız aile ekranı için; olay anında operatör olayın kendi
+   * konumunu görür.
    */
   async locationOf(
     protectedPersonId: string,
@@ -111,13 +117,24 @@ export class ProtectionService {
       WHERE s.protected_person_id = ${protectedPersonId} AND jsonb_typeof(s.payload->'location') = 'object'
         AND s.time > now() - interval '24 hours'
         AND NOT EXISTS (SELECT 1 FROM profile.protected_person p
-                        WHERE p.id::text = ${protectedPersonId} AND NOT p.location_sharing)
+                        WHERE p.id::text = ${protectedPersonId}
+                          AND (NOT p.location_sharing OR p.elder_location_optout))
       ORDER BY s.time DESC LIMIT 1`)) as unknown as {
       rows: { time: Date | string; lat: number | null; lng: number | null; acc: number | null }[];
     };
     const x = r.rows[0];
     if (!x || x.lat == null || x.lng == null) return null;
     return { lat: x.lat, lng: x.lng, accuracyM: x.acc, at: new Date(x.time).toISOString() };
+  }
+
+  /** T-103: konum aileden neden gizli — yaşlı kendisi kapattı (ELDER, öncelikli), aile ayarı kapalı (FAMILY), gizli değil. */
+  async locationHiddenBy(protectedPersonId: string): Promise<'ELDER' | 'FAMILY' | null> {
+    const r = (await this.db.execute(sql`
+      SELECT CASE WHEN elder_location_optout THEN 'ELDER' WHEN NOT location_sharing THEN 'FAMILY' END AS by
+      FROM profile.protected_person WHERE id::text = ${protectedPersonId}`)) as unknown as {
+      rows: { by: 'ELDER' | 'FAMILY' | null }[];
+    };
+    return r.rows[0]?.by ?? null;
   }
 
   /** Sinyalin olgularını işler, kapsamayı (ve türetilen koruma durumunu) sinyal anına göre hesaplar. */

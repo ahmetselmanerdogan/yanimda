@@ -82,6 +82,90 @@ describe('saklama temizliği (8.3.8)', () => {
     expect(await count('signal.daily_summary')).toBe(1);
   });
 
+  it('nabız 90 gün: ham HEART_RATE silinir, HEARTBEAT ve günlük özet satırı kalır ama nabzı boşalır (E4)', async () => {
+    const days = RETENTION_DEFAULTS.heartRateDays;
+    expect(days).toBe(90);
+    const add = (at: string, kind: string, value: number | null, payload: object, key: string) =>
+      h.rows(
+        `INSERT INTO signal.signal (time, device_id, protected_person_id, kind, value, payload, idempotency_key)
+         VALUES ($1, 'dev-1', $2, $3, $4, $5, $6)`,
+        [at, PERSON, kind, value, JSON.stringify(payload), key],
+      );
+    for (const [at, k] of [
+      [ago(days + 1), 'old'],
+      [ago(days - 1), 'new'],
+    ] as const) {
+      await add(at, 'HEART_RATE', 72, {}, `hr-${k}`);
+      await add(at, 'HEARTBEAT', null, { payload: { steps: 10, hrAvg: 70 } }, `hb-${k}`);
+      await add(at, 'STEPS', 10, { payload: { steps: 10 } }, `st-${k}`);
+    }
+    await h.rows(
+      `INSERT INTO signal.daily_summary (protected_person_id, day, steps, hr_min, hr_avg, hr_max)
+       VALUES ($1, $2, 100, 60, 70, 80), ($1, $3, 200, 61, 71, 81)`,
+      [PERSON, ago(days + 2).slice(0, 10), ago(3).slice(0, 10)],
+    );
+    expect(await svc.run(NOW)).toMatchObject({ heartRates: 2, dailyHeartRates: 1, signals: 0 });
+    const left = await h.rows(
+      `SELECT idempotency_key AS k, payload->'payload'->'hrAvg' AS hr, payload->'payload'->'steps' AS steps
+       FROM signal.signal WHERE kind <> 'STEPS' ORDER BY idempotency_key`,
+    );
+    expect(left).toEqual([
+      { k: 'hb-new', hr: 70, steps: 10 },
+      { k: 'hb-old', hr: null, steps: 10 },
+      { k: 'hr-new', hr: null, steps: null },
+    ]);
+    expect(await h.rows('SELECT steps, hr_min, hr_avg, hr_max FROM signal.daily_summary ORDER BY day')).toEqual([
+      { steps: 100, hr_min: null, hr_avg: null, hr_max: null },
+      { steps: 200, hr_min: 61, hr_avg: 71, hr_max: 81 },
+    ]);
+    expect(await svc.run(NOW)).toMatchObject({ heartRates: 0, dailyHeartRates: 0 });
+  });
+
+  it('nabız: birikmiş aylar günlük dilimlerle temizlenir, her parça ayrı ve o günle sınırlı; boş günler atlanır', async () => {
+    const hb = (days: number) =>
+      h.rows(
+        `INSERT INTO signal.signal (time, device_id, protected_person_id, kind, payload, idempotency_key)
+         VALUES ($1, 'dev-1', $2, 'HEARTBEAT', '{"payload":{"hrAvg":70}}', $3)`,
+        [ago(days), PERSON, `d${days}`],
+      );
+    for (const d of [89, 91, 91.5, 92, 200, 399]) await hb(d);
+    svc = new RetentionService(h.db, { ...RETENTION_DEFAULTS, sweepMs: 0 });
+    let statements = 0;
+    const lock = svc.tryLock.bind(svc);
+    svc.tryLock = (tx) => (statements++, lock(tx));
+    expect(await svc.run(NOW)).toMatchObject({ heartRates: 5 });
+    expect(await count('signal.signal', "payload->'payload'->'hrAvg' IS NOT NULL")).toBe(1);
+    expect(await count('signal.signal')).toBe(6);
+    // Genel tur + günlük özet + dolu gün dilimi başına iki ifade; 310 günün her biri değil.
+    expect(statements).toBeLessThanOrEqual(12);
+    expect(statements).toBeGreaterThanOrEqual(8);
+  });
+
+  it('nabız temizliği zaman aşımına düşerse öteki sınıfların silmesi kalır', async () => {
+    const old = ago(RETENTION_DEFAULTS.outboxDays + 1);
+    await h.rows(`INSERT INTO event.outbox (topic, envelope, created_at, processed_at) VALUES ('t', '{}', $1, $1)`, [
+      old,
+    ]);
+    await signalAt(ago(RETENTION_DEFAULTS.signalDays + 1), 'old');
+    await h.rows(
+      `INSERT INTO signal.signal (time, device_id, protected_person_id, kind, payload, idempotency_key)
+       VALUES ($1, 'dev-1', $2, 'HEARTBEAT', '{"payload":{"hrAvg":70}}', 'hb')`,
+      [ago(100), PERSON],
+    );
+    await h.pg.exec(`CREATE FUNCTION pg_temp.slow() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'canceling statement due to statement timeout'; END $$;
+      CREATE TRIGGER slow BEFORE UPDATE ON signal.signal FOR EACH ROW
+        WHEN (OLD.payload->'payload'->'hrAvg' IS NOT NULL) EXECUTE FUNCTION pg_temp.slow()`);
+    try {
+      expect(await svc.run(NOW)).toMatchObject({ outbox: 1, signals: 1, heartRates: 0 });
+    } finally {
+      await h.pg.exec('DROP TRIGGER slow ON signal.signal');
+    }
+    expect(await count('event.outbox')).toBe(0);
+    expect(await count('signal.signal')).toBe(1);
+    expect(await svc.run(NOW)).toMatchObject({ heartRates: 1 }); // sonraki tur kaldığı yerden
+  });
+
   it('outbox: yalnız işlenmiş ve süresi dolmuş; işlenmemiş, DLQ ve ölü side satırı kalır', async () => {
     const old = ago(RETENTION_DEFAULTS.outboxDays + 1);
     await h.rows(
@@ -133,7 +217,8 @@ describe('saklama temizliği (8.3.8)', () => {
     await notificationAt(old, 'failed', id(4), id(3)); // yedek de eski: ikisi birlikte silinir
     await notificationAt(old, 'sent', id(5));
     await notificationAt(ago(1), 'delivered', id(6), id(5)); // yedek yeni: asıl kalır
-    expect(await svc.run(NOW)).toMatchObject({ notifications: 3 });
+    await notificationAt(old, 'skipped', id(7)); // aynı numara: atlanmış sahip satırı
+    expect(await svc.run(NOW)).toMatchObject({ notifications: 4 });
     const left = await h.rows<{ id: string }>(`SELECT id::text FROM notify.notification ORDER BY id`);
     expect(left.map((r) => r.id)).toEqual([id(2), id(5), id(6)]);
   });

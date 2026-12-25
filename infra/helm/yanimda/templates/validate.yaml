@@ -9,6 +9,9 @@ T-081 (ASVS 14.1.5, 9.2.2, 1.14.5, 6.4.1): global.environment=production iken g�
 {{- if and $v.api.enabled (not $v.migrations.job.enabled) (eq (toString (index $v.api.env "DB_MIGRATE_ON_START")) "false") }}
 {{- fail "migrations.job.enabled false iken api.env.DB_MIGRATE_ON_START \"false\" olamaz (şemayı kimse taşımaz)" }}
 {{- end }}
+{{- if and $v.synthetic.enabled (or (not $v.synthetic.personIds) (not $v.synthetic.deviceId)) }}
+{{- fail "synthetic.enabled iken synthetic.personIds ve synthetic.deviceId gerekli (sonda her turda başarısız olur)" }}
+{{- end }}
 {{- if eq $v.global.environment "production" }}
 {{- if or $v.timescaledb.enabled $v.redis.enabled $v.minio.enabled }}
 {{- fail "production: küme içi timescaledb/redis/minio kapalı olmalı (yönetilen, TLS'li, KMS şifreli hizmetler)" }}

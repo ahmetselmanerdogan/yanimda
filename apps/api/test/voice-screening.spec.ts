@@ -10,9 +10,13 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { bus } from '../src/common/bus';
 import { FieldCipher } from '../src/common/field-cipher';
 import { InMemoryTimers } from '../src/common/timers/memory-timers';
+import { ChainService } from '../src/modules/chain/chain.service';
+import { LadderService } from '../src/modules/chain/ladder.service';
+import { loadProcedures } from '../src/modules/chain/procedures';
 import type { EventService } from '../src/modules/event/event.service';
 import { loadRulePack, type Rule, type RulePack } from '../src/modules/event/rules.loader';
 import { ProfileService } from '../src/modules/profile/profile.service';
+import { queueRows } from '../src/modules/queue/queue-view';
 import { RULES_DIR } from '../src/modules/rules/rules.service';
 import { classifyScreening, type ScreeningConfig } from '../src/modules/screening/classify';
 import { ScreeningWebhookController } from '../src/modules/screening/screening.controller';
@@ -130,7 +134,12 @@ describe('Kabul: FakeProvider ile 3 senaryo', () => {
     expect(ok.actorKind).toBe('SYSTEM');
     expect(ok.note).toBe('sesli ön eleme: iyiyim (SPEECH)');
     expect(ev.transitions.find((x) => x.to === 'CLOSED')!.actorKind).toBe('SYSTEM');
-    expect(await rowOf(id)).toMatchObject({ status: 'OK', input: 'SPEECH', matched: 'evet', call_status: 'completed' });
+    expect(await rowOf(id)).toMatchObject({
+      status: 'OK',
+      input: 'SPEECH',
+      matched: 'iyiyim',
+      call_status: 'completed',
+    });
     expect(timers.pendingIds()).toEqual([]);
     // yanlış alarm sayacına (kullanıcı iptali) yazılmaz: kişi sesle "iyiyim" dedi, olay OK teyitli
     const fa = await h.rows("SELECT 1 FROM event.outbox WHERE topic = 'event.false_alarm'");
@@ -163,6 +172,7 @@ describe('Diğer sonuçlar', () => {
     ['8', 'NO_ANSWER', null, 'OPERATOR_QUEUE'],
     ['7', 'HELP', 'SPEECH', 'OPERATOR_QUEUE'],
     ['4', 'UNCLEAR', 'SPEECH', 'OPERATOR_QUEUE'],
+    ['3', 'UNCLEAR', 'SPEECH', 'OPERATOR_QUEUE'], // "Evet, buyurun": telefonu açma sözü, kabul değil
     ['1', 'NO_ANSWER', null, 'OPERATOR_QUEUE'],
     ['9', 'FAILED', null, 'OPERATOR_QUEUE'],
   ])('son hane %s → %s (%s) → %s', async (last, status, input, state) => {
@@ -440,22 +450,57 @@ describe('Öğrenme modu ve operatör örneklemesi (ilk ay)', () => {
 
 describe('classifyScreening (saf)', () => {
   const cfg: ScreeningConfig = {
-    acceptIf: ['evet', 'iyiyim'],
-    helpIf: ['hayır', 'yardım', 'imdat', 'değil', 'kötü'],
-    acceptDigits: ['1'],
-    minConfidence: 0.5,
+    // Tablo gerçek kural paketinin sözleriyle koşar.
+    acceptIf: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.acceptIf,
+    helpIf: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.helpIf!,
+    acceptDigits: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.acceptDigits!,
+    helpDigits: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.helpDigits!,
+    harmlessWords: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.harmlessWords!,
+    minConfidence: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.minConfidence!,
   };
+  it('kural paketi: yalnız "iyiyim" kabul, güven 0,6; iki ön eleme aynı sözleri kullanır', () => {
+    expect(cfg).toMatchObject({ acceptIf: ['iyiyim'], minConfidence: 0.6 });
+    const vital = rule(BASE.rules, 'HEART_ANOMALY').autoVoiceScreening!;
+    expect(vital).toMatchObject({ acceptIf: cfg.acceptIf, helpIf: cfg.helpIf, minConfidence: 0.6, speech: true });
+    expect(vital.harmlessWords).toEqual(cfg.harmlessWords);
+  });
+  it('T-113: zararsız sözcük listesi yokken (dağıtımdan önce açılmış arama) yalnız kabul sözünün kendisi OK', () => {
+    const old = { ...cfg, harmlessWords: undefined };
+    const r = (SpeechResult: string) => classifyScreening({ SpeechResult, Confidence: '0.9' }, old).status;
+    expect([r('İyiyim.'), r('iyiyim iyiyim'), r('evet iyiyim')]).toEqual(['OK', 'OK', 'UNCLEAR']);
+  });
   it.each([
     [{ Digits: '1' }, 'OK', 'DTMF', '1'],
-    [{ Digits: '2' }, 'UNCLEAR', 'DTMF', null],
-    [{ SpeechResult: 'EVET.', Confidence: '0.9' }, 'OK', 'SPEECH', 'evet'],
+    [{ Digits: '2' }, 'HELP', 'DTMF', '2'], // "Yardım gerekiyorsa 2'ye basın."
+    [{ Digits: '7' }, 'UNCLEAR', 'DTMF', null],
+    [{ SpeechResult: 'EVET.', Confidence: '0.9' }, 'UNCLEAR', 'SPEECH', null],
+    [{ SpeechResult: 'Evet, buyurun', Confidence: '0.95' }, 'UNCLEAR', 'SPEECH', null],
+    [{ SpeechResult: 'Alo, efendim', Confidence: '0.95' }, 'UNCLEAR', 'SPEECH', null],
+    [{ SpeechResult: 'İYİYİM', Confidence: '0.6' }, 'OK', 'SPEECH', 'iyiyim'],
+    [{ SpeechResult: 'iyiyim', Confidence: '0.59' }, 'UNCLEAR', 'SPEECH', null],
+    // E1: yardım sözü her zaman kabulden önce.
+    [{ SpeechResult: 'evet düştüm', Confidence: '0.9' }, 'HELP', 'SPEECH', 'düştüm'],
+    [{ SpeechResult: 'iyiyim ama düşdüm', Confidence: '0.9' }, 'HELP', 'SPEECH', 'düşdüm'],
+    [{ SpeechResult: 'Ambulans çağırın', Confidence: '0.4' }, 'HELP', 'SPEECH', 'ambulans'],
+    [{ SpeechResult: 'iyiyim göğsümde ağrı var', Confidence: '0.9' }, 'HELP', 'SPEECH', 'ağrı'],
+    [{ SpeechResult: 'ağrım var', Confidence: '0.9' }, 'HELP', 'SPEECH', 'ağrı'],
+    [{ SpeechResult: 'yerden kalkamıyorum', Confidence: '0.9' }, 'HELP', 'SPEECH', 'kalkamıyorum'],
+    [{ SpeechResult: 'nefes alamıyorum', Confidence: '0.9' }, 'HELP', 'SPEECH', 'nefes'],
+    [{ SpeechResult: 'çok fenayım', Confidence: '0.9' }, 'HELP', 'SPEECH', 'fena'],
+    [{ SpeechResult: 'hastayım', Confidence: '0.9' }, 'HELP', 'SPEECH', 'hasta'],
+    [{ SpeechResult: 'kan var', Confidence: '0.9' }, 'HELP', 'SPEECH', 'kan'],
     [{ SpeechResult: 'İyiyim kızım', Confidence: '0.8' }, 'OK', 'SPEECH', 'iyiyim'],
+    [{ SpeechResult: 'Evet, çok iyiyim teşekkür ederim', Confidence: '0.8' }, 'OK', 'SPEECH', 'iyiyim'],
+    // T-113 (S-B-102): listede olmayan her sözcük operatöre düşürür.
+    [{ SpeechResult: 'iyiyim ama başım dönüyor', Confidence: '0.9' }, 'UNCLEAR', 'SPEECH', null],
+    [{ SpeechResult: 'iyiyim diyemem', Confidence: '0.9' }, 'UNCLEAR', 'SPEECH', null],
+    [{ SpeechResult: 'iyiyimdir', Confidence: '0.9' }, 'UNCLEAR', 'SPEECH', null],
     [{ SpeechResult: 'iyi değilim', Confidence: '0.9' }, 'HELP', 'SPEECH', 'değil'],
     [{ SpeechResult: 'evet ama yardım lazım', Confidence: '0.9' }, 'HELP', 'SPEECH', 'yardım'],
     [{ SpeechResult: 'Hayır', Confidence: '0.2' }, 'HELP', 'SPEECH', 'hayır'],
     [{ SpeechResult: 'evet', Confidence: '0.3' }, 'UNCLEAR', 'SPEECH', null],
-    [{ SpeechResult: 'evet' }, 'OK', 'SPEECH', 'evet'],
-    [{ SpeechResult: 'nevet' }, 'UNCLEAR', 'SPEECH', null],
+    [{ SpeechResult: 'iyiyim' }, 'UNCLEAR', 'SPEECH', null], // güven değeri yok: kabul edilmez
+    [{ SpeechResult: 'niyiyim', Confidence: '0.9' }, 'UNCLEAR', 'SPEECH', null],
     [{ SpeechResult: '' }, 'NO_ANSWER', null, null],
     [{}, 'NO_ANSWER', null, null],
   ])('%j → %s', (p, status, input, matched) => {
@@ -486,21 +531,59 @@ describe('Webhook ucu ve Twilio', () => {
     expect((await events.get(id)).state).toBe('CLOSED');
   });
 
-  it('TwiML: DTMF + konuşma (tr-TR), soru bir kez tekrarlanır, boş sonuçta da action çağrılır', () => {
+  it('TwiML iki aşama: soru okunurken yalnız tuş, sonra konuşma + tuş; bir kez baştan, boşta da action çağrılır', () => {
     const x = screenTwiml({
       ask: t('V-SCREEN-ASK'),
+      listen: t('V-SCREEN-LISTEN'),
       gatherUrl: 'https://api.test/v1/webhooks/screening/gather?s=1&x=2',
-      hints: ['evet', 'iyiyim'],
+      hints: ['iyiyim', 'yardım'],
       digits: 1,
     });
+    const g = x.match(/<Gather [^>]*>.*?<\/Gather>/g)!;
+    expect(g.map((y) => /input="([^"]+)"/.exec(y)![1])).toEqual(['dtmf', 'dtmf speech', 'dtmf', 'dtmf speech']);
+    // Soru, konuşma dinlenirken okunmaz: "iyiyim deyin" kendi sesimizden kabul sayılmasın.
+    for (const y of g.filter((z) => z.includes('speech'))) {
+      expect(y).not.toContain('iyiyim deyin');
+      expect(y).toContain('Sizi dinliyorum.');
+      expect(y).toContain('hints="iyiyim, yardım"');
+      expect(y).toContain('language="tr-TR"');
+    }
+    expect(g[0]).toContain('iyiyim deyin');
+    expect(x.match(/actionOnEmptyResult="true"/g)).toHaveLength(1);
+    expect(g[3]).toContain('actionOnEmptyResult="true"');
+    expect(g.every((y) => y.includes('numDigits="1"') && y.includes('s=1&amp;x=2'))).toBe(true);
+    expect(x).toContain('1&apos;e basın');
+  });
+
+  it('speech: false → yalnız tuş dinlenir, soru "iyiyim deyin" demez', async () => {
+    const x = screenTwiml({
+      ask: 'soru',
+      gatherUrl: 'https://api.test/g',
+      hints: ['iyiyim'],
+      digits: 1,
+      speech: false,
+    });
     expect(x.match(/<Gather /g)).toHaveLength(2);
-    expect(x).toContain('input="dtmf speech"');
-    expect(x).toContain('language="tr-TR"');
-    expect(x).toContain('numDigits="1"');
-    expect(x).toContain('hints="evet, iyiyim"');
+    expect(x).not.toContain('speech');
+    expect(x).not.toContain('hints');
     expect(x).toContain('actionOnEmptyResult="true"');
-    expect(x).toContain('s=1&amp;x=2');
-    expect(x).toContain('&apos;evet&apos;');
+
+    setup(packWith((r) => (rule(r, 'INACTIVITY').autoVoiceScreening!.speech = false)));
+    const id = await inactivityUnanswered('2');
+    await settle();
+    expect(fake.screens).toEqual([{ to: phone('2'), text: t('V-SCREEN-ASK-KEYS') }]);
+    expect(await rowOf(id)).toMatchObject({ status: 'OK', input: 'DTMF', matched: '1' });
+  });
+
+  it('tuşlu soruda 2 → yardım istedi: operatör kartında ve istatistikte "anlaşılmadı" değil', async () => {
+    setup(packWith((r) => (rule(r, 'INACTIVITY').autoVoiceScreening!.speech = false)));
+    const id = await inactivityUnanswered('7'); // sahte sağlayıcı 2'ye basar
+    await settle();
+    const ev = await events.get(id);
+    expect(ev.state).toBe('OPERATOR_QUEUE');
+    expect(ev.transitions.find((x) => x.to === 'ESCALATED')!.note).toBe('sesli ön eleme: yardım istedi');
+    expect(await rowOf(id)).toMatchObject({ status: 'HELP', input: 'DTMF', matched: '2' });
+    expect((await screening.stats(new Date(Date.now() - 3600_000))).byResult.HELP).toBe(1);
   });
 
   it('TwilioProvider.screenCall: arama TwiML ile, durum geri çağrısı, numara gövdede yalnız To', async () => {
@@ -527,6 +610,111 @@ describe('Webhook ucu ve Twilio', () => {
     expect(b.getAll('StatusCallbackEvent')).toEqual(['initiated', 'ringing', 'answered', 'completed']);
     expect(b.get('Timeout')).toBe('25');
     expect(b.get('Twiml')).toContain('<Gather ');
+  });
+});
+
+describe('T-102: kişi otomatik aramada yardım istedi → P1, kuyruğun başı, 112 süresi SOS gibi', () => {
+  const raised = (id: string) =>
+    h.rows<{ data: Record<string, unknown> }>(
+      "SELECT data FROM audit.log WHERE entity_id = $1 AND action = 'event.priority_raised'",
+      [id],
+    );
+  const queue = async () => queueRows((await events.queuePage({ limit: 50, offset: 0 })).items, BASE);
+  /** WATCH_OFF beklemesi dolar, ön eleme araması başlar. */
+  async function watchOff(last: string, person = PERSON) {
+    await contacts(person, [{ role: 'ELDER', phone: phone(last) }]);
+    await deliver(sig('OFF_BODY', { protectedPersonId: person, occurredAt: '2026-11-10T09:00:00.000Z' }));
+    const ev = (await events.all()).find((e) => e.protectedPersonId === person)!;
+    await timers.fire(ev.id, 'watch-off-operator');
+    return ev.id;
+  }
+
+  it('hareketsizlik (P2): öncelik 1, neden HELP_ASKED, not operatöre görünür; 112 sınırı kuyruğa düşüşten 180 sn', async () => {
+    const id = await inactivityUnanswered('7');
+    await settle();
+    const ev = await events.get(id);
+    expect(ev).toMatchObject({ state: 'OPERATOR_QUEUE', priority: 1, headOfQueue: true, type: 'INACTIVITY' });
+    expect(ev.notes.map((n) => n.code)).toEqual(['O-NOTE-HELP-ASKED']);
+    expect((await raised(id)).map((r) => r.data)).toEqual([{ from: 2, to: 1, reason: 'HELP_ASKED' }]);
+    const [row] = await queue();
+    expect(Date.parse(row!.call112DeadlineAt!) - Date.parse(ev.escalatedAt!)).toBe(180_000);
+  });
+
+  it('kapsama ve saat olayında zincire 112 adımı ve otomatik cevap girer; "iyi" ve anlaşılmayan cevapta öncelik aynı', async () => {
+    const id = await watchOff('7');
+    await settle();
+    expect(await events.get(id)).toMatchObject({ type: 'WATCH_OFF', priority: 1, state: 'OPERATOR_QUEUE' });
+    const chain = new ChainService(h.db, events, loadProcedures());
+    const r = await chain.claim(id, 'op-1');
+    expect(r.chain!.steps.map((s) => s.kind)).toEqual(['CALL_PHONE', 'CALL_CONTACT', 'CALL_112']);
+    expect(r.chain!.steps[0]!.autoAnswerSec).toBe(10);
+    expect(r.ladder.call112DeadlineSec).toBe(180);
+
+    const other = await watchOff('6', 'pp-other');
+    await settle();
+    expect(await events.get(other)).toMatchObject({ priority: 3, state: 'OPERATOR_QUEUE', notes: [] });
+  });
+
+  it('kuyrukta daha önce bekleyen SOS’un önünde; amir 112 uyarısı 180 sn sonra', async () => {
+    await deliver(sig('SOS', { protectedPersonId: 'pp-sos' }));
+    const id = await watchOff('7');
+    await settle();
+    expect((await queue())[0]!.eventId).toBe(id);
+    const ladder = new LadderService(h.db, h.outbox);
+    const codes = async () =>
+      (
+        await h.rows<{ code: string }>('SELECT code FROM event.supervisor_alert WHERE event_id = $1 ORDER BY code', [
+          id,
+        ])
+      ).map((x) => x.code);
+    const at = Date.parse((await events.get(id)).escalatedAt!);
+    await ladder.sweep(new Date(at + 60_000));
+    expect(await codes()).toEqual([]);
+    await ladder.sweep(new Date(at + 181_000));
+    expect(await codes()).toEqual(expect.arrayContaining(['O-112-DEADLINE', 'O-P1-UNCLAIMED']));
+  });
+
+  it('yardım istenen olay kendiliğinden kapanmaz: saat takıldı, sistem geri çekmesi', async () => {
+    const id = await watchOff('7');
+    await settle();
+    await deliver(sig('ON_BODY', { protectedPersonId: PERSON }));
+    expect(await events.closeBySystem(id, 'OK', 'kapsama geri geldi')).toBe(false);
+    expect((await events.get(id)).state).toBe('OPERATOR_QUEUE');
+  });
+
+  it('ulaşılamadı diye 112 aranmadan kapatılırsa amir haberdar olur', async () => {
+    const id = await watchOff('7');
+    await settle();
+    await events.claim(id, 'op-1');
+    await events.closeByOperator(id, 'op-1', 'UNREACHABLE', 'açmadı');
+    const alerts = await h.rows<{ envelope: { payload: { code: string } } }>(
+      "SELECT envelope FROM event.outbox WHERE topic = 'supervisor.alert'",
+    );
+    expect(alerts.map((a) => a.envelope.payload.code)).toContain('O-CLOSE-UNREACHABLE-NO-112');
+  });
+
+  it('süre dolup olay kuyruğa düştükten sonra gelen "yardım" da yükseltir; saat o andan başlar, aileye acil bildirim', async () => {
+    transport = 'drop';
+    const id = await inactivityUnanswered('2');
+    await timers.fire(id, 'voice-screen-expire');
+    const old = new Date(Date.now() - 600_000);
+    await h.rows('UPDATE event.event SET escalated_at = $2 WHERE id = $1', [id, old]);
+    const [{ id: sid }] = await h.rows<{ id: string }>('SELECT id FROM event.voice_screening WHERE event_id = $1', [
+      id,
+    ]);
+    for (let i = 0; i < 2; i++) await screening.webhook('gather', sid, { Digits: '2' });
+    const ev = await events.get(id);
+    expect(ev).toMatchObject({ priority: 1, headOfQueue: true });
+    expect(Date.parse(ev.escalatedAt!)).toBeGreaterThan(old.getTime() + 500_000);
+    expect(ev.notes).toHaveLength(1);
+    expect(await raised(id)).toHaveLength(1);
+    const notices = await h.rows<{ envelope: { payload: { code: string } } }>(
+      "SELECT envelope FROM event.outbox WHERE topic = 'notify.requested'",
+    );
+    expect(notices.map((n) => n.envelope.payload.code)).toEqual(['F-EVT-SOS']);
+    // SOS sonradan gelse de işleyen 112 süresi baştan başlamaz.
+    await deliver(sig('SOS', { protectedPersonId: PERSON }));
+    expect(await events.get(id)).toMatchObject({ type: 'SOS', escalatedAt: ev.escalatedAt });
   });
 });
 

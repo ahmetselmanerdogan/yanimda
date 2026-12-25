@@ -4,7 +4,10 @@
  * kaybolmaz). `reason` sabit koddur (istemci kodu kendi kataloğuna eşler); PII ve serbest metin içermez.
  */
 export const SIGNAL_REJECT_REASONS = [
-  /** Şemaya uymuyor (alan eksik/biçim hatalı, istemci `source` gönderdi …). */
+  /**
+   * Şemaya uymuyor (alan eksik/biçim hatalı, istemci `source` gönderdi …) ya da şemaya uyuyor ama saklanamıyor (H10:
+   * NUL karakteri, olmayan takvim anı; denetimde `DATA_INVALID`). İkisi de kalıcıdır, istemci aynı davranır.
+   */
   'SCHEMA_INVALID',
   /** Cihaz türü bu sinyali gönderemez (ör. telefondan OFF_BODY) veya kayıtsız cihaz (simülatör kapalı). */
   'UNSUPPORTED_SIGNAL',
@@ -14,6 +17,8 @@ export const SIGNAL_REJECT_REASONS = [
   'DEVICE_MISMATCH',
   /** Telefon köprüsü: cihaz bu kişinin etkin saati değil (iptal edilmiş, kayıtsız, başka kişiye geçmiş). */
   'DEVICE_NOT_BRIDGED',
+  /** T-103: token'ın süresi dolmuş (ek süre içinde) ve sinyal alarm değil; alarm sinyali yazılır. */
+  'TOKEN_EXPIRED',
 ] as const;
 
 export type SignalRejectReason = (typeof SIGNAL_REJECT_REASONS)[number];
@@ -23,6 +28,7 @@ export const AUTH_REJECT_REASONS: ReadonlySet<SignalRejectReason> = new Set([
   'PERSON_MISMATCH',
   'DEVICE_MISMATCH',
   'DEVICE_NOT_BRIDGED',
+  'TOKEN_EXPIRED',
 ]);
 
 export interface RejectedSignal {

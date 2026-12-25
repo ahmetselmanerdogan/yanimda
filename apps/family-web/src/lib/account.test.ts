@@ -16,6 +16,21 @@ describe('Aboneliğim: işlem hataları', () => {
     expect(accountError(new ApiError(429), 'cancel')).toEqual({ code: 'F-WEB-ERROR-TOO-MANY', relogin: false });
     expect(accountError(new TypeError('Failed to fetch'), 'cancel')).toEqual({ code: 'F-WEB-ERROR', relogin: false });
   });
+  it('telefon doğrulanmadı (409): kendi metni ve doğrulama adımı', () => {
+    expect(accountError(new ApiError(409, 'F-ERR-PHONE-NOT-VERIFIED'), 'checkout')).toEqual({
+      code: 'F-ERR-PHONE-NOT-VERIFIED',
+      relogin: false,
+    });
+    const src = readFileSync(join(__dirname, '../app/hesap/Account.tsx'), 'utf8');
+    expect(src).toContain("r.code === 'F-ERR-PHONE-NOT-VERIFIED') setPhoneFor(");
+  });
+  it('sipariş düğmesi ödeme yükümlülüğünü söyler; iki ödeme yolunda da iki ayrı onay var', () => {
+    for (const f of ['../app/hesap/Account.tsx', '../app/kayit/Wizard.tsx']) {
+      const src = readFileSync(join(__dirname, f), 'utf8');
+      expect(src, f).toContain("t('F-WEB-PAY-CONFIRM')");
+      expect(src, f).toContain('<Contract');
+    }
+  });
   it('Account.tsx iptal ve ödeme hatalarında yeniden girişe düşer', () => {
     const src = readFileSync(join(__dirname, '../app/hesap/Account.tsx'), 'utf8');
     expect(src.match(/accountError\(e, '(cancel|checkout)'\)/g)).toHaveLength(2);

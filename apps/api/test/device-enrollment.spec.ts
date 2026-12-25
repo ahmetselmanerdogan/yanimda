@@ -1,28 +1,42 @@
 import { createHmac } from 'node:crypto';
 
 import type { ExecutionContext } from '@nestjs/common';
+import { drizzle } from 'drizzle-orm/pglite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { MemoryWindow } from '../src/common/memory-window';
 import { OpenApiBody } from '../src/common/openapi-body';
+import type { Db } from '../src/db/client';
+import * as schema from '../src/db/schema';
 import { bridgeAddressKey } from '../src/modules/device/bridged.service';
 import { CompanionService } from '../src/modules/device/companion.service';
 import {
+  DEVICE_TOKEN_ALARM_GRACE_SEC,
   deviceTokenKeyring,
   parseDeviceTokenSecrets,
   signDeviceToken,
   verifyDeviceToken,
 } from '../src/modules/device/device-token';
-import { DeviceTokenGuard, SignalAuthGuard } from '../src/modules/device/device-token.guard';
+import {
+  type DeviceRequest,
+  DeviceTokenGuard,
+  DeviceTokenRefreshGuard,
+  SignalAuthGuard,
+} from '../src/modules/device/device-token.guard';
+import { EnrollmentController } from '../src/modules/device/enrollment.controller';
 import {
   type DevicePrincipal,
   ENROLL_MAX_FAILURES,
+  ENROLL_MAX_FAILURES_TOTAL,
+  ENROLL_SLOW_EVERY_SEC,
   EnrollmentService,
   etagMatches,
 } from '../src/modules/device/enrollment.service';
 import { simulatorEnabled } from '../src/modules/device/simulator-mode';
 import { ProtectionService } from '../src/modules/event/protection.service';
 import { loadRulePack, staticRules } from '../src/modules/event/rules.loader';
-import { createHarness, type Harness } from './support/harness';
+import { SignalController } from '../src/modules/signal/signal.controller';
+import { createHarness, type Harness, sig } from './support/harness';
 
 /**
  * T-041 cihaz kaydı ve yapılandırma. Kabul:
@@ -36,6 +50,7 @@ const PERSON = '00000000-0000-0000-0000-0000000000a1';
 const OTHER = '00000000-0000-0000-0000-0000000000a2';
 const DEV = '7c1e3f4a-2b5d-4e6f-8a9b-0c1d2e3f4a5b';
 const DEV2 = '7c1e3f4a-2b5d-4e6f-8a9b-0c1d2e3f4a5c';
+const WATCH = '7c1e3f4a-2b5d-4e6f-8a9b-0c1d2e3f4a5d';
 const T0 = new Date('2026-11-09T09:00:00Z');
 const later = (min: number) => new Date(T0.getTime() + min * 60_000);
 
@@ -75,6 +90,16 @@ const status = async (p: Promise<unknown>) => {
     return 'ok';
   } catch (e) {
     return (e as { status?: number }).status;
+  }
+};
+
+const errorCode = async (p: Promise<unknown>) => {
+  try {
+    await p;
+    return 'ok';
+  } catch (e) {
+    const r = (e as { getResponse?: () => { code?: string } }).getResponse?.();
+    return `${(e as { status?: number }).status}:${r?.code}`;
   }
 };
 
@@ -181,6 +206,13 @@ describe('cihaz token anahtar döndürme (kid)', () => {
     expect(() => parseDeviceTokenSecrets(' , ')).toThrow(/boş/);
     expect(parseDeviceTokenSecrets(`k1:${NEW}:ek`).get('k1')).toBe(`${NEW}:ek`);
     expect(() => deviceTokenKeyring({ NODE_ENV: 'production' })).toThrow(/zorunlu/);
+    // T-103 (S-C-113): rastgele sır yalnız açıkça geliştirme / testte; unutulmuş ya da başka ortamda açılmaz.
+    for (const NODE_ENV of [undefined, '', 'staging', 'prod']) {
+      expect(() => deviceTokenKeyring({ NODE_ENV })).toThrow(/zorunlu/);
+      expect(() => bridgeAddressKey({ NODE_ENV })).toThrow(/zorunlu/);
+      expect(() => deviceTokenKeyring({ NODE_ENV, DEVICE_TOKEN_SECRET: 'kisa' })).toThrow(/kısa/);
+    }
+    expect(deviceTokenKeyring({ NODE_ENV: 'development' }).signer.secret.length).toBeGreaterThanOrEqual(32);
     expect(() => deviceTokenKeyring({ NODE_ENV: 'production', DEVICE_TOKEN_SECRET: 'kisa' })).toThrow(/kısa/);
     expect(() => deviceTokenKeyring({ NODE_ENV: 'test', DEVICE_TOKEN_SECRETS: 'k1:kisa-sir' })).toThrow();
     try {
@@ -257,6 +289,7 @@ describe('POST /devices/enroll', () => {
       deviceId: DEV,
       protectedPersonId: PERSON,
       kind: 'IOS_PHONE',
+      enrolledAtMs: later(1).getTime(),
     });
   });
 
@@ -330,6 +363,205 @@ describe('POST /devices/enroll', () => {
     for (let i = 0; i < ENROLL_MAX_FAILURES; i++) await status(svc.enroll(enrollBody('999999'), 'kotu', later(1)));
     expect(await status(svc.enroll(enrollBody(code), 'kotu', later(1)))).toBe(429);
     expect(await status(svc.enroll(enrollBody(code), 'iyi', later(1)))).toBe('ok');
+  });
+});
+
+describe('T-103 (S-C-076 / 077 / 082) kod tahmini ve sınır yarışı', () => {
+  it(`farklı IP'lerden toplam ${ENROLL_MAX_FAILURES_TOTAL} hatalı kod: kapanmaz, yavaşlar; amire bir kez uyarı`, async () => {
+    const s = new EnrollmentService(
+      h.db,
+      h.redis as never,
+      new ProtectionService(h.db, h.outbox),
+      staticRules(loadRulePack()),
+      SECRET,
+      h.outbox,
+    );
+    const { code } = await s.createInvite(PERSON, T0);
+    for (let i = 0; i < ENROLL_MAX_FAILURES_TOTAL; i++)
+      expect(await status(s.enroll(enrollBody('999999'), `ip-${i}`, later(1)))).toBe(400);
+    expect(await status(s.enroll(enrollBody(code), 'ip-3', later(1)))).toBe(429); // hatası olan IP bekler
+    expect(await status(s.enroll(enrollBody('999999'), 'yeni-1', later(1)))).toBe(400); // sıradaki tek yer
+    expect(await status(s.enroll(enrollBody(code), 'yeni-2', later(1)))).toBe(429); // yer dolu
+    expect(await h.redis.ttl('enroll:slow')).toBeLessThanOrEqual(ENROLL_SLOW_EVERY_SEC);
+    await h.redis.del('enroll:slow'); // yer açıldı: ailenin yeni telefonu bağlanır
+    expect(await status(s.enroll(enrollBody(code), 'yeni-2', later(1)))).toBe('ok');
+    expect(
+      await h.rows(`SELECT envelope->'payload'->>'code' AS code, envelope->'payload'->>'eventType' AS type
+                    FROM event.outbox WHERE topic = 'supervisor.alert'`),
+    ).toEqual([{ code: 'O-ENROLL-LIMIT', type: 'SYSTEM' }]);
+  });
+
+  it('sayaç süresiyle birlikte yazılır; süresiz kalmış anahtar okunurken süre alır (kalıcı kilit yok)', async () => {
+    await status(svc.enroll(enrollBody('999999'), 'ip', later(1)));
+    for (const k of ['enroll:fail:ip', 'enroll:fail:total']) {
+      expect(await h.redis.get(k)).toBe('1');
+      expect(await h.redis.ttl(k)).toBeGreaterThan(0);
+    }
+    await h.redis.set('enroll:fail:total', String(ENROLL_MAX_FAILURES_TOTAL));
+    await h.redis.set('enroll:fail:ip', String(ENROLL_MAX_FAILURES));
+    expect(await status(svc.enroll(enrollBody('999999'), 'ip', later(1)))).toBe(429);
+    for (const k of ['enroll:fail:ip', 'enroll:fail:total']) expect(await h.redis.ttl(k)).toBeGreaterThan(0);
+  });
+
+  it('Redis yokken: doğru kod geçer, IP başına ve toplam sınır süreç içinde işler', async () => {
+    const down = () => Promise.reject(new Error('ECONNREFUSED'));
+    class Redis0 {
+      set = () => this;
+      incr = () => this;
+      exec = down;
+    }
+    const s = new EnrollmentService(
+      h.db,
+      { get: down, set: down, ttl: down, expire: down, multi: () => new Redis0() } as never,
+      new ProtectionService(h.db, h.outbox),
+      staticRules(loadRulePack()),
+      SECRET,
+      h.outbox,
+    );
+    const { code } = await s.createInvite(PERSON, T0);
+    for (let i = 0; i < ENROLL_MAX_FAILURES; i++)
+      expect(await status(s.enroll(enrollBody('999999'), 'kotu', later(1)))).toBe(400);
+    expect(await status(s.enroll(enrollBody(code), 'kotu', later(1)))).toBe(429);
+    expect(await status(s.enroll(enrollBody(code), 'iyi', later(1)))).toBe('ok');
+    for (let i = ENROLL_MAX_FAILURES; i < ENROLL_MAX_FAILURES_TOTAL; i++)
+      expect(await status(s.enroll(enrollBody('999999'), `ip-${i}`, later(1)))).toBe(400);
+    expect(await status(s.enroll(enrollBody('999999'), 'yeni-1', later(1)))).toBe(400);
+    expect(await status(s.enroll(enrollBody('999999'), 'yeni-2', later(1)))).toBe(429);
+  });
+
+  /**
+   * PGlite tek bağlantıdır: iki transaction zaten sırayla koşar, yarış sonucu kilidi sınamaz. Bu yüzden kilidin kendisi
+   * doğrulanır — kişi satırı FOR NO KEY UPDATE ile, etkin cihazlar okunmadan ve cihaz yazılmadan önce kilitlenir.
+   */
+  it('S-C-082: kişi satırı kilidi etkin cihaz sorgusundan önce alınır (kayıt, devralma, eşlikçi saat)', async () => {
+    const log: string[] = [];
+    const db = drizzle(h.pg, { schema, logger: { logQuery: (q) => void log.push(q) } }) as unknown as Db;
+    const protection = new ProtectionService(db, h.outbox);
+    const s = new EnrollmentService(db, h.redis as never, protection, staticRules(loadRulePack()), SECRET);
+    const ordered = async (run: () => Promise<unknown>) => {
+      log.length = 0;
+      await run();
+      const lock = log.findIndex((q) => /"protected_person"/.test(q) && /for no key update/i.test(q));
+      // Etkin cihaz sayımı: kişinin tüm etkin cihazları (kimlikle tek satır okumaları değil).
+      const count = log.findIndex(
+        (q) => /from "device"\."device"/.test(q) && /"last_seen_at"/.test(q) && !/for /i.test(q),
+      );
+      const write = log.findIndex((q) => /^(insert into|update) "device"\."device"/.test(q));
+      expect(lock).toBeGreaterThanOrEqual(0);
+      expect(count).toBeGreaterThan(lock);
+      expect(write).toBeGreaterThan(lock);
+    };
+    const a = await s.createInvite(PERSON, T0);
+    const b = await s.createInvite(PERSON, T0);
+    await ordered(() => s.enroll(enrollBody(a.code), 'ip', later(1)));
+    await ordered(() => s.enroll(enrollBody(b.code, { deviceId: DEV2 }), 'ip', later(2)));
+    const companion = new CompanionService(db, h.redis as never, h.outbox, s, undefined, protection);
+    const phone: DevicePrincipal = { deviceId: DEV2, protectedPersonId: PERSON, kind: 'IOS_PHONE' };
+    await ordered(() => companion.enrollCompanion(phone, { deviceId: WATCH, kind: 'WEAROS_WATCH' }, later(3)));
+  });
+
+  it('aynı anda iki telefon kaydından yalnız biri etkin kalır', async () => {
+    const a = await svc.createInvite(PERSON, T0);
+    const b = await svc.createInvite(PERSON, T0);
+    await Promise.all([
+      status(svc.enroll(enrollBody(a.code), 'ip', later(1))),
+      status(svc.enroll(enrollBody(b.code, { deviceId: DEV2 }), 'ip2', later(1))),
+    ]);
+    expect(await h.rows('SELECT 1 FROM device.device WHERE revoked_at IS NULL')).toHaveLength(1);
+  });
+
+  it('MemoryWindow: pencere biter, bellek sınırı aşılmaz', () => {
+    const m = new MemoryWindow(3);
+    expect([m.hit('a', 60, 0).count, m.hit('a', 60, 1).count, m.count('a', 2)]).toEqual([1, 2, 2]);
+    expect(m.count('a', 61_000)).toBe(0);
+    for (const k of ['b', 'c', 'd', 'e']) m.hit(k, 60, 70_000);
+    expect(m.count('b', 70_001) + m.count('c', 70_001) + m.count('d', 70_001) + m.count('e', 70_001)).toBe(3);
+  });
+});
+
+describe('T-103 (S-C-089) süresi dolmuş token', () => {
+  const day = 24 * 60;
+  let token: string;
+  beforeEach(async () => {
+    const { code } = await svc.createInvite(PERSON, T0);
+    token = (await svc.enroll(enrollBody(code), 'ip', later(1))).body.token;
+  });
+
+  it('ek süre verilmezse 401; verilirse 90 gün boyunca tokenExpired; sonra ve iptalde 401', async () => {
+    const h1 = `Bearer ${token}`;
+    const grace = DEVICE_TOKEN_ALARM_GRACE_SEC;
+    expect(await svc.authenticate(h1, later(364 * day), grace)).toEqual({
+      deviceId: DEV,
+      protectedPersonId: PERSON,
+      kind: 'IOS_PHONE',
+      enrolledAtMs: later(1).getTime(),
+    });
+    expect(await status(svc.authenticate(h1, later(366 * day)))).toBe(401);
+    expect(await svc.authenticate(h1, later(366 * day), grace)).toMatchObject({ deviceId: DEV, tokenExpired: true });
+    expect(await status(svc.authenticate(h1, later(456 * day), grace))).toBe(401);
+    await svc.revoke(DEV, later(5));
+    expect(await status(svc.authenticate(h1, later(366 * day), grace))).toBe(401);
+  });
+
+  it('POST /signals: alarm yazılır, rutin reddedilir, başlık yenileme ister, denetime tür yazılır; yalnız rutin 401', async () => {
+    const iat = new Date(Date.now() - 370 * 86_400_000);
+    await h.pg.query(`UPDATE device.device SET enrolled_at = $1`, [iat]);
+    const old = signDeviceToken({ sub: DEV, pp: PERSON, kind: 'IOS_PHONE' }, SECRET, iat).token;
+    const guard = new SignalAuthGuard(svc);
+    let headers: Record<string, string> = {};
+    const call = async (kinds: string[], person = PERSON) => {
+      const req = {
+        headers: { authorization: `Bearer ${old}` },
+        body: kinds.map((kind) => sig(kind, { deviceId: DEV, protectedPersonId: person })),
+      } as DeviceRequest;
+      headers = {};
+      const res = { setHeader: (k: string, v: string) => void (headers[k] = v) };
+      await guard.canActivate({
+        switchToHttp: () => ({ getRequest: () => req, getResponse: () => res }),
+      } as unknown as ExecutionContext);
+      const ctl = new SignalController(h.signals, new CompanionService(h.db, h.redis as never, h.outbox, svc));
+      const body = await ctl.post(req.body as unknown[], req, res);
+      return { body, headers };
+    };
+    const r = await call(['HEARTBEAT', 'SOS']);
+    expect(r.body).toMatchObject({ accepted: 1, rejected: [{ index: 0, reason: 'TOKEN_EXPIRED' }] });
+    expect(r.headers).toEqual({ 'X-Device-Token': 'refresh-required' });
+    expect(await h.rows('SELECT kind FROM signal.signal')).toEqual([{ kind: 'SOS' }]);
+    expect(
+      await h.rows(
+        `SELECT actor_kind, data FROM audit.log WHERE action = 'signal.expired_token' AND entity_id = $1 ORDER BY id DESC LIMIT 1`,
+        [DEV],
+      ),
+    ).toEqual([{ actor_kind: 'USER', data: { kinds: ['SOS'] } }]);
+    // Yalnız rutin parti: "yenile" (P-ERR-TOKEN-EXPIRED + başlık), kaldırılmış cihazdaki "yeniden eşleştir"den ayrı.
+    expect(await errorCode(call(['HEARTBEAT', 'LOCATION']))).toBe('401:P-ERR-TOKEN-EXPIRED');
+    expect(headers).toEqual({ 'X-Device-Token': 'refresh-required' });
+    expect(await status(call(['SOS'], OTHER))).toBe(403);
+    await svc.revoke(DEV);
+    for (const kinds of [['HEARTBEAT'], ['SOS']]) expect(await errorCode(call(kinds))).toBe('401:P-ERR-TOKEN-INVALID');
+    expect(headers).toEqual({});
+  });
+
+  it('yenileme ucu ek süre içindeki token’ı yeniler; diğer cihaz uçları 401', async () => {
+    const iat = new Date(Date.now() - 370 * 86_400_000);
+    await h.pg.query(`UPDATE device.device SET enrolled_at = $1`, [iat]);
+    const old = signDeviceToken({ sub: DEV, pp: PERSON, kind: 'IOS_PHONE' }, SECRET, iat).token;
+    const req = { headers: { authorization: `Bearer ${old}` } } as DeviceRequest;
+    const headers: Record<string, string> = {};
+    const res = { setHeader: (k: string, v: string) => void (headers[k] = v) };
+    const ctx = {
+      switchToHttp: () => ({ getRequest: () => req, getResponse: () => res }),
+    } as unknown as ExecutionContext;
+    expect(await errorCode(new DeviceTokenGuard(svc).canActivate(ctx))).toBe('401:P-ERR-TOKEN-EXPIRED');
+    expect(headers).toEqual({ 'X-Device-Token': 'refresh-required' });
+    expect(await new DeviceTokenRefreshGuard(svc).canActivate(ctx)).toBe(true);
+    const fresh = new EnrollmentController(svc).token(DEV, req);
+    expect(await svc.authenticate(`Bearer ${fresh.token}`)).toEqual({
+      deviceId: DEV,
+      protectedPersonId: PERSON,
+      kind: 'IOS_PHONE',
+      enrolledAtMs: iat.getTime(), // yenilenen token aynı eşleşmeye bağlı
+    });
   });
 });
 

@@ -60,7 +60,7 @@ async function seedAlice() {
     address: { line: 'Bağdat Cd. No:1 D:3', district: 'Kadıköy', city: 'İstanbul', lat: 40.98731, lng: 29.02912 },
     doorAccessNote: DOOR,
   });
-  await profile.setMedical(ALICE, p.id, MED);
+  await profile.setMedical(ALICE, p.id, { ...MED, consents: { kvkkNoticeVersion: 'taslak-2026-11' } });
   await profile.setContacts(ALICE, p.id, [{ role: 'CONTACT', displayName: 'Mehmet', phone: PHONE }]);
   await h.rows(
     `INSERT INTO device.device (id, protected_person_id, kind, push_token, voice_number, enrolled_at)
@@ -98,6 +98,41 @@ async function seedAlice() {
 }
 
 describe('kişisel veri dışa aktarma (8.3.2)', () => {
+  it('aileye bırakılan kapanış özeti verilir; durum soruları, 112’ye söylenen yer, sistem notu ve gelen arama kaydı verilmez', async () => {
+    const p = await seedAlice();
+    const ev = '0190c1d2-0000-7000-8000-00000000e001';
+    await h.rows('UPDATE event.event SET family_summary = $2, notes = $3 WHERE id = $1', [
+      ev,
+      JSON.stringify({ code: 'F-SUM-OK', note: 'Akşam yeniden arayacağız' }),
+      JSON.stringify([{ code: 'O-NOTE-INBOUND-LOST', at: '2026-12-01T10:00:00.000Z' }]),
+    ]);
+    const run = '0190c1d2-0000-7000-8000-00000000a001';
+    await h.rows(
+      'INSERT INTO chain.chain_run (id, event_id, procedure_country, procedure_version, rules_version) VALUES ($1, $2, $3, 1, 1)',
+      [run, ev, 'TR'],
+    );
+    await h.rows(
+      `INSERT INTO chain.chain_step (run_id, n, kind, target, timeout_sec, label_code, required, triage, spoken_place)
+       VALUES ($1, 1, 'CALL_112', 'EMERGENCY', 30, 'O-STEP-112', true, '{"conscious": "NO"}', 'Söylenen Sk. 7')`,
+      [run],
+    );
+    await h.rows(
+      `INSERT INTO event.dispatch (event_id, protected_person_id, notified_at, spoken_place) VALUES ($1, $2, now(), 'Söylenen Sk. 7')`,
+      [ev, p.id],
+    );
+    await h.rows(
+      `INSERT INTO telephony.inbound_call (id, provider, provider_call_id, caller_enc, candidate_ids, caller_expires_at)
+       VALUES (gen_random_uuid(), 'fake', 'CAx', 'sifreli-numara', ARRAY[$1, 'baska-kisi'], now() + interval '1 day')`,
+      [p.id],
+    );
+    const x = await svc.export(ALICE);
+    expect(x.persons[0]!.events[0]!.familySummary).toEqual({ code: 'F-SUM-OK', note: 'Akşam yeniden arayacağız' });
+    const json = JSON.stringify(x);
+    for (const s of ['Söylenen Sk', 'conscious', 'O-NOTE-INBOUND-LOST', 'sifreli-numara', 'baska-kisi'])
+      expect(json, s).not.toContain(s);
+    expect(x.withheld).toEqual(expect.arrayContaining(['OPERATOR_DATA', 'LOCATION_HISTORY']));
+  });
+
   it('OWNER: profil, rehber, cihaz, olay, özet, abonelik, rızalar ve hesap verisi', async () => {
     const p = await seedAlice();
     const x: DataExport = await svc.export(ALICE);
@@ -121,7 +156,7 @@ describe('kişisel veri dışa aktarma (8.3.2)', () => {
     expect(x.persons).toHaveLength(1);
     const [person] = x.persons;
     expect(person!.profile).toMatchObject({ id: p.id, displayName: 'Ayşe Y.', doorAccessNote: DOOR, myRole: 'OWNER' });
-    expect(person!.profile.medical).toMatchObject({ present: true, consentAt: MED.consentAt });
+    expect(person!.profile.medical).toMatchObject({ present: true, consentAt: expect.any(String) });
     expect(person!.contacts).toEqual([expect.objectContaining({ displayName: 'Mehmet', phoneLast2: '43' })]);
     expect(person!.devices).toEqual([
       expect.objectContaining({ id: '0190c1d2-0000-7000-8000-00000000d001', kind: 'WEAR_OS' }),
@@ -133,7 +168,10 @@ describe('kişisel veri dışa aktarma (8.3.2)', () => {
       { day: '2026-11-10', steps: 3200, hrMin: null, hrAvg: 71, hrMax: null, wristMinutes: 0 },
     ]);
     expect(person!.subscriptions).toEqual([expect.objectContaining({ plan: 'STANDARD', status: 'TRIAL' })]);
-    expect(person!.consents.medicalConsentAt).toBe(MED.consentAt);
+    expect(person!.consents.medicalConsentAt).toEqual(expect.any(String));
+    expect(person!.consents.records).toEqual([
+      expect.objectContaining({ purpose: 'MEDICAL', subjectKind: 'OWNER', accepted: true, channel: 'FAMILY_APP' }),
+    ]);
     expect(person!.members).toEqual([expect.objectContaining({ role: 'OWNER', isMe: true })]);
     expect(x.withheld).toEqual(expect.arrayContaining(['MEDICAL_CONTENT', 'CONTACT_PHONE_FULL', 'HEALTH_VITALS']));
   });

@@ -10,6 +10,7 @@ import {
 import { type SupervisorAlert, TOPICS } from '@yanimda/contracts';
 import { t } from '@yanimda/messages';
 import { and, eq, sql } from 'drizzle-orm';
+import { validate as isUuid } from 'uuid';
 import webpush from 'web-push';
 
 import { bus as globalBus, type LocalBus } from '../../common/bus';
@@ -41,8 +42,37 @@ export function vapidSenderFromEnv(env: NodeJS.ProcessEnv = process.env): (PushS
   };
 }
 
-const URGENT = new Set(['O-DISPATCH-NO-ARRIVAL', 'O-LOCK-LOST']);
+/** T-105 ekip varmadı: başlık genel "amir uyarısı" değil, 112 sürecinin geciktiğini ve olay türünü söyler. */
+const ARRIVAL_LATE = new Set(['O-DISPATCH-REMIND', 'O-DISPATCH-ESCALATE']);
+/** Acil: telefonda dokunulana kadar kapanmayan bildirim. */
+const URGENT = new Set([
+  'O-DISPATCH-NO-ARRIVAL',
+  ...ARRIVAL_LATE,
+  'O-LOCK-LOST',
+  'O-P1-UNCLAIMED',
+  'O-P2-UNCLAIMED',
+  'O-112-DEADLINE',
+  'O-112-UNREACHED',
+  'O-DISPATCH-CANCELED',
+  'O-FIRST-CALL-LATE',
+  'O-EMERGENCY-NO-112',
+  'O-NO-OPERATOR',
+  'O-ALARM-DLQ',
+  'O-ALARM-NO-EVENT',
+  'O-INBOUND-AMBIGUOUS-LOST',
+  'O-INBOUND-WAITING',
+  'O-CPAAS-DOWN',
+]);
 const PATH: Record<string, string> = { 'O-WELLNESS-MISSED': '/yonetim' };
+/** Dokununca gidilecek yer: olayın kendisi (konsol `?event=` ile seçer); olay yoksa amir panosu. */
+const pathOf = (a: SupervisorAlert) =>
+  PATH[a.code] ?? (a.eventId && isUuid(a.eventId) ? `/konsol?event=${a.eventId}` : '/supervisor');
+
+/**
+ * Aynı etiketli bildirim telefonda öncekini sessizce değiştirir (`renotify` her tarayıcıda yok). Acil uyarının her
+ * yinelemesi ses çıkarmalı: etikete uyarı anı girer. Olaysız uyarıda da an: başka kişininki öncekini silmesin. Tekrar teslim aynı anı taşır, ikinci kez çalmaz.
+ */
+const tagOf = (a: SupervisorAlert) => [a.code, a.eventId ?? a.at, ...(URGENT.has(a.code) ? [a.at] : [])].join(':');
 
 @Injectable()
 export class WebPushService implements OnModuleInit, OnModuleDestroy {
@@ -114,11 +144,14 @@ export class WebPushService implements OnModuleInit, OnModuleDestroy {
       .select()
       .from(webPushSubscription)
       .where(sql`'SUPERVISOR' = ANY(${webPushSubscription.roles})`);
+    const type = t(`O-TYPE-${a.eventType}`);
     const payload = JSON.stringify({
-      title: t('O-UI-SUP-TITLE'),
-      body: t(a.code, 'tr', { type: t(`O-TYPE-${a.eventType}`) }),
-      tag: `${a.code}:${a.eventId}`,
-      url: PATH[a.code] ?? '/supervisor',
+      title: ARRIVAL_LATE.has(a.code)
+        ? `${t('O-UI-DISPATCH')}: ${t('O-UI-DISPATCH-LATE')} (${type})`
+        : t('O-UI-SUP-TITLE'),
+      body: t(a.code, 'tr', { type }),
+      tag: tagOf(a),
+      url: pathOf(a),
       urgent: URGENT.has(a.code),
     });
     let sent = 0;

@@ -60,7 +60,7 @@ Bölüm bazında:
 | 1.2.1 | Bileşenler ayrı, düşük yetkili OS hesabı | ✅ | `apps/api/Dockerfile:27` `USER node`. |
 | 1.2.2 | Bileşenler arası iletişim kimlik doğrulamalı | ✅ | Postgres yalnız `hostssl` + SCRAM, Redis ACL hesapları (`infra/terraform/modules/yanimda-env/main.tf`), prod compose `rediss://` + ayrı kullanıcı. Kanıt: `altyapi-kanit.md`. |
 | 1.2.3 | Tek, denetlenmiş kimlik doğrulama | ✅ | Kullanıcı: Keycloak OIDC (`api/modules/identity/oidc-verifier.ts`); cihaz: HS256 token (`api/modules/device/device-token.ts`). |
-| 1.2.4 | Tüm kimlik doğrulama yolları eşit güçte | ✅ | `x-admin-token` üretimde kapalı: `admin-token.guard.ts` (`adminTokenEnabled`, `assertAdminTokenPolicy`), `main.ts`, `oidc.guard.ts`, `profile.controller.ts`, `coverage.controller.ts`; CI `image` işi "Üretim imajı ADMIN_TOKEN ile açılmaz". Yönetici yolu yalnız OIDC + OTP. |
+| 1.2.4 | Tüm kimlik doğrulama yolları eşit güçte | ✅ | `x-admin-token` geliştirme / test dışında kapalı: `admin-token.guard.ts` (`adminTokenEnabled`, `assertAdminTokenPolicy`), `main.ts`, `oidc.guard.ts`, `profile.controller.ts`, `coverage.controller.ts`; CI `image` işi "Üretim imajı ADMIN_TOKEN ile açılmaz". Yönetici yolu yalnız OIDC + OTP. |
 | 1.4.1 | Erişim kontrolü güvenilir uçta | ✅ | Tüm denetim API guard'larında; konsol rol kontrolü yalnız arayüz (`apps/console/src/lib/auth.ts:23`). |
 | 1.4.4 | Tek erişim kontrol mekanizması | ✅ | `@Roles` + `OidcGuard`/`AdminGuard`/`ProfileGuard`/`DeviceTokenGuard`. |
 | 1.4.5 | Kaynak/öznitelik düzeyinde erişim | ✅ | Operatör: üstlendiği olay (`api/modules/event/event.service.ts:560-575` `operate`); aile: kendi kişisi (`profile.service.ts`); cihaz: kendisi (`enrollment.service.ts:308` `assertSelf`, `companion.service.ts` `authorizeBatch`: yetkisiz sinyal yazılmaz). |
@@ -111,7 +111,7 @@ içinde `otp` denetimi (`oidc-verifier.ts:133-136`; üretimde kapatılamaz `:53-
 | 2.1.11 | Yapıştırma ve parola yöneticisi | ✅ | Keycloak giriş sayfası. |
 | 2.1.12 | Parolayı geçici gösterme | ✅ | Keycloak 26 teması. |
 | 2.2.1 | Kaba kuvvet koruması (kullanıcı girişi) | ✅ | `bruteForceProtected: true`, `failureFactor` 5 (operations) / 10 (consumers). |
-| 2.2.1 | Kaba kuvvet koruması (cihaz eşleştirme kodu) | ✅ | IP başına 10 hata / 15 dk (`enrollment.service.ts`) + `POST /devices/enroll` hız sınırı (IP, 20/10 dk, Redis, tüm kopyalar ortak); `TRUST_PROXY` ile gerçek istemci IP'si (T-081). |
+| 2.2.1 | Kaba kuvvet koruması (cihaz eşleştirme kodu) | ✅ | IP başına 10, tüm sistemde 100 hatadan sonra yavaşlatma (15 sn başına bir deneme) ve amire uyarı (`enrollment.service.ts`, T-103; Redis yoksa süreç belleğinde) + `POST /devices/enroll` hız sınırı (IP, 20/10 dk, Redis, tüm kopyalar ortak); `TRUST_PROXY` ile gerçek istemci IP'si (T-081). |
 | 2.2.2 | Zayıf doğrulayıcılar sınırlı | ✅ | Operatör TOTP; davet kodu tek kullanımlık, 15 dk, yalnız özeti saklanır (`enrollment.service.ts:30, 78, 109-127`). |
 | 2.2.3 | Kimlik bilgisi değişince bildirim | ✅ | Realm'lerde `eventsListeners: [email]` + SMTP: parola / OTP değişikliği ve hatalı giriş kullanıcıya e-postalanır (T-081). |
 | 2.3.1 | İlk parola/aktivasyon kodu rastgele, kısa ömürlü | ✅ | `randomInt` 6 hane, 15 dk (`enrollment.service.ts:115`); operatöre ilk girişte `UPDATE_PASSWORD`. |
@@ -121,7 +121,7 @@ içinde `otp` denetimi (`oidc-verifier.ts:133-136`; üretimde kapatılamaz `:53-
 | 2.5.3 | Parola geri gönderilmez | ✅ | — |
 | 2.5.4 | Paylaşılan / varsayılan hesap yok | ✅ | Paylaşılan `ADMIN_TOKEN` üretimde tanımlanamaz (1.2.4). Keycloak `admin/admin` yalnız yerel compose. |
 | 2.5.5 | Doğrulama faktörü değişince bildirim | ✅ | Aynı (2.2.3): `UPDATE_TOTP` / `REMOVE_TOTP` e-postası. |
-| 2.5.6 | Unutulan parola akışı güvenli | ✅ | `hesap-kurtarma.md` §2.2 (operations: yönetici destekli, dört göz) ve §3 (consumers: destekli sıfırlama; self-servis açılması K-1). |
+| 2.5.6 | Unutulan parola akışı güvenli | ✅ | `hesap-kurtarma.md` §2.2 (operations: yönetici destekli, dört göz) ve §3 (consumers: self-servis "Parolamı unuttum" açık, bağlantı 15 dk; e-postaya erişim yoksa destekli sıfırlama). |
 | 2.5.7 | OTP kaybında güvenli kurtarma | ✅ | `hesap-kurtarma.md` §2.3 (operations OTP kaybı; consumers OTP kullanmaz). |
 | 2.7.x | Bant dışı doğrulayıcı (SMS OTP) | N/A | SMS OTP kullanılmıyor. |
 | 2.8.1 | Zaman tabanlı OTP ömrü | ✅ | `otpPolicyPeriod: 30`. |
@@ -148,7 +148,7 @@ API durumsuz Bearer token kullanır (çerez yok); konsol `oidc-client-ts` PKCE.
 | 3.2.4 | Onaylı algoritmayla üretim | ✅ | — |
 | 3.3.1 | Çıkış token'ı geçersiz kılar | ⚠️ | Konsol `signoutRedirect` (`apps/console/src/App.tsx:62`); erişim token'ı API'de süresi (5 dk) dolana kadar geçerli. Cihaz iptali anında (`enrollment.service.ts:247-265`). |
 | 3.3.2 | Boşta/mutlak süre (operations) | ✅ | `ssoSessionIdleTimeout: 3600`, `ssoSessionMaxLifespan: 43200`, `accessTokenLifespan: 300`. |
-| 3.3.2 | Boşta/mutlak süre (consumers) | ⚠️ | 14 gün boşta / 30 gün mutlak, çevrimdışı oturum 14 gün boşta / 30 gün mutlak (`realm-consumers.json`; `family-web` 30 dk / 12 sa): mobil aile uygulaması için risk kabulü R-2 (G-9). |
+| 3.3.2 | Boşta/mutlak süre (consumers) | ⚠️ | 14 gün boşta / 30 gün mutlak; mobil çevrimdışı oturum 180 gün boşta, mutlak sınır yok (T-107; `realm-consumers.json`; `family-web` 30 dk / 12 sa): mobil aile uygulaması için risk kabulü R-2 (G-9). |
 | 3.3.3 | Parola değişince diğer oturumları kapatma | ✅ | Keycloak "diğer cihazlardan çık". |
 | 3.3.4 | Etkin oturumları görme/kapatma | ⚠️ | Keycloak hesap konsolunda; aile uygulamasında yok. |
 | 3.4.x | Çerez öznitelikleri | N/A | API çerez kullanmaz. |
@@ -230,7 +230,7 @@ API durumsuz Bearer token kullanır (çerez yok); konsol `oidc-client-ts` PKCE.
 | 7.3.1 | Log enjeksiyonu önlenir | ✅ | Log'a yalnız doğrulanmış kimlik/tür değerleri girer. |
 | 7.3.3 | Log'lar değiştirilemez | ✅ | Loki/Grafana dışa kapalı, `audit.log` yalnız eklenebilir (tetikleyici). Kanıt: `altyapi-kanit.md`. |
 | 7.3.4 | Saat eşitleme | ✅ | chrony + bulut NTP + UTC (`user_data.sh.tftpl`), `ClockNotSynchronised` / `ClockSkew` uyarıları (`infra/monitoring/alerts.yml`). |
-| 7.4.1 | Beklenmeyen hatada genel mesaj | ✅ | `problem.filter.ts:35-38` ("Internal error"); `test/problem-filter.spec.ts`. |
+| 7.4.1 | Beklenmeyen hatada genel mesaj | ✅ | `problem.filter.ts` (A-ERR-INTERNAL katalog metni; çatının iletisi ve istek yolu dışarı çıkmaz); `test/problem-filter.spec.ts`. |
 | 7.4.2 | Tutarlı hata yönetimi | ✅ | Global `ProblemFilter` (`api/main.ts:12`), RFC 7807. |
 | 7.4.3 | Son çare işleyici | ✅ | `@Catch()` tümü. |
 
@@ -352,7 +352,7 @@ gerekmez. CPaaS webhook'ları: imza zorunlu, `timingSafeEqual` (`cpaas.ts:70-80`
 
 | # | Öncelik | Bulgu | Önerilen düzeltme | Alan |
 | --- | --- | --- | --- | --- |
-| G-1 | **Yüksek** (kritiğe yakın) | Cihaz eşleştirme: 6 haneli kod (10⁶), sayaç yalnız IP başına 10 hata/15 dk (`api/modules/device/enrollment.service.ts:31-33, 131-133, 209-227`), global/IPv6-ağ sayacı yok. Doğrudan erişimde dağıtık saldırgan (ör. IPv6 /64 dönüşümü) o an etkin bir davet kodunu tahmin edip cihaz token'ı alır → o kişi adına **sahte SOS** (`POST /v1/signals`) ve günlük özet okuma; meşru eşleşme de "kod kullanılmış" hatası alır. `trust proxy` olmadan (`api/main.ts`) proxy arkasında tüm istemciler tek IP görünür → 10 hatayla tüm eşleşmeler 15 dk kilitlenir (DoS). | Global hata sayacı + IPv6 /64 gruplama; `trust proxy` yalnız bilinen ingress için; kod uzunluğu ≥ 8 (veya harf-rakam); yeni cihazda aileye bildirim/onay; sızma testinde doğrula. | backend (device) + altyapı |
+| G-1 | **Yüksek** (kritiğe yakın) — T-103'te genel sayaçla azaltıldı | Cihaz eşleştirme: 6 haneli kod (10⁶), sayaç yalnız IP başına 10 hata/15 dk (`api/modules/device/enrollment.service.ts:31-33, 131-133, 209-227`), global/IPv6-ağ sayacı yok. Doğrudan erişimde dağıtık saldırgan (ör. IPv6 /64 dönüşümü) o an etkin bir davet kodunu tahmin edip cihaz token'ı alır → o kişi adına **sahte SOS** (`POST /v1/signals`) ve günlük özet okuma; meşru eşleşme de "kod kullanılmış" hatası alır. `trust proxy` olmadan (`api/main.ts`) proxy arkasında tüm istemciler tek IP görünür → 10 hatayla tüm eşleşmeler 15 dk kilitlenir (DoS). | Global hata sayacı + IPv6 /64 gruplama; `trust proxy` yalnız bilinen ingress için; kod uzunluğu ≥ 8 (veya harf-rakam); yeni cihazda aileye bildirim/onay; sızma testinde doğrula. | backend (device) + altyapı |
 | G-2 | Yüksek | Hız sınırı yok: `/v1/signals`, test-SOS, davet, telefoni. Token'ı ele geçmiş cihaz/hesap sınırsız olay → operatör kuyruğu ve Twilio arama/SMS maliyeti. | Ingress ve uygulama düzeyinde (cihaz/kullanıcı başına) hız sınırı; olay başına arama kotası; aşımda amir uyarısı. | backend + altyapı |
 | G-3 | Yüksek | Simülatör varsayılanı açık-başarısız: `SIMULATOR_ENABLED` boşsa `NODE_ENV !== 'production'` iken token'sız sinyal kabul (`api/modules/device/simulator-mode.ts:5-8`, `device-token.guard.ts:41-45`); kayıtsız `deviceId` ile istenen `protectedPersonId` için olay açılır (`enrollment.service.ts:271-287` yalnız kayıtlı/kaldırılmış cihazı reddeder). Üretim imajı `NODE_ENV=production` ile korunuyor (`Dockerfile:19`); staging/başka ortamda `NODE_ENV` farklıysa sahte acil olay. | Varsayılan kapalı (yalnız `SIMULATOR_ENABLED=true` açar); `production` + `true` → açılış hatası; staging için açık karar. | backend |
 | G-4 | Yüksek | `ADMIN_TOKEN`: MFA'sız, paylaşımlı, süresiz sır; tüm profillere, kişi listesine, iletişim kişilerine ve tıbbi özet yazmaya erişir (`profile.controller.ts:45-49`, `oidc.guard.ts:70-81`). | Üretimde boş zorunlu (açılış denetimi) veya yalnız `admin/rules` ile sınırla; betikler için Keycloak hizmet hesabı (client credentials). | backend + ops |

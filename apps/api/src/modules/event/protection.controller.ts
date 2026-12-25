@@ -22,6 +22,10 @@ export class ProtectionController {
     if (ops) return this.protection.status(id);
     if (u.realm !== 'consumers' || !(await this.protection.canFamilySee(u.sub, id)))
       throw fail(NotFoundException, 'F-ERR-PERSON-NOT-FOUND');
-    return { ...(await this.protection.status(id)), location: await this.protection.locationOf(id) };
+    return {
+      ...(await this.protection.status(id)),
+      location: await this.protection.locationOf(id),
+      locationHiddenBy: await this.protection.locationHiddenBy(id),
+    };
   }
 }

@@ -16,7 +16,7 @@ import {
 
 import { OpenApiBody } from '../../common/openapi-body';
 import { RateLimit } from '../../common/rate-limit';
-import { type DeviceRequest, DeviceTokenGuard } from './device-token.guard';
+import { type DeviceRequest, DeviceTokenGuard, DeviceTokenRefreshGuard } from './device-token.guard';
 import { type DevicePrincipal, EnrollmentService, etagMatches } from './enrollment.service';
 
 interface Res304 {
@@ -45,11 +45,14 @@ export class EnrollmentController {
     return r.body;
   }
 
-  /** POST /v1/devices/{id}/token — geçerli token ile yeni token (bitişe 30 günden az kala). */
+  /**
+   * POST /v1/devices/{id}/token — geçerli token ile yeni token (bitişe 30 günden az kala). T-103: süresi dolmuş token
+   * da 90 gün boyunca yenilenir (cihaz kaldırılmadıysa).
+   */
   @Post(':id/token')
   @RateLimit({ name: 'device-token', limit: 30, windowSec: 3600, by: 'param:id' })
   @HttpCode(200)
-  @UseGuards(DeviceTokenGuard)
+  @UseGuards(DeviceTokenRefreshGuard)
   token(@Param('id') id: string, @Req() req: DeviceRequest) {
     EnrollmentService.assertSelf(principal(req), id);
     return this.enrollment.refresh(principal(req));

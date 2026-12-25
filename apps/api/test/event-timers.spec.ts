@@ -79,6 +79,23 @@ describe('EventService + Timers (bellek içi)', () => {
     expect(audits.every((a) => a.entity_id === closed!.id && a.data.reason === 'ALREADY_CANCELLED')).toBe(true);
   });
 
+  it('T-100: tamponda kalmış eski düşmenin iptali yeni düşme olayını kapatmaz', async () => {
+    const fall = sig('FALL');
+    await deliver(fall);
+    await deliver(sig('CANCEL', { payload: { sourceSignalId: 'eski-dusme-anahtari' } })); // başka düşmenin iptali
+    const before = new Date(Date.parse(fall.occurredAt) - 60_000).toISOString();
+    await deliver(sig('OK', { occurredAt: before })); // kaynaksız ama alarmdan önce basılmış
+    const [ev] = await events.all();
+    expect(ev!.state).toBe('DEVICE_PROMPT');
+    const audits = await h.rows<{ data: { reason: string } }>(
+      "SELECT data FROM audit.log WHERE action = 'event.answer_ignored' AND entity_id = $1 ORDER BY id",
+      [ev!.id],
+    );
+    expect(audits.map((a) => a.data.reason)).toEqual(['OTHER_EVENT', 'BEFORE_PROMPT']);
+    await deliver(sig('CANCEL', { payload: { sourceSignalId: fall.idempotencyKey } })); // kendi iptali geçerli
+    expect((await events.get(ev!.id)).state).toBe('CLOSED');
+  });
+
   it('iptalle ilgisiz FALL yeni olay açar: yeni düşme, başka kaynak, 5 dk sonrası', async () => {
     const fall = sig('FALL');
     await deliver(fall);
@@ -86,12 +103,17 @@ describe('EventService + Timers (bellek içi)', () => {
     await deliver(sig('FALL', { payload: { unconfirmed: true, sourceSignalId: 'baska-kaynak' } }));
     expect(await events.all()).toHaveLength(2); // kaynağı iptal edilen olayda değil (ilk FALL ulaşmamış olabilir)
     const second = (await events.all())[1]!;
-    await deliver(sig('CANCEL'));
+    // T-102: saat 60 sn sordu, cevap yok; ilk düşme sunucuda yok → ikinci kez sorulmaz, operatör karar verir.
+    expect(second.state).toBe('OPERATOR_QUEUE');
+    await events.claim(second.id, 'op-1');
+    await events.closeByOperator(second.id, 'op-1', 'OK', 'yakını doğruladı');
     await h.pg.query("UPDATE event.event SET closed_at = now() - interval '6 minutes'");
     await deliver(sig('FALL', { payload: { unconfirmed: true, sourceSignalId: fall.idempotencyKey } }));
     expect(await events.all()).toHaveLength(3);
     expect((await events.get(second.id)).state).toBe('CLOSED');
-    await deliver(sig('CANCEL'));
+    const third = (await events.all())[2]!;
+    await events.claim(third.id, 'op-1');
+    await events.closeByOperator(third.id, 'op-1', 'OK', 'yakını doğruladı');
     await deliver(sig('FALL')); // yeni düşme (payload yok) her zaman olay açar
     expect(await events.all()).toHaveLength(4);
   });
@@ -144,7 +166,7 @@ describe('EventService + Timers (bellek içi)', () => {
     await deliver(sig('SOS'));
     const [ev] = await events.all();
     await events.claim(ev.id, 'op-1');
-    await events.closeByOperator(ev.id, 'op-1', 'OK');
+    await events.closeByOperator(ev.id, 'op-1', 'OK', 'yakını doğruladı');
     expect(timers.pendingIds()).toEqual([]);
   });
 });

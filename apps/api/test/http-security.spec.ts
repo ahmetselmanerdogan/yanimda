@@ -3,7 +3,7 @@ import RedisMock from 'ioredis-mock';
 import { lastValueFrom, of } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { requestId, securityHeaders } from '../src/common/http-security';
+import { requestId, securityHeaders, trustProxyHops, trustProxyWarning } from '../src/common/http-security';
 import { ProblemFilter } from '../src/common/problem.filter';
 import { alarmBatch, RateLimiter, rateLimitInterceptor } from '../src/common/rate-limit';
 import { setSecurityEventSink } from '../src/common/security-events';
@@ -53,6 +53,21 @@ describe('Güvenlik başlıkları', () => {
     requestId(bad as never, r2 as never, next);
     expect(bad.id).toMatch(/^[0-9a-f-]{36}$/);
     expect(r2.headers['x-request-id']).toBe(bad.id);
+  });
+});
+
+describe('TRUST_PROXY (H48, S-C-006)', () => {
+  it.each([undefined, '', '0', 'true', '-1', '1.5'])('üretimde %s → açılışta uyarı, vekile güvenilmez', (v) => {
+    const env = { NODE_ENV: 'production', TRUST_PROXY: v };
+    expect(trustProxyHops(env)).toBe(0);
+    expect(trustProxyWarning(env)).toMatch(/TRUST_PROXY/);
+  });
+  it('geçerli değerde ve geliştirmede uyarı yok', () => {
+    expect(trustProxyHops({ NODE_ENV: 'production', TRUST_PROXY: '1' })).toBe(1);
+    expect(trustProxyWarning({ NODE_ENV: 'production', TRUST_PROXY: '1' })).toBeNull();
+    expect(trustProxyWarning({ NODE_ENV: 'development' })).toBeNull();
+    expect(trustProxyWarning({ NODE_ENV: 'test', TRUST_PROXY: '0' })).toBeNull();
+    expect(trustProxyWarning({ NODE_ENV: 'development', TRUST_PROXY: 'true' })).toMatch(/TRUST_PROXY/); // yanlış yazım
   });
 });
 
@@ -119,6 +134,18 @@ describe('Hız sınırı', () => {
     const rl = new RateLimiter(broken as never);
     expect((await rl.hit('test', 'a', 1, 60)).allowed).toBe(true);
     expect((await rl.hit('test', 'a', 1, 60)).allowed).toBe(true);
+    expect((await rl.hit('signals', 'a', 1, 60)).allowed).toBe(true);
+    expect((await rl.hit('signals', 'a', 1, 60)).allowed).toBe(true);
+  });
+
+  it('T-103 (S-C-077): Redis yokken kod girilen uçlar (eşleştirme, üye kabulü) süreç içinde sınırlı kalır', async () => {
+    const broken = { multi: () => ({ exec: () => Promise.reject(new Error('ECONNREFUSED')) }) };
+    const rl = new RateLimiter(broken as never);
+    for (const name of ['enroll', 'member-accept']) {
+      expect((await rl.hit(name, 'a', 1, 60)).allowed).toBe(true);
+      expect(await rl.hit(name, 'a', 1, 60)).toEqual({ allowed: false, retryAfterSec: 60 });
+      expect((await rl.hit(name, 'b', 1, 60)).allowed).toBe(true);
+    }
   });
 
   it('alarm içeren sinyal partisi muaf (SOS, FALL, INACTIVITY, CANCEL, OK, CALLBACK_REQUEST)', () => {

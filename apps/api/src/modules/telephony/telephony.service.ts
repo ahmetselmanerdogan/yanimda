@@ -21,7 +21,15 @@ import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db, type Tx } from '../../db/client';
 import { auditLog, call, contact, device, event, protectedPerson } from '../../db/schema';
-import { type ContactInput, type ContactRole, pickKeyHolder, replaceContacts } from '../profile/contacts';
+import { replaceAll } from '../profile/contact-items';
+import {
+  type ChainContact,
+  chainContacts,
+  contactForStep,
+  type ContactInput,
+  type ContactRole,
+  personNumber,
+} from '../profile/contacts';
 import { conferenceTwiml, type CpaasProvider, EMPTY_TWIML, sayTwiml, type WebhookUrls } from './cpaas';
 import type { RecordingStore } from './recording-store';
 import { clientIdentity, twilioVoiceToken, voiceConfigFromEnv } from './voice-token';
@@ -75,6 +83,13 @@ const RANK: Record<CallStatus, number> = {
   canceled: 3,
 };
 const ACTIVE: CallStatus[] = ['queued', 'ringing', 'in-progress'];
+/**
+ * T-105: "Ara"yı engelleyen görüşme en çok bu kadar eski olabilir (sn). Bitiş bildirimi kaybolmuş satır, asılı arama
+ * eşiği (CALL_MAX_DURATION_SEC, 2 saat) boyunca operatörü acil olayda aramasız bırakmasın.
+ */
+export const BUSY_MAX_SEC = 15 * 60;
+/** Sağlayıcı "bu arama sürmüyor" diyor (Twilio: bitmiş arama 400, bilinmeyen 404): kapatma amacına ulaşmıştır. */
+const callIsGone = (e: unknown) => /\bHTTP (400|404)\b/.test((e as Error | undefined)?.message ?? '');
 
 const int = (v: string | undefined, d: number) =>
   v !== undefined && v !== '' && Number.isFinite(+v) && +v > 0 ? +v : d;
@@ -108,13 +123,13 @@ export function liveCallSql(now: Date, s: CallStaleness): SQL {
   return sql`((c.status IN ('queued', 'ringing') AND c.updated_at >= ${setup}::timestamptz)
     OR (c.status = 'in-progress' AND c.created_at >= ${max}::timestamptz))`;
 }
-/** Adım hedefi → rehber rolü. 112 (EMERGENCY) masa sabit hattından elle (T-052); aile bildirimi arama değil. */
-const ROLE_OF: Partial<Record<ChainStep['target'], ContactRole>> = {
-  WATCH: 'WATCH',
-  ELDER_PHONE: 'ELDER',
-  CONTACT: 'CONTACT',
-  NEIGHBOR: 'NEIGHBOR',
-};
+type StepRef = Pick<ChainStep, 'target' | 'contactIndex'>;
+interface PickOptions {
+  now: Date;
+  timeZone: string;
+  ignoreHours?: boolean;
+  voice?: 'WATCH' | 'ELDER_PHONE';
+}
 
 /** Twilio CallStatus / DialCallStatus → bizim durumumuz. */
 export function mapStatus(s: string | undefined): CallStatus | null {
@@ -138,8 +153,32 @@ export function mapStatus(s: string | undefined): CallStatus | null {
   }
 }
 
-/** E-05 (4): arama sonucu adım sonucunu önerir; operatör onaylar. */
-export function suggestionFor(status: CallStatus, answered: boolean): SuggestedResult | null {
+/**
+ * Numaranın kendisinin geçersiz olduğunu söyleyen sağlayıcı kodları. Twilio: 21211 / 21217 geçersiz numara, 13223
+ * numara biçimi hatalı. SIP: 404 numara yok, 410 numara kaldırılmış, 484 eksik numara, 604 hiçbir yerde yok. Nedeni
+ * birden çok olabilen kodlar (21214 "ulaşılamıyor", 13224 "desteklenmiyor ya da geçersiz", SIP 480) listede yoktur.
+ */
+const BAD_NUMBER_CODES = new Set(['21211', '21217', '13223', 'sip:404', 'sip:410', 'sip:484', 'sip:604']);
+
+/** Webhook'taki hata kodu: `21211` ya da `sip:404`. Yalnız kod alınır; serbest metin (numara taşıyabilir) alınmaz. */
+export function providerErrorOf(p: Record<string, string>): string | null {
+  const code = /^\d{4,6}$/.exec(p.ErrorCode ?? '')?.[0];
+  const sip = /^[4-6]\d\d$/.exec(p.DialSipResponseCode ?? p.SipResponseCode ?? '')?.[0];
+  if (code && BAD_NUMBER_CODES.has(code)) return code;
+  if (sip && BAD_NUMBER_CODES.has(`sip:${sip}`)) return `sip:${sip}`;
+  return code ?? (sip ? `sip:${sip}` : null);
+}
+
+/**
+ * E-05 (4): arama sonucu adım sonucunu önerir; operatör onaylar. T-113 (S-B-044): `failed` kapalı telefon, kapsama
+ * dışı ya da ağ hatası da olabilir, "cevap yok" önerilir; "yanlış numara" yalnız kod numaranın geçersiz olduğunu
+ * söylüyorsa.
+ */
+export function suggestionFor(
+  status: CallStatus,
+  answered: boolean,
+  error: string | null = null,
+): SuggestedResult | null {
   switch (status) {
     case 'completed':
       return answered ? 'REACHED' : 'NO_ANSWER';
@@ -148,7 +187,7 @@ export function suggestionFor(status: CallStatus, answered: boolean): SuggestedR
     case 'no-answer':
       return 'NO_ANSWER';
     case 'failed':
-      return 'WRONG_NUMBER';
+      return error && BAD_NUMBER_CODES.has(error) ? 'WRONG_NUMBER' : 'NO_ANSWER';
     default:
       return null;
   }
@@ -336,6 +375,7 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
               eq(contact.protectedPersonId, ev.personId),
               eq(contact.role, 'CONTACT'),
               eq(contact.priority, contactIndex),
+              eq(contact.active, true),
             ),
           )
       : [];
@@ -378,7 +418,10 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
     return this.view(r.id);
   }
 
-  /** Konsol "Kapat": operatör bacağı kapatılır (konferansta oda da kapanır). Bitmiş aramada etkisiz. */
+  /**
+   * Konsol "Kapat": operatör bacağı kapatılır (konferansta oda da kapanır). Bitmiş aramada etkisiz. T-105: satır
+   * sağlayıcının bildirimi beklenmeden bitirilir (bildirim kaybolursa operatör meşgul kalıyordu).
+   */
   async hangup(callId: string, operatorId: string): Promise<CallView> {
     const r = await this.own(callId, operatorId);
     if (!ACTIVE.includes(r.status as CallStatus) || !r.providerCallId) return this.view(r.id);
@@ -386,9 +429,14 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
       await this.provider!.hangup(r.providerCallId);
     } catch (e) {
       this.log.warn(`Arama kapatılamadı (call=${r.id}): ${safeError(e)}`);
-      throw fail(BadGatewayException, 'O-ERR-HANGUP-FAILED');
+      if (!callIsGone(e)) throw fail(BadGatewayException, 'O-ERR-HANGUP-FAILED');
     }
     await this.audit(r, 'telephony.call.hangup', {}, operatorId);
+    await this.update(r.id, (x) => {
+      if (RANK[x.status as CallStatus] === 3) return x; // bildirim daha önce geldi
+      const status: CallStatus = x.answered ? 'completed' : 'canceled';
+      return { ...x, status, suggestedResult: suggestionFor(status, x.answered) };
+    });
     return this.view(r.id);
   }
 
@@ -412,38 +460,51 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
 
   /** Yönetici betikleri ve testler için (aile/yönetici HTTP ucu T-040 ProfileController). */
   setContacts(personId: string, input: unknown): Promise<{ count: number }> {
-    return replaceContacts(this.db, personId, input, { kind: 'ADMIN' });
+    return replaceAll(this.db, personId, input, { kind: 'ADMIN' });
   }
 
-  private async contactFor(
-    q: Db | Tx,
-    personId: string,
-    step: ChainStep,
-    voice?: 'WATCH' | 'ELDER_PHONE',
-  ): Promise<typeof contact.$inferSelect | null> {
-    if (step.target === 'KEY_HOLDER') return this.keyHolderFor(q, personId);
-    if (step.target === 'VOICE_DEVICE') {
-      // T-087 en iyi cihaza yeniden: merdivenin seçtiği sesli hedef; yoksa saat, o da yoksa telefon.
-      for (const target of voice ? [voice] : (['WATCH', 'ELDER_PHONE'] as const)) {
-        const c = await this.contactFor(q, personId, { ...step, target, contactIndex: undefined });
-        if (c) return c;
-      }
-      return null;
+  /** Adımda aranacak rehber kaydı (seçim: profile/contacts.ts contactForStep). */
+  private async contactFor(q: Db | Tx, personId: string, step: StepRef, o: PickOptions): Promise<ChainContact | null> {
+    const rows = await chainContacts(q, personId);
+    if (!rows.length) return null;
+    const pick = (s: StepRef) =>
+      contactForStep(rows, s, { now: o.now, timeZone: o.timeZone, ignoreHours: o.ignoreHours });
+    if (step.target !== 'VOICE_DEVICE') return pick(step);
+    // T-087 en iyi cihaza yeniden: merdivenin seçtiği sesli hedef; yoksa saat, o da yoksa telefon.
+    for (const target of o.voice ? [o.voice] : (['WATCH', 'ELDER_PHONE'] as const)) {
+      const c = pick({ target });
+      if (c) return c;
     }
-    const role = ROLE_OF[step.target];
-    if (!role) return null;
-    const [c] = await q
-      .select()
-      .from(contact)
-      .where(
-        and(
-          eq(contact.protectedPersonId, personId),
-          eq(contact.role, role),
-          eq(contact.priority, step.contactIndex ?? 1),
-        ),
-      )
-      .limit(1);
-    return c ?? null;
+    return null;
+  }
+
+  private async timeZoneOf(q: Db | Tx, personId: string): Promise<string> {
+    const [p] = /^[0-9a-f-]{36}$/i.test(personId)
+      ? await q.select({ tz: protectedPerson.timezone }).from(protectedPerson).where(eq(protectedPerson.id, personId))
+      : [];
+    return p?.tz ?? 'Europe/Istanbul';
+  }
+
+  /**
+   * T-105 adımın numarası (operatöre gösterim; denetim çağıranda). Cihazın kendi numarası önce, sonra rehber. 112
+   * adımında kişinin kendi numarası. CPaaS kapalıyken de çalışır. Log'a yazılmaz.
+   */
+  async numberFor(
+    q: Db | Tx,
+    p: {
+      personId: string;
+      step: StepRef;
+      now: Date;
+      ignoreHours?: boolean;
+      deviceId?: string;
+      voice?: 'WATCH' | 'ELDER_PHONE';
+    },
+  ): Promise<string | null> {
+    if (p.step.target === 'EMERGENCY') return personNumber(q, p.personId);
+    const own = p.deviceId ? await this.deviceNumberOf(q, p.deviceId) : null;
+    if (own) return own;
+    const c = await this.contactFor(q, p.personId, p.step, { ...p, timeZone: await this.timeZoneOf(q, p.personId) });
+    return c?.phoneE164 ?? null;
   }
 
   /** T-087 (S5.2): cihaza özel sesli arama numarası (etkin cihaz); yoksa null. Log'a yazılmaz. */
@@ -456,17 +517,25 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
     return d?.n ?? null;
   }
 
-  /** T-087 (S5.6): anahtarı olan, şu an ulaşılabilir, eve en çabuk varan yakın/komşu. */
-  private async keyHolderFor(q: Db | Tx, personId: string) {
-    const rows = await q
-      .select()
-      .from(contact)
-      .where(and(eq(contact.protectedPersonId, personId), eq(contact.hasKey, true)));
-    if (!rows.length) return null;
-    const [p] = /^[0-9a-f-]{36}$/i.test(personId)
-      ? await q.select({ tz: protectedPerson.timezone }).from(protectedPerson).where(eq(protectedPerson.id, personId))
-      : [];
-    return pickKeyHolder(rows, new Date(), p?.tz ?? 'Europe/Istanbul');
+  /**
+   * T-105: operatörün süren başka araması (bu adımınki değil). Bitiş bildirimi gecikebilir ya da hiç gelmeyebilir; bu
+   * yüzden yalnız gerçekten sürüyor olabilecek arama sayılır: olayı hâlâ bu operatörde ve açık, adımına (aramadan
+   * sonra) hiçbir sonuç yazılmamış, en çok BUSY_MAX_SEC eski. Kaybolan bildirim acil zinciri bekletmesin.
+   */
+  private async busyWithOther(tx: Tx, operatorId: string, eventId: string, stepN: number): Promise<boolean> {
+    const { setupSec, maxSec } = this.staleness;
+    const live = liveCallSql(new Date(), { setupSec, maxSec: Math.min(maxSec, BUSY_MAX_SEC) });
+    const r = (await tx.execute(sql`
+      SELECT 1 FROM telephony.call c JOIN event.event e ON e.id = c.event_id
+      WHERE c.operator_id = ${operatorId} AND ${live}
+        AND NOT (c.event_id = ${eventId}::uuid AND c.step_n = ${stepN})
+        AND e.operator_id = ${operatorId} AND e.state NOT IN ('CLOSED', 'CANCELLED_BY_USER')
+        AND NOT EXISTS (
+          SELECT 1 FROM chain.chain_run r JOIN chain.chain_step s ON s.run_id = r.id
+          WHERE r.event_id = c.event_id AND s.n = c.step_n
+            AND (s.result IS NOT NULL OR s.reopened_at > c.created_at))
+      LIMIT 1`)) as unknown as { rows: unknown[] };
+    return r.rows.length > 0;
   }
 
   // ---- arama ----
@@ -485,12 +554,23 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
       voice?: 'WATCH' | 'ELDER_PHONE';
       /** T-087 (S5.2): aranacak cihaz; kendi numarası (device.voice_number) varsa ondan aranır. */
       deviceId?: string;
+      /** T-105: P1'de ve 112 sonrasında anahtar sahibinin ulaşılabilir saatine bakılmaz. */
+      ignoreHours?: boolean;
     },
   ): Promise<{ callId: string; fresh: boolean } | null> {
     if (!this.provider) return null;
     const own = p.deviceId ? await this.deviceNumberOf(tx, p.deviceId) : null;
-    const c = own ? null : await this.contactFor(tx, p.personId, p.step, p.voice);
+    const c = own
+      ? null
+      : await this.contactFor(tx, p.personId, p.step, {
+          now: new Date(),
+          timeZone: await this.timeZoneOf(tx, p.personId),
+          voice: p.voice,
+          ignoreHours: p.ignoreHours,
+        });
     if (!c && !own) return null;
+    if (await this.busyWithOther(tx, p.operatorId, p.eventId, p.step.n))
+      throw fail(ConflictException, 'O-ERR-CALL-IN-PROGRESS');
     const [last] = await tx
       .select()
       .from(call)
@@ -498,7 +578,9 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
       .orderBy(desc(call.createdAt))
       .limit(1);
     if (last && ACTIVE.includes(last.status as CallStatus)) {
-      if (!isStaleCall(last, new Date(), this.staleness)) return { callId: last.id, fresh: false };
+      // Adım aramadan sonra geri açıldıysa (T-105) eski arama o denemeye aittir.
+      const old = !!p.step.reopenedAt && last.createdAt < new Date(p.step.reopenedAt);
+      if (!old && !isStaleCall(last, new Date(), this.staleness)) return { callId: last.id, fresh: false };
       // Asılı satır (arama öncesi çökme / webhook gelmedi): kapatılır, yeniden aranır.
       await tx
         .update(call)
@@ -544,7 +626,12 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
       const to = row.deviceId
         ? await this.deviceNumberOf(this.db, row.deviceId)
         : row.contactId
-          ? ((await this.db.select().from(contact).where(eq(contact.id, row.contactId)))[0]?.phoneE164 ?? null)
+          ? ((
+              await this.db
+                .select()
+                .from(contact)
+                .where(and(eq(contact.id, row.contactId), eq(contact.active, true)))
+            )[0]?.phoneE164 ?? null)
           : null;
       if (!to) throw new Error('Numara bulunamadı');
       const { providerCallId } = await this.provider.call({
@@ -608,7 +695,16 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
     if (!status) return EMPTY_TWIML;
     const leg = kind === 'status' ? p.CallSid : undefined;
     const dur = Number(kind === 'dial' ? p.DialCallDuration : p.CallDuration);
+    const code = status === 'failed' ? providerErrorOf(p) : null;
     await this.update(callId, (r) => {
+      // Aynı başarısızlık iki webhook'la gelir (bacak ve `<Dial action>`); kod ikincisinde olabilir. Kendi hatası
+      // (agent, stale, numara yok) yazılmış satıra dokunulmaz.
+      if (r.status === 'failed' && code && !r.error)
+        return { ...r, error: code, suggestedResult: suggestionFor('failed', r.answered, code) };
+      const seconds = Number.isFinite(dur) && dur >= 0 ? dur : r.durationSec;
+      // "Kapat" satırı bildirimden önce bitirir: geç gelen bitiş yalnız eksik süreyi tamamlar.
+      if (r.status === 'completed' && status === 'completed' && r.durationSec === null && seconds !== null)
+        return { ...r, durationSec: seconds };
       if (RANK[status] < RANK[r.status as CallStatus] || RANK[r.status as CallStatus] === 3) return r; // geri gitmez
       if (leg && !r.providerLegId) r = { ...r, providerLegId: leg };
       const answered = r.answered || status === 'in-progress' || (kind === 'dial' && status === 'completed');
@@ -616,8 +712,9 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
         ...r,
         status,
         answered,
-        suggestedResult: suggestionFor(status, answered),
-        durationSec: Number.isFinite(dur) && dur >= 0 ? dur : r.durationSec,
+        suggestedResult: suggestionFor(status, answered, code),
+        durationSec: seconds,
+        ...(code ? { error: code } : {}),
       };
     });
     return EMPTY_TWIML;

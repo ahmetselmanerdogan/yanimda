@@ -8,6 +8,7 @@ import {
   hmacHex,
   parseJson,
   type PaymentProvider,
+  type RemoteSubscription,
   safeEqualHex,
   SignatureError,
   str,
@@ -47,6 +48,11 @@ export function signFake(body: string, secret = FAKE_PAYMENT_SECRET) {
 export class FakePaymentProvider implements PaymentProvider {
   readonly name = 'FAKE' as const;
   readonly canceled: string[] = [];
+  /** Dönem sonunda bitecek olarak işaretlenenler (geri alınca çıkar). */
+  readonly cancelAtPeriodEnd = new Set<string>();
+  /** Testler: sağlayıcıdaki durum ve erişilemezlik. */
+  readonly remote = new Map<string, RemoteSubscription>();
+  down = false;
   readonly checkouts: CheckoutRequest[] = [];
 
   constructor(
@@ -89,7 +95,20 @@ export class FakePaymentProvider implements PaymentProvider {
     };
   }
 
-  async cancel(ref: string): Promise<void> {
-    this.canceled.push(ref);
+  async cancel(ref: string, o: { atPeriodEnd?: boolean } = {}): Promise<void> {
+    if (this.down) throw new Error('fake erişilemiyor');
+    if (o.atPeriodEnd) this.cancelAtPeriodEnd.add(ref);
+    else this.canceled.push(ref);
+  }
+
+  async undoCancel(ref: string): Promise<void> {
+    if (this.down) throw new Error('fake erişilemiyor');
+    this.cancelAtPeriodEnd.delete(ref);
+  }
+
+  async fetchSubscription(ref: string): Promise<RemoteSubscription> {
+    if (this.down) throw new Error('fake erişilemiyor');
+    if (this.canceled.includes(ref)) return this.remote.get(ref) ?? { state: 'ENDED' };
+    return this.remote.get(ref) ?? { state: 'ACTIVE', periodEnd: new Date(Date.now() + 30 * 86_400_000) };
   }
 }

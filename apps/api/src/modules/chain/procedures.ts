@@ -7,6 +7,7 @@ import YAML from 'yaml';
 import { procedureFor } from '../event/procedure';
 import type { Rule } from '../event/rules.loader';
 import { RULES_DIR } from '../rules/rules.service';
+import { stepScript } from './rule-extras';
 
 /** packages/rules/procedures.<ülke>.yaml (doğrulaması packages/rules/validate.mjs'te, CI'da). */
 export interface StepKind {
@@ -19,6 +20,8 @@ export interface StepKind {
 export interface ProcedurePack {
   country: string;
   version: number;
+  /** T-105: adıma bağlı olmayan metinler (dört soru, "varınca arayın", sessiz hat); konsol gösterir. */
+  scripts?: { triage: string[]; arrive: string; silent: string };
   steps: Record<string, StepKind>;
 }
 
@@ -34,12 +37,6 @@ export function buildSteps(rule: Rule, isTest: boolean, proc: ProcedurePack): Ch
   return procedureFor(rule, isTest).map((entry, i) => stepOf(entry, i + 1, rule, proc));
 }
 
-/**
- * Kuralın operatör metni (operatorScript) kişi / yakın adımlarının metninin yerine geçer; 112 ve anahtar sahibi
- * ("gidip bakar mısınız", T-087) kendi metnini korur.
- */
-const OWN_SCRIPT = new Set<StepTarget>(['EMERGENCY', 'KEY_HOLDER']);
-
 export function stepOf(entry: string, n: number, rule: Rule | undefined, proc: ProcedurePack): ChainStep {
   const [kind, idx] = entry.split(':') as [string, string | undefined];
   const k = proc.steps[kind];
@@ -50,9 +47,7 @@ export function stepOf(entry: string, n: number, rule: Rule | undefined, proc: P
     target: k.target,
     ...(idx ? { contactIndex: Number(idx) } : {}),
     label: k.label,
-    ...(k.script
-      ? { script: k.script && rule?.operatorScript && !OWN_SCRIPT.has(k.target) ? rule.operatorScript : k.script }
-      : {}),
+    ...(k.script ? { script: stepScript(rule, k.target, k.script) } : {}),
     timeoutSec: rule?.stepTimeoutSec?.[kind] ?? k.defaultTimeoutSec,
     required: k.required,
   };

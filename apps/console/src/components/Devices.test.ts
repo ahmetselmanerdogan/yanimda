@@ -57,7 +57,6 @@ const render = (prompts?: DevicePromptView[]) =>
       prompts,
       mine: true,
       busy: false,
-      note: null,
       gap: null,
       onCommand: () => undefined,
     }),

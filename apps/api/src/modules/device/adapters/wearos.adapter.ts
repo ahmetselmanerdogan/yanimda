@@ -17,13 +17,19 @@ export class WearOsAdapter implements DeviceAdapter {
   readonly kind = 'WEAROS_WATCH' as const;
   constructor(private readonly push: PushPort) {}
 
+  /**
+   * Türün gönderebildikleri. Düşme yeteneği sabit değil, gönderilebilen sinyallerden türetilir ve yalnız ön koşuldur:
+   * belirli bir saatin düşmeyi gerçekten algılayıp algılamadığı kendi bildirimine (HEARTBEAT `payload.health.fall`) ve
+   * Galaxy Watch'ta aile onayına bağlıdır (kapsama, `detectsFall`).
+   */
   capabilities(): DeviceCapabilities {
+    const signals = [...ALL_SIGNAL_KINDS];
     return {
       role: 'WATCH',
       category: 'WATCH',
       tier: 'A',
-      signals: [...ALL_SIGNAL_KINDS],
-      fallDetection: true,
+      signals,
+      fallDetection: signals.includes('FALL'),
       offBodyDetection: true,
       heartRate: true,
       devicePrompt: true,

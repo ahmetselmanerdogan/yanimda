@@ -8,7 +8,8 @@ export const isEditing = (el: Element | null) =>
     el.tagName === 'SELECT' ||
     (el.tagName === 'INPUT' && (el as HTMLInputElement).type !== 'radio'));
 
-export type Mode = 'normal' | 'assess' | 'skip' | 'close' | 'escalate' | 'note';
+/** `dialog`: küçük pencere açık (mola, hoparlör, devir …): yalnız Esc ve Ctrl+1. */
+export type Mode = 'normal' | 'assess' | 'skip' | 'close' | 'escalate' | 'note' | 'dialog';
 export type Command =
   | { kind: 'up' }
   | { kind: 'down' }
@@ -17,7 +18,10 @@ export type Command =
   | { kind: 'result'; result: Exclude<StepResult, 'SKIPPED'> }
   | { kind: 'skip' }
   | { kind: 'assess'; assessment: 'OK' | 'EMERGENCY' | 'CONTINUE' }
+  /** T-108: yakın kişinin yanında mı (değerlendirme sırasında E / H). */
+  | { kind: 'withPerson'; value: boolean }
   | { kind: 'note' }
+  | { kind: 'handover' }
   | { kind: 'close' }
   | { kind: 'escalate' }
   | { kind: 'escape' };
@@ -47,6 +51,8 @@ export function commandFor(e: KeyInput, mode: Mode): Command | null {
     if (e.key === '1') return { kind: 'assess', assessment: 'OK' };
     if (e.key === '2') return { kind: 'assess', assessment: 'EMERGENCY' };
     if (e.key === '3') return { kind: 'assess', assessment: 'CONTINUE' };
+    if (e.key === 'e' || e.key === 'E') return { kind: 'withPerson', value: true };
+    if (e.key === 'h' || e.key === 'H') return { kind: 'withPerson', value: false };
     return null;
   }
   if (mode !== 'normal') return null;
@@ -70,6 +76,9 @@ export function commandFor(e: KeyInput, mode: Mode): Command | null {
     case 'c':
     case 'C':
       return { kind: 'close' };
+    case 'd':
+    case 'D':
+      return { kind: 'handover' };
   }
   const r = RESULTS[e.key];
   return r ? { kind: 'result', result: r } : null;

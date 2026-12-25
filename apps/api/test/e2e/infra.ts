@@ -52,6 +52,8 @@ interface Proc {
   url: string;
   start(): Promise<void>;
   stop(signal?: NodeJS.Signals): Promise<void>;
+  /** Süreci dondurur / sürdürür: bağlantı açık kalır, cevap gelmez. */
+  freeze(on: boolean): void;
 }
 
 function managed(port: number, url: string, cmd: string, args: string[], logFile: string, env = {}): Proc {
@@ -70,6 +72,9 @@ function managed(port: number, url: string, cmd: string, args: string[], logFile
       child.stdout!.pipe(log);
       child.stderr!.pipe(log);
       await until(() => portOpen(port), 30_000, `${cmd} :${port}`);
+    },
+    freeze(on) {
+      if (child?.pid) process.kill(-child.pid, on ? 'SIGSTOP' : 'SIGCONT');
     },
     async stop(signal = 'SIGTERM') {
       if (!child || child.exitCode !== null) return;

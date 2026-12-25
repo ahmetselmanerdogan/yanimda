@@ -14,7 +14,7 @@ Kaynak: `apps/api/src` içinde `process.env.*` ve `env.*` erişimleri; açıklam
 | `DATABASE_URL` (parola içerir) | Postgres/TimescaleDB | `src/db/client.ts` | Zorunlu | 90 gün veya Vault dinamik kimlik (saatlik) | Tüm veriler (sağlık alanları şifreli) |
 | `REDIS_URL` (parola/TLS) | İdempotency, BullMQ, WS yayını | `src/core.module.ts` | Zorunlu | 90 gün | Zamanlayıcı/kuyruk manipülasyonu |
 | `FIELD_ENC_KEYS` | Tıbbi özet, kapı notu, OEM üretici hesap kimliği AES-256-GCM | `src/common/field-cipher.ts` | Zorunlu (yoksa açılmaz) | Yılda bir yeni `kid` (§4.1; yeniden şifreleme işi var) | Sağlık verisi çözülebilir (DB'ye de erişim gerekir) |
-| `DEVICE_TOKEN_SECRETS` (`kid:sır,…`; her sır ≥ 32 kr.) / eski tek `DEVICE_TOKEN_SECRET` | Cihaz token'ı HS256, başlıkta `kid` | `src/modules/device/device-token.ts` | Biri zorunlu (yoksa açılmaz) | Planlı: 12 ay örtüşmeli `kid` rotasyonu (§4.2); sızıntıda anında | Her cihaz adına sahte sinyal/SOS |
+| `DEVICE_TOKEN_SECRETS` (`kid:sır,…`; her sır ≥ 32 kr.) / eski tek `DEVICE_TOKEN_SECRET` | Cihaz token'ı HS256, başlıkta `kid` | `src/modules/device/device-token.ts` | Biri zorunlu (yoksa açılmaz; T-103: `NODE_ENV` yalnız `development` / `test` ise geçici rastgele sır, boş ya da başka değerde de açılmaz) | Planlı: 12 ay örtüşmeli `kid` rotasyonu (§4.2); sızıntıda anında | Her cihaz adına sahte sinyal/SOS |
 | `ADMIN_TOKEN` | Yalnız geliştirme/test betikleri, CI | `src/modules/rules/admin-token.guard.ts` | **Yasak**: doluysa API açılmaz; `x-admin-token` yok sayılır (T-081 G-4) | — (üretimde yok) | MFA'sız yönetici: tüm profiller, kural yükleme |
 | `TWILIO_AUTH_TOKEN` | Twilio REST + webhook imzası | `src/modules/telephony/twilio.ts` | CPaaS açıksa | 180 gün (Twilio ikincil token ile kesintisiz) | Sahte webhook, arama/SMS (maliyet) |
 | `TWILIO_ACCOUNT_SID` | Hesap kimliği | aynı | CPaaS açıksa | — (kimlik) | Tek başına düşük |
@@ -115,6 +115,12 @@ en az 32 karakter; `kid` `[A-Za-z0-9_-]{1,32}`, tekil. Biçim bozuksa API açıl
 Token 1 yıl geçerli; istemci bitişe 30 gün kala yeniler (`POST /v1/devices/{id}/token`); yenileme her zaman o anki
 imzalayanla imzalar. Eski anahtar, onunla imzalanmış son token'ın süresi dolana kadar (en çok 12 ay) listede kalır.
 
+T-103: süresi en çok 90 gün önce dolmuş, imzası geçerli ve cihazı kaldırılmamış token yalnız iki işe yarar: alarm
+sinyali (SOS, düşme …) kabul edilir — yaşlının yardım çağrısı süre yüzünden düşmez — ve token yenilenir. Yanıtta
+`X-Device-Token: refresh-required` vardır; karma partide alarm dışı sinyal `TOKEN_EXPIRED` ile, alarmsız istek 401
+`P-ERR-TOKEN-EXPIRED` ile reddedilir (kaldırılmış cihaz `P-ERR-TOKEN-INVALID` alır). Listeden çıkarılan
+(sızan) anahtarın token'ı bu istisnaya girmez. Bu payı da korumak için eski anahtar 12 ay + 90 gün tutulabilir.
+
 Planlı rotasyon — ilk geçiş (tek `DEVICE_TOKEN_SECRET` → `k2027a`):
 
 1. Anahtar üret (sır deposunda, kimsenin terminaline düşmeden): `echo "k2027a:$(openssl rand -hex 32)"`.
@@ -150,8 +156,8 @@ cihazlar yeni davet koduyla yeniden eşleşmek zorundadır (yaşlı kullanıcıl
   yap → eskisini sil. Webhook imzası tek token'la doğrulandığı için geçiş anı tek dağıtımdır.
 - **S3, FCM, APNs:** önce yeni anahtar eklenir (sağlayıcılar aynı anda iki anahtara izin verir), dağıtım, sonra
   eskisi iptal.
-- **`ADMIN_TOKEN`:** üretimde tanımlanamaz (`NODE_ENV=production` + dolu → API açılmaz; `admin-token.guard.ts`
-  `assertAdminTokenPolicy`, CI `image` işi denetler). Üretim betikleri Keycloak hizmet hesabı (OIDC ADMIN) kullanır.
+- **`ADMIN_TOKEN`:** yalnız `NODE_ENV=development` / `test` iken tanımlanabilir (üretim, staging ya da NODE_ENV'i
+  unutulmuş sunucuda dolu → API açılmaz; `admin-token.guard.ts` `assertAdminTokenPolicy`, CI `image` işi denetler). Üretim betikleri Keycloak hizmet hesabı (OIDC ADMIN) kullanır.
   Geliştirme/CI'da iş başına rastgele (`ci.yml` `console-e2e`).
 
 ## 5. Sır sızıntısı olay müdahalesi
@@ -171,7 +177,7 @@ cihazlar yeni davet koduyla yeniden eşleşmek zorundadır (yaşlı kullanıcıl
 | `FIELD_ENC_KEYS` | DB erişimi de sızdı mı? Yeni anahtarla Faz 1–2 + acil yeniden şifreleme (`cli.js reencrypt`, §4.1 adım 4); eski anahtar imha. |
 | `DEVICE_TOKEN_SECRETS` / `DEVICE_TOKEN_SECRET` | §4.2 acil rotasyon (yalnız sızan `kid`); sahte sinyal analizi (`signal.signal`, beklenmeyen `SOS`). |
 | `TWILIO_*` | Token döndür; Twilio'da giden arama/SMS geçmişi; maliyet uyarısı. |
-| `ADMIN_TOKEN` | Üretimde kullanılamaz (T-081); geliştirme/staging dışı bir ortamda sızdıysa değeri boşalt, `audit.log` ve kural yükleme geçmişi. |
+| `ADMIN_TOKEN` | Geliştirme / test dışında kullanılamaz (T-081); başka bir ortamda sızdıysa değeri boşalt, `audit.log` ve kural yükleme geçmişi. |
 | DB parolası | Rol parolası değiştir, bağlantıları düşür (`pg_terminate_backend`), ağ erişimini doğrula. |
 
 ## 6. `health` şeması erişimi (T-081 (3))

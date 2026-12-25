@@ -89,24 +89,32 @@ describe('kural paketi ve bayrak (S6 giriş, S8.4)', () => {
   it('değer olayları: P3, cihaz sorusu yok; önce V-VITAL-ASK sesli ön eleme, sonra cihaz → telefon → 1. yakın', () => {
     for (const t of ['HEART_ANOMALY', 'SPO2_LOW'] as const) {
       const r = ruleFor(pack, t)!;
-      expect(r).toMatchObject({ priority: 3, operatorScript: 'O-SCRIPT-VITALS' });
+      expect(r).toMatchObject({
+        priority: 3,
+        operatorScript: { elder: 'O-SCRIPT-VITALS', contact: 'O-SCRIPT-VITALS-CONTACT' },
+      });
       expect(r.chain).toEqual(['CALL_WATCH', 'CALL_PHONE', 'CALL_CONTACT:1']);
       expect(r.devicePrompt).toBeUndefined();
       expect(r.autoVoiceScreening).toMatchObject({ enabled: true, phrase: 'V-VITAL-ASK', timeoutSec: 120 });
     }
   });
   it('aile "iyi" olmayan değer sonucunu görür (F-VITAL-RESULT); "iyi" sonuç ve kuyruk bildirimi yok', () => {
+    const closed = { to: 'CLOSED' as const, actorKind: 'OPERATOR' };
     const ev = (type: 'HEART_ANOMALY' | 'SPO2_LOW', outcome: string | null) => ({
       id: 'e',
       type,
       isTest: false,
       confirmedOutcome: outcome,
     });
-    expect(familyNoticeFor(ev('HEART_ANOMALY', 'UNREACHABLE'), { from: 'CONTACT_CHAIN', to: 'CLOSED' })).toBe(
+    expect(familyNoticeFor(ev('HEART_ANOMALY', 'UNREACHABLE'), { from: 'CONTACT_CHAIN', ...closed })).toBe(
       'F-VITAL-RESULT',
     );
-    expect(familyNoticeFor(ev('SPO2_LOW', 'EMERGENCY'), { from: 'DISPATCH', to: 'CLOSED' })).toBe('F-VITAL-RESULT');
-    expect(familyNoticeFor(ev('HEART_ANOMALY', 'OK'), { from: 'CONFIRMED_OK', to: 'CLOSED' })).toBeNull();
+    expect(familyNoticeFor(ev('SPO2_LOW', 'EMERGENCY'), { from: 'CONFIRMED_EMERGENCY', ...closed })).toBe(
+      'F-VITAL-RESULT',
+    );
+    // T-113: 112 süreci açıldıysa aile 112 bildirimlerini alır; "lütfen kendisini arayın" denmez.
+    expect(familyNoticeFor(ev('SPO2_LOW', 'EMERGENCY'), { from: 'DISPATCH', ...closed })).toBeNull();
+    expect(familyNoticeFor(ev('HEART_ANOMALY', 'OK'), { from: 'CONFIRMED_OK', ...closed })).toBeNull();
     expect(familyNoticeFor(ev('HEART_ANOMALY', null), { to: 'OPERATOR_QUEUE' })).toBeNull();
     expect(deliveryFor('F-VITAL-TREND')).toMatchObject({ urgency: 'INFO', smsFallbackSec: null });
   });
@@ -121,7 +129,7 @@ describe('kural paketi ve bayrak (S6 giriş, S8.4)', () => {
       /kalp krizi/i,
       /ritim bozukluğu/i,
       /oksijen düşüklüğünü/i,
-      /teşhis/i,
+      /teşhis(?! değildir)/i, // "Bu bir teşhis değildir." uyarısı serbest
     ];
     const hits = Object.entries(catalogs.tr as Record<string, { text: string }>)
       .filter(([, m]) => forbidden.some((re) => re.test(m.text)))

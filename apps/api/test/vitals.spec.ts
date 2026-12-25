@@ -122,7 +122,7 @@ const notices = async () =>
 const count = async (table: string) => (await h.rows<{ n: number }>(`SELECT count(*)::int AS n FROM ${table}`))[0]!.n;
 const closeAs = async (id: string, outcome: string) => {
   await events.claim(id, 'op-1');
-  await events.closeByOperator(id, 'op-1', outcome);
+  await events.closeByOperator(id, 'op-1', outcome, 'yakını doğruladı');
   await h.worker().drain();
 };
 
@@ -371,7 +371,7 @@ describe('kapanış / yanlış alarm aboneleri: yan şerit, hata yutulmaz (S6.4)
     await send('SOS', t(0));
     const [first] = await openEvents();
     await events.claim(first!.id, 'op-1');
-    await events.closeByOperator(first!.id, 'op-1', 'OK');
+    await events.closeByOperator(first!.id, 'op-1', 'OK', 'yakını doğruladı');
     vitals.onEventClosed = () => Promise.reject(new Error('değer yazımı bozuk'));
     vitals.onFalseAlarm = () => Promise.reject(new Error('değer yazımı bozuk'));
     await send('SOS', t(2)); // kapanış satırı ve yeni SOS aynı kişinin anahtarında, aynı turda

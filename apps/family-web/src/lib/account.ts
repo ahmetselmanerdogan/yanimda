@@ -7,15 +7,15 @@ import { errorCode } from './flow';
  */
 
 /**
- * İşlem hatası → katalog kodu. 401: erişim token'ı düştü (5 dk, yenileme yok) → yeniden giriş, genel hata değil
+ * İşlem hatası → katalog kodu. 401: oturum düştü (sessiz yenileme de olmadı, api.ts) → yeniden giriş, genel hata değil
  * (load / exportData ile aynı). Ağ ve ayrıştırma hataları genel hata.
  */
 export function accountError(
   e: unknown,
-  step: 'cancel' | 'checkout' | 'other',
+  step: 'cancel' | 'checkout' | 'verify' | 'other',
 ): { code: string; relogin: false } | { code: null; relogin: true } {
   if (e instanceof ApiError && e.status === 401) return { code: null, relogin: true };
-  return { code: e instanceof ApiError ? errorCode(e.status, step) : 'F-WEB-ERROR', relogin: false };
+  return { code: e instanceof ApiError ? errorCode(e.status, step, e.code) : 'F-WEB-ERROR', relogin: false };
 }
 
 /**

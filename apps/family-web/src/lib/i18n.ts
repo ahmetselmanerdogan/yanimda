@@ -18,3 +18,6 @@ export function t(code: string, vars: Record<string, string | number> = {}): str
 }
 
 export const has = (code: string) => code in messages;
+
+/** Hukuk onayı bekleyen metin işareti: sunucu da aynı işarete bakar, varken üretimde kayıt ve ödeme kapalıdır. */
+export const legalPending = (...codes: string[]) => codes.some((c) => t(c).includes('[YER TUTUCU]'));

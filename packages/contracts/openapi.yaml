@@ -24,7 +24,22 @@ paths:
       operationId: ready
       security: []
       responses:
-        '200': { description: '{ status: ok | degraded, db: ok, redis: ok | down }' }
+        '200':
+          description: |
+            Hizmet veriyor. T-102: LIVE_MODE=on iken `missing` canlı için eksik yapılandırmayı sayar ve boş değilse
+            status degraded olur; yanıt yine 200 (alarm yolu etkilenmez).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, db, redis]
+                properties:
+                  status: { type: string, enum: [ok, degraded] }
+                  db: { type: string, enum: [ok] }
+                  redis: { type: string, enum: [ok, down] }
+                  missing:
+                    type: array
+                    items: { type: string, enum: [cpaas, inboundNumber, webpush, legalTexts, supportPhone] }
         '503': { description: Veritabanına ulaşılamıyor (problem+json) }
   /signals:
     post:
@@ -40,8 +55,8 @@ paths:
               items: { $ref: '#/components/schemas/Signal' }
       description: |
         T-010 · D-01. Parti sırayla işlenir; her sinyal tek transaction'da signal.signal + event.outbox
-        (signal.received) olarak yazılır. idempotencyKey 24 saat tekildir (Redis; Redis yoksa veritabanı tekil
-        indeksi). 503 alan cihaz partiyi Retry-After sonrası aynen yeniden gönderir; önceden yazılanlar
+        (signal.received) olarak yazılır. idempotencyKey aynı cihaz (`deviceId`) için 24 saat tekildir (Redis; Redis
+        yoksa veritabanı); iki cihazın aynı anahtarı üretmesi birinin sinyalini tekrar saydırmaz. 503 alan cihaz partiyi Retry-After sonrası aynen yeniden gönderir; önceden yazılanlar
         `duplicates` sayılır.
         Sinyal başına kabul (D-01): şemaya uymayan, cihazın gönderemeyeceği veya token yetkisi dışındaki sinyal
         yalnız kendisi reddedilir ve 202 yanıtının `rejected` listesinde döner; partinin geri kalanı yazılır (SOS,
@@ -49,6 +64,10 @@ paths:
         biri yetki ise 403); Problem gövdesinde de `rejected` bulunur. Cihaz yalnız `rejected` içinde adı geçen
         sinyali kalıcı hata sayıp tampondan atar; açıklamasız 4xx'te alarm sinyalini (SOS, FALL, INACTIVITY,
         CANCEL, OK, CALLBACK_REQUEST) atmaz, geri çekilerek yeniden dener.
+        Yazım hatası da sinyal başınadır: şemaya uyduğu halde saklanamayan sinyal (ör. metinde NUL karakteri, olmayan
+        takvim anı) `SCHEMA_INVALID` ile reddedilir; olay açan sinyal (SOS, FALL, INACTIVITY, CALLBACK_REQUEST) bu
+        nedenle reddedilmez, bozuk parçası atılarak yazılır. Geçici hatada kalan sinyaller yine yazılır ve yanıt 503 olur.
+        BATTERY `value` 0–100 dışındaysa değer bilinmiyor sayılır (saklanmaz, bildirim üretmez); sinyal yazılır.
         T-015: her sinyal cihaz türünün adaptöründen geçer (deviceId → device.device.kind; kayıtsız → simülatör,
         üretimde kapalı). Cihazın gönderemeyeceği sinyal (ör. telefondan OFF_BODY) `UNSUPPORTED_SIGNAL` ile reddedilir.
         Sunucu sinyale `source: {kind, role}` ekler; istemci bu alanı gönderemez.
@@ -60,17 +79,28 @@ paths:
         ile iletebilir (saat `POST /devices/{id}/companions` ile kaydedilmiş olmalı; iptal edilmiş/kayıtsız/başka
         kişiye geçmiş saatin sinyali `DEVICE_NOT_BRIDGED`). Token'sız istek yalnız simülatör açıkken
         (SIMULATOR_ENABLED, geliştirme) kabul edilir; geçersiz/iptal edilmiş token her zaman 401.
+        T-103 (S-C-089): süresi en çok 90 gün önce dolmuş token'la (imza geçerli, cihaz etkin) yalnız alarm sinyalleri
+        (SOS, FALL, INACTIVITY, CANCEL, OK, CALLBACK_REQUEST) yazılır ve yanıt `X-Device-Token: refresh-required` taşır;
+        aynı partideki rutin sinyal `TOKEN_EXPIRED`. Yalnız rutin sinyal taşıyan parti 401 `P-ERR-TOKEN-EXPIRED` ve aynı
+        başlık: cihaz token'ını SİLMEZ, `POST /devices/{id}/token` ile yeniler ve partiyi aynen yeniden gönderir. 401
+        `P-ERR-TOKEN-INVALID` (kaldırılmış cihaz, geçersiz imza, 90 günü geçmiş) yeniden eşleştirme ister. Diğer cihaz
+        uçları da süresi dolmuş token'a aynı kodu ve başlığı döner.
         SIMULATOR_KNOWN_PERSONS_ONLY=true iken token'sız partide kayıtsız kişi (profile.protected_person'da yok)
         varsa parti 422 alır (varsayılan kapalı).
         T-092: telefon token'ı `POST /devices/bridged` ile bu telefona bağlanmış etkin BLE cihazların sinyallerini de
         cihazın kimliğiyle iletir; yalnız model profilindeki türler (diğerleri `UNSUPPORTED_SIGNAL`). SPO2 (value %)
         ve SKIN_TEMP_DEVIATION (value °C) yeni türlerdir; değer kuralları bayrakla kapalıyken (varsayılan) HEART_RATE,
-        STEPS, SPO2 ve SKIN_TEMP_DEVIATION yalnız kaydedilir.
+        STEPS, SPO2 ve SKIN_TEMP_DEVIATION olay açmaz; SPO2 ve SKIN_TEMP_DEVIATION'ın ölçüm değeri saklanmaz (T-103,
+        veri azaltma: yalnız sinyalin geldiği yazılır).
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '202':
           description: Kabul edildi (kalıcı yazıldı; olay işleme eşzamansız)
+          headers:
+            X-Device-Token:
+              schema: { type: string, enum: [refresh-required] }
+              description: T-103 token'ın süresi dolmuş (401 `P-ERR-TOKEN-EXPIRED` yanıtında da); cihaz `POST /devices/{id}/token` ile yenilemeli
           content:
             application/json:
               schema:
@@ -120,8 +150,10 @@ paths:
       description: |
         Sıklık DAILY / WEEKLY / BIWEEKLY (ISO hafta çift), gün 1–7, kişinin saat diliminde yerel saat, kanal
         CALL / NOTIFY / BOTH, tamamlanma penceresi 15–1440 dk. Zamanı gelince kişiye P-WELLNESS bildirimi ve/veya
-        operatör kuyruğunda P4 geri arama (kaynak `wellness:<id>`); olay kapanınca DONE_OK / DONE_HELP, ulaşılamadı veya
-        pencere doldu → MISSED + amire O-WELLNESS-MISSED.
+        operatör kuyruğunda P4 geri arama (kaynak `wellness:<id>`); olay kapanınca DONE_OK / DONE_HELP. Ulaşılamadıysa
+        ilk denemeden 30 dk ve 2 sa sonra, yalnız pencere içinde yeniden denenir. Ulaşılamadı (UNREACHABLE) ya da pencere
+        doldu (WINDOW) → MISSED + amire O-WELLNESS-MISSED + aileye F-WELLNESS-MISSED / F-WELLNESS-NOT-CALLED. Hastanede /
+        seyahatte modunda arama açılmaz (SKIPPED, ON_HOLD). Süren yeniden deneme plan değişince silinmez.
       operationId: setCheckPlan
       security: [{ operatorToken: [] }]
       parameters: [{ $ref: '#/components/parameters/PersonId' }]
@@ -282,7 +314,7 @@ paths:
   /push/web/subscriptions:
     post:
       summary: Bu cihazı amir uyarılarına abone et (PushSubscription JSON; endpoint https)
-      description: Amir uyarıları (O-LOCK-LOST, O-DISPATCH-NO-ARRIVAL, O-DISPATCH-OPEN, O-WELLNESS-MISSED) SUPERVISOR aboneliklerine gider; yükte kişi adı / numara yok. 404/410 dönen abonelik silinir.
+      description: Amir uyarıları (O-LOCK-LOST, O-DISPATCH-REMIND, O-DISPATCH-OPEN, O-WELLNESS-MISSED) SUPERVISOR aboneliklerine gider; yükte kişi adı / numara yok. 404/410 dönen abonelik silinir.
       operationId: webPushSubscribe
       security: [{ operatorToken: [] }]
       requestBody:
@@ -316,12 +348,16 @@ paths:
     get:
       summary: Operatör kuyruğu (öncelik → yaş, sayfalı). E-02, T-022
       description: |
+        P1'ler kendi aralarında 112 son sınırına kalan süreye göre sıralanır (T-104); `headOfQueue` olanlar önce (T-102:
+        otomatik aramada yardım istenen ya da acil teyidi verilip bırakılan olay).
         Bekleyen (OPERATOR_QUEUE) ve operatördeki (lockedBy dolu) açık olaylar. Canlı değişiklikler için WebSocket
         `/v1/ws/queue`: bağlanınca ilk mesaj `{"type":"auth","token":"<operatör erişim token'ı>"}` (5 sn içinde; token
         yenilenince tekrar). Sunucu `ready`, `snapshot` (tam liste), ardından `upsert {item}`, `remove {eventId}`,
         `alert {alert}` (amir uyarısı) gönderir. Amire (SUPERVISOR) ayrıca bağlanınca ve `SUPERVISOR_PUSH_MS` (5 sn)
         aralıkla `dashboard {dashboard}` (GET /supervisor/dashboard ile aynı gövde; T-074). Tüm personele bağlanınca
-        ve değişince `inbound {queued, oldestQueuedSec}` (kuyrukta bekleyen gelen SOS araması; ad/numara yok). Kapanış kodları: 4400 bozuk mesaj, 4401 kimlik yok/geçersiz/süresi
+        ve değişince `inbound {queued, oldestQueuedSec}` (kuyrukta bekleyen gelen SOS araması; ad/numara yok). Aynı
+        aralıkla kuyruk veritabanıyla eşitlenir: değiştiyse yeni `snapshot`, değişmediyse `tick {at}` (T-101; Redis
+        kesintisinde de ekran güncel kalır, 20 sn mesaj gelmezse konsol bağlantıyı kopmuş sayar). Kapanış kodları: 4400 bozuk mesaj, 4401 kimlik yok/geçersiz/süresi
         doldu, 4403 rol yetmiyor. Yeniden bağlanınca tam liste gelir.
       operationId: getQueue
       security: [{ operatorToken: [] }]
@@ -363,6 +399,37 @@ paths:
         '200': { description: Kuyrukta }
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /events/{id}/handover:
+    post:
+      summary: Operatör — kendi olayını devret ya da kuyruğa bırak. T-104
+      description: |
+        Yalnız olayın operatörü (değilse 409 O-ERR-NOT-YOURS). toOperatorId null: olay hemen kuyruğa döner; değilse
+        hedefe sesli teklif gider, ASSIGN_ACCEPT_SEC (20) içinde kabul edilmezse kuyruğa döner. Hedef müsait değilse 409
+        (O-ERR-OPERATOR-UNAVAILABLE), olay yerinde kalır. Not zorunludur, olay geçmişine yazılır. Teyitli olay
+        (CONFIRMED_*, DISPATCH) kuyruğa dönmez, durumu korunur: null ile sahipsiz bırakılır ve herkese O-LOCK-LOST
+        gider; hedefe teklif yazılamazsa 409 döner, olay devredende kalır. Audit `event.handover`.
+      operationId: handoverEvent
+      security: [{ operatorToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/EventId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [toOperatorId, note]
+              additionalProperties: false
+              properties:
+                toOperatorId: { type: [string, 'null'], minLength: 1, maxLength: 200 }
+                note: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '204': { description: Devredildi }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /events/{id}:
     get:
       summary: Olay + prosedür zinciri. E-03, T-021
@@ -395,9 +462,14 @@ paths:
     get:
       summary: 112 şablonu — olay ve kişi bilgisiyle doldurulmuş metin. E-06, T-024
       description: |
-        Yalnız olayı yürüten operatöre (aksi 409); erişim audit.log'a yazılır (içerik yazılmaz). Bilinmeyen alan
-        "bilinmiyor". Adres: kayıtlı adres + olay konumu (yoksa kayıtlı konum). Tıbbi alanlar ve kapı notu T-040
-        şifreli profilden bu istek anında çözülür (`health.medical_viewed`).
+        Yalnız olayı yürüten operatöre (aksi 409); erişim audit.log'a yazılır (içerik yazılmaz). Tıbbi alanlar ve kapı
+        notu T-040 şifreli profilden bu istek anında çözülür (`health.medical_viewed`).
+        T-105: metin `lines` satırlarıdır, 112'nin sorduğu sırayla: açılış ve il, yer, kişi, ne oldu, bilinç ve
+        solunum, sağlık, kapı notu. Bilinmeyen bilginin satırı yoktur ("bilinmiyor" okunmaz). Kişi evde değilse
+        (location.state AWAY) konum önce, "Kayıtlı ev adresi" ikinci. İsabetli ve uzak konum 10 dk'yı geçince
+        (UNKNOWN) de önce okunur, ama "evinde değil" yerine "bilinen son konumu" denir. Kaba ya da eve yakın konumda ev
+        adresi önce, bilinen son konum da okunur. `fields` eski alanlarda "bilinmiyor" ile dolar.
+        Gösterilen yer 112 adımında saklanır; 112 süreci açılınca `spokenPlace` budur ("Okundu"dan sonra değişmez).
       operationId: getDispatchScript
       security: [{ operatorToken: [] }]
       parameters:
@@ -410,7 +482,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [kind, code, fields, text]
+                required: [kind, code, fields, lines, text]
                 properties:
                   kind: { enum: [dispatch112] }
                   code: { type: string, description: Katalog kodu (O-SCRIPT-112) }
@@ -425,7 +497,23 @@ paths:
                       medications: { type: string }
                       allergies: { type: string }
                       doorNote: { type: string }
-                  text: { type: string }
+                      city: { type: [string, 'null'] }
+                      location: { type: [string, 'null'], description: 'Olay konumu "enlem, boylam"' }
+                      homeAddress: { type: [string, 'null'] }
+                      away: { type: boolean }
+                      locationAgeMin: { type: [integer, 'null'] }
+                      accuracyM: { type: [integer, 'null'] }
+                      conscious: { enum: [YES, NO, UNKNOWN] }
+                      breathing: { enum: [YES, NO, UNKNOWN] }
+                  lines:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, text]
+                      properties:
+                        key: { type: string, description: Katalog kodu (O-112-*) }
+                        text: { type: string }
+                  text: { type: string, description: Satırların tek metin hali }
         '400': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
   /events/dispatches:
@@ -436,7 +524,7 @@ paths:
       parameters: [{ name: open, in: query, schema: { type: string, enum: ['1', 'true'] } }]
       responses:
         '200':
-          description: Süreçler (zaman çizelgesiz)
+          description: Süreçler (zaman çizelgesi ve spokenPlace yok)
           content:
             { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DispatchView' } } } }
         '401': { $ref: '#/components/responses/Problem' }
@@ -457,10 +545,16 @@ paths:
       summary: 112 aşaması / vaka no / tahmini varış / hastane / not (olay kapalıyken de)
       description: |
         Olay DISPATCH'e geçince süreç NOTIFIED açılır. Aşama yalnız ileri gider (NOTIFIED → ACCEPTED → EN_ROUTE →
-        ON_SCENE → TRANSPORTING → AT_HOSPITAL → COMPLETED; CANCELLED her an); atlanan ara aşamalar aynı zamanı alır.
-        Ekip olay yerinde → aileye F-112-ON-SCENE; nakil/hastanede → F-112-HOSPITAL. Ekip DISPATCH_ARRIVAL_SLA_MIN
-        (15) içinde ulaşmazsa amire O-DISPATCH-NO-ARRIVAL, ulaştıktan sonra süreç açık kaldıkça O-DISPATCH-OPEN
-        (DISPATCH_OPEN_REMIND_MIN, 60). Kapanmış süreç 409, geri aşama 409.
+        ON_SCENE → TRANSPORTING → AT_HOSPITAL → COMPLETED; CANCELLED her an). T-105: operatörden beklenen aşamalar
+        NOTIFIED, ON_SCENE, AT_HOSPITAL, COMPLETED; diğerleri isteğe bağlı. Atlanan ON_SCENE aynı zamanı alır,
+        atlanan isteğe bağlı aşamaya zaman yazılmaz.
+        Aile: yola çıktı F-112-EN-ROUTE, olay yerinde F-112-ON-SCENE, nakil / hastanede F-112-TRANSPORT /
+        F-112-HOSPITAL (hastane adı bilinmiyorsa -UNNAMED metni; ad sonradan girilirse adlı bildirim de gider), iptal
+        F-112-CANCELED. T-113: iptalde amire O-DISPATCH-CANCELED; AT_HOSPITAL'da "Hastanede" modu önerilir
+        (F-112-HOSPITAL-MODE, `hospitalModeSuggestion`), kendiliğinden açılmaz. Ekip DISPATCH_ARRIVAL_SLA_MIN (15) içinde
+        ulaşmazsa amire en çok iki O-DISPATCH-REMIND, sonra kalıcı O-DISPATCH-ESCALATE (DISPATCH_ESCALATE_REPEAT_MIN, 30
+        aralıkla; varışta ve süreç kapanınca çözülür); ulaştıktan sonra süreç açık
+        kaldıkça O-DISPATCH-OPEN (DISPATCH_OPEN_REMIND_MIN, 60). Kapanmış süreç 409, geri aşama 409.
         Yetki: SUPERVISOR/ADMIN her süreci; OPERATOR yalnız olayı yürüttüğü (olayın operatörü) süreci — olay
         kapandıktan sonra da. Başka operatör 403 (`code: O-DISPATCH-NOT-OWNER`); süreç yoksa önce 404.
       operationId: updateDispatch
@@ -495,6 +589,86 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /events/manual:
+    post:
+      summary: Operatör, telefonda konuştuğu kişi için olayı elle açar. T-102
+      description: |
+        P1 olay açılır ve çağıran operatöre atanır (audit `event.manual_created`). Kişinin açık olayı varsa yenisi
+        açılmaz, alarm ona eklenir ve o olayın kimliği döner; olayı başka operatör yürütüyorsa elinden alınmaz (konsolu
+        yeni alarmla uyarılır). Operatörün süren eşleşmemiş gelen araması bu olaya bağlanır.
+      operationId: createManualEvent
+      security: [{ operatorToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [personId, type, reason]
+              properties:
+                personId: { type: string, format: uuid }
+                type: { type: string, enum: [SOS, FALL] }
+                reason: { type: string, minLength: 1, maxLength: 500, description: En az 5 karakter }
+      responses:
+        '201':
+          description: Açılan (ya da alarmın eklendiği) olay
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [eventId]
+                properties: { eventId: { type: string, format: uuid } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+  /operator/persons/search:
+    post:
+      summary: Kişi arama (arayanı eşleşmeyen gelen arama için). T-102
+      description: |
+        `q` telefonun son 4 hanesi (ya da tam numara) veya adın bir kelimesinin ilk 3+ harfi; Türkçe harf farkı gözetilmez.
+        En çok 5 sonuç; numara maskeli. Gövdede gelir ki ad ve numara erişim günlüğüne düşmesin. `inboundId` operatörün
+        süren gelen araması (ya da geri araması) değilse `reason` zorunlu (400 O-ERR-SEARCH-REASON). Audit
+        `profile.search`; `q` yazılmaz. `q` verilmez ve `inboundId` operatörün süren aramasıysa arayan numaranın kayıtlı
+        olduğu kişiler döner (aynı numara birden çok kişide); aday yoksa 400 O-ERR-SEARCH-QUERY.
+      operationId: searchPersons
+      security: [{ operatorToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                q: { type: string, minLength: 1, maxLength: 100 }
+                inboundId: { type: string, format: uuid }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: Sonuçlar (ada göre)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 5
+                    items:
+                      type: object
+                      required: [personId, name, district, phoneMasked]
+                      properties:
+                        personId: { type: string, format: uuid }
+                        name: { type: string }
+                        district: { type: [string, 'null'] }
+                        phoneMasked: { type: [string, 'null'], example: '*** *** ** 67' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /events/{id}/claim:
     post:
       summary: Olayı üstlen; zincir oluşur, operatör kilidi başlar (300 sn). E-02, D-04, T-021
@@ -503,6 +677,8 @@ paths:
         bırakmışsa başka operatör devralır: durum değişmez, kilit yeni operatörde başlar, audit `event.taken_over` ve
         `event.updated {reason: TAKEN_OVER}`. Olay alarm olmayan türden alarma yükseltildiyse (TEST'e SOS gibi) zincir
         bu çağrıda yeniden planlanır: bekleyen adımlar `SKIPPED (upgraded)`, yeni türün adımları (112 dahil) eklenir.
+        Otomatik atama teklifi süresinde kabul edilmemişse ya da aynı operatör önceki teklifi kaçırdığı için
+        yinelenmişse de başka operatör devralır (teklif SUPERSEDED); ilk teklifin süresi içinde 409.
         Kilidi taze başka operatördeyse veya olay kuyrukta değilse 409.
       operationId: claimEvent
       security: [{ operatorToken: [] }]
@@ -531,7 +707,10 @@ paths:
         Arama başlangıcı yazılır. Telefoni açıksa ve adımın numarası kayıtlıysa CPaaS araması başlar (operatör ucu →
         aranan; iki kanallı kayıt, arananın duyduğu kayıt anonsu). Operatör ucu yazılım telefonu açıksa
         `client:<sub>` (konsol, T-051), değilse masa hattı (CPAAS_AGENT_NUMBER). 112 adımı masa hattından elle (T-052). Süren aramada
-        tekrar çağrı yeni arama açmaz. Durum `calls[]`'ta; son durumda `suggestedResult` operatöre önerilir.
+        tekrar çağrı yeni arama açmaz; operatörün başka bir adımda süren araması varsa 409 (O-ERR-CALL-IN-PROGRESS).
+        Süren sayılmaz: adımına sonuç yazılmış, olayı kapanmış ya da başka operatöre geçmiş, 15 dk'dan eski arama
+        (sağlayıcının bitiş bildirimi kaybolabilir).
+        Durum `calls[]`'ta; son durumda `suggestedResult` operatöre önerilir.
       operationId: callStep
       security: [{ operatorToken: [] }]
       parameters: [{ $ref: '#/components/parameters/EventId' }, { $ref: '#/components/parameters/StepN' }]
@@ -559,10 +738,16 @@ paths:
         → "cevap yok" değil olası acil durum (event.updated reason POSSIBLE_EMERGENCY; işitme/konuşma güçlüğünde
         yalnız ulaşılamadı). OFFLINE_SKIPPED yalnız sistemce yazılır (400). Her sonuçtan sonra (ve üstlenmede) sıradaki
         adım uygulanamıyorsa sistem atlar: çevrimdışı cihaz (adımın sesli cihazlarından hiçbiri kapsama kuralına göre
-        çevrimiçi değil — A sınıfı 15 dk, B 30 dk, köprülüde köprü de; GET /devices `online` → OFFLINE_SKIPPED,
-        reason O-RES-SKIPPED_OFFLINE), işitme/konuşma güçlüğünde ilk cihaz denemesinden sonraki cihaz adımları
-        (O-SKIP-IMPAIRED), evden 200 m'den uzakta komşu/anahtar sahibi (O-SKIP-AWAY), anahtar sahibi yok
-        (O-SKIP-NO-KEY-HOLDER). Sistem 112'yi, komşuyu, anahtar sahibini aramaz; P1'i kapatmaz.
+        çevrimiçi değil — A sınıfı 15 dk, B 30 dk, köprülüde köprü de; P1'de ancak 45 dk'dır görülmediyse →
+        OFFLINE_SKIPPED, reason O-RES-SKIPPED_OFFLINE), işitme/konuşma güçlüğünde ilk cihaz denemesinden sonraki cihaz
+        adımları (O-SKIP-IMPAIRED), kişi evden uzaktaysa komşu/anahtar sahibi (location.state AWAY; O-SKIP-AWAY),
+        anahtar sahibi yok (O-SKIP-NO-KEY-HOLDER), P2 ve altında anahtar sahibi saat dışında (O-SKIP-OUT-OF-HOURS;
+        P1'de ve 112 sonrasında saate bakılmaz). Sistem 112'yi, komşuyu, anahtar sahibini aramaz; P1'i kapatmaz.
+        T-105: CONTACT / KEY_HOLDER / NEIGHBOR adımında OK yalnız withPerson = true ise CONFIRMED_OK yapar; değilse
+        adım reason O-STEP-OK-NOT-WITH ile kapanır ve zincir sürer (CHAIN_REQUIRE_WITH_PERSON=off iken alanı hiç
+        göndermeyen eski konsolun OK'u sayılır; false yine sayılmaz).
+        T-113: gerçek olayda WRONG_NUMBER → hesap sahibine F-NUMBER-WRONG-* (olay + rehber kaydı başına bir; numara
+        yazılmaz) ve olay kapanınca kişiye P4 CALLBACK. triage dört sorunun cevabıdır (112 betiğine girer).
       operationId: stepResult
       security: [{ operatorToken: [] }]
       parameters: [{ $ref: '#/components/parameters/EventId' }, { $ref: '#/components/parameters/StepN' }]
@@ -578,17 +763,26 @@ paths:
                 assessment: { enum: [OK, EMERGENCY], description: Yalnız REACHED ile }
                 note: { type: string, maxLength: 2000 }
                 reason: { type: string, maxLength: 500, description: SKIPPED için zorunlu }
+                withPerson:
+                  { type: boolean, description: 'Yakın, komşu ya da anahtar sahibi kişinin yanında (OK teyidi için)' }
+                triage: { $ref: '#/components/schemas/StepTriage' }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '200': { $ref: '#/components/responses/EventWithChain' }
         '400': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
-  /events/{id}/escalate-112:
+  /events/{id}/chain/steps/{n}/reopen:
     post:
-      summary: Doğrudan 112 (Ctrl+1). Gerekçe zorunlu; kalan adımlar SKIPPED(reason=escalate). E-06, T-021
-      operationId: escalate112
+      summary: Atlanmış ya da meşgul çıkmış adımı geri aç (ör. saat dışı anahtar sahibi). T-105, T-113
+      description: |
+        Yalnız olayı yürüten operatör; gerekçe zorunlu, denetlenir. Açılan adımlar: SKIPPED, OFFLINE_SKIPPED ve
+        (T-113) BUSY çıkan yakın / komşu / anahtar sahibi. Başka sonuçta ya da yükseltilen olayın eski planında
+        (reason upgraded) O-ERR-STEP-NOT-SKIPPED; 112 adımı bekliyorsa ya da olay teyit edildiyse / kapandıysa 409.
+        Aranmış ama sonucu yazılmamış adım varken 409 (O-ERR-CALL-IN-PROGRESS). 112 arandıktan sonra (DISPATCH) yakın adımları açılabilir;
+        sonucu 112 sürecini değiştirmez. Geri açılan adım sistemce yeniden atlanmaz.
+      operationId: reopenStep
       security: [{ operatorToken: [] }]
-      parameters: [{ $ref: '#/components/parameters/EventId' }]
+      parameters: [{ $ref: '#/components/parameters/EventId' }, { $ref: '#/components/parameters/StepN' }]
       requestBody:
         required: true
         content:
@@ -597,6 +791,63 @@ paths:
               type: object
               required: [reason]
               properties: { reason: { type: string, minLength: 1, maxLength: 500 } }
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '200': { $ref: '#/components/responses/EventWithChain' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /events/{id}/chain/steps/{n}/reveal-number:
+    post:
+      summary: Adımda aranacak numarayı göster (arama sistemi çalışmıyor, 112 soruyor). T-105
+      description: |
+        Yalnız olayı yürüten operatör (aksi 409). 112 adımında kişinin kendi numarası döner. Denetim kaydı
+        `contact.number_revealed` (adım, gerekçe kodu; numara ve not yazılmaz). Numara 60 sn sonra gizlenir. Kayıtlı
+        numara yoksa 409 O-ERR-NUMBER-NOT-SET.
+      operationId: revealStepNumber
+      security: [{ operatorToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/EventId' }, { $ref: '#/components/parameters/StepN' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { enum: [CPAAS_DOWN, ASKED_BY_112, CALL_FAILED, OTHER] }
+                note: { type: string, maxLength: 500 }
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '200':
+          description: Numara (saklanmaz, Cache-Control no-store)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [number, expiresInSec]
+                properties: { number: { type: string }, expiresInSec: { type: integer } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /events/{id}/escalate-112:
+    post:
+      summary: Doğrudan 112 (Ctrl+1). Kalan adımlar SKIPPED(reason=escalate). E-06, T-021
+      description: |
+        T-105: gerekçe isteğe bağlı; UNREACHABLE, EMERGENCY_CONFIRMED ya da CONTACT_REQUESTED ise 112 sürecine
+        (dispatch.reason) yazılır, serbest metin de kabul edilir. "Kişi iyi" teyidinden sonra (CONFIRMED_OK) da çalışır:
+        olay CONFIRMED_EMERGENCY olur; bu durumda gerekçe zorunludur (yoksa 400).
+      operationId: escalate112
+      security: [{ operatorToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/EventId' }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  maxLength: 500
+                  description: UNREACHABLE | EMERGENCY_CONFIRMED | CONTACT_REQUESTED ya da serbest metin
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '200': { $ref: '#/components/responses/EventWithChain' }
@@ -617,7 +868,13 @@ paths:
               required: [outcome]
               properties:
                 outcome: { enum: [OK, EMERGENCY, FALSE_ALARM, TEST, UNREACHABLE] }
-                note: { type: string, maxLength: 2000 }
+                note:
+                  type: string
+                  maxLength: 2000
+                  description: |
+                    T-102: gerçek P1/P2 olay kişinin kendisiyle konuşulmadan OK / FALSE_ALARM ile kapanıyorsa zorunlu
+                    gerekçe (yoksa 400 O-ERR-CLOSE-REASON); amire O-CLOSE-UNVERIFIED düşer. Test olmayan olay TEST
+                    sonucuyla kapanmaz (400 O-ERR-CLOSE-NOT-TEST).
                 followUpAfterHours:
                   type: integer
                   minimum: 1
@@ -629,8 +886,27 @@ paths:
                     Acil teyitli ama zincirde 112 adımı ulaşılmamışsa: 112 zincir dışında (masa hattı vb.) arandı mı.
                     true → DISPATCH ve 112 süreci açılır; false / yok → doğrudan CLOSED, audit event.closed_without_112,
                     amire O-CLOSE-NO-112 (sahte 112 süreci ve aileye "ambulans yolda" gitmez).
-                    Gerçek SOS / FALL UNREACHABLE ile kapanırken de sorulur: true → CONFIRMED_EMERGENCY → DISPATCH
-                    (sonuç UNREACHABLE kalır); false → CLOSED + audit + amire O-CLOSE-UNREACHABLE-NO-112.
+                    Test olmayan P1/P2 olay (türü ne olursa olsun; INACTIVITY ve yardım istenen her olay) UNREACHABLE ile
+                    kapanırken de sorulur: true → her türde CONFIRMED_EMERGENCY → DISPATCH (sonuç UNREACHABLE kalır); false → CLOSED
+                    + audit + amire O-CLOSE-UNREACHABLE-NO-112.
+                seenSources:
+                  type: integer
+                  minimum: 0
+                  description: |
+                    Konsolun kapatırken gösterdiği `event.sourceSignalIds` uzunluğu. Sonrasında olaya alarm eklendiyse olay
+                    kapanmaz: 409 O-ERR-NEW-ALARM-SINCE (konsol olayı yenileyip yeni alarmı gösterir). Alan yoksa
+                    denetlenmez.
+                familySummary:
+                  description: |
+                    T-105 aileye bırakılan özet (olay ekranında). Olayda olanla uyuşmazsa 400 (O-ERR-SUMMARY-MISMATCH):
+                    F-SUM-OK kişi REACHED + OK ya da yakını withPerson = true ile OK dediyse (EMERGENCY / UNREACHABLE
+                    sonucuyla olmaz); F-SUM-112 olay DISPATCH'ten geçtiyse ya da EMERGENCY / UNREACHABLE sonucuyla
+                    notified112 = true ise; F-SUM-FALSE yalnız FALSE_ALARM, F-SUM-UNREACHABLE yalnız UNREACHABLE sonucuyla.
+                  type: [object, 'null']
+                  required: [code]
+                  properties:
+                    code: { enum: [F-SUM-OK, F-SUM-112, F-SUM-FALSE, F-SUM-UNREACHABLE] }
+                    note: { type: [string, 'null'], maxLength: 200 }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '204': { description: Closed }
@@ -641,7 +917,8 @@ paths:
       summary: CPaaS geri çağrıları (Twilio uyumlu). E-05, T-050
       description: |
         Herkese açık; yalnız imzalı istek (X-Twilio-Signature: base64(HMAC-SHA1(token, CPAAS_WEBHOOK_BASE + yol +
-        sıralı parametreler))). Bozuk imza 403. kind: status (aranan bacak), dial (bağlantı sonucu; görüşme konferansa
+        sıralı parametreler))). Bozuk imza 403. Bütün imzalı webhook'larda hız sınırı (429) yalnız reddedilen istekleri
+        sayar; doğru imzalı bildirim sınıra takılmaz. kind: status (aranan bacak), dial (bağlantı sonucu; görüşme konferansa
         taşındıysa operatörü odaya alan TwiML), agent (operatör bacağı), recording (kayıt hazır → S3, sağlayıcıdan
         silinir; konferans kaydı ayrı nesne), announce (arananın duyduğu kayıt anonsu), party (konferansa eklenen yakın,
         T-051).
@@ -675,7 +952,15 @@ paths:
         varsa `<Leave/>`), leave (kuyruktan çıkış: leave → yeniden yönlendir, hangup → vazgeçti), recording (kayıt →
         S3 `recordings/<ülke>/<olay|inbound>/…`, sağlayıcıdan silinir). Sıra: arayanın açık olayını yürüten operatör
         (bağlıysa), sonra bağlı ve AVAILABLE operatörler (açık olayı olmayan, en uzun boşta kalan önce); kimse yoksa
-        `<Enqueue>`. Arayan numara saklanmaz.
+        `<Enqueue>`.
+        T-102: arayan kişinin kendisiyse (rehber ELDER / WATCH ya da saatin numarası) ve olayını yürüten yoksa arama SOS
+        olayı açar; hat düşse de olay kuyruktadır. Yakını, komşusu, anahtar sahibi arıyorsa arama kişinin açık olayına
+        bağlanır, yoksa olay açılmaz. Numara birden çok korunan kişinin kendi numarasıysa (ortak ev hattı) olay
+        kendiliğinden açılmaz: `<Client>` parametresi `candidates` aday sayısını verir, operatör adayları
+        `POST /v1/operator/persons/search {inboundId}` ile görür ve `POST /v1/events/manual` ile seçer; bağlanamadan
+        kapanırsa amire O-INBOUND-AMBIGUOUS-LOST düşer. Açan operatör olayı üstlenir. Arama başından beri (çaldırma dahil)
+        60 sn geçince V-INBOUND-112 okunur ve amire O-INBOUND-WAITING düşer. Olaya bağlanamayan arayanın numarası yalnız geri arama için şifreli ve en çok
+        24 saat tutulur. cb-… geri aramanın (`POST /v1/telephony/inbound/{id}/callback`) geri çağrılarıdır.
       operationId: cpaasInboundWebhook
       security: []
       parameters:
@@ -683,7 +968,24 @@ paths:
             name: kind,
             in: path,
             required: true,
-            schema: { enum: [call, status, dial, agent, wait, leave, recording] },
+            schema:
+              {
+                enum:
+                  [
+                    call,
+                    status,
+                    dial,
+                    agent,
+                    wait,
+                    leave,
+                    recording,
+                    cb-status,
+                    cb-dial,
+                    cb-agent,
+                    cb-announce,
+                    cb-recording,
+                  ],
+              },
           }
         - { name: call, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: X-Twilio-Signature, in: header, required: true, schema: { type: string } }
@@ -722,6 +1024,71 @@ paths:
                   emergencyNumber: { type: string, example: '112' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /telephony/inbound/missed:
+    get:
+      summary: Bağlanamadan kapanan, geri aranabilir gelen aramalar (en yeni önce). T-102
+      description: |
+        Kişiyle eşleşmeyen ya da açık olayı olmayan yakın araması. Numara yanıtta yoktur; 24 saat sonra silinir ve arama
+        listeden düşer. Kişinin kendi aramaları burada değildir: onlar olay açar.
+      operationId: listMissedInbound
+      security: [{ operatorToken: [] }]
+      responses:
+        '200':
+          description: En çok 50
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, at, waitedSec]
+                      properties:
+                        id: { type: string, format: uuid }
+                        at: { type: string, format: date-time }
+                        waitedSec: { type: integer, minimum: 0 }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /telephony/inbound/{id}/callback:
+    post:
+      summary: Cevapsız gelen aramayı geri ara. T-102
+      description: |
+        Önce operatörün ucu, sonra arayan aranır; numara operatöre gösterilmez. Görüşme gerçekleşince numara silinir.
+        409: operatörün ya da bu kaydın süren araması var (O-ERR-CALL-IN-PROGRESS) veya numaranın süresi dolmuş
+        (O-ERR-CALLBACK-EXPIRED). 503: telefoni kapalı ya da sağlayıcı aramayı kabul etmedi.
+      operationId: callbackInbound
+      security: [{ operatorToken: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        '202': { description: Arama başlatıldı }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /operators/available:
+    get:
+      summary: Devir hedefi olabilecek operatörler. T-104
+      description: |
+        Müsait, konsolu bağlı (90 sn) ve bekleyen teklifi olmayan operatörler; isteyen hariç, elinde en az olay olan
+        önce. `POST /v1/events/{id}/handover` ile aynı koşul: listedeki hedef o arada değişmediyse 409 dönmez.
+      operationId: availableOperators
+      security: [{ operatorToken: [] }]
+      responses:
+        '200':
+          description: Operatörler (boş olabilir)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AvailableOperator' } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /operators/me:
     get:
       summary: Operatörün kendi durumu. E-05, T-051 kalan
@@ -734,11 +1101,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [subject, status, statusAt]
+                required: [subject, status, statusAt, notResponding]
                 properties:
                   subject: { type: string }
                   status: { enum: [AVAILABLE, BREAK, OFFLINE] }
                   statusAt: { type: [string, 'null'], format: date-time }
+                  notResponding: { $ref: '#/components/schemas/NotResponding' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
   /operators/me/status:
@@ -748,6 +1116,9 @@ paths:
         Gelen SOS aramaları yalnız bağlı (WS, 90 sn) ve AVAILABLE operatörlere çalar (olayı yürüten operatör hariç:
         kendi olayının kişisi ararsa molada da çalar). OFFLINE amir işidir (`PUT /v1/supervisor/operators/{sub}/status`),
         burada 400.
+        T-102: BREAK iki durumda 409 döner. Başka bağlı, AVAILABLE ve tekliflere yanıt veren operatör yoksa
+        O-ERR-LAST-OPERATOR (amir kendi ucundan yine de değiştirebilir); operatörün elinde gerçek açık P1/P2 olay varsa
+        O-ERR-OPEN-URGENT (amirin ucundaki kod ve kuralla aynı). `reason` yalnız denetim kaydına yazılır.
       operationId: setMyOperatorStatus
       security: [{ operatorToken: [] }]
       requestBody:
@@ -757,7 +1128,9 @@ paths:
             schema:
               type: object
               required: [status]
-              properties: { status: { enum: [AVAILABLE, BREAK] } }
+              properties:
+                status: { enum: [AVAILABLE, BREAK] }
+                reason: { enum: [MEAL, TRAINING, TECH], description: Mola nedeni (isteğe bağlı) }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '200':
@@ -766,6 +1139,7 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [subject, status, statusAt, statusBy]
                 properties:
                   subject: { type: string }
                   status: { enum: [AVAILABLE, BREAK] }
@@ -774,6 +1148,7 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /webhooks/screening/{kind}:
     post:
       summary: Otomatik sesli ön eleme geri çağrıları (Twilio uyumlu). D-12, T-072
@@ -940,6 +1315,10 @@ paths:
       description: |
         Aile (FAMILY) oluşturursa sahibi (OWNER) olur; deneme aboneliği açılır. Adres GOOGLE_GEOCODING_KEY varsa
         konumlanır (lat/lng verilirse o kullanılır). Kapı notu AES-256-GCM ile şifreli saklanır.
+        T-107: aile `consents` göndermek zorunda (güncel aydınlatma sürümü, açık rıza; 400). Hesap başına bir deneme:
+        ikinci kişi 7 günlük ödeme bekleme süresiyle başlar. En çok `MAX_PERSONS_PER_OWNER` kişi (409
+        F-ERR-PERSON-LIMIT); hizmet verilmeyen il 409 F-ERR-PROVINCE-OFF; üretimde metin ya da fiyat taslaksa 503
+        F-ERR-SIGNUP-OFF.
       operationId: createProtectedPerson
       security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
       requestBody:
@@ -963,6 +1342,8 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
     get:
       summary: Kişiler — aile yalnız kendi kişilerini, yönetici hepsini görür. C-02, T-040
       operationId: listProtectedPersons
@@ -1011,9 +1392,10 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /protected-persons/{id}/medical:
     put:
-      summary: Tıbbi özet (şifreli). Rıza zamanı zorunlu. C-03, T-040
+      summary: Tıbbi özet (şifreli). Rıza anını sunucu yazar. C-03, T-040
       description: |
         Tek şifreli kayıt olarak saklanır (AES-256-GCM, FIELD_ENC_KEYS). İçerik aileye de geri okunmaz (yalnız
         var/yok ve rıza zamanı); olay anında olayı yürüten operatöre çözülür. audit.log'a içerik yazılmaz.
@@ -1029,14 +1411,17 @@ paths:
               allOf:
                 - { $ref: '#/components/schemas/Medical' }
                 - type: object
-                  required: [consentAt]
                   properties:
                     consentAt:
-                      {
-                        type: string,
-                        format: date-time,
-                        description: Kişinin/vasinin rıza verdiği an (gelecekte olamaz),
-                      }
+                      deprecated: true
+                      description: Yok sayılır (T-107); rıza anı sunucunun saatidir. Eski uygulamalar için kabul edilir.
+                    consents:
+                      type: object
+                      required: [kvkkNoticeVersion]
+                      description: |
+                        Ailenin bu ekranda gördüğü açık rıza metninin sürümü (T-107). Gönderilmezse kayıt yapılır ama rıza
+                        kaydı yazılmaz; güncel sürüm değilse 400 F-ERR-KVKK-VERSION. Yönetici çağrısında yok sayılır.
+                      properties: { kvkkNoticeVersion: { type: string } }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '200':
@@ -1066,8 +1451,8 @@ paths:
       summary: Test çağrısı — TEST olayı (P4, 112'siz, kurulum metni). C-05, T-063
       description: |
         Aile (kendi kişisi) veya yönetici. `Idempotency-Key` aynı isteği aynı olaya bağlar. Açık olay varsa 409; son
-        10 dakikada test yapıldıysa 429. Aileye yalnız test bildirimleri gider (F-TEST-QUEUED, F-TEST-DONE); test
-        olayı metriklere girmez.
+        10 dakikada test yapıldıysa 429. Aileye yalnız test bildirimleri gider (F-TEST-QUEUED; kapanınca
+        F-TEST-DONE, sonuçsuzsa F-TEST-FAILED); test olayı metriklere girmez.
       operationId: requestTestSos
       security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
       parameters:
@@ -1126,6 +1511,8 @@ paths:
     put:
       summary: Zincirin arayacağı numaraları değiştir (yalnız OWNER veya ADMIN; MEMBER 403). C-03, T-040 (T-050)
       description: |
+        Eski uygulama yolu; yenisi tek tek uçlar (POST / PATCH / DELETE, T-107). Boş liste 400 F-ERR-CONTACTS-EMPTY.
+        SMS'teki bağlantıyla listeden çıkmış kişi (`active: false`) bu yolla etkinleşmez.
         Liste bütün olarak değişir. CONTACT sıralı 1–5 (öncelik verilmezse liste sırası); ELDER, WATCH, NEIGHBOR en
         çok birer. Aile yalnız kendi kişisine; yönetici simülatör kimliklerine de yazabilir. Numaralar yalnız arama
         anında okunur; log, audit ve arama kaydına yazılmaz.
@@ -1180,6 +1567,140 @@ paths:
               { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ContactView' } } } },
           }
         '404': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Aranacak kişi ekle (yalnız OWNER veya ADMIN). C-03, T-107
+      description: |
+        Kişi yakınların sonuna eklenir. Yeni numaraya bir kez bilgi SMS'i gider (S-CONTACT-ADDED, "Beni çıkar"
+        bağlantısı; `CONTACT_NOTICE`, üretimde varsayılan kapalı). 409: F-ERR-CONTACT-EXISTS | F-ERR-CONTACT-OPTED-OUT.
+      operationId: addContact
+      security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/ContactInput' }
+                - { type: object, required: [name, phone] }
+      responses:
+        '201':
+          {
+            description: Eklendi,
+            content: { application/json: { schema: { $ref: '#/components/schemas/ContactView' } } },
+          }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+  /protected-persons/{id}/contacts/order:
+    put:
+      summary: Yakınların arama sırası (yalnız OWNER veya ADMIN). C-03, T-107
+      operationId: orderContacts
+      security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  maxItems: 5
+                  items: { type: string, format: uuid }
+                  description: Etkin CONTACT kayıtlarının tamamı, birer kez (400 F-ERR-CONTACT-ORDER)
+      responses:
+        '200':
+          description: Yeni liste
+          content:
+            { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ContactView' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+  /protected-persons/{id}/contacts/{contactId}:
+    patch:
+      summary: Aranacak kişiyi düzelt; `phone` verilmezse eski numara kalır (yalnız OWNER veya ADMIN). C-03, T-107
+      operationId: patchContact
+      security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: contactId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ContactInput' } } }
+      responses:
+        '200':
+          { description: Kişi, content: { application/json: { schema: { $ref: '#/components/schemas/ContactView' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+    delete:
+      summary: Aranacak kişiyi sil (yalnız OWNER veya ADMIN). Son yakın silinemez (400). C-03, T-107
+      operationId: deleteContact
+      security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: contactId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Silindi }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /public/contacts/opt-out:
+    post:
+      summary: Aranacak kişi listeden kendisi çıkar (SMS'teki bağlantı, girişsiz). T-107
+      description: |
+        `code` imzalı ve tek kullanımlık. Kayıt silinmez, `active: false` olur ve kişi aranmaz; hesap sahibine
+        F-CONTACT-OPTOUT. 400 F-ERR-OPTOUT-INVALID, 410 F-ERR-OPTOUT-USED.
+      operationId: contactOptOut
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code], properties: { code: { type: string, maxLength: 100 } } }
+      responses:
+        '200':
+          description: Çıkarıldı
+          content:
+            application/json:
+              schema: { type: object, required: [optedOut], properties: { optedOut: { const: true } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /public/support:
+    get:
+      summary: Destek, arayan numara, satıcı ve KVKK başvuru bilgisi (girişsiz). T-107
+      operationId: getSupport
+      security: []
+      responses:
+        '200':
+          description: Tanımsız alan null
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [phone, email, serviceNumber, kvkkContact, seller]
+                properties:
+                  phone: { type: [string, 'null'] }
+                  email: { type: [string, 'null'] }
+                  serviceNumber: { type: [string, 'null'], description: Yanımda'nın aradığı numara }
+                  kvkkContact: { type: [string, 'null'] }
+                  seller:
+                    type: [object, 'null']
+                    required: [name, mersis, address]
+                    properties:
+                      name: { type: string }
+                      mersis: { type: string }
+                      address: { type: string }
   /me/push-target:
     put:
       summary: Aile/kişi uygulamasının push token'ı (FCM). D-08, T-053
@@ -1213,8 +1734,8 @@ paths:
     post:
       summary: Bildirim gösterildi (teslim onayı). D-08, T-053
       description: |
-        Push veri alanındaki `notificationId` ile. Bilgi bildirimlerinde 10 sn içinde onay gelmezse ilk yakına SMS
-        gönderilir; onay bunu iptal eder. Başka hesabın bildirimi 404.
+        Push veri alanındaki `notificationId` ile. Bilgi bildirimlerinde 10 sn içinde onay gelmezse ilk yakına (rehber
+        boşsa ya da ödeme / üyelik bildirimiyse hesap sahibine) SMS gönderilir; onay bunu iptal eder. Başka hesabın bildirimi 404.
       operationId: ackNotification
       security: [{ userToken: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
@@ -1237,6 +1758,57 @@ paths:
                 MessageSid: { type: string }
                 MessageStatus: { enum: [queued, sent, delivered, undelivered, failed] }
                 ErrorCode: { type: string }
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200': { description: TwiML, content: { text/xml: { schema: { type: string } } } }
+        '403': { $ref: '#/components/responses/Problem' }
+  /webhooks/notify/voice:
+    post:
+      summary: Sesli bildirim aramasının durumu (Twilio StatusCallback). T-106
+      description: |
+        İmzalı (X-Twilio-Signature, CPAAS_WEBHOOK_BASE + yol); bozuksa 403. Aile aramasında açılmak teslim sayılmaz
+        (telesekreter de açar): teslim yalnız tuşla (`voice-repeat`). Cevapsız, meşgul, hata, telesekreter
+        (`AnsweredBy: machine_*`) ya da tuşa basılmadan biten aramadan sonra, üstlenilmeyen acil durumda sıradaki yakın
+        hemen aranır. Durum geri gitmez.
+      operationId: notifyVoiceStatusWebhook
+      security: []
+      parameters: [{ name: 'n', in: query, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                CallSid: { type: string }
+                CallStatus: { enum: [in-progress, completed, no-answer, busy, failed, canceled] }
+                AnsweredBy:
+                  type: string
+                  description: Telesekreter algılama sonucu (human, machine_start, fax, unknown); CallStatus'suz gelir
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200': { description: TwiML, content: { text/xml: { schema: { type: string } } } }
+        '403': { $ref: '#/components/responses/Problem' }
+  /webhooks/notify/voice-repeat:
+    post:
+      summary: Sesli bildirimde "Duyduysanız 1'e basın. Tekrar dinlemek için 2'ye basın." cevabı (Twilio Gather). T-106
+      description: |
+        İmzalı (X-Twilio-Signature); bozuksa 403. 1 ve 2 insan onayıdır: bildirim teslim sayılır, başka yakın aranmaz.
+        `Digits=1` teşekkür edip kapatır; 2 metni yeniden okur (en çok 2 kez); başka tuş onay değildir, istem yinelenir.
+      operationId: notifyVoiceRepeatWebhook
+      security: []
+      parameters:
+        - { name: 'n', in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: r, in: query, required: true, schema: { type: integer, minimum: 1, maximum: 2 } }
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                CallSid: { type: string }
+                Digits: { type: string }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -1322,24 +1894,48 @@ paths:
                             person: { type: [string, 'null'], description: Eşleşen kişinin görünen adı }
                             operatorId: { type: [string, 'null'] }
                             waitSec: { type: integer }
+                            callerRole:
+                              type: [string, 'null']
+                              enum: [ELDER, CONTACT, NEIGHBOR, KEY_HOLDER, null]
+                              description: 'T-102: arayanın rehberdeki yeri (null: eşleşmedi)'
+                  oncall:
+                    type: object
+                    description: T-104 nöbet numarası girilmiş amir sayısı (numara dönmez)
+                    properties: { phones: { type: integer } }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
   /supervisor/alerts:
     get:
       summary: Kalıcı amir uyarıları (open=1 → görülmemişler), en yeni önce
       description: |
-        Her supervisor.alert (O-LOCK-LOST, O-DISPATCH-NO-ARRIVAL / OPEN / ESCALATE, O-CLOSE-NO-112,
-        O-CLOSE-UNREACHABLE-NO-112, O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED,
-        O-WELLNESS-MISSED, T-085 O-OEM-LATENCY — eventId `partner:<kod>`, eventType PARTNER) çekirdek şeritten kaydedilir; tekrar teslim tekilleştirilir. O-QUEUE-UNCLAIMED: kuyrukta
+        Her supervisor.alert (O-LOCK-LOST, O-DISPATCH-REMIND / OPEN / ESCALATE, O-CLOSE-NO-112,
+        O-CLOSE-UNREACHABLE-NO-112, O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED, T-113 O-P2-UNCLAIMED, O-112-UNREACHED, O-DISPATCH-CANCELED,
+        O-WELLNESS-MISSED (arama hiç başlamadıysa eventId null), T-102 O-ALARM-DLQ, O-ALARM-NO-EVENT (olay açılamadı: eventId `signal:<anahtar>`, aranacak kişi
+        `protectedPersonId`; olay açılana dek 5 dakikada bir), O-INBOUND-AMBIGUOUS-LOST, O-INBOUND-WAITING, O-CLOSE-UNVERIFIED, O-CPAAS-DOWN (eventId
+        `partner:cpaas`, eventType PARTNER), T-085 O-OEM-LATENCY — eventId `partner:<kod>`, eventType PARTNER) çekirdek şeritten kaydedilir; tekrar teslim tekilleştirilir. O-QUEUE-UNCLAIMED: kuyrukta
         önceliğin üstlenme hedefi (P1 10 sn, P2 30 sn, P3 120 sn, P4 600 sn) aşılınca kuyruğa her girişte bir kez.
-        O-P1-UNCLAIMED (T-087, docs/07 S5.3): gerçek P1 kuyruğa girişten ladder.unclaimedSupervisorSec (90 sn) sonra
-        hâlâ üstlenilmemiş → amir çağrılır (web push), kuyruğa her girişte bir kez.
-        WS `alert` yalnız SUPERVISOR/ADMIN'e (O-QUEUE-UNCLAIMED ve O-P1-UNCLAIMED herkese).
+        O-P1-UNCLAIMED (T-087, docs/07 S5.3): gerçek P1 ladder.unclaimedSupervisorSec (90 sn) sonra hâlâ
+        üstlenilmemiş → amir çağrılır (web push, nöbetçi telefonu), üstlenilene kadar 60 sn'de bir. Bekleme süreleri
+        kuyruğa ilk girişten (yükseltmede escalatedAt) sayılır; kuyruğa geri dönüş sıfırlamaz.
+        O-P2-UNCLAIMED (T-113): P2 ladder.unclaimedP2Sec (300 sn) üstlenilmedi, aynı aralıkla yinelenir. O-112-UNREACHED:
+        aynı olayda 112'ye ikinci ve sonraki her başarısız denemede bir kez. O-DISPATCH-CANCELED: 112 süreci iptal edildi.
+        T-104 kalıcı uyarılar (persistent): O-112-DEADLINE, O-FIRST-CALL-LATE, O-EMERGENCY-NO-112, O-NO-OPERATOR; T-113
+        O-DISPATCH-ESCALATE (30 dk'da bir yenisi yazılır, önceki çözülür).
+        "Gördüm" bunları kapatmaz; koşul bitince resolvedAt dolar ve açık listeden çıkar. O-OPERATOR-OVERLOAD: bir
+        operatörde ladder.maxOpenPerOperator (2) üstünde açık P1/P2.
+        O-PAYMENT-REVIEW (T-107, eventId null, eventType SYSTEM, `paymentRef`): çift tahsilat (iade elle yapılır) ya da
+        30 dakikada hiçbir abonelikle eşleşmeyen ödeme. Acil değildir; yalnız SUPERVISOR/ADMIN görür.
+        WS `alert` SUPERVISOR/ADMIN'e; sahipsiz iş ve servis durumu (O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED, O-NO-OPERATOR …)
+        herkese; kalıcı olay uyarıları olayın operatörüne de.
       operationId: listSupervisorAlerts
       security: [{ operatorToken: [] }]
       parameters: [{ name: open, in: query, schema: { type: string, enum: ['1', 'true'] } }]
       responses:
-        '200': { description: Uyarılar }
+        '200':
+          description: Uyarılar
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/SupervisorAlertView' } }
   /supervisor/alerts/{id}/ack:
     post:
       summary: '"Gördüm" — kim, ne zaman (audit supervisor.alert_acked); zaten görüldüyse 409'
@@ -1355,7 +1951,8 @@ paths:
       summary: Amir — operatör durumunu değiştir (audit). E-11, T-074
       description: |
         Gelen SOS yönlendirmesi bunu kullanır (yalnız AVAILABLE ve bağlı operatör çalar); olay kilidini değiştirmez
-        (unclaim ayrı). Operatör kendi durumunu `PUT /v1/operators/me/status` ile seçer.
+        (unclaim ayrı). Operatör kendi durumunu `PUT /v1/operators/me/status` ile seçer. Elinde gerçek açık P1/P2 olan
+        operatör BREAK ya da OFFLINE yapılamaz: 409 O-ERR-OPEN-URGENT, önce olay devredilir (T-104).
       operationId: setOperatorStatus
       security: [{ operatorToken: [] }]
       parameters: [{ name: sub, in: path, required: true, schema: { type: string, maxLength: 200 } }]
@@ -1383,12 +1980,13 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /supervisor/auto-assign:
     put:
       summary: >-
         Amir — otomatik atama bayrağı (0039). Açıkken kuyruktaki olay öncelik ve yaş sırasıyla, en uzun boşta kalan
-        müsait ve konsolu bağlı operatöre atanır; ASSIGN_ACCEPT_SEC (20) içinde açılmazsa kuyruğa döner, operatör
-        molaya alınır (O-ASSIGN-MISSED).
+        müsait ve konsolu bağlı operatöre atanır; ASSIGN_ACCEPT_SEC (20) içinde açılmazsa kuyruğa döner
+        (O-ASSIGN-MISSED); operatör yalnız başka müsait operatör varsa molaya alınır (T-104).
       operationId: setAutoAssign
       security: [{ operatorToken: [] }]
       requestBody:
@@ -1406,6 +2004,99 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /supervisor/oncall:
+    put:
+      summary: Amir — kendi nöbet telefonu (şifreli saklanır, hiçbir yanıtta dönmez); null kaldırır. T-104
+      description: |
+        O-P1-UNCLAIMED (ilk), O-112-DEADLINE ve O-NO-OPERATOR uyarısında numarası olan amirler CPaaS ile aranır
+        (V-ONCALL, V-ONCALL-112, V-ONCALL-NO-OPERATOR; olay ve kod başına bir). Push aboneliğine bağlı değildir. CPaaS ya da numara yoksa arama atlanır,
+        denetime `oncall.skipped` yazılır.
+      operationId: setOncallPhone
+      security: [{ operatorToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              additionalProperties: false
+              properties: { phone: { type: [string, 'null'], maxLength: 30 } }
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '204': { description: Kaydedildi }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /supervisor/events/{id}/assign:
+    post:
+      summary: Amir — olayı seçilen operatöre ver (sesli teklif). T-104
+      description: |
+        Olay başkasındaysa ondan alınır. Hedef operatör ASSIGN_ACCEPT_SEC (20) içinde açmazsa olay kuyruğa döner
+        (O-ASSIGN-MISSED). Hedef müsait ve konsolu bağlı değilse 409 (O-ERR-OPERATOR-UNAVAILABLE). Audit `event.assigned`.
+      operationId: assignEvent
+      security: [{ operatorToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/EventId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operatorId]
+              additionalProperties: false
+              properties: { operatorId: { type: string, minLength: 1, maxLength: 200 } }
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '204': { description: Teklif edildi }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /ops/status:
+    get:
+      summary: Servis durumu — konsolun kalıcı bantları (5 sn'de bir okunur). T-104
+      description: |
+        operatorsAvailable: AVAILABLE, konsolu bağlı ve son iki teklifi art arda kaçırmamış operatör. waitingP1:
+        üstlenilmemiş gerçek P1 (kuyrukta ya da kabul edilmemiş teklifte). cpaas: telefoni
+        yoklaması kurulu değilse unknown. auth: `grace` = kimlik sunucusuna ulaşılamıyor; süresi dolan operatör
+        token'ı AUTH_GRACE_SEC (en çok 900 sn) boyunca yalnız `/v1/events/**`, `/v1/queue`, `/v1/telephony/token`,
+        `/v1/telephony/calls/**`, `/v1/ops/status` ve `/v1/ws/queue` için geçerli (audit `auth.grace`).
+      operationId: getOpsStatus
+      security: [{ operatorToken: [] }]
+      responses:
+        '200':
+          description: Durum
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OpsStatus' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /ops/synthetic/{key}:
+    get:
+      summary: Sentetik sonda — kendi TEST sinyalinin sonucu. T-104
+      description: |
+        Yalnız SYNTHETIC_PERSON_IDS'teki kişinin cihaz token'ı (değilse 404). key: sinyalin idempotencyKey'i. Bu kişilerin
+        TEST olayı operatör kuyruğunda ve otomatik atamada görünmez, kuyruğa girince sistem kapatır; gerçek alarm türleri
+        etkilenmez. Olay henüz oluşmadıysa alanlar null.
+      operationId: getSyntheticStatus
+      security: [{ deviceToken: [] }]
+      parameters: [{ name: key, in: path, required: true, schema: { type: string, minLength: 8, maxLength: 200 } }]
+      responses:
+        '200':
+          description: Durum
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [eventId, queuedAt, closedAt]
+                properties:
+                  eventId: { type: [string, 'null'], format: uuid }
+                  queuedAt: { type: [string, 'null'], format: date-time }
+                  closedAt: { type: [string, 'null'], format: date-time }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /supervisor/overflow:
     put:
       summary: Amir — yedek merkeze taşma bayrağı (v1.0'da yalnız işaret; yönlendirme v2.0). E-11, T-074
@@ -1447,7 +2138,8 @@ paths:
     get:
       summary: Aile — olay ayrıntısı (aşama, zincir adımları, geri bildirim). C-06, C-12, T-061
       description: |
-        Numara, ad, operatör kimliği ve konum dönmez. Operatör notu yalnız kapanmış test olayında. Canlı değişiklikler
+        Numara, ad ve operatör kimliği dönmez. T-105: `dispatch.place` ekibin yönlendirildiği yer (ev adresi ya da kişi
+        evden uzaktaysa konumu; konum paylaşımı kapalıysa null), `familySummary` operatörün kapanış özeti. Operatör notu yalnız kapanmış test olayında. Canlı değişiklikler
         WebSocket `/v1/ws/family`: ilk mesaj `{"type":"auth","token":"<consumers erişim token'ı>"}` (FAMILY; 5 sn içinde);
         sunucu `ready {persons}` ve ardından ailenin kişilerindeki olaylar için `event {event}` (bu gövde) gönderir.
         Kapanış kodları 4400/4401/4403 kuyruk WS'si ile aynı.
@@ -1460,6 +2152,40 @@ paths:
         '200':
           { description: Olay, content: { application/json: { schema: { $ref: '#/components/schemas/FamilyEvent' } } } }
         '404': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/events/{eventId}/on-my-way:
+    post:
+      summary: Aile — "Yoldayım". Operatörün olay kartındaki zaman çizelgesine düşer. T-105
+      description: Yalnız aile üyesi (yönetici 403). Aynı üyenin tekrarı yeni not açmaz. Kapanmış olayda 409.
+      operationId: onMyWay
+      security: [{ userToken: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/PersonId' }
+        - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Operatöre iletildi }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/events/{eventId}/call-link:
+    post:
+      summary: Aile — kişinin telefon numarası ("ile görüş"). T-105
+      description: |
+        Yalnız aile üyesi (yönetici 403); her istek denetlenir (`family.call_link`, numara yazılmaz). Kayıtlı numara
+        yoksa 409.
+      operationId: eventCallLink
+      security: [{ userToken: [] }]
+      parameters:
+        - { $ref: '#/components/parameters/PersonId' }
+        - { name: eventId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Numara (E.164; saklanmaz, Cache-Control no-store)
+          content:
+            application/json:
+              schema: { type: object, required: [tel], properties: { tel: { type: string, example: '+905550000000' } } }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /protected-persons/{id}/coverage:
     get:
       summary: Kişinin kapsama durumu ve cihazları. T-085 (docs/07 S3.1, S3.2)
@@ -1540,6 +2266,50 @@ paths:
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/devices/{deviceId}/restore:
+    post:
+      summary: Yeni cihazla değiştirilen cihazı geri al (24 saat, yalnız hesap sahibi). T-103
+      description: |
+        Eşleştirme koduyla gelen yeni cihaz sınır doluyken aynı kategorideki eskisinin yerine geçer (`POST /devices/enroll`,
+        F-DEVICE-REPLACED). Bu uç 24 saat içinde eskisini geri açar — elindeki token ve push kaydı yeniden geçerli — ve
+        yerine geçen etkin cihazı emekli eder. Gövde yok. Yalnız OWNER (MEMBER 403 `F-MEMBER-OWNER-ONLY`; operasyon,
+        yönetici, cihaz 403). Süresi geçmiş ya da ailenin kaldırdığı cihaz 409 `F-ERR-DEVICE-RESTORE-EXPIRED`; emekli
+        edilecek yeni cihaz açık bir P1 / P2 olayın kaynağıysa 409 `F-ERR-DEVICE-OPEN-EVENT` (başka cihazın olayı
+        engellemez); sınır doluysa 409 `F-DEVICE-LIMIT`. Zaten etkin cihaz: 200, değişiklik
+        yok. Uygun cihazlar `GET /protected-persons/{id}/devices?includeRemoved=true` → `restorableUntil`.
+      operationId: restoreReplacedDevice
+      security: [{ userToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/PersonId'
+        - { name: deviceId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Cihaz kartı
+          content: { application/json: { schema: { $ref: '#/components/schemas/DeviceSummary' } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/devices/{deviceId}/fall-confirm:
+    post:
+      summary: Galaxy Watch düşme algılama onayı — "saatte açtım" (yalnız hesap sahibi). T-103
+      description: |
+        Galaxy Watch'ta düşme algılama varsayılan kapalıdır ve Wear OS kaydı (`health.fall=registered`) Samsung'un kendi
+        ayarını göstermez: onaya kadar `fallConfirmed=false` ve kapsamada düşme yeteneği sayılmaz (seviye BASIC, gece NIGHT;
+        neden FALL_UNCONFIRMED). Hesap sahibine cihaz başına bir kez F-FALL-CONFIRM gider. Onay sonrası kapsama hemen yeniden hesaplanır. Saatten gelen düşme sinyali onaydan bağımsız her zaman işlenir. Gövde
+        yok; yeniden çağrı değişiklik yapmaz. Yeniden eşleştirme onayı siler.
+      operationId: confirmDeviceFall
+      security: [{ userToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/PersonId'
+        - { name: deviceId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Cihaz kartı
+          content: { application/json: { schema: { $ref: '#/components/schemas/DeviceSummary' } } }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
   /protected-persons/{id}/charging-plan:
     get:
       summary: Şarj penceresi. T-086 (S4.3)
@@ -1604,11 +2374,12 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
   /devices/{id}/restore:
     post:
-      summary: Kaldırılmış saati yeniden ekle (yalnız aile). T-085 (S1.9)
+      summary: Kaldırılmış saati yeniden ekle (yalnız hesap sahibi). T-085 (S1.9)
       description: |
         Aile / yönetici tarafından kaldırılmış saat (DELETE /devices/{id}) yalnız aile yeniden ekleyince döner; telefonun
         `POST /devices/{telefon}/companions` çağrısı kaldırılmış saati diriltmez (409 `P-ERR-WATCH-REMOVED`). Gövde
-        yok. Yalnız kişiyi gören aile (OWNER / MEMBER); operasyon, yönetici ve cihaz token'ı 403 (`A-ERR-FORBIDDEN`),
+        yok. Yalnız hesap sahibi (OWNER; T-103: MEMBER 403 `F-MEMBER-OWNER-ONLY`); operasyon, yönetici ve cihaz token'ı
+        403 (`A-ERR-FORBIDDEN`),
         erişimi olmayan veya bilinmeyen cihaz 404 (`F-ERR-DEVICE-NOT-FOUND`). Yalnız `WEAROS_WATCH`; diğer kaldırılmış
         cihaz 409 `F-ERR-DEVICE-RESTORE-WATCH-ONLY`. Kişi başına cihaz sınırları (S1.7) aşılırsa 409 `F-DEVICE-LIMIT`.
         Kaldırma işareti temizlenir, `enrolledAt` yenilenir (kaldırmadan önce verilmiş token'lar 401 kalır), push token
@@ -1690,7 +2461,10 @@ paths:
         (signal.signal + outbox, tek transaction) yazılır. Sır ortamdan `PARTNER_<KOD>_WEBHOOK_SECRET` (tanımsızsa 404);
         sahte ortak FAKE_PENDANT üretimde yalnız `PARTNER_FAKE_ENABLED=true` ile açılır.
         İmza: `X-Partner-Timestamp` (unix sn, ±300 sn), `X-Partner-Nonce` (teslim başına tek, 8–128 karakter),
-        `X-Partner-Signature: v1=<hex>` = HMAC-SHA256(sır, "<ts>.<nonce>.<ham gövde>"). Geçersiz / pencere dışı 401;
+        `X-Partner-Signature: v1=<hex>` = HMAC-SHA256(sır, "<ts>.<nonce>.<ham gövde>"). Geçersiz / pencere dışı 401
+        (`A-ERR-SIGNATURE` / `A-ERR-SIGNATURE-STALE`). Her yeniden denemede zaman damgası, nonce ve imza YENİLENİR, olay
+        kimliği (`id`) AYNI kalır: eski imzayla yeniden deneme 5 dakikadan sonra hep reddedilir ve içindeki SOS alınmaz.
+        İmzası doğru ama süresi geçmiş teslim denetime yazılır ve amire O-OEM-STALE gider (ortak ve saat başına bir);
         aynı nonce başarılı teslimden sonra 409 (hiçbir şey yazılmaz; gövde hatası 4xx veya 5xx nonce’u serbest
         bırakır). idempotencyKey üretici olay kimliğinden türetilir: aynı olay yeni teslimle gelirse `duplicates`.
         Sinyal başına ret (yalnız o
@@ -1875,7 +2649,7 @@ paths:
         köprüsü. Bağlantı: ONLINE (< kural paketi coverage.onlineMin.A, 15 dk), NO_CONNECTION (<6 saat), LOST.
         Operasyon rolleri (OPERATOR, SUPERVISOR, ADMIN) her kişiyi; aile (consumers FAMILY, T-061) yalnız kendi kişisini
         görür (başkasınınki 404) ve ek olarak `location` alır (konum paylaşımı açıksa son 24 saatteki son konum).
-        Kişiden henüz sinyal gelmediyse 404.
+        Cihaz eşleştirilince (ilk sinyali beklemeden) UNPROTECTED ile başlar; kişinin hiç cihazı olmadıysa 404.
       operationId: getProtectionStatus
       security: [{ operatorToken: [] }, { userToken: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
@@ -1887,52 +2661,30 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [protectedPersonId, state, since, watch, phone, sleepWindow]
-                properties:
-                  protectedPersonId: { type: string }
-                  state: { enum: [PROTECTED_WATCH, PROTECTED_PHONE, NIGHT, UNPROTECTED] }
-                  since: { type: string, format: date-time }
-                  reason: { type: [string, 'null'] }
-                  watch:
-                    type: object
+                allOf:
+                  - $ref: '#/components/schemas/ProtectionStatus'
+                  - type: object
                     properties:
-                      onWrist: { type: [boolean, 'null'] }
-                      lastSeenAt: { type: [string, 'null'], format: date-time }
-                      connection: { enum: [ONLINE, NO_CONNECTION, LOST] }
-                  phone:
-                    type: object
-                    properties:
-                      lastSeenAt: { type: [string, 'null'], format: date-time }
-                      connection: { enum: [ONLINE, NO_CONNECTION, LOST] }
-                  sleepWindow:
-                    type: object
-                    properties:
-                      timezone: { type: string }
-                      start: { type: string, example: '22:00' }
-                      end: { type: string, example: '08:00' }
-                  location:
-                    description: Yalnız aile yanıtında (C-08 harita); paylaşım kapalı veya konum yoksa null.
-                    type: [object, 'null']
-                    properties:
-                      lat: { type: number }
-                      lng: { type: number }
-                      accuracyM: { type: [number, 'null'] }
-                      at: { type: string, format: date-time }
-                  openEvent:
-                    type: [object, 'null']
-                    properties:
-                      id: { type: string }
-                      type: { $ref: '#/components/schemas/EventType' }
-                      state: { $ref: '#/components/schemas/EventState' }
-                      priority: { type: integer }
+                      location:
+                        description: Yalnız aile yanıtında (C-08 harita); paylaşım kapalı veya konum yoksa null.
+                        type: [object, 'null']
+                        properties:
+                          lat: { type: number }
+                          lng: { type: number }
+                          accuracyM: { type: [number, 'null'] }
+                          at: { type: string, format: date-time }
+                      locationHiddenBy:
+                        description: |
+                          T-103 yalnız aile yanıtında: konumun gizlenme nedeni. ELDER yaşlı kendi telefonundan kapattı (aile
+                          açamaz; ikisi de kapalıysa bu döner), FAMILY aile ayarı kapalı, null gizli değil.
+                        enum: [ELDER, FAMILY, null]
         '404': { $ref: '#/components/responses/Problem' }
   /protected-persons/{id}/invite:
     post:
       summary: Cihaz davet kodu üret. C-02, T-040 / T-041
       description: |
-        6 haneli kod, 15 dk geçerli, tek kullanımlık. Yalnız sha256 özeti saklanır. Aile yalnız kendi kişisine;
-        yönetici (OIDC ADMIN veya `x-admin-token`) hepsine. `smsText` katalogdan (S-INVITE); SMS gönderimi T-053.
+        6 haneli kod, 15 dk geçerli, tek kullanımlık. Yalnız sha256 özeti saklanır. Aile yalnız kendi kişisine
+        ve yalnız hesap sahibi (OWNER; MEMBER 403); yönetici (OIDC ADMIN veya `x-admin-token`) hepsine. `smsText` katalogdan (S-INVITE); SMS gönderimi T-053.
       operationId: createInvite
       security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
       parameters:
@@ -2042,6 +2794,8 @@ paths:
               required: [code]
               properties:
                 code: { type: string, maxLength: 40 }
+                displayName: { type: [string, 'null'], maxLength: 100, description: Üye listesinde görünen ad (T-107) }
+                kvkkVersion: { type: [string, 'null'], description: Gösterilen aydınlatma sürümü; verilirse rıza kaydı }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -2051,14 +2805,98 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [protectedPersonId, memberId, role]
+                required: [protectedPersonId, memberId, role, consentPending]
                 properties:
                   protectedPersonId: { type: string, format: uuid }
                   memberId: { type: string, format: uuid }
                   role: { const: MEMBER }
+                  consentPending:
+                    type: boolean
+                    description: >-
+                      `kvkkVersion` gönderilmedi: üyelik açıldı, rıza kaydı yazılmadı. Uygulama aydınlatma metnini gösterir
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /family/members/signup:
+    post:
+      summary: Hesabı olmayan davetli — geçerli davet koduyla hesap ve MEMBER üyeliği. C-04, T-107
+      description: |
+        Abonelik, kişi ve ödeme açılmaz. Parola bu uçtan geçmez (e-postadaki bağlantı). Kod hataları accept ile aynı;
+        e-posta kayıtlıysa 409. IP başına saatte 10, kod başına saatte 5.
+      operationId: signupMember
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, email, firstName, lastName, phone, kvkkVersion]
+              properties:
+                code: { type: string, maxLength: 40 }
+                email: { type: string, maxLength: 254 }
+                firstName: { type: string, maxLength: 60 }
+                lastName: { type: string, maxLength: 60 }
+                phone: { type: string, pattern: '^\+[1-9]\d{6,14}$' }
+                kvkkVersion: { type: string }
+      responses:
+        '201':
+          description: Hesap açıldı ve üyelik eklendi
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [protectedPersonId, role]
+                properties:
+                  protectedPersonId: { type: string, format: uuid }
+                  role: { const: MEMBER }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/owner/transfer:
+    post:
+      summary: Hesap sahipliğini üyeye devret (yalnız OWNER veya ADMIN); eski sahip MEMBER olur. C-04, T-107
+      description: Aile token'ında son giriş (`auth_time`) 10 dakikadan eskiyse 403 F-ERR-REAUTH.
+      operationId: transferOwner
+      security: [{ userToken: [] }, { adminToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/PersonId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [memberId], properties: { memberId: { type: string, format: uuid } } }
+      responses:
+        '204': { description: Devredildi }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+  /protected-persons/{id}/terminate:
+    post:
+      summary: Hizmeti sonlandır (yalnız OWNER veya ADMIN). C-01, T-107
+      description: |
+        Abonelik iptal, cihazlar kaldırılır, alarm olmayan açık olaylar kapanır, hatırlatmalar durur; kişisel veri 30
+        gün sonra silinir. Süren acil olay (P1–P2) varsa olay kapanınca uygulanır. DECEASED: aileye ödeme ya da
+        otomatik bildirim gitmez.
+      operationId: terminatePerson
+      security: [{ userToken: [] }, { adminToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/PersonId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties: { reason: { enum: [DECEASED, CARE_HOME, OTHER] } }
+      responses:
+        '204': { description: Alındı }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
   /family/data-export:
     get:
       summary: Kişisel veriyi dışa aktar (KVKK m.11 erişim hakkı, ASVS 8.3.2). T-081
@@ -2204,13 +3042,19 @@ paths:
     post:
       summary: Cihaz kaydı (davet kodu → cihaz token'ı). T-041
       description: |
-        T-085 (S1.7): kişi başına en çok 6 etkin cihaz, 3 A sınıfı giyilebilir ve 1 yaşlı telefonu; aşılırsa 409,
-        `code` F-DEVICE-LIMIT (davet kodu tüketilmez) ve aileye F-DEVICE-LIMIT bildirimi.
+        T-085 (S1.7): kişi başına en çok 6 etkin cihaz, 3 A sınıfı giyilebilir ve 1 yaşlı telefonu. T-103: sınır doluysa
+        yeni cihaz aynı kategorideki eskisinin yerine geçer (telefon telefonun; 4. saat en uzun süredir görülmeyenin):
+        eskisi emekli olur, hesap sahibine F-DEVICE-REPLACED (24 saat içinde `POST
+        /protected-persons/{id}/devices/{deviceId}/restore`), diğer üyelere F-DEVICE-REPLACED-MEMBER. Kişinin açık P1 / P2
+        olayı varken yerine geçme 409 `P-ERR-PAIR-OPEN-EVENT` (kod tüketilmez; olay kapanınca aynı kodla yeniden denenir).
+        Aynı kategoriden yer açılamıyorsa ya da ailenin kaldırdığı bir cihaz geri dönüyorsa 409, `code` F-DEVICE-LIMIT (davet kodu tüketilmez) ve aileye F-DEVICE-LIMIT bildirimi.
         deviceId istemcide üretilir (UUID, küçük harf) ve sinyallerde aynen kullanılır. Yanıt yolda kaybolursa aynı
         cihaz aynı kodla kodun süresi içinde yeniden dener ve 200 ile yeni token alır. Yanlış/süresi dolmuş/başka
-        cihazın kullandığı kod 400; kayıtlı deviceId 409; aynı IP'den 15 dk'da 10 hatalı kod 429.
-        İstemci iki 409'u `code` ile ayırır: F-DEVICE-LIMIT → yaşlıya P-PAIR-LIMIT (yeni deviceId ile denemez);
-        kodsuz 409 → yeni deviceId ile bir kez daha.
+        cihazın kullandığı kod 400; kayıtlı deviceId 409; aynı IP'den 15 dk'da 10 hatalı kod 429. Tüm
+        IP'lerden 100 hatalı koddan sonra pencere sonuna kadar hatası olan IP 429 alır, diğerlerinden 15 sn'de bir deneme
+        kabul edilir (429 alan istemci 15–30 sn sonra yeniden dener); amire O-ENROLL-LIMIT uyarısı gider.
+        İstemci 409'ları `code` ile ayırır: F-DEVICE-LIMIT → yaşlıya P-PAIR-LIMIT, P-ERR-PAIR-OPEN-EVENT → kendi
+        metni (`detail`) (ikisinde de yeni deviceId ile denemez); P-ERR-DEVICE-EXISTS veya kodsuz 409 → yeni deviceId ile bir kez daha.
       operationId: enrollDevice
       security: [] # davet kodu kimlik doğrular
       requestBody:
@@ -2240,7 +3084,9 @@ paths:
   /devices/{id}/token:
     post:
       summary: Cihaz token'ını yenile (geçerli token ile). T-041
-      description: Token 1 yıl geçerlidir; istemci `refreshAfter` sonrasında (bitişe 30 gün kala) yeniler.
+      description: |
+        Token 1 yıl geçerlidir; istemci `refreshAfter` sonrasında (bitişe 30 gün kala) yeniler. T-103: süresi en çok 90
+        gün önce dolmuş token da yenilenir (imza geçerli, cihaz kaldırılmamış); daha eskisi 401, yeniden eşleştirme.
       operationId: refreshDeviceToken
       security: [{ deviceToken: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
@@ -2278,6 +3124,11 @@ paths:
                     lastTestAt,
                     messages,
                     subscription,
+                    emergency,
+                    heartbeat,
+                    collect,
+                    locationSharing,
+                    flags,
                   ]
                 properties:
                   deviceId: { type: string }
@@ -2337,13 +3188,64 @@ paths:
                       callerIds:
                         type: array
                         items: { type: string }
-                        description: E.164, tekil; OPERATOR_CALLER_IDS ∪ giden arama numarası ∪ masa hattı
+                        description: E.164, tekil; OPERATOR_CALLER_IDS ∪ giden arama numarası ∪ masa hattı ∪ merkez numaraları
                   familyContact:
                     type: [object, 'null']
                     description: Telefon ana ekranı aile kısayolu (ilk yakın); saate gönderilmez
                     properties:
                       displayName: { type: [string, 'null'] }
                       phone: { type: string }
+                  emergency:
+                    type: object
+                    description: |
+                      T-103 sesli yedek yol. SOS `afterSec` içinde sunucu onayı (202) almazsa cihaz merkezi arar:
+                      `serviceNumber`, açılmazsa `backupNumber` (E.164; tanımsızsa null). `publicNumber` (112) kişinin
+                      kendisi arasın diye gösterilir; cihaz ve sistem 112'yi kendiliğinden aramaz. İstemci bu bloğu
+                      kalıcı saklar (sunucu yokken de aranabilsin); alan yoksa numaralar null, afterSec 20.
+                    required: [serviceNumber, backupNumber, publicNumber, afterSec]
+                    properties:
+                      serviceNumber: { type: [string, 'null'], example: '+908501112233' }
+                      backupNumber: { type: [string, 'null'] }
+                      publicNumber: { type: string, example: '112' }
+                      afterSec: { type: integer, minimum: 10, maximum: 120, example: 20 }
+                  heartbeat:
+                    type: object
+                    description: |
+                      T-103 canlılık: HEARTBEAT her `everySec` sn'de üretilir, en çok `maxHoldSec` bekletilir (varsayılan
+                      300 / 300). Sözleşme: A sınıfı cihaz en geç everySec + maxHoldSec (10 dk) içinde bir sinyal
+                      gönderir; sunucu 15 dk'da çevrimdışı sayar.
+                    required: [everySec, maxHoldSec]
+                    properties:
+                      everySec: { type: integer, minimum: 60 }
+                      maxHoldSec: { type: integer, minimum: 0 }
+                  collect:
+                    type: object
+                    description: |
+                      T-103: false olan veri toplanmaz ve gönderilmez (abonelik koruması kapalıyken üçü de false; kişi
+                      sağlık verisine "hayır" dediyse health false). SOS, FALL,
+                      CANCEL, OK ve HEARTBEAT her durumda gönderilir.
+                    required: [location, health, passive]
+                    properties:
+                      location: { type: boolean }
+                      health: { type: boolean }
+                      passive: { type: boolean }
+                  locationSharing:
+                    type: object
+                    description: T-103 aile son konumu şu an görebiliyor mu (kapatma `PATCH /devices/{id}/location-sharing`)
+                    required: [familyCanSee, elderOptedOut]
+                    properties:
+                      familyCanSee: { type: boolean }
+                      elderOptedOut:
+                        type: boolean
+                        description: |
+                          Yaşlı bu telefondan kapattı: P-LOC-ELDER-OFF ("Aç" → `enabled=true`). false ve
+                          `familyCanSee=false` ise aile ayarı kapalıdır: P-LOC-FAMILY-OFF, eylem yok.
+                  flags:
+                    type: object
+                    description: T-103 kişinin cihaz davranışını değiştiren özellikleri
+                    required: [hearingImpaired]
+                    properties:
+                      hearingImpaired: { type: boolean, description: İşitme / konuşma güçlüğü (profil) }
         '304': { description: Değişmedi (If-None-Match eşleşti) }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
@@ -2383,7 +3285,8 @@ paths:
         Aynı kişinin etkin saati yeniden → 200 + yeni token; aile / yönetici tarafından kaldırılmış saat 409
         `P-ERR-WATCH-REMOVED` (yalnız aile `POST /devices/{id}/restore` ile yeniden ekler; sonra bu çağrı 200 + yeni
         token); başka kişinin cihazı 409 `P-ERR-DEVICE-EXISTS` (telefon yaşlıya P-SETUP-WATCH-OTHER gösterir, saat eşli
-        sayılmaz); telefon olmayan token 403.
+        sayılmaz); kişinin cihaz sınırı doluysa 409 `P-ERR-WATCH-LIMIT` (aileye F-DEVICE-LIMIT bildirimi; yer açılınca
+        yeniden denenir); telefon olmayan token 403.
       operationId: enrollCompanion
       security: [{ deviceToken: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
@@ -2413,7 +3316,8 @@ paths:
       summary: Kurulum sihirbazı ilerlemesi (aile uygulamasına). B-02, T-042
       description: |
         Son durum saklanır (aile `GET /protected-persons/{id}/setup-state`). `completed=true` ve `missing` boş değilse
-        aileye F-PERM bildirimi (aynı gün aynı eksik kümesi için bir kez).
+        aileye F-PERM bildirimi (aynı gün aynı eksik kümesi için bir kez). Kurulumdan sonra geri alınan izinler
+        HEARTBEAT `payload.health.missingPerms` ile gelir ve aynı listeye eklenir (T-103).
       operationId: putSetupState
       security: [{ deviceToken: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
@@ -2428,6 +3332,32 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /devices/{id}/consent:
+    post:
+      summary: Kişinin cihazında verdiği izin (konum, sağlık, aileyle konum). T-107
+      description: Yalnız kayıt; veri akışını kesmez. Yalnız kendi cihazı (başkası 403). Aynı cevap bir kez yazılır.
+      operationId: deviceConsent
+      security: [{ deviceToken: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [purpose, version, hash, accepted]
+              properties:
+                purpose: { enum: [LOCATION, HEALTH, FAMILY_LOCATION] }
+                version: { type: string, minLength: 1, maxLength: 60 }
+                hash: { type: string, pattern: '^[0-9a-f]{64}$', description: Gösterilen metnin sha256 özeti }
+                accepted: { type: boolean }
+      responses:
+        '204': { description: Kaydedildi }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /devices/{id}/status:
     get:
       summary: Kişinin koruma durumu, cihaz token'ıyla (telefon ana ekranı senkronu). D-05, T-044
@@ -2436,8 +3366,8 @@ paths:
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
       responses:
         '200':
-          description: '`GET /protected-persons/{id}/status` ile aynı gövde'
-          content: { application/json: { schema: { type: object } } }
+          description: '`GET /protected-persons/{id}/status` ile aynı gövde; aileye özgü `location` alanları yok'
+          content: { application/json: { schema: { $ref: '#/components/schemas/ProtectionStatus' } } }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
@@ -2503,7 +3433,9 @@ paths:
       summary: Cihazı kaldır — kayıp / çalıntı / değişim (token iptal → 401). T-041, T-085 (S1.9, S9.4)
       description: |
         Token anında geçersiz olur, cihaz emekli işaretlenir (geçmiş silinmez, cihaz sınırlarına sayılmaz) ve kapsama
-        hemen yeniden hesaplanır. Aile (OWNER / MEMBER), SUPERVISOR, ADMIN veya `x-admin-token`; OPERATOR 403.
+        hemen yeniden hesaplanır. Aile yalnız hesap sahibi (OWNER; MEMBER 403 `F-MEMBER-OWNER-ONLY`), SUPERVISOR, ADMIN
+        veya `x-admin-token`; OPERATOR 403. T-103: açık P1 / P2 olay varken 409 `F-ERR-DEVICE-OPEN-EVENT` (deneme olayı
+        sayılmaz); kaldırınca tüm üyelere F-DEVICE-REMOVED.
       operationId: revokeDevice
       security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
       parameters:
@@ -2512,6 +3444,34 @@ paths:
         '204': { description: Kaldırıldı }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /devices/{id}/location-sharing:
+    patch:
+      summary: Yaşlının konum kararı — aile konumumu görsün / görmesin (cihaz token'ı). T-103
+      description: |
+        Kişinin kendi telefonundan. `enabled=false`: aile görünümünde konum kapanır ve aileye F-LOC-OFF (günde en çok bir
+        kez). `enabled=true` yalnız bu engeli kaldırır; ailenin `locationSharing` ayarı kapalıysa konum yine görünmez.
+        Aile görünümü = `locationSharing` VE yaşlının izni. Olay anında operatörün gördüğü konum bundan bağımsızdır.
+        Geçerli değer `GET /devices/{id}/config` → `locationSharing.familyCanSee`.
+      operationId: patchLocationSharing
+      security: [{ deviceToken: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '204': { description: Kaydedildi }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
   /admin/rules/reload:
     post:
       summary: Kural paketini sıcak yükle (yönetici). D-02, T-012
@@ -2554,9 +3514,25 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [country, trialDays, kvkkNoticeVersion, plans]
+                required: [country, countries, trialDays, kvkkNoticeVersion, legal, plans]
                 properties:
                   country: { enum: [TR, US] }
+                  countries:
+                    type: array
+                    items: { enum: [TR, US] }
+                    description: Kayda açık ülkeler (`SIGNUP_COUNTRIES`); tekse web ülke seçimini göstermez
+                  legal:
+                    type: object
+                    description: |
+                      Onaylanan metinlerin sürümü ve özeti (T-107). `precontract` ve `contract`: özet ödeme isteğinde geri
+                      gönderilir. `kvkkNotice` (F-WEB-KVKK-BODY) ve `explicitConsent` (F-WEB-CONSENT-BODY): sürüm
+                      `kvkkNoticeVersion` ile aynıdır; metni gömülü taşıyan istemci özeti kendi metniyle karşılaştırır.
+                    required: [kvkkNotice, explicitConsent, precontract, contract]
+                    properties:
+                      kvkkNotice: { $ref: '#/components/schemas/LegalText' }
+                      explicitConsent: { $ref: '#/components/schemas/LegalText' }
+                      precontract: { $ref: '#/components/schemas/LegalText' }
+                      contract: { $ref: '#/components/schemas/LegalText' }
                   trialDays: { type: integer, example: 30 }
                   kvkkNoticeVersion: { type: string, description: Kayıtta geri gönderilecek aydınlatma metni sürümü }
                   plans:
@@ -2576,9 +3552,11 @@ paths:
       summary: Hesap aç (adım 2) — Keycloak consumers hesabı + korunan kişi + TRIAL abonelik. T-060
       description: |
         Parola bu uçtan geçmez: Keycloak hesabı VERIFY_EMAIL + UPDATE_PASSWORD gerekli eylemleriyle açılır ve kullanıcıya
-        e-posta bağlantısı gider. Telefona 6 haneli kod SMS'lenir (10 dk). Deneme 30 gün veya ilk gerçek alarma (SOS, FALL, INACTIVITY; test ve sistem olayları sayılmaz) kadar; ödeme bekleme ve askı geçişleri kişinin süren olayı varken ertelenir.
+        e-posta bağlantısı gider. Telefona 6 haneli kod SMS'lenir (10 dk). Deneme 30 gün; operatöre ulaşan ilk gerçek SOS ya da düşme kapandıktan 24 saat (acil durumda 72 saat) sonra biter (saatten "İyiyim" ile iptal edilen sayılmaz); ödeme bekleme ve askı geçişleri kişinin süren olayı varken ertelenir.
         KVKK aydınlatma sürümü güncel olmalı ve açık rıza `true` olmalı (metinler hukuk onayı bekliyor).
         IP başına saatte 10 kayıt. Aynı e-posta 409 (yarım kişi kalmaz).
+        T-107: üretimde yasal metin ya da fiyat taslaksa 503 F-ERR-SIGNUP-OFF; `SIGNUP_COUNTRIES` dışı ülke 400;
+        hizmet verilmeyen il 409 F-ERR-PROVINCE-OFF.
       operationId: signup
       security: []
       requestBody:
@@ -2608,7 +3586,18 @@ paths:
                 protectedPerson:
                   type: object
                   required: [displayName]
-                  properties: { displayName: { type: string, maxLength: 100 } }
+                  properties:
+                    displayName: { type: string, maxLength: 100 }
+                    fullName: { type: [string, 'null'], maxLength: 100 }
+                    address:
+                      type: object
+                      description: Yaşadığı adres (web zorunlu tutar)
+                      required: [line, city]
+                      properties:
+                        line: { type: string, maxLength: 200 }
+                        district: { type: string, maxLength: 60 }
+                        city: { type: string, maxLength: 60 }
+                        postalCode: { type: string, maxLength: 10 }
                 consents:
                   type: object
                   required: [kvkkNoticeVersion, explicitConsent]
@@ -2639,7 +3628,10 @@ paths:
         '503': { $ref: '#/components/responses/Problem' }
   /signup/{id}/phone/code:
     post:
-      summary: Telefon doğrulama kodunu yeniden gönder (saatte 5). T-060
+      summary: Telefon doğrulama kodunu yeniden gönder. T-060
+      description: |
+        Saatte toplam 5 SMS (kayıttaki ilk gönderim dahil, yani 4 yeniden gönderim); aşılırsa 429 F-WEB-ERROR-TOO-MANY.
+        SMS sağlayıcısı yoksa ya da göndermezse 503 F-ERR-SMS-DOWN; gitmeyen SMS hakkı tüketmez.
       operationId: resendSignupCode
       security: [{ signupToken: [] }]
       parameters: [{ $ref: '#/components/parameters/SubscriptionId' }]
@@ -2661,6 +3653,7 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /signup/{id}/phone/verify:
     post:
       summary: Telefonu doğrula → Keycloak `phone_number_verified=true`. T-060
@@ -2717,7 +3710,8 @@ paths:
         invoice.paid, invoice.payment_failed, customer.subscription.deleted), iyzico `X-IYZ-SIGNATURE-V3`
         (subscription.order.success / failure), geliştirme `X-Fake-Signature`. İmza ham gövde üzerinden; geçersizse 400.
         (sağlayıcı, olay kimliği) bir kez işlenir; tekrar 200 `duplicate: true`. Sıra dışı eski olay durumu değiştirmez;
-        CANCELED son durumdur. PAST_DUE girişinde aileye F-SUB-PAY (outbox, aynı transaction).
+        CANCELED son durumdur. Tahsilat başarısızsa aileye F-SUB-PAY (outbox, aynı transaction). Aynı abonelik iki ödeme
+        sayfasıyla ödenirse ikincisi `double_charge`: sağlayıcıda sonlandırılır, iade için işaretlenir (T-107).
       operationId: paymentWebhook
       security: []
       requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
@@ -2734,7 +3728,7 @@ paths:
                 properties:
                   received: { const: true }
                   duplicate: { type: boolean }
-                  outcome: { enum: [applied, stale, terminal, ignored, unmatched, duplicate] }
+                  outcome: { enum: [applied, stale, terminal, ignored, unmatched, duplicate, double_charge] }
         '400': { $ref: '#/components/responses/Problem' }
   /payments/iyzico/callback:
     post:
@@ -2774,7 +3768,7 @@ paths:
                 properties:
                   received: { const: true }
                   duplicate: { type: boolean }
-                  outcome: { enum: [applied, stale, terminal, ignored, unmatched, duplicate] }
+                  outcome: { enum: [applied, stale, terminal, ignored, unmatched, duplicate, double_charge] }
                   redirect: { type: string, description: Web adım 3 adresi }
         '404': { $ref: '#/components/responses/Problem' }
   /protected-persons/{id}/subscription:
@@ -2789,8 +3783,11 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
   /protected-persons/{id}/subscription/cancel:
     post:
-      summary: Tek tık iptal (yalnız OWNER) → CANCELED, koruma kapanır (cihaz config). T-060
-      description: Sağlayıcıdaki abonelik önce sonlandırılır; ulaşılamazsa 502 ve yerel durum değişmez (ücret sürmesin).
+      summary: Tek tık iptal (yalnız OWNER). T-060, T-107
+      description: |
+        Ödenmiş dönemde `effectiveStatus: CANCELING`: koruma `until` tarihine kadar sürer, yeni ücret alınmaz. Denemede ve
+        ödeme beklerken hemen CANCELED. Süren acil olay (P1–P2) varken iptal, olay kapanınca işlenir. Sağlayıcıya
+        ulaşılamazsa 502 ve yerel durum değişmez (ücret sürmesin).
       operationId: cancelSubscription
       security: [{ userToken: [] }, { adminToken: [] }]
       parameters: [{ $ref: '#/components/parameters/PersonId' }]
@@ -2799,6 +3796,83 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '502': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/subscription/cancel/undo:
+    post:
+      summary: Dönem sonu iptalini geri al (yalnız OWNER). T-107
+      description: |
+        409 F-ERR-SUB-NOT-CANCELING; sağlayıcı desteklemiyorsa (iyzico, `cancelUndoable: false`)
+        F-ERR-CANCEL-UNDO-OFF.
+      operationId: undoCancelSubscription
+      security: [{ userToken: [] }, { adminToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/PersonId' }]
+      responses:
+        '200': { $ref: '#/components/responses/Subscription' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/subscription/restart:
+    post:
+      summary: İptal edilmiş aboneliği aynı kişiyle yeniden başlat (yalnız OWNER). T-107
+      description: |
+        Deneme yok; koruma ödeme alınınca açılır. Hesap kapatılmışsa düzenli arama, günlük özet ve bekleme modu önceki
+        değerine döner; kaldırılan cihazlar yeniden eşleştirilmelidir (`PersonView.setup.device: false`). Kapatma isteği
+        süren acil olayı bekliyorsa yalnız istekten vazgeçilir ve abonelik aynen sürer. 409: F-ERR-SUB-ACTIVE |
+        F-ERR-PERSON-LIMIT | F-ERR-ACCOUNT-CLOSED (vefat nedeniyle kapatılmış ya da verisi silinmiş hesap).
+      operationId: restartSubscription
+      security: [{ userToken: [] }, { adminToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/PersonId' }]
+      responses:
+        '200': { $ref: '#/components/responses/Subscription' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/subscription/phone/code:
+    post:
+      summary: Giriş yapmış hesap sahibinin telefonuna doğrulama kodu. T-107
+      description: Sınır ve hatalar `/signup/{id}/phone/code` ile aynı ve ortaktır (saatte toplam 5 SMS; 503 F-ERR-SMS-DOWN).
+      operationId: sendSubscriptionPhoneCode
+      security: [{ userToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/PersonId' }]
+      responses:
+        '202':
+          description: Gönderildi
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [phoneVerification]
+                properties:
+                  phoneVerification: { const: SENT }
+                  devCode: { type: string, description: Yalnız geliştirmede sahte SMS ile }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/subscription/phone/verify:
+    post:
+      summary: Telefonu doğrula (giriş yapmış hesap sahibi). T-107
+      operationId: verifySubscriptionPhone
+      security: [{ userToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/PersonId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code], properties: { code: { type: string, pattern: '^\d{6}$' } } }
+      responses:
+        '200':
+          description: Doğrulandı
+          content:
+            application/json:
+              schema: { type: object, required: [phoneVerified], properties: { phoneVerified: { const: true } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /protected-persons/{id}/subscription/checkout:
     post:
       summary: Sonradan ödeme (deneme bitti / ödeme bekliyor) — yalnız OWNER. T-060
@@ -2809,9 +3883,12 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '200': { $ref: '#/components/responses/CheckoutSession' }
+        '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
 
   # ---- T-092 BLE köprülü cihazlar (docs/07 S2.1 B sınıfı, S4.8, S7.5) — yalnız sunucu sözleşmesi ----
   /devices/bridged:
@@ -3064,8 +4141,8 @@ components:
       name: x-admin-token
       description: >-
         Yalnız geliştirme/test ve CI betikleri için paylaşılan yönetici anahtarı (ADMIN_TOKEN). Bearer gelirse yalnız
-        OIDC denenir. Üretimde (NODE_ENV=production) bu şema devre dışıdır: başlık yok sayılır (401 / 403) ve
-        ADMIN_TOKEN tanımlıysa API açılmaz (T-081 G-4); yönetici yalnız OIDC ADMIN (operatorToken, MFA).
+        OIDC denenir. NODE_ENV `development` ya da `test` değilse (üretim, staging, tanımsız) bu şema devre dışıdır:
+        başlık yok sayılır (401 / 403) ve ADMIN_TOKEN tanımlıysa API açılmaz (T-081 G-4); yönetici yalnız OIDC ADMIN (operatorToken, MFA).
     userToken:
       type: http
       scheme: bearer
@@ -3090,6 +4167,14 @@ components:
                 properties:
                   city: { type: string, maxLength: 60 }
                   address: { type: string, maxLength: 200 }
+              consents:
+                type: object
+                description: >-
+                  Ön bilgilendirme ve sözleşme onayı (zorunlu; yoksa ya da özet güncel değilse 400
+                  F-ERR-CONTRACT-CONSENT). Özetler `GET /plans` → `legal`.
+                properties:
+                  precontractHash: { type: string }
+                  contractHash: { type: string }
   parameters:
     EventId: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     StepN: { name: n, in: path, required: true, schema: { type: integer, minimum: 1 } }
@@ -3166,9 +4251,60 @@ components:
                   id: { type: string, format: uuid }
                   type: { $ref: '#/components/schemas/EventType' }
                   state: { $ref: '#/components/schemas/EventState' }
+                  signalAt:
+                    type: [string, 'null']
+                    format: date-time
+                    description: 'T-102: alarmın cihazdaki anı; bilinmiyorsa null'
+                  notes:
+                    type: array
+                    description: 'T-102: sistemin düştüğü notlar (en çok 20); code katalog anahtarıdır (O-NOTE-…)'
+                    items:
+                      type: object
+                      required: [code, at]
+                      properties: { code: { type: string }, at: { type: string, format: date-time } }
+                  familyUnreachableAt: { $ref: '#/components/schemas/FamilyUnreachableAt' }
+                  sourceSignalIds:
+                    type: array
+                    items: { type: string }
+                    description: 'Olayın kaynakları, geliş sırasıyla; uzunluğu kapanışta `seenSources` olarak gönderilir'
+                  alarmCount: { type: integer, description: 'Olaya düşen alarm sayısı (aynı alarmın devamı sayılmaz)' }
+                  lastAlarmSource: { type: integer, description: 'Son alarm eklendiğindeki kaynak sayısı' }
               chain: { oneOf: [{ $ref: '#/components/schemas/ChainView' }, { type: 'null' }] }
               calls: { type: array, items: { $ref: '#/components/schemas/CallView' } }
               ladder: { $ref: '#/components/schemas/LadderView' }
+              location: { oneOf: [{ $ref: '#/components/schemas/EventLocation' }, { type: 'null' }] }
+              personFlags: { $ref: '#/components/schemas/PersonFlags' }
+              hold:
+                description: T-105 "seyahatte / hastanede" modu (süresi geçmemişse; S4.10)
+                type: [object, 'null']
+                properties:
+                  reason: { enum: [TRAVEL, HOSPITAL] }
+                  until: { type: string, format: date-time }
+              subscription:
+                description: T-105 aboneliğin koruma etkisi; abonelik dışı kişide status null, protectionActive true
+                type: object
+                properties:
+                  status: { type: [string, 'null'] }
+                  protectionActive: { type: boolean }
+              personReached:
+                type: boolean
+                description: |
+                  Kişiye ulaşıldı (kapanış denetimi, 112 süresi ve geri sayım için tek tanım): son alarmdan sonra kişinin
+                  cihazına adım REACHED ve durumu değerlendirildi (assessment), yanındaki yakını "iyi" dedi, cihaz
+                  sorusuna "iyiyim" ya da kişinin cevaplanmış gelen araması. Ardından cihaz sorusuna yardım cevabı
+                  geldiyse false. false iken gerçek P1 / P2'nin OK / FALSE_ALARM kapanışı gerekçe ister
+                  (O-ERR-CLOSE-REASON).
+              timeline:
+                description: T-105 geçişler ve aileden gelen "yolda" notları (from = to), eskiden yeniye
+                type: array
+                items:
+                  type: object
+                  properties:
+                    at: { type: string, format: date-time }
+                    from: { oneOf: [{ $ref: '#/components/schemas/EventState' }, { type: 'null' }] }
+                    to: { $ref: '#/components/schemas/EventState' }
+                    actor: { type: string, description: Operatör kimliği ya da SYSTEM / USER / FAMILY }
+                    note: { type: [string, 'null'] }
     DeviceToken:
       description: Cihaz token'ı (HS256 JWT, 1 yıl)
       content:
@@ -3225,6 +4361,12 @@ components:
           FOLLOW_UP,
           CLOSED,
         ]
+    LegalText:
+      type: object
+      required: [version, hash]
+      properties:
+        version: { type: string }
+        hash: { type: string, description: 'Metnin (UTF-8) sha256 özeti, onaltılık' }
     Subscription:
       type: object
       required:
@@ -3246,14 +4388,30 @@ components:
         countryCode: { enum: [TR, US] }
         status: { enum: [TRIAL, ACTIVE, PAST_DUE, CANCELED] }
         effectiveStatus:
-          description: TRIAL (deneme) · ACTIVE · PAYMENT_PENDING (ödeme bekliyor, 7 gün koruma) · SUSPENDED (askıda, koruma kapalı) · CANCELED
-          enum: [TRIAL, ACTIVE, PAYMENT_PENDING, SUSPENDED, CANCELED, null]
+          description: TRIAL (deneme) · ACTIVE · PAYMENT_PENDING (ödeme bekliyor, 7 gün koruma) · CANCELING (iptal edildi, koruma `until` tarihine kadar) · SUSPENDED (askıda, koruma kapalı) · CANCELED
+          enum: [TRIAL, ACTIVE, PAYMENT_PENDING, CANCELING, SUSPENDED, CANCELED, null]
         protectionActive: { type: boolean }
         until: { type: [string, 'null'], format: date-time, description: Deneme sonu / bekleme sonu / yenileme }
         trialEndsAt: { type: [string, 'null'], format: date-time }
         canceledAt: { type: [string, 'null'], format: date-time }
         provider: { enum: [IYZICO, STRIPE, FAKE, null] }
         paymentMethodOnFile: { type: boolean }
+        renewsAt: { type: [string, 'null'], format: date-time, description: Sonraki tahsilat (ACTIVE) }
+        cancelAt: { type: [string, 'null'], format: date-time }
+        cancelUndoable: { type: boolean }
+        amountMinor: { type: [integer, 'null'] }
+        currency: { type: [string, 'null'] }
+        closed:
+          type: [object, 'null']
+          description: Hesap kapatma isteği (T-107); `pending` süren acil olay bekleniyor
+          required: [reason, pending, purgeAt]
+          properties:
+            reason: { enum: [DECEASED, CARE_HOME, OTHER] }
+            pending: { type: boolean }
+            purgeAt: { type: string, format: date-time, description: Kişisel verinin silineceği an }
+        refundEstimateMinor:
+          type: [integer, 'null']
+          description: Yalnız yönetici — iptal anında kalan sürenin tutarı (kuruş / sent). Bilgidir, iade yapmaz.
     FamilyEventSummary:
       type: object
       properties:
@@ -3294,6 +4452,19 @@ components:
             operatorNote: { type: [string, 'null'] }
             feedback: { type: [object, 'null'], properties: { real: { type: boolean } } }
             canFeedback: { type: boolean }
+            dispatch:
+              type: [object, 'null']
+              properties:
+                status: { type: string }
+                stages: { type: object, additionalProperties: { type: string, format: date-time } }
+                hospital: { type: [string, 'null'] }
+                place: { type: [string, 'null'], description: T-105 ekibin yönlendirildiği yer }
+            familySummary:
+              description: T-105 operatörün kapanış özeti (katalog metni + isteğe bağlı not)
+              type: [object, 'null']
+              properties:
+                text: { type: string }
+                note: { type: [string, 'null'] }
     OperatorCard:
       type: object
       properties:
@@ -3302,6 +4473,7 @@ components:
         status: { enum: [AVAILABLE, BREAK, OFFLINE] }
         online: { type: boolean, description: Son 90 sn içinde WS'de görüldü }
         lastSeenAt: { type: [string, 'null'], format: date-time }
+        notResponding: { $ref: '#/components/schemas/NotResponding' }
         open:
           type: array
           items:
@@ -3383,7 +4555,7 @@ components:
       properties:
         day: { type: string, format: date, description: Kişinin yerel günü }
         steps: { type: [integer, 'null'] }
-        hrMin: { type: [integer, 'null'] }
+        hrMin: { type: [integer, 'null'], description: Nabız alanları değer kuralları kapalıyken hep null (T-106) }
         hrAvg: { type: [integer, 'null'] }
         hrMax: { type: [integer, 'null'] }
         wristMinutes: { type: integer }
@@ -3394,6 +4566,15 @@ components:
       type: object
       properties:
         displayName: { type: string, minLength: 1, maxLength: 100 }
+        fullName: { type: [string, 'null'], maxLength: 100, description: 112'ye okunacak ad soyad (T-107) }
+        consents:
+          type: object
+          description: >-
+            Aile: kişi eklerken zorunlu; güncellemede `setup.consentRenewal` true iken yeni metnin onayı (T-107).
+          required: [kvkkNoticeVersion, explicitConsent]
+          properties:
+            kvkkNoticeVersion: { type: string, description: 'GET /plans yanıtındaki güncel sürüm' }
+            explicitConsent: { type: boolean }
         birthYear: { type: [integer, 'null'], minimum: 1900 }
         language: { enum: [tr] }
         timezone: { type: string, description: IANA saat dilimi }
@@ -3410,7 +4591,10 @@ components:
         doorAccessNote: { type: [string, 'null'], maxLength: 500, description: Şifreli saklanır }
         dailySummary: { type: boolean, description: Akşam F-DAILY bildirimi (C-07; varsayılan açık) }
         locationSharing:
-          { type: boolean, description: 'Aile uygulaması son konumu görür (T-061, C-09; varsayılan açık)' }
+          {
+            type: boolean,
+            description: 'Aile uygulaması son konumu görür (T-061, C-09; T-103: yeni kişide varsayılan kapalı; yaşlı telefonundan ayrıca kapatabilir)',
+          }
         hearingSpeechImpaired:
           type: boolean
           description: T-087 (docs/07 S5.9) işitme/konuşma güçlüğü — otomatik cevap ulaşılamadı sayılır, yakınlara erken geçilir
@@ -3434,7 +4618,22 @@ components:
             60 dk) eklenir. Değişince kronik boşluk dönemi biter, sayım yeniden başlar. Sahip (OWNER) veya yönetici.
     PersonView:
       type: object
-      required: [id, displayName, language, timezone, status, medical, myRole, createdAt]
+      required:
+        [
+          id,
+          displayName,
+          language,
+          timezone,
+          status,
+          medical,
+          myRole,
+          createdAt,
+          setup,
+          subscription,
+          role,
+          fullName,
+          medicalUpdatedAt,
+        ]
       properties:
         id: { type: string, format: uuid }
         displayName: { type: string }
@@ -3459,8 +4658,35 @@ components:
             postalCode: { type: [string, 'null'] }
             lat: { type: [number, 'null'] }
             lng: { type: [number, 'null'] }
-        doorAccessNote: { type: [string, 'null'] }
+        doorAccessNote:
+          type: [string, 'null']
+          description: Hesap sahibine ve yöneticiye her zaman; MEMBER'a yalnız açık P1–P2 olay sürerken (T-107)
         myRole: { enum: [OWNER, MEMBER, null] }
+        role: { enum: [OWNER, MEMBER], description: T-107; yönetici çağrısında OWNER }
+        fullName: { type: [string, 'null'], description: 112'ye okunacak ad soyad }
+        medicalUpdatedAt: { type: [string, 'null'], format: date-time }
+        setup:
+          type: object
+          description: T-107 kurulum adımları
+          required: [address, contacts, device, test, complete, consentRenewal]
+          properties:
+            address: { type: boolean }
+            contacts: { type: boolean, description: En az bir etkin CONTACT }
+            device: { type: boolean, description: Takılan / taşınan etkin cihaz (yalnız telefon sayılmaz) }
+            test: { type: boolean, description: Kapanmış test çağrısı var }
+            complete: { type: boolean, description: address && contacts && device }
+            consentRenewal: { type: boolean, description: Aydınlatma metni yenilendi; sahip yeniden onaylamalı }
+        subscription:
+          type: object
+          description: T-107 koruma ve ödeme durumu (NONE = aboneliksiz kurum kişisi)
+          required: [effectiveStatus, protectionActive, until, payUrl]
+          properties:
+            effectiveStatus:
+              enum: [TRIAL, ACTIVE, PAYMENT_PENDING, CANCELING, SUSPENDED, CANCELED, NONE]
+            protectionActive: { type: boolean }
+            until: { type: [string, 'null'], format: date-time }
+            payUrl:
+              { type: [string, 'null'], description: Hesap sahibinin ödeme adımı; gerekmiyorsa ya da MEMBER ise null }
         dailySummary: { type: boolean }
         locationSharing: { type: boolean }
         hearingSpeechImpaired: { type: boolean }
@@ -3562,11 +4788,26 @@ components:
               protectedPersonId: { type: string, format: uuid }
               displayName: { type: string }
               openEventId: { type: [string, 'null'], format: uuid }
+    ContactInput:
+      type: object
+      description: T-107 aranacak kişi (tek kayıt)
+      properties:
+        name: { type: string, maxLength: 100 }
+        relation: { type: [string, 'null'], maxLength: 50 }
+        phone: { type: [string, 'null'], pattern: '^(\+[1-9]\d{6,14})?$' }
+        role: { enum: [ELDER, WATCH, CONTACT, NEIGHBOR], default: CONTACT }
+        hasKey: { type: boolean }
+        arrivalMin: { type: [integer, 'null'], minimum: 1, maximum: 600 }
+        reachableHours: { type: [string, 'null'], pattern: '^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$' }
     ContactView:
       type: object
       required: [id, role, priority, displayName, phoneLast2]
       properties:
         id: { type: string, format: uuid }
+        name: { type: [string, 'null'] }
+        relation: { type: [string, 'null'] }
+        phoneMasked: { type: string, example: '+90 ••• ••• •• 12' }
+        active: { type: boolean, description: 'false: kişi SMS bağlantısıyla listeden çıktı, aranmaz (T-107)' }
         role: { enum: [ELDER, WATCH, CONTACT, NEIGHBOR] }
         priority: { type: integer }
         displayName: { type: [string, 'null'] }
@@ -3594,12 +4835,15 @@ components:
         T-085 OEM (S2.7, S4.9) bilgi nedenleri (seviyeden bağımsız): PARTNER_LATENCY ortağın gecikmesi bozuk, cihazları
         "zayıf"; HOME_UNIT_POWER_LOSS ev ünitesinin elektriği kesildi (yedek pilde); LINE_LOSS kolyenin / ev ünitesinin
         hattı düştü (cihaz ve ev ünitesine bağlı radyo kolye çevrimdışı). C sınıfı cihaz hiçbir nedeni değiştirmez.
+        T-103: FALL_UNCONFIRMED takılı Galaxy Watch'ta düşme algılamanın açık olduğu onaylanmadı (`fallConfirmed=false`);
+        seviye bu yüzden TEMEL (gece GECE). Hesap sahibi `…/devices/{deviceId}/fall-confirm` ile onaylar.
       enum:
         [
           WATCH_CHARGING,
           NO_ALARM_DEVICE_WORN,
           ALARM_DEVICE_OFFLINE,
           PHONE_OFFLINE,
+          FALL_UNCONFIRMED,
           NIGHT_WINDOW,
           ON_HOLD,
           PARTNER_LATENCY,
@@ -3650,6 +4894,38 @@ components:
         code: { type: string, example: W-CHARGE-DONE }
         notificationId: { type: string }
         forDeviceId: { type: string, description: 'Mesaj bu saat içindir; telefon göstermez, saate iletir' }
+    ProtectionStatus:
+      type: object
+      required: [protectedPersonId, state, since, reason, watch, phone, sleepWindow, openEvent]
+      properties:
+        protectedPersonId: { type: string }
+        state: { enum: [PROTECTED_WATCH, PROTECTED_PHONE, NIGHT, UNPROTECTED] }
+        since: { type: string, format: date-time }
+        reason: { type: [string, 'null'] }
+        watch:
+          type: object
+          properties:
+            onWrist: { type: [boolean, 'null'] }
+            lastSeenAt: { type: [string, 'null'], format: date-time }
+            connection: { enum: [ONLINE, NO_CONNECTION, LOST] }
+        phone:
+          type: object
+          properties:
+            lastSeenAt: { type: [string, 'null'], format: date-time }
+            connection: { enum: [ONLINE, NO_CONNECTION, LOST] }
+        sleepWindow:
+          type: object
+          properties:
+            timezone: { type: string }
+            start: { type: string, example: '22:00' }
+            end: { type: string, example: '08:00' }
+        openEvent:
+          type: [object, 'null']
+          properties:
+            id: { type: string }
+            type: { $ref: '#/components/schemas/EventType' }
+            state: { $ref: '#/components/schemas/EventState' }
+            priority: { type: integer }
     DeviceSummary:
       type: object
       description: T-085 cihaz kartı (docs/07 S7.4)
@@ -3703,6 +4979,32 @@ components:
           format: date-time
           description: |
             Yalnız `includeRemoved=true` listesinde: kaldırılma zamanı, etkin cihazda null. Alan yoksa cihaz etkindir.
+        health:
+          description: |
+            T-103 cihazın son bildirdiği sağlık (HEARTBEAT `payload.health`); hiç bildirmemiş (eski) cihazda null.
+            Bildirilmeyen alan null ("doğrulanmadı").
+          oneOf: [{ $ref: '#/components/schemas/DeviceHealthSummary' }, { type: 'null' }]
+        fallConfirmed:
+          type: boolean
+          description: |
+            T-103 düşme algılama aile onayı aldı ya da bu cihazda onay gerekmiyor. false: Galaxy Watch, aile saatte
+            açtığını onaylamadı (`POST /protected-persons/{id}/devices/{deviceId}/fall-confirm`) — kapsamada düşme sayılmaz.
+        restorableUntil:
+          type: [string, 'null']
+          format: date-time
+          description: T-103 yalnız kaldırılmış cihazda — yeni cihazla değiştirildiyse geri alınabileceği son an
+    DeviceHealthSummary:
+      type: object
+      required: [fall, missingPerms, screenLock, ttsTr, freeMb, at]
+      properties:
+        fall:
+          description: Düşme algılama kaydı; registered dışındaki değerde kapsamada düşme sayılmaz
+          enum: [registered, unsupported, no-permission, failed, null]
+        missingPerms: { type: array, items: { type: string } }
+        screenLock: { type: [boolean, 'null'] }
+        ttsTr: { type: [boolean, 'null'] }
+        freeMb: { type: [integer, 'null'], minimum: 0 }
+        at: { type: [string, 'null'], format: date-time }
     CoverageView:
       type: object
       required: [level, since, reasons, capabilities, devices]
@@ -4000,11 +5302,13 @@ components:
           maxLength: 200
           description: Sinyalin anahtarı (gönderilen değer geçerli biçimdeyse); cihaz tampon kaydını bununla bulur
         reason:
-          enum: [SCHEMA_INVALID, UNSUPPORTED_SIGNAL, PERSON_MISMATCH, DEVICE_MISMATCH, DEVICE_NOT_BRIDGED]
+          enum:
+            [SCHEMA_INVALID, UNSUPPORTED_SIGNAL, PERSON_MISMATCH, DEVICE_MISMATCH, DEVICE_NOT_BRIDGED, TOKEN_EXPIRED]
           description: |
-            SCHEMA_INVALID şemaya uymuyor; UNSUPPORTED_SIGNAL cihaz türü bu sinyali gönderemez / kayıtsız cihaz
+            SCHEMA_INVALID şemaya uymuyor ya da veritabanında saklanamıyor; UNSUPPORTED_SIGNAL cihaz türü bu sinyali gönderemez / kayıtsız cihaz
             (simülatör kapalı); PERSON_MISMATCH token'ın kişisi değil; DEVICE_MISMATCH token'ın cihazı değil ve
-            köprü yapılamaz; DEVICE_NOT_BRIDGED köprülenen cihaz bu kişinin etkin saati değil (iptal/kayıtsız).
+            köprü yapılamaz; DEVICE_NOT_BRIDGED köprülenen cihaz bu kişinin etkin saati değil (iptal/kayıtsız);
+            TOKEN_EXPIRED token'ın süresi dolmuş ve sinyal alarm değil (alarm yazılır; token yenilenmeli).
     SignalBatchProblem:
       allOf:
         - { $ref: '#/components/schemas/Problem' }
@@ -4021,6 +5325,7 @@ components:
         id: { type: string, format: uuid }
         role: { enum: [OWNER, MEMBER] }
         relation: { type: [string, 'null'], maxLength: 50 }
+        displayName: { type: [string, 'null'], description: Üyenin kendi yazdığı ad (T-107) }
         createdAt: { type: string, format: date-time }
         isMe: { type: boolean, description: Kayıt isteği yapan hesaba mı ait }
     DataExport:
@@ -4129,7 +5434,7 @@ components:
               retiredAt: { type: [string, 'null'], format: date-time }
         events:
           type: array
-          description: En yeni önce, ≤ 1000; konum, operatör ve notlar yok
+          description: En yeni önce, ≤ 1000; konum, operatör ve operatör notları yok
           maxItems: 1000
           items:
             type: object
@@ -4142,6 +5447,13 @@ components:
               createdAt: { type: string, format: date-time }
               closedAt: { type: [string, 'null'], format: date-time }
               outcome: { type: [string, 'null'] }
+              familySummary:
+                type: [object, 'null']
+                description: Operatörün aileye bıraktığı kapanış özeti
+                required: [code, note]
+                properties:
+                  code: { type: string, description: Mesaj kataloğu kodu (F-SUM-…) }
+                  note: { type: [string, 'null'] }
         dailySummaries:
           type: array
           items:
@@ -4176,6 +5488,18 @@ components:
                   noticeVersion: { type: [string, 'null'] }
                   explicitConsentAt: { type: [string, 'null'], format: date-time }
             medicalConsentAt: { type: [string, 'null'], format: date-time }
+            records:
+              type: array
+              description: T-107 rıza kayıtları — hesabın kendi onayları ve kişinin cihazında verdiği izinler
+              items:
+                type: object
+                properties:
+                  subjectKind: { enum: [ELDER, OWNER, MEMBER] }
+                  purpose: { type: string }
+                  textVersion: { type: string }
+                  accepted: { type: boolean }
+                  channel: { type: string }
+                  at: { type: string, format: date-time }
             vendorLinks:
               type: array
               description: Üretici bulutu aktarım dayanağı; hesap kimliği yok
@@ -4207,7 +5531,8 @@ components:
         error:
           type: [string, 'null']
           description: |
-            Başarısızlık nedeni (numara yok). `stale`: arama asılı kaldı (queued/ringing CALL_SETUP_STALE_SEC,
+            Başarısızlık nedeni (numara yok). T-113: sağlayıcının kodu (`21211`, `sip:404`); numaranın geçersiz olduğunu
+            söyleyen kodda öneri WRONG_NUMBER, diğer başarısızlıkta NO_ANSWER. `stale`: arama asılı kaldı (queued/ringing CALL_SETUP_STALE_SEC,
             in-progress CALL_MAX_DURATION_SEC aşıldı; webhook gelmedi veya arama başlatılamadı) — sistem kapattı,
             öneri yok, "Ara" yeniden arar.
         createdAt: { type: string, format: date-time }
@@ -4249,6 +5574,53 @@ components:
         operatorId: { type: string }
         completedAt: { type: string, format: date-time }
         scriptReadAt: { type: string, format: date-time }
+        withPerson: { type: boolean, description: 'T-105: yakın, komşu ya da anahtar sahibi kişinin yanındaydı' }
+        reopenedAt: { type: string, format: date-time, description: T-105 operatör atlanmış adımı geri açtı }
+        triage: { $ref: '#/components/schemas/StepTriage' }
+        party:
+          type: object
+          description: T-105 adımda aranan yakın / komşu / anahtar sahibi (numarasız); yalnız olayı yürüten operatöre
+          properties:
+            name: { type: [string, 'null'] }
+            relation: { type: [string, 'null'] }
+            hasKey: { type: boolean }
+            arrivalMin: { type: [integer, 'null'] }
+    StepTriage:
+      type: object
+      description: T-105 dört soru (O-SCRIPT-TRIAGE-1…4); yalnız olayı yürüten operatöre döner
+      required: [conscious, breathing, bleedingOrPain, fell]
+      additionalProperties: false
+      properties:
+        conscious: { enum: [YES, NO, UNKNOWN] }
+        breathing: { enum: [YES, NO, UNKNOWN] }
+        bleedingOrPain: { enum: [YES, NO, UNKNOWN] }
+        fell: { enum: [YES, NO, UNKNOWN] }
+    EventLocation:
+      type: object
+      description: |
+        T-105. HOME / AWAY yalnız konum 10 dk'dan yeni ve 100 m'den isabetliyse; AWAY = uzaklık − isabet payı >
+        ladder.awayFromHomeM (200 m). Aksi halde UNKNOWN: komşu ve anahtar sahibi adımları atlanmaz.
+      required: [state, distanceM, accuracyM, ageMin, lat, lon]
+      properties:
+        state: { enum: [HOME, AWAY, UNKNOWN] }
+        distanceM: { type: [integer, 'null'], description: Ev konumuna uzaklık; ev konumu yoksa null }
+        accuracyM: { type: [integer, 'null'] }
+        ageMin: { type: integer }
+        lat: { type: number }
+        lon: { type: number }
+    PersonFlags:
+      type: object
+      description: T-105 operatör kartındaki kişi uyarıları
+      required: [noAddress, noContacts, neighborOnly, outOfProvince, city, directNumber]
+      properties:
+        noAddress: { type: boolean }
+        noContacts: { type: boolean, description: Aranacak yakın da komşu da yok }
+        neighborOnly:
+          type: boolean
+          description: Komşu var, yakın yok. Komşuya aile bildirimi gitmez; konsol O-UI-FLAG-NEIGHBOR-ONLY gösterir
+        outOfProvince: { type: boolean, description: Kişinin ili merkezin ilinden (kural paketi center.city) farklı }
+        city: { type: [string, 'null'] }
+        directNumber: { type: [string, 'null'], description: Kişinin ilindeki 112 merkezinin doğrudan numarası }
     LadderView:
       type: object
       description: T-087/T-088 (docs/07 S5, S3.3) konsol olay ekranı merdiven özeti
@@ -4267,7 +5639,7 @@ components:
         call112DeadlineAt:
           type: [string, 'null']
           format: date-time
-          description: Kuyruğa düşüş + call112DeadlineSec (SOS 180, düşme 300, hareketsizlik 1200); test/diğer türlerde null
+          description: Kuyruğa düşüş + call112DeadlineSec (SOS 180, düşme 300, hareketsizlik 1200; P1'e yükselen diğer türlerde SOS'unki); testte ve diğer türlerde null. Kişiye ulaşıldıysa (personReached) ve acil teyidi yoksa null
         call112DeadlineSec: { type: [integer, 'null'] }
         corroborated: { type: boolean, description: İki farklı cihaz 90 sn içinde düşme bildirdi }
         sourceDeviceCount: { type: integer, description: Olayı bildiren farklı cihaz sayısı ("2 cihaz") }
@@ -4282,7 +5654,7 @@ components:
             T-087 (docs/07 S4.7, S5.4) YERİNDE KONTROL (WELFARE_CHECK, P2) nedeni; diğer türlerde null. DEVICE_DROPPED:
             kapsama YOK iken takılı cihaz pili %20'nin üzerindeyken birden sustu (uyanık 2 sa); ALL_SILENT: telefon dahil
             tüm cihazlar sessiz ve boşluk başından beri kimseye "iyi" ile ulaşılamadı (uyanık 6 sa); NO_MOVEMENT:
-            yanınızdayız araması iki denemede cevapsız ve 24 sa cihaz hareketi yok. Konsol O-UI-WELFARE-<neden>.
+            yanınızdayız araması cevapsız ya da yapılamadı ve 24 sa cihaz hareketi yok. Konsol O-UI-WELFARE-<neden>.
             Merdiven: telefon → yakınlar → anahtar sahibi ziyareti; 112 son sınırı yok (operatör kararıyla, gerekçeli).
           oneOf: [{ enum: [DEVICE_DROPPED, ALL_SILENT, NO_MOVEMENT] }, { type: 'null' }]
         prompts:
@@ -4318,6 +5690,24 @@ components:
         caseRef: { type: [string, 'null'] }
         etaMin: { type: [integer, 'null'] }
         hospital: { type: [string, 'null'] }
+        reason: { type: [string, 'null'], description: UNREACHABLE | EMERGENCY_CONFIRMED | CONTACT_REQUESTED (T-105) }
+        spokenPlace:
+          type: [string, 'null']
+          description: |
+            T-105 112'ye söylenen yer. Yalnız tek süreç yanıtında, olayı yürüten operatöre ve SUPERVISOR / ADMIN'e; her
+            görüntüleme denetime yazılır (dispatch.place_viewed). Listede ve başka operatörde alan yoktur.
+        hospitalModeSuggestion:
+          description: |
+            T-113: kişi hastanede ve "Hastanede" modu kapalı: operatöre öneri (metin `code`). Modu aile
+            `PATCH /protected-persons/{id}` (`holdMode`) ile açar. Öneri yoksa null; listede alan yoktur.
+          oneOf:
+            - type: object
+              required: [code, kind, until]
+              properties:
+                code: { type: string, example: O-DISPATCH-HOSPITAL-MODE, description: Konsol metni (katalog kodu) }
+                kind: { enum: [HOSPITAL] }
+                until: { type: string, format: date-time, description: Önerilen bitiş (hastaneye varış + 3 gün) }
+            - type: 'null'
         stages: { type: object, additionalProperties: { type: string, format: date-time } }
         arrivalMin: { type: [number, 'null'], description: '112 aranması → ekip olay yerinde (dk)' }
         arrivalLate: { type: boolean }
@@ -4471,9 +5861,77 @@ components:
         createdAt: { type: string, format: date-time }
         resolvedAt: { type: [string, 'null'], format: date-time }
         resolvedBy: { type: [string, 'null'] }
+    OpsStatus:
+      type: object
+      required: [operatorsAvailable, waitingP1, cpaas, auth]
+      properties:
+        operatorsAvailable: { type: integer }
+        waitingP1: { type: integer }
+        cpaas: { type: string, enum: [up, down, unknown] }
+        auth: { type: string, enum: [ok, grace] }
+    SupervisorAlertView:
+      type: object
+      required:
+        [
+          id,
+          code,
+          eventId,
+          eventType,
+          operatorId,
+          protectedPersonId,
+          personName,
+          at,
+          ackedAt,
+          ackedBy,
+          persistent,
+          resolvedAt,
+          paymentRef,
+        ]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        eventId: { type: [string, 'null'], format: uuid, description: Olaya bağlı olmayan uyarıda null }
+        eventType: { type: string, description: Olay türü; PARTNER ya da SYSTEM (olaysız) }
+        operatorId: { type: [string, 'null'] }
+        protectedPersonId:
+          { type: [string, 'null'], description: Olayı olmayan alarmda (O-ALARM-NO-EVENT) aranacak kişi }
+        personName:
+          type: [string, 'null']
+          description: protectedPersonId'nin görünen adı; kişi yoksa null. Canlı yayında (WS alert) ve web push'ta yoktur
+        at: { type: string, format: date-time }
+        ackedAt: { type: [string, 'null'], format: date-time }
+        ackedBy: { type: [string, 'null'] }
+        persistent: { type: boolean, description: '"Gördüm" kapatmaz' }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+        paymentRef:
+          type: [string, 'null']
+          description: >-
+            O-PAYMENT-REVIEW uyarısında bakılacak kayıt: `subscription:<abonelikId>` ya da
+            `payment:<sağlayıcı>:<olay kimliği>`; diğer uyarılarda null
+    NotResponding:
+      type: boolean
+      description: |
+        Müsait ve bağlı ama son eyleminden beri iki teklifi kaçırdı: müsait sayılmaz (O-NO-OPERATOR, son müsait operatör ve
+        mola kararı), teklif almaya devam eder. Durum seçince, teklif kabul edince ya da bir olayda işlem yapınca kalkar.
+        Mola, çevrim dışı ve kopmuş bağlantıda false.
+    AvailableOperator:
+      type: object
+      required: [subject, name, openEvents]
+      additionalProperties: false
+      properties:
+        subject: { type: string, description: handover isteğindeki toOperatorId }
+        name: { type: [string, 'null'], description: Görünen ad }
+        openEvents: { type: integer, description: Elindeki kapanmamış olay sayısı (test hariç) }
+    FamilyUnreachableAt:
+      type: [string, 'null']
+      format: date-time
+      description: |
+        T-106: acil bildirimin ailede kimseye ulaşmadığı anlaşılan an; konsol O-NOTE-FAMILY-UNREACHABLE gösterir. Sonradan
+        ulaşırsa yine null. Her değişimde event.updated yayınlanır (reason FAMILY_UNREACHABLE / FAMILY_REACHED): kuyruk WS'i
+        satırı sessizce yeniler.
     QueueItem:
       type: object
-      required: [eventId, type, priority, state, createdAt, lockedBy, isTest, person]
+      required: [eventId, type, priority, state, createdAt, lockedBy, isTest, emergencyConfirmed, person]
       properties:
         eventId: { type: string, format: uuid }
         type: { $ref: '#/components/schemas/EventType' }
@@ -4484,11 +5942,35 @@ components:
         lockedBy: { type: [string, 'null'], description: Üstlenen operatör (token sub) }
         lockUntil: { type: [string, 'null'], format: date-time }
         isTest: { type: boolean }
-        headOfQueue: { type: boolean, description: 'T-092: aynı öncelikte önce (P2 değer kombinasyonu)' }
+        headOfQueue:
+          {
+            type: boolean,
+            description: 'Aynı öncelikte önce: T-092 P2 değer kombinasyonu; T-102 yardım istenen ya da acil teyidi verilip bırakılan P1',
+          }
         offerUntil:
           type: [string, 'null']
           format: date-time
           description: '0039 otomatik atama: lockedBy bu ana kadar kabul etmezse (üstlen / herhangi bir işlem) olay kuyruğa döner'
+        call112DeadlineAt:
+          type: [string, 'null']
+          format: date-time
+          description: 'T-104: 112 son sınırı (escalatedAt + call112DeadlineSec); sınırı olmayan türde, testte, 112 bildirildikten sonra ve kişiye ulaşıldıysa (personReached; acil teyidi yoksa) null'
+        signalAt:
+          type: [string, 'null']
+          format: date-time
+          description: 'T-102: alarmın cihazdaki anı (basış / algılama). createdAt sunucuya ulaştığı andır; arası açıksa alarm gecikmiştir'
+        familyUnreachableAt: { $ref: '#/components/schemas/FamilyUnreachableAt' }
+        repeatCount:
+          type: integer
+          description: |
+            İlk alarmdan sonra kaç kez daha alarm geldi (yeniden basış, ikinci düşme). Her birinde kuyruk WS'i satırı
+            `alarm` alanıyla yeniler (olay kuyrukta beklerken de); kişi otomatik aramada yardım istediyse `alarm`
+            HELP_ASKED olur.
+        emergencyConfirmed:
+          type: boolean
+          description: Acil teyidi verildi; olay kuyruğa dönse de true kalır (üstlenen operatörde doğrudan CONFIRMED_EMERGENCY)
+        personReached:
+          { type: boolean, description: 'T-113: kişiye ulaşıldı (olay görünümündeki personReached ile aynı)' }
         person:
           oneOf:
             - type: 'null'

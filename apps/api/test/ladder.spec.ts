@@ -30,7 +30,6 @@ import {
   type RulePack,
   staticRules,
 } from '../src/modules/event/rules.loader';
-import { deliveryFor } from '../src/modules/notify/policy';
 import { parseContacts, pickKeyHolder, reachableAt } from '../src/modules/profile/contacts';
 import type { DialRequest } from '../src/modules/telephony/cpaas';
 import { FakeProvider } from '../src/modules/telephony/fake-cpaas';
@@ -41,11 +40,11 @@ import { createHarness, type Harness, sig } from './support/harness';
 /**
  * T-087 ulaşılamama merdiveni (docs/07 S5). Kabul (S10.1 "2. Merdiven"):
  *  - her süre (S5.2, S5.4) tablo testinde
- *  - aramadan önce son görülme ≤ 15 dk; ölü cihaz "çevrimdışı — atlandı" (sistem, kayıtlı)
+ *  - ölü cihaz "çevrimdışı — atlandı" (sistem, kayıtlı): P1'de 45 dk'dır görülmediyse (T-105), değilse 15 dk
  *  - otomatik cevaplı sessiz arama olası acil durum; işitme/konuşma güçlüğünde ulaşılamadı + yakınlara erken
  *  - evden uzakta komşu/anahtar sahibi atlanır; anahtar sahibi varma süresi en kısa olan
  *  - 112 son sınırı kuyruğa düşüşten (SOS 180, düşme 300, hareketsizlik 1200)
- *  - 90 sn üstlenilmeyen P1 → amir; 180 sn sesli mesaj yalnız bayrakla
+ *  - 90 sn üstlenilmeyen P1 → amir; 180 sn aileye F-NO-OPERATOR yalnız bayrakla (ayrıntı ladder-sweep.spec.ts)
  *  - sistem 112'yi aramaz, P1'i kapatmaz
  */
 const pack = loadRulePack('TR');
@@ -198,7 +197,7 @@ describe('S5.2 / S5.4 süre tablosu (kural paketi)', () => {
       ['CALL_PHONE', 15],
       ['CALL_CONTACT:1', 25],
     ]);
-    expect(call112DeadlineSecOf(pack, type)).toBeNull();
+    expect(call112DeadlineSecOf(pack, { type, priority: ruleFor(pack, type)!.priority })).toBeNull();
   });
 
   it('kişiye yönelik denemeler ≤ 75 sn (S5.2)', () => {
@@ -217,7 +216,13 @@ describe('S5.2 / S5.4 süre tablosu (kural paketi)', () => {
     ['WATCH_OFF', null],
     ['CALLBACK', null],
   ] as const)('%s: 112 son sınırı %s sn', (type, sec) => {
-    expect(call112DeadlineSecOf(pack, type)).toBe(sec);
+    expect(call112DeadlineSecOf(pack, { type, priority: ruleFor(pack, type)!.priority })).toBe(sec);
+  });
+
+  it('P1’e yükseltilen olayın 112 sınırı SOS’unkidir; düşmeninki değişmez', () => {
+    for (const type of ['INACTIVITY', 'WATCH_OFF', 'COVERAGE_GAP'] as const)
+      expect(call112DeadlineSecOf(pack, { type, priority: 1 })).toBe(180);
+    expect(call112DeadlineSecOf(pack, { type: 'FALL', priority: 1 })).toBe(300);
   });
 
   it('merdiven ve birleştirme parametreleri (S5.1, S5.3, S5.5, S3.3)', () => {
@@ -226,8 +231,13 @@ describe('S5.2 / S5.4 süre tablosu (kural paketi)', () => {
     expect(ladderOf(pack)).toEqual({
       autoAnswerSec: 10,
       unclaimedSupervisorSec: 90,
-      unclaimedVoiceContact: { enabled: false, afterSec: 180, phrase: 'V-NO-OPERATOR' },
+      deviceFallbackCallSec: 20, // T-103 sesli yedek yol
+      unclaimedVoiceContact: { enabled: true, afterSec: 180, phrase: 'V-NO-OPERATOR' }, // T-104'te açıldı
+      maxOpenPerOperator: 2,
       awayFromHomeM: 200,
+      p1OfflineSkipMin: 45, // T-105
+      unclaimedP2Sec: 300, // T-113 (S-B-012)
+      locate: { staleSec: 60, everySec: 60, maxMin: 15 }, // T-113 (S3.7)
       operatorPrompt: { windowSec: 60, tts: 'W-OP-PROMPT' }, // T-089 operatörün "Soru gönder" komutu
     });
     expect(fusionOf(pack)).toMatchObject({ corroborateSec: 90, corroboratedPromptSec: 30, crossCancelFollowUp: true });
@@ -258,9 +268,9 @@ describe('S5.2 / S5.4 süre tablosu (kural paketi)', () => {
 });
 
 describe('S5.1 çevrimdışı cihaz atlanır', () => {
-  it('saat 30 dk önce görüldü → 1. adım OFFLINE_SKIPPED (sistem), telefon sıradaki; denetim kaydı', async () => {
+  it('saat 50 dk önce görüldü → 1. adım OFFLINE_SKIPPED (sistem), telefon sıradaki; denetim kaydı', async () => {
     await person();
-    await device(WATCH, 'WEAROS_WATCH', 30);
+    await device(WATCH, 'WEAROS_WATCH', 50);
     await device(PHONE, 'ANDROID_PHONE', 1, null);
     const id = await queued('SOS');
     const r = await chain.claim(id, OP);
@@ -285,7 +295,7 @@ describe('S5.1 çevrimdışı cihaz atlanır', () => {
 
   it('tüm sesli cihazlar çevrimdışı → cihaz adımları atlanır, ilk yakın sıradaki (≈55 sn kazanılır)', async () => {
     await person();
-    await device(WATCH, 'WEAROS_WATCH', 16);
+    await device(WATCH, 'WEAROS_WATCH', 46);
     await device(PHONE, 'IOS_PHONE', 90, null);
     const r = await chain.claim(await queued('SOS'), OP);
     expect(r.chain!.steps.slice(0, 3).map((s) => s.result)).toEqual([
@@ -308,9 +318,23 @@ describe('S5.1 çevrimdışı cihaz atlanır', () => {
     expect((await chain.claim(await queued('SOS'), OP)).chain!.current).toBe(1);
   });
 
-  it('cihaz durumu kapsama olgularından: kayıtta 30 dk önce görülen saatten yeni sinyal geldiyse atlanmaz', async () => {
+  it("T-105: P1'de 15–45 dk'dır görülmeyen saat yine denenir; P2'de 15 dk kuralı sürer", async () => {
     await person();
     await device(WATCH, 'WEAROS_WATCH', 30);
+    expect((await chain.claim(await queued('SOS'), OP)).chain!.current).toBe(1);
+    await h.reset();
+    events = h.events(new InMemoryTimers());
+    chain = new ChainService(h.db, events, proc, undefined, undefined, staticRules(pack));
+    await person();
+    await device(WATCH, 'WEAROS_WATCH', 30);
+    const id = await queued('INACTIVITY');
+    await escalateNow(id);
+    expect((await chain.claim(id, OP)).chain!.steps[0]).toMatchObject({ result: 'OFFLINE_SKIPPED' });
+  });
+
+  it('cihaz durumu kapsama olgularından: kayıtta 60 dk önce görülen saatten yeni sinyal geldiyse atlanmaz', async () => {
+    await person();
+    await device(WATCH, 'WEAROS_WATCH', 60);
     await deliver(sig('HEARTBEAT', { protectedPersonId: PERSON, deviceId: WATCH, source: WATCH_SRC }));
     expect((await chain.claim(await queued('SOS'), OP)).chain!.current).toBe(1);
   });
@@ -387,7 +411,7 @@ describe('S5.5 evden uzak / S5.6 anahtar sahibi', () => {
        VALUES (gen_random_uuid(), $1, 'CONTACT', 1, '+905550000001', true, 10)`,
       [PERSON],
     );
-    const id = await queued('FALL', { location: { lat: 41.009, lng: 29.0, source: 'GPS' } });
+    const id = await queued('FALL', { location: { lat: 41.009, lng: 29.0, accuracyM: 20, source: 'GPS' } });
     expect(distanceM(HOME, { lat: 41.009, lng: 29.0 })).toBeGreaterThan(200);
     await escalateNow(id);
     await chain.claim(id, OP);
@@ -398,6 +422,98 @@ describe('S5.5 evden uzak / S5.6 anahtar sahibi', () => {
     expect(v.chain!.steps.find((s) => s.n === v.chain!.current)!.kind).toBe('CALL_112');
   });
 
+  it('T-105: konum 500 m isabetli, eski ya da isabeti bilinmiyorsa UNKNOWN; anahtar sahibi ve komşu atlanmaz', async () => {
+    await person({ home: HOME });
+    await h.pg.query(
+      `INSERT INTO profile.contact (id, protected_person_id, role, priority, phone_e164, has_key, arrival_min)
+       VALUES (gen_random_uuid(), $1, 'NEIGHBOR', 1, '+905550000009', true, 5)`,
+      [PERSON],
+    );
+    const id = await queued('FALL', { location: { lat: 41.009, lng: 29.0, accuracyM: 500, source: 'NETWORK' } });
+    await escalateNow(id);
+    expect((await chain.claim(id, OP)).location).toMatchObject({ state: 'UNKNOWN', accuracyM: 500, distanceM: 1001 });
+    const v = await walkTo(id, 'CALL_KEY_HOLDER');
+    expect(v.chain!.steps.find((s) => s.n === v.chain!.current)!.kind).toBe('CALL_KEY_HOLDER');
+    const next = await chain.stepResult(id, v.chain!.current!, OP, { result: 'NO_ANSWER' });
+    expect(next.chain!.steps.find((s) => s.n === next.chain!.current)!.kind).toBe('CALL_NEIGHBOR');
+  });
+
+  it("T-105: çevrimdışı saatten geç gelen SOS'un konumu sinyal kadar eskidir (AWAY denmez)", async () => {
+    await person({ home: HOME });
+    const late = {
+      idempotencyKey: `${HOME_UNIT}:gec-sos`,
+      occurredAt: minAgo(25),
+      location: { lat: 41.009, lng: 29.0, accuracyM: 10, source: 'GPS' },
+    };
+    await h.pg.query(
+      `INSERT INTO signal.signal (time, device_id, protected_person_id, kind, payload, idempotency_key)
+       VALUES ($1, $2, $3, 'SOS', '{}', $4)`,
+      [late.occurredAt, HOME_UNIT, PERSON, late.idempotencyKey],
+    );
+    const id = await queued('SOS', late);
+    const v = await chain.get(id);
+    expect(v.location).toMatchObject({ state: 'UNKNOWN', ageMin: 25 });
+  });
+
+  describe('T-105 ulaşılabilir saat', () => {
+    // Şu andan 2–3 saat sonrası: şimdi kapalı pencere (İstanbul, UTC+3).
+    const closed = () => {
+      const hm = (addH: number) => new Date(Date.now() + (3 + addH) * 3_600_000).toISOString().slice(11, 16);
+      return `${hm(2)}-${hm(3)}`;
+    };
+    const holder = () =>
+      h.pg.query(
+        `INSERT INTO profile.contact (id, protected_person_id, role, priority, display_name, phone_e164, has_key, arrival_min, reachable_hours)
+         VALUES (gen_random_uuid(), $1, 'CONTACT', 1, 'Kızı Zeynep', '+905550000001', true, 10, $2)`,
+        [PERSON, closed()],
+      );
+
+    it("P1'de saat dışındaki anahtar sahibi atlanmaz", async () => {
+      await person();
+      await holder();
+      const id = await queued('SOS');
+      await chain.claim(id, OP);
+      const v = await walkTo(id, 'CALL_KEY_HOLDER');
+      const cur = v.chain!.steps.find((s) => s.n === v.chain!.current)!;
+      expect(cur.kind).toBe('CALL_KEY_HOLDER');
+    });
+
+    it("P2'de atlanır, gerekçe O-SKIP-OUT-OF-HOURS; operatör geri açar ve adım yeniden atlanmaz", async () => {
+      await person();
+      await holder();
+      const id = await queued('INACTIVITY');
+      await escalateNow(id);
+      await chain.claim(id, OP);
+      await walkTo(id, 'CALL_KEY_HOLDER');
+      const key = (await chain.get(id, OP)).chain!.steps.find((s) => s.kind === 'CALL_KEY_HOLDER')!;
+      expect(key).toMatchObject({
+        result: 'SKIPPED',
+        reason: 'O-SKIP-OUT-OF-HOURS',
+        party: { name: 'Kızı Zeynep' }, // geri açma kararı için kim olduğu görünür
+      });
+      expect(await status(chain.reopen(id, key.n, OP, {}))).toBe(400);
+      expect(await status(chain.reopen(id, key.n, 'op-2', { reason: 'kapıcı uyandı' }))).toBe(409);
+      expect(await status(chain.reopen(id, 1, OP, { reason: 'x' }))).toBe(409); // atlanmamış adım
+      const r = await chain.reopen(id, key.n, OP, { reason: 'komşu kapıda, anahtar gerek' });
+      expect(r.chain!.current).toBe(key.n);
+      const mine = await chain.get(id, OP);
+      expect(mine.chain!.steps[key.n - 1]).toMatchObject({
+        party: { name: 'Kızı Zeynep', hasKey: true, arrivalMin: 10 },
+      });
+      expect((await chain.claim(id, OP)).chain!.current).toBe(key.n); // yeniden atlanmadı
+      const [a] = await h.rows<{ data: Record<string, unknown> }>(
+        `SELECT data FROM audit.log WHERE entity_id = $1 AND action = 'chain.step.reopened'`,
+        [id],
+      );
+      expect(a!.data).toEqual({
+        n: key.n,
+        kind: 'CALL_KEY_HOLDER',
+        was: { result: 'SKIPPED', code: 'O-SKIP-OUT-OF-HOURS' },
+      });
+      await chain.stepResult(id, key.n, OP, { result: 'NO_ANSWER' });
+    });
+  });
+
   it('evde (50 m) ve anahtar sahibi var: anahtar sahibi adımı operatöre gelir; yoksa O-SKIP-NO-KEY-HOLDER', async () => {
     await person({ home: HOME });
     await h.pg.query(
@@ -405,7 +521,7 @@ describe('S5.5 evden uzak / S5.6 anahtar sahibi', () => {
        VALUES (gen_random_uuid(), $1, 'NEIGHBOR', 1, '+905550000009', true, 5)`,
       [PERSON],
     );
-    const id = await queued('SOS', { location: { lat: 41.0004, lng: 29.0, source: 'GPS' } });
+    const id = await queued('SOS', { location: { lat: 41.0004, lng: 29.0, accuracyM: 15, source: 'GPS' } });
     await chain.claim(id, OP);
     const v = await walkTo(id, 'CALL_KEY_HOLDER');
     expect(v.chain!.steps.find((s) => s.n === v.chain!.current)).toMatchObject({
@@ -440,6 +556,8 @@ describe('S5.5 evden uzak / S5.6 anahtar sahibi', () => {
     expect(pickKeyHolder(rows, noon, 'Europe/Istanbul')!.id).toBe('b');
     expect(pickKeyHolder(rows, night, 'Europe/Istanbul')!.id).toBe('d');
     expect(pickKeyHolder([rows[2]!], noon, 'Europe/Istanbul')).toBeNull();
+    // T-105: P1'de ve 112 sonrasında saat süzgeci yok — gece de en çabuk varan.
+    expect(pickKeyHolder(rows, night, 'Europe/Istanbul', { ignoreHours: true })!.id).toBe('b');
     expect(reachableAt('22:00-06:00', night, 'Europe/Istanbul')).toBe(true);
     expect(reachableAt('08:00-18:00', night, 'Europe/Istanbul')).toBe(false);
   });
@@ -479,7 +597,7 @@ describe('saf kurallar', () => {
     devices: [],
     impaired: false,
     awayFromHome: false,
-    hasKeyHolder: true,
+    keyHolder: 'AVAILABLE',
     ...o,
   });
   const step = (target: ChainStep['target'], extra: Partial<ChainStep> = {}): ChainStep => ({
@@ -520,6 +638,24 @@ describe('saf kurallar', () => {
       result: 'OFFLINE_SKIPPED',
       reason: 'O-RES-SKIPPED_OFFLINE',
     });
+  });
+
+  it("T-105: P1'de son 45 dk içinde görülen cihaz aranabilir sayılır; çevrimiçi olan yine önce", () => {
+    const seen = (m: number) => ({ online: false, lastSeenAt: minAgo(m) });
+    const p1 = (m: number) => ctx({ p1OfflineSkipMin: 45, devices: [dev('w', 'WATCH', seen(m))] });
+    expect(autoSkip(step('WATCH'), [], p1(44))).toBeNull();
+    expect(autoSkip(step('WATCH'), [], p1(46))).toMatchObject({ result: 'OFFLINE_SKIPPED' });
+    expect(deviceForStep(step('WATCH'), p1(44))!.id).toBe('w');
+    const mixed = ctx({ p1OfflineSkipMin: 45, devices: [dev('w', 'WATCH', seen(30)), dev('p', 'PHONE')] });
+    expect(bestVoiceTarget(mixed)).toBe('ELDER_PHONE');
+    expect(bestVoiceTarget(p1(30))).toBe('WATCH');
+  });
+
+  it('T-105: anahtar sahibi yok ile saat dışı ayrı gerekçe; geri açılan adım atlanmaz', () => {
+    const k = step('KEY_HOLDER');
+    expect(autoSkip(k, [], ctx({ keyHolder: 'NONE' }))!.reason).toBe('O-SKIP-NO-KEY-HOLDER');
+    expect(autoSkip(k, [], ctx({ keyHolder: 'OUT_OF_HOURS' }))!.reason).toBe('O-SKIP-OUT-OF-HOURS');
+    expect(autoSkip({ ...k, reopenedAt: minAgo(0) }, [], ctx({ keyHolder: 'OUT_OF_HOURS' }))).toBeNull();
   });
 
   it('en iyi sesli cihaz: doğrulayan çevrimiçiyse o, değilse sesli arama sırası (S1.8); şarjdaki en sonda', () => {
@@ -644,26 +780,13 @@ describe('S5.2 T+0 ve S5.3 üstlenilmeyen P1 (LadderService)', () => {
     expect(push.sent).toHaveLength(0);
   });
 
-  it('90 sn üstlenilmeyen P1 → tek O-P1-UNCLAIMED; 89 sn yok; sesli mesaj bayrak kapalıyken yok', async () => {
+  it('S5.8: gecikme taraması yalnız insanı uyarır; olayı kapatmaz, 112 bildirimi yazmaz', async () => {
     await person();
     const id = await queued('SOS');
-    const [{ at }] = await h.rows<{ at: Date }>(
-      `SELECT max(at) AS at FROM event.transition WHERE event_id = $1 AND to_state = 'OPERATOR_QUEUE'`,
-      [id],
-    );
-    const plus = (s: number) => new Date(new Date(at).getTime() + s * 1000);
-    expect(await ladder.sweep(plus(89))).toBe(0);
-    expect(await ladder.sweep(plus(90))).toBe(1);
-    expect(await ladder.sweep(plus(200))).toBe(0);
-    const alerts = await h.rows<{ code: string; event_id: string }>(
-      'SELECT code, event_id FROM event.supervisor_alert',
-    );
-    expect(alerts).toEqual([{ code: 'O-P1-UNCLAIMED', event_id: id }]);
-    expect((await outbox('supervisor.alert')).map((o) => o.payload.payload.code)).toEqual(['O-P1-UNCLAIMED']);
-    expect(await outbox('notify.requested')).toHaveLength(0);
-    // S5.8: sistem P1'i kapatmaz, 112'yi aramaz
+    await ladder.sweep(new Date(Date.now() + 10 * 60_000));
     const [ev] = await h.rows<{ state: string }>('SELECT state FROM event.event WHERE id = $1', [id]);
     expect(ev!.state).toBe('OPERATOR_QUEUE');
+    expect(await h.rows('SELECT 1 FROM event.dispatch')).toEqual([]);
     expect(t('O-P1-UNCLAIMED', 'tr', { type: 'SOS' })).toContain('SOS');
   });
 
@@ -685,34 +808,21 @@ describe('S5.2 T+0 ve S5.3 üstlenilmeyen P1 (LadderService)', () => {
     const plus = (s: number) => new Date(new Date(up).getTime() + s * 1000);
     expect(await ladder.sweep(plus(5))).toBe(0);
     expect(await ladder.sweep(plus(90))).toBe(1);
-    expect(await ladder.sweep(plus(200))).toBe(0);
     const [a] = await h.rows<{ dedupe_key: string }>('SELECT dedupe_key FROM event.supervisor_alert');
-    expect(a!.dedupe_key).toBe(`p1-unclaimed:${id}:${new Date(up).toISOString()}`);
+    expect(a!.dedupe_key).toBe(`p1-unclaimed:${id}:${new Date(up).toISOString()}:0`);
   });
 
-  it('bayrak açıkken 180 sn üstlenilmeyen P1 → 1. yakına bir kez sesli mesaj (V-NO-OPERATOR, yalnız ses)', async () => {
-    const on: RulePack = {
+  it('kural paketi bayrağı kapalıysa üstlenilmeyen P1’de aileye bildirim gitmez', async () => {
+    const off: RulePack = {
       ...pack,
-      ladder: { ...pack.ladder, unclaimedVoiceContact: { enabled: true, afterSec: 180, phrase: 'V-NO-OPERATOR' } },
+      ladder: { ...pack.ladder, unclaimedVoiceContact: { enabled: false, afterSec: 180, phrase: 'V-NO-OPERATOR' } },
     };
-    ladder = new LadderService(h.db, h.outbox, staticRules(on), devices);
+    ladder = new LadderService(h.db, h.outbox, staticRules(off), devices);
     await person();
-    const id = await queued('SOS');
-    const [{ at }] = await h.rows<{ at: Date }>(
-      `SELECT max(at) AS at FROM event.transition WHERE event_id = $1 AND to_state = 'OPERATOR_QUEUE'`,
-      [id],
-    );
-    const plus = (s: number) => new Date(new Date(at).getTime() + s * 1000);
-    await ladder.sweep(plus(179));
-    expect(await outbox('notify.requested')).toHaveLength(0);
-    await ladder.sweep(plus(180));
-    await ladder.sweep(plus(240));
-    const reqs = (await outbox('notify.requested')).map((o) => o.payload.payload);
-    expect(reqs).toEqual([
-      expect.objectContaining({ code: 'V-NO-OPERATOR', audience: 'FAMILY', eventId: id, protectedPersonId: PERSON }),
-    ]);
-    expect(deliveryFor('V-NO-OPERATOR')).toMatchObject({ voiceOnly: true, urgency: 'URGENT' });
-    expect(t('V-NO-OPERATOR', 'tr', { name: 'Ayşe' })).toContain("112'yi arayın");
+    await queued('SOS');
+    await ladder.sweep(new Date(Date.now() + 10 * 60_000));
+    const reqs = (await outbox('notify.requested')).map((o) => o.payload.payload.code);
+    expect(reqs).not.toContain('F-NO-OPERATOR');
   });
 });
 
@@ -776,8 +886,8 @@ describe('S5.2 2. sesli cihaz adımı ve cihaza özel numara (zincir + telefoni)
     expect(audit.map((a) => (a.data as { role?: string }).role).filter(Boolean)).toContain('DEVICE');
   });
 
-  it('2. saat 30 dk önce görüldü: 2. sesli cihaz adımı "çevrimdışı — atlandı", sıradaki telefon', async () => {
-    await setup(30);
+  it('2. saat 50 dk önce görüldü: 2. sesli cihaz adımı "çevrimdışı — atlandı", sıradaki telefon', async () => {
+    await setup(50);
     const id = await queued('SOS');
     await chain.claim(id, OP);
     const r = await chain.stepResult(id, 1, OP, { result: 'NO_ANSWER' });

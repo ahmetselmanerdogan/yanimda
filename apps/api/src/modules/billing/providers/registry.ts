@@ -2,7 +2,8 @@ import { Logger } from '@nestjs/common';
 
 import type { ProviderRegistry } from '../billing.service';
 import type { Country } from '../plans';
-import { FakePaymentProvider } from './fake';
+import { devSecretAllowed } from '../signup-token';
+import { FAKE_PAYMENT_SECRET, FakePaymentProvider } from './fake';
 import { IyzicoProvider } from './iyzico';
 import type { PaymentProvider, ProviderName } from './provider';
 import { StripeProvider } from './stripe';
@@ -21,6 +22,7 @@ export function registryOf(byCountry: Partial<Record<Country, PaymentProvider>>)
  * PAYMENT_PROVIDER: live | fake. Varsayılan: üretimde live; geliştirmede anahtar yoksa fake.
  * live: TR için IYZICO_API_KEY + IYZICO_SECRET_KEY + IYZICO_MERCHANT_ID, US için STRIPE_SECRET_KEY +
  * STRIPE_WEBHOOK_SECRET; eksik olan ülkede ödeme kapalı (kayıt 503).
+ * fake, geliştirme / test dışında (staging): FAKE_PAYMENT_SECRET zorunlu; depodaki sırla herkes bildirim imzalayabilir.
  */
 export function providersFromEnv(env: NodeJS.ProcessEnv = process.env): ProviderRegistry {
   const log = new Logger('Billing');
@@ -30,11 +32,13 @@ export function providersFromEnv(env: NodeJS.ProcessEnv = process.env): Provider
   const kind = env.PAYMENT_PROVIDER || (prod || hasIyzico || hasStripe ? 'live' : 'fake');
   if (kind === 'fake') {
     if (prod) throw new Error('Üretimde PAYMENT_PROVIDER=fake kullanılamaz');
+    const secret = env.FAKE_PAYMENT_SECRET;
+    if (!devSecretAllowed(env) && (!secret || secret === FAKE_PAYMENT_SECRET))
+      throw new Error(
+        'Sahte ödeme sağlayıcısı için FAKE_PAYMENT_SECRET zorunlu (yalnız NODE_ENV=development / test hariç)',
+      );
     log.warn('Ödeme sağlayıcısı SAHTE (PAYMENT_PROVIDER=fake): gerçek tahsilat yok');
-    const fake = new FakePaymentProvider(
-      env.FAMILY_WEB_URL || 'http://localhost:5175',
-      env.FAKE_PAYMENT_SECRET || undefined,
-    );
+    const fake = new FakePaymentProvider(env.FAMILY_WEB_URL || 'http://localhost:5175', secret || undefined);
     return registryOf({ TR: fake, US: fake });
   }
   if (kind !== 'live') throw new Error(`Bilinmeyen PAYMENT_PROVIDER: ${kind}`);

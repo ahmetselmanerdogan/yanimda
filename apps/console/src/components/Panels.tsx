@@ -1,18 +1,25 @@
-import type { ChainStep } from '@yanimda/contracts';
 import { useEffect, useRef, useState } from 'react';
 
 import {
+  ApiError,
   CALL_ACTIVE,
   type CallView,
   type CloseOutcome,
   type DispatchScript,
+  errorText,
+  type FamilySummary,
   type OperatorStatus,
   type PersonCard,
   type QueueItem,
   SELF_STATUSES,
   type SelfStatus,
+  type StepView,
+  type SummaryCode,
 } from '../lib/api';
+import { type Caller, callerText, isAmbiguous } from '../lib/calls';
+import { type CloseFacts, closeNeedsReason, suggestedSummary, summaryChoices } from '../lib/card';
 import { action, t } from '../lib/i18n';
+import { type LiveAlarm, liveAlarmLabel } from '../lib/queue';
 import { clock } from '../lib/sla';
 import type { DeviceState, PhoneSnapshot } from '../lib/softphone';
 
@@ -220,34 +227,31 @@ export function PersonPanel({
 
 /**
  * 05 konuşma metni (katalog O-SCRIPT-*); eksik alan "bilinmiyor". 112 adımında metin sunucudan doldurulur (T-024:
- * kişi, yaş, konum, tıbbi alanlar); kopyala ve "okundu" zaman damgası adıma yazılır.
+ * kişi, yaş, konum, tıbbi alanlar) ve okuma sırasıyla satır satır gelir (T-108; eski API'de tek metin). Metin kişi
+ * bilgisi taşır: kopyala düğmesi yoktur. "Okundu" zaman damgası adıma yazılır.
  */
 export function ScriptPanel(p: {
-  step: ChainStep;
+  step: StepView;
   vars: Record<string, string | number | null | undefined>;
   dispatch?: DispatchScript | null;
   onRead(): void;
 }) {
-  const [copied, setCopied] = useState(false);
   const is112 = p.step.kind === 'CALL_112';
-  const text = is112 && p.dispatch ? p.dispatch.text : t(p.step.script!, p.vars);
+  const lines = is112 ? p.dispatch?.lines : undefined;
   return (
-    <section className="script" aria-labelledby="script-title">
+    <section className="script no-copy" aria-labelledby="script-title">
       <h3 id="script-title">{t('O-UI-SCRIPT')}</h3>
-      <p>{text}</p>
+      {lines?.length ? (
+        <ol className="script-lines" data-testid="script-lines">
+          {lines.map((l) => (
+            <li key={l.key}>{l.text}</li>
+          ))}
+        </ol>
+      ) : (
+        <p>{is112 && p.dispatch ? p.dispatch.text : t(p.step.script!, p.vars)}</p>
+      )}
       {is112 && (
         <div className="row">
-          <button
-            type="button"
-            onClick={() =>
-              void navigator.clipboard?.writeText(text).then(() => {
-                setCopied(true);
-                if (!p.step.scriptReadAt) p.onRead();
-              })
-            }
-          >
-            {copied ? t('O-UI-COPIED') : t('O-UI-COPY')}
-          </button>
           <button type="button" onClick={p.onRead} disabled={!!p.step.scriptReadAt}>
             {t('O-UI-SCRIPT-READ')}
           </button>
@@ -259,11 +263,18 @@ export function ScriptPanel(p: {
 
 const OUTCOMES: CloseOutcome[] = ['OK', 'FALSE_ALARM', 'UNREACHABLE', 'TEST', 'EMERGENCY'];
 
+const SUMMARY_LABEL: Record<SummaryCode, string> = {
+  'F-SUM-OK': 'O-UI-SUM-OK',
+  'F-SUM-112': 'O-UI-SUM-112',
+  'F-SUM-FALSE': 'O-UI-SUM-FALSE',
+  'F-SUM-UNREACHABLE': 'O-UI-SUM-UNREACHABLE',
+};
+
 export const DEFAULT_FOLLOW_UP_HOURS = 24;
 
 /**
  * E-07 kapatma: sonuç zorunlu, not ≤ 2000, takip araması (varsayılan 24 saat; EMERGENCY'de zorunlu). Acil teyitli
- * olay yalnız EMERGENCY ile.
+ * olay yalnız EMERGENCY ile. T-108: kişiyle görüşülmeden "iyi" kapanışta not zorunlu gerekçedir; aileye özet bırakılır.
  */
 export function ClosePanel(p: {
   allowed: CloseOutcome[];
@@ -274,7 +285,29 @@ export function ClosePanel(p: {
    * acil kapanış ve ulaşılamayan SOS / düşme (denetim bulgu 4–5).
    */
   ask112For?: CloseOutcome[];
-  onSubmit(outcome: CloseOutcome, note: string, followUpAfterHours?: number, notified112?: boolean): void;
+  /** T-108: kiminle görüşüldü; gerekçe zorunluluğu ve özet seçenekleri buna bağlı. */
+  facts: CloseFacts;
+  /** 112 zincirde arandı (kapanış penceresinde sorulmadan bilinen). */
+  called112: boolean;
+  priority: number;
+  isTest: boolean;
+  /**
+   * Son denemede sunucunun verdiği hata; O-ERR-CLOSE-REASON not alanını işaretler, O-ERR-NEW-ALARM-SINCE seçilen
+   * sonucu siler.
+   */
+  error?: unknown;
+  /** T-113: olayın ekrandaki kaynak sayısı (`sourceSignalIds`); kapanışla gönderilir. Bilinmiyorsa gönderilmez. */
+  sources?: number;
+  /** T-113: bu olaya canlı gelen alarmlar. Pencere açıkken artarsa sonuç silinir, operatör yeniden karar verir. */
+  alarm?: LiveAlarm;
+  onSubmit(
+    outcome: CloseOutcome,
+    note: string,
+    followUpAfterHours?: number,
+    notified112?: boolean,
+    familySummary?: FamilySummary,
+    seenSources?: number,
+  ): void;
   onCancel(): void;
 }) {
   const choices = OUTCOMES.filter((o) => p.allowed.includes(o));
@@ -286,8 +319,49 @@ export function ClosePanel(p: {
   const forced = outcome === 'EMERGENCY';
   const plan = forced || followUp;
   const hoursOk = Number.isInteger(hours) && hours >= 1 && hours <= 168;
+  // Sunucu istediyse (konsolun bilmediği bir değişiklik) sonuç değişene dek alan zorunlu kalır.
+  const refused = p.error instanceof ApiError && p.error.code === 'O-ERR-CLOSE-REASON';
+  const needsReason =
+    closeNeedsReason(outcome, { ...p, reached: p.facts.reached }) ||
+    (refused && (outcome === 'OK' || outcome === 'FALSE_ALARM'));
+  const asks112 = !!outcome && !!p.ask112For?.includes(outcome);
+  const summaryFacts = { ...p.facts, notified112: p.called112 || (asks112 && notified112) };
+  const summaries = p.isTest ? [] : summaryChoices(outcome, summaryFacts);
+  const [picked, setPicked] = useState<SummaryCode | '' | null>(null); // null: önerilen, '': gönderme
+  const [familyNote, setFamilyNote] = useState('');
+  const summary =
+    picked === '' ? '' : picked && summaries.includes(picked) ? picked : suggestedSummary(outcome, summaryFacts);
+  // T-113: karar, verildiği andaki alarmlara aittir. Yeni alarm (canlı, yenilenen ayrıntıda ya da sunucunun reddiyle
+  // öğrenilen) seçili sonucu siler; gönderilen kaynak sayısı da ancak operatör yeniden seçerken güncel olur.
+  const newAlarm = p.error instanceof ApiError && p.error.code === 'O-ERR-NEW-ALARM-SINCE' ? p.error : null;
+  const [seen, setSeen] = useState({ sources: p.sources, alarms: p.alarm?.n ?? 0, refusal: null as unknown });
+  const [renewed, setRenewed] = useState<'alarm' | 'source' | null>(null);
+  const liveAlarm = (p.alarm?.n ?? 0) > seen.alarms;
+  const newSource = (p.sources ?? 0) > (seen.sources ?? 0);
+  if (liveAlarm || newSource || (newAlarm && newAlarm !== seen.refusal)) {
+    setSeen({
+      sources: newSource ? p.sources : seen.sources,
+      alarms: p.alarm?.n ?? 0,
+      refusal: newAlarm ?? seen.refusal,
+    });
+    setRenewed((was) => (liveAlarm ? 'alarm' : (was ?? 'source')));
+    setOutcome(null);
+    setPicked(null);
+  }
+  // Odak yalnız "Kapat" düğmesindeyse uyarıya geçer. Seçeneğe taşınmaz: not yazan operatörün boşluk tuşu sonuç seçmesin.
+  const submit = useRef<HTMLButtonElement>(null);
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (renewed && document.activeElement === submit.current) alert.current?.focus();
+  }, [seen, renewed]);
+  const alarmLabel = renewed === 'alarm' ? liveAlarmLabel(p.alarm?.type) : null;
+  const ready = !!outcome && (!plan || hoursOk) && (!needsReason || !!note.trim()) && !p.busy;
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (refused) noteRef.current?.focus();
+  }, [refused, p.error]);
   return (
     <div className="dialog-backdrop">
       <form
@@ -297,16 +371,28 @@ export function ClosePanel(p: {
         aria-labelledby="close-title"
         onSubmit={(e) => {
           e.preventDefault();
-          if (outcome && (!plan || hoursOk))
-            p.onSubmit(
-              outcome,
-              note.trim(),
-              plan ? hours : undefined,
-              outcome && p.ask112For?.includes(outcome) ? notified112 : undefined,
-            );
+          if (!ready) return;
+          setRenewed(null); // karar yeniden verildi
+          p.onSubmit(
+            outcome,
+            note.trim(),
+            plan ? hours : undefined,
+            asks112 ? notified112 : undefined,
+            summary ? { code: summary, ...(familyNote.trim() ? { note: familyNote.trim() } : {}) } : undefined,
+            seen.sources,
+          );
         }}
       >
         <h2 id="close-title">{t('O-UI-CLOSE')}</h2>
+        {renewed && (
+          <p ref={alert} tabIndex={-1} className="error" role="alert" data-testid="close-new-alarm">
+            {newAlarm
+              ? errorText(newAlarm)
+              : alarmLabel
+                ? t('O-UI-CLOSE-NEW-ALARM', { type: alarmLabel })
+                : t('O-UI-CLOSE-NEW-SOURCE')}
+          </p>
+        )}
         <fieldset>
           <legend>{t('O-UI-OUTCOME')}</legend>
           {choices.map((o, i) => (
@@ -323,8 +409,28 @@ export function ClosePanel(p: {
             </label>
           ))}
         </fieldset>
-        <label htmlFor="close-note">{t('O-UI-NOTE')}</label>
-        <textarea id="close-note" value={note} maxLength={2000} rows={3} onChange={(e) => setNote(e.target.value)} />
+        <label htmlFor="close-note">{t(needsReason ? 'O-UI-CLOSE-REASON' : 'O-UI-NOTE')}</label>
+        <textarea
+          ref={noteRef}
+          id="close-note"
+          aria-invalid={refused && needsReason ? true : undefined}
+          aria-describedby={needsReason ? 'close-note-why' : undefined}
+          value={note}
+          required={needsReason}
+          maxLength={2000}
+          rows={3}
+          onChange={(e) => setNote(e.target.value)}
+        />
+        {needsReason && (
+          <p id="close-note-why" className="muted small">
+            {t('O-UI-CLOSE-REASON-HINT')}
+          </p>
+        )}
+        {!!p.error && !newAlarm && (
+          <p className="error" role="alert">
+            {errorText(p.error)}
+          </p>
+        )}
         <div className="row">
           <label className="radio">
             <input type="checkbox" checked={plan} disabled={forced} onChange={(e) => setFollowUp(e.target.checked)} />
@@ -338,65 +444,43 @@ export function ClosePanel(p: {
           )}
         </div>
         {forced && <p className="muted small">{t('O-UI-FOLLOWUP-REQUIRED')}</p>}
-        {outcome && p.ask112For?.includes(outcome) && (
+        {asks112 && (
           <label className="radio">
             <input type="checkbox" checked={notified112} onChange={(e) => setNotified112(e.target.checked)} />
             {t('O-UI-CLOSE-NOTIFIED-112')}
           </label>
+        )}
+        {!!outcome && !p.isTest && (
+          <div className="family-summary" data-testid="family-summary">
+            <label htmlFor="close-summary">{t('O-UI-SUM')}</label>
+            <select id="close-summary" value={summary} onChange={(e) => setPicked(e.target.value as SummaryCode | '')}>
+              {summaries.map((c) => (
+                <option key={c} value={c}>
+                  {t(SUMMARY_LABEL[c])}
+                </option>
+              ))}
+              <option value="">{t('O-UI-SUM-NONE')}</option>
+            </select>
+            {summary && (
+              <>
+                <label htmlFor="close-summary-note">{t('O-UI-SUM-NOTE')}</label>
+                <input
+                  id="close-summary-note"
+                  value={familyNote}
+                  maxLength={200}
+                  onChange={(e) => setFamilyNote(e.target.value)}
+                />
+              </>
+            )}
+          </div>
         )}
         {plan && hoursOk && <p className="muted small">{t('O-UI-FOLLOWUP', { hours })}</p>}
         <div className="row end">
           <button type="button" onClick={p.onCancel}>
             {t('O-UI-CANCEL')}
           </button>
-          <button type="submit" className="primary" disabled={!outcome || (plan && !hoursOk) || p.busy}>
+          <button ref={submit} type="submit" className="primary" disabled={!ready}>
             {action('O-UI-CLOSE')}
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-/** Ctrl+1 doğrudan 112: gerekçe zorunlu. */
-export function EscalateDialog(p: { busy: boolean; onSubmit(reason: string): void; onCancel(): void }) {
-  const [reason, setReason] = useState('');
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => ref.current?.focus(), []);
-  return (
-    <div className="dialog-backdrop">
-      <form
-        className="dialog danger-border"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="esc-title"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (reason.trim()) p.onSubmit(reason.trim());
-        }}
-      >
-        <h2 id="esc-title">{t('O-UI-112')}</h2>
-        <label htmlFor="esc-reason">{t('O-UI-112-REASON')}</label>
-        <textarea
-          id="esc-reason"
-          ref={ref}
-          value={reason}
-          maxLength={500}
-          rows={2}
-          onChange={(e) => setReason(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              if (reason.trim()) p.onSubmit(reason.trim());
-            }
-          }}
-        />
-        <div className="row end">
-          <button type="button" onClick={p.onCancel}>
-            {t('O-UI-CANCEL')}
-          </button>
-          <button type="submit" className="danger" disabled={!reason.trim() || p.busy}>
-            {action('O-UI-112')}
           </button>
         </div>
       </form>
@@ -429,15 +513,21 @@ const mmss = (sec: number) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:
  * T-051 telefon barı: cihaz durumu (mikrofon izni girişte), süren görüşmenin durumu ve süresi, beklet / devam,
  * konferansa aile ekle, aramayı bitir. Görüşme bilgisi sunucudaki arama kaydından (numara yok). Gelen SOS araması
  * çalarken Cevapla / Reddet (reddedilen ya da cevapsız arama sıradaki müsait operatöre geçer); arayanın açık olayı
- * varsa "Olayı aç".
+ * varsa "Olayı aç", yoksa "Kişi ara". T-108: arama operatörün canlı aramasıdır, seçili olaya bağlı değildir.
  */
 export function PhoneBar(p: {
   phone: PhoneSnapshot;
   call: CallView | null;
   now: number;
   busy: boolean;
-  /** Son gelen SOS aramasının olayı (çalarken ve görüşürken). */
-  inboundEventId?: string | null;
+  /** Süren arama ekranda seçili olmayan bir olayımdaysa o olay (T-108: bar canlı aramaya bağlı). */
+  otherEventId?: string | null;
+  /** Süren "Geri ara" görüşmesinin gelen arama kaydı. */
+  callbackId?: string | null;
+  /** Cevapsız gelen arama sayısı; uç yoksa null. */
+  missed?: number | null;
+  onSearch?(inboundId: string): void;
+  onMissed?(): void;
   onHold(on: boolean): void;
   onAddFamily(): void;
   onHangup(): void;
@@ -456,7 +546,17 @@ export function PhoneBar(p: {
   const elapsed = talking && since?.id === call!.id ? Math.max(0, Math.floor((p.now - since.at) / 1000)) : null;
   const ringing = p.phone.incoming ?? null;
   const inboundTalking = !!p.phone.inbound && p.phone.connected;
-  const inboundEvent = ringing ? ringing.eventId : inboundTalking ? (p.inboundEventId ?? null) : null;
+  // Sunucuda olaya bağlı kaydı olmayan görüşme (geri arama): yalnız yazılım telefonu bilir.
+  const softOnly = p.phone.connected && !active && !inboundTalking;
+  // Arayan yalnız kendi aramasında gösterilir: giden aramada bayat kayıt yanlış olayı açtırırdı.
+  const caller: Caller | null =
+    ringing ??
+    (inboundTalking
+      ? (p.phone.caller ?? null)
+      : softOnly && p.callbackId
+        ? { inboundId: p.callbackId, eventId: null, callerRole: null, callback: true }
+        : null);
+  const inboundEvent = caller?.eventId ?? null;
   return (
     <footer className="phonebar" aria-label={t('O-UI-PHONE')}>
       <strong>{t('O-UI-PHONE')}</strong>
@@ -466,7 +566,6 @@ export function PhoneBar(p: {
       {ringing && (
         <span className="phone-inbound" role="alert" data-testid="phone-inbound">
           <strong>{t('O-UI-INBOUND')}</strong>
-          <span>{t(ringing.eventId ? 'O-UI-INBOUND-EVENT' : 'O-UI-INBOUND-UNKNOWN')}</span>
           <button type="button" className="ok" onClick={p.onAccept}>
             {t('O-UI-INBOUND-ACCEPT')}
           </button>
@@ -474,6 +573,16 @@ export function PhoneBar(p: {
             {t('O-UI-INBOUND-REJECT')}
           </button>
         </span>
+      )}
+      {caller && (
+        <span className="phone-caller" data-testid="phone-caller">
+          {callerText(caller)}
+        </span>
+      )}
+      {caller && (!caller.eventId || isAmbiguous(caller)) && p.onSearch && (
+        <button type="button" onClick={() => p.onSearch!(caller.inboundId)}>
+          {t(isAmbiguous(caller) ? 'O-UI-CALLER-PICK' : 'O-UI-SEARCH')}
+        </button>
       )}
       {inboundEvent && p.onOpenEvent && (
         <button type="button" onClick={() => p.onOpenEvent!(inboundEvent)}>
@@ -483,6 +592,8 @@ export function PhoneBar(p: {
       <span className="phone-call" role="status" aria-live="polite" data-testid="phone-call">
         {inboundTalking && !active ? (
           <span>{t('O-UI-INBOUND-TALKING')}</span>
+        ) : softOnly ? (
+          <span>{t('O-UI-PHONE-CONNECTED')}</span>
         ) : call && active ? (
           <>
             <span>{t(`O-CALL-${call.status}`)}</span>
@@ -494,14 +605,32 @@ export function PhoneBar(p: {
           <span className="muted">{t('O-UI-PHONE-IDLE')}</span>
         )}
       </span>
+      {active && p.otherEventId && p.onOpenEvent && (
+        <span className="phone-other" data-testid="phone-other">
+          {t('O-UI-PHONE-OTHER-EVENT')}{' '}
+          <button type="button" onClick={() => p.onOpenEvent!(p.otherEventId!)}>
+            {action('O-UI-PHONE-OTHER-EVENT')}
+          </button>
+        </span>
+      )}
       <span className="spacer" />
+      {!!p.missed && (
+        <button type="button" className="missed" onClick={p.onMissed} data-testid="missed-calls">
+          {t('O-UI-MISSED', { n: p.missed })}
+        </button>
+      )}
       <button type="button" disabled={!talking || p.busy} onClick={() => p.onHold(!call?.held)}>
         {t(call?.held ? 'O-UI-PHONE-RESUME' : 'O-UI-PHONE-HOLD')}
       </button>
       <button type="button" disabled={!talking || p.busy} onClick={p.onAddFamily}>
         {t('O-UI-PHONE-ADD-FAMILY')}
       </button>
-      <button type="button" className="danger" disabled={(!active && !inboundTalking) || p.busy} onClick={p.onHangup}>
+      <button
+        type="button"
+        className="danger"
+        disabled={(!active && !inboundTalking && !softOnly) || p.busy}
+        onClick={p.onHangup}
+      >
         {t('O-UI-PHONE-HANGUP')}
       </button>
     </footer>

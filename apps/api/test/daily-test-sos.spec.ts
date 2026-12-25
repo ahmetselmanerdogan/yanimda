@@ -163,7 +163,8 @@ describe('gece işi ve F-DAILY', () => {
       ].join(',')}`);
   });
 
-  it('00:30 sonrası dünün özeti bir kez yazılır; değerler doğru', async () => {
+  it('00:30 sonrası dünün özeti bir kez yazılır; değerler doğru (değer kuralları açıkken nabız da)', async () => {
+    daily = new DailySummaryService(h.db, notify, { DAILY_SWEEP_MS: '0', VITALS_ENABLED: 'true' });
     const t = at('2026-11-08T21:10:00Z'); // 9 Kasım 00:10 — henüz değil
     expect((await daily.sweep(t)).summaries).toBe(0);
     const t2 = at('2026-11-08T21:40:00Z'); // 00:40
@@ -175,13 +176,23 @@ describe('gece işi ve F-DAILY', () => {
     expect(row).toEqual({ day: '2026-11-08', steps: 5200, hr_min: 70, hr_avg: 79, hr_max: 88, wrist_minutes: 50 });
   });
 
+  it('T-106: değer kuralları kapalıyken nabız yazılmaz; eski satırdaki nabız da görünümde verilmez', async () => {
+    await daily.sweep(at('2026-11-08T21:40:00Z'));
+    const [row] = await h.rows('SELECT steps, hr_min, hr_avg, hr_max FROM signal.daily_summary');
+    expect(row).toEqual({ steps: 5200, hr_min: null, hr_avg: null, hr_max: null });
+    await h.pg.exec('UPDATE signal.daily_summary SET hr_min = 60, hr_avg = 70, hr_max = 80');
+    const list = await daily.recent(PERSON, 7, at('2026-11-09T17:05:00Z'));
+    expect(list).toHaveLength(2); // bugün (canlı hesap, HEARTBEAT nabzı var) ve kayıtlı gün
+    for (const s of list) expect([s.hrMin, s.hrAvg, s.hrMax]).toEqual([null, null, null]);
+  });
+
   it('20:00–22:00 F-DAILY günde bir kez, sayılarla; metin katalogdan', async () => {
     const t = at('2026-11-09T17:05:00Z'); // 20:05
     expect((await daily.sweep(t)).notices).toBe(1);
     expect((await daily.sweep(at('2026-11-09T17:30:00Z'))).notices).toBe(0);
     await notify.settled();
     await notify.drain(at('2026-11-09T17:31:00Z')); // plan simüle saatte: o anda vadesi gelir
-    expect(fcmSent.map((m) => m.body)).toEqual(['Bugün iyi: 3.100 adım, saat 1,5 saat takılı.']);
+    expect(fcmSent.map((m) => m.body)).toEqual(['Bugün: 3.100 adım, saat 1,5 saat takılı kaldı.']);
   });
 
   it('bildirim kapalıysa, gece penceresinde veya kötü günde gönderilmez', async () => {
@@ -280,7 +291,7 @@ describe('test çağrısı (T-063)', () => {
     ]);
     expect(fcmSent.map((m) => m.body)).toEqual([
       'Test: Fatma K. için test çağrısı operatörümüze ulaştı.',
-      'Test tamamlandı. Fatma K. için koruma çalışıyor.',
+      'Fatma K. için test tamamlandı. Sonucu uygulamada görebilirsiniz.',
     ]);
   });
 });

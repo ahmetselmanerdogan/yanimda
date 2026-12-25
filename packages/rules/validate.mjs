@@ -25,6 +25,8 @@ for (const f of yamls.filter((f) => f.startsWith('procedures.'))) {
     for (const [kind, s] of Object.entries(doc.steps))
       for (const code of [s.label, s.script].filter(Boolean))
         if (!catalog[code]) fail(`${f}: ${kind} → ${code} mesaj kataloğunda yok`);
+    for (const code of Object.values(doc.scripts ?? {}).flat())
+      if (!catalog[code]) fail(`${f}: scripts → ${code} mesaj kataloğunda yok`);
     procedures.set(doc.country, doc);
     console.log(`${f}: ok (${Object.keys(doc.steps).length} adım türü)`);
   }
@@ -41,16 +43,15 @@ for (const f of yamls.filter((f) => !f.startsWith('procedures.'))) {
     for (const r of doc.rules) {
       for (const step of r.chain)
         if (!proc.steps[step.split(':')[0]]) fail(`${f}: ${r.type} zincirindeki ${step} prosedürde tanımlı değil`);
-      if (r.operatorScript && !catalog[r.operatorScript])
-        fail(`${f}: ${r.type} → ${r.operatorScript} mesaj kataloğunda yok`);
+      const scripts = typeof r.operatorScript === 'string' ? [r.operatorScript] : Object.values(r.operatorScript ?? {});
+      for (const code of scripts) if (!catalog[code]) fail(`${f}: ${r.type} → ${code} mesaj kataloğunda yok`);
       const phrase = r.autoVoiceScreening?.phrase;
       if (phrase && catalog[phrase]?.channel !== 'voice')
         fail(`${f}: ${r.type} → ${phrase} mesaj kataloğunda voice kanalında yok`);
     }
-  // T-087: üstlenilmeyen P1 sesli mesajı katalogda voice kanalında olmalı.
-  const noOperator = doc.ladder?.unclaimedVoiceContact?.phrase;
-  if (noOperator && catalog[noOperator]?.channel !== 'voice')
-    fail(`${f}: ladder.unclaimedVoiceContact → ${noOperator} mesaj kataloğunda voice kanalında yok`);
+  // T-087: üstlenilmeyen P1'de aileye giden bildirimin sesli metni katalogda olmalı. `phrase` eski addır, okunmaz.
+  if (doc.ladder?.unclaimedVoiceContact && !catalog['F-NO-OPERATOR']?.voice)
+    fail(`${f}: ladder.unclaimedVoiceContact → F-NO-OPERATOR sesli metni mesaj kataloğunda yok`);
   // T-089: operatörün "Soru gönder" metni saat kanalında olmalı (cihaz katalogdan okur).
   const opPrompt = doc.ladder?.operatorPrompt?.tts;
   if (opPrompt && catalog[opPrompt]?.channel !== 'watch')
@@ -59,6 +60,8 @@ for (const f of yamls.filter((f) => !f.startsWith('procedures.'))) {
   const trend = doc.vitals?.trendCode;
   if (trend && catalog[trend]?.channel !== 'family')
     fail(`${f}: vitals.trendCode → ${trend} mesaj kataloğunda family kanalında yok`);
+  // T-105: merkezin ili girilmeden "il dışı" uyarısı çalışmaz (hata değil; canlıya çıkmadan doldurulur).
+  if (doc.center && !doc.center.city) console.warn(`${f}: center.city boş — il dışı 112 uyarısı kapalı`);
   console.log(`${f}: ok (${doc.rules.length} kural)`);
 }
 process.exit(failed ? 1 : 0);

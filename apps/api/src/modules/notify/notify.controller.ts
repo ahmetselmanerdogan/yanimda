@@ -50,7 +50,15 @@ export class NotifyController {
   }
 }
 
-/** T-053 SMS teslim raporu: `POST /v1/webhooks/notify/sms?n=<bildirim>` (Twilio imzası; bozuksa 403). */
+type WebhookReq = { originalUrl: string };
+type WebhookRes = { setHeader(name: string, value: string): void };
+
+/**
+ * CPaaS geri çağrıları (Twilio imzası; bozuksa 403), `?n=<bildirim>`:
+ *  - `sms`: SMS teslim raporu (T-053)
+ *  - `voice`: sesli bildirim aramasının durumu ve telesekreter algılama sonucu (T-106)
+ *  - `voice-repeat`: basılan tuş, 1 duydum / 2 tekrar (`&r=<kaçıncı istem>`); teslim onayı budur
+ */
 @Controller('webhooks/notify')
 export class NotifyWebhookController {
   constructor(@Inject(NotifyService) private readonly notify: NotifyService) {}
@@ -62,17 +70,55 @@ export class NotifyWebhookController {
     @Query('n') id: string,
     @Body() body: Record<string, unknown>,
     @Headers('x-twilio-signature') signature: string | undefined,
-    @Req() req: { originalUrl: string },
-    @Res({ passthrough: true }) res: { setHeader(name: string, value: string): void },
+    @Req() req: WebhookReq,
+    @Res({ passthrough: true }) res: WebhookRes,
   ) {
+    await this.notify.smsStatus(id ?? '', this.verified(req, body, signature, res));
+    return '<Response/>';
+  }
+
+  @Post('voice')
+  @RateLimit(WEBHOOK_LIMIT)
+  @HttpCode(200)
+  async voice(
+    @Query('n') id: string,
+    @Body() body: Record<string, unknown>,
+    @Headers('x-twilio-signature') signature: string | undefined,
+    @Req() req: WebhookReq,
+    @Res({ passthrough: true }) res: WebhookRes,
+  ) {
+    await this.notify.voiceStatus(id ?? '', this.verified(req, body, signature, res));
+    return '<Response/>';
+  }
+
+  @Post('voice-repeat')
+  @RateLimit(WEBHOOK_LIMIT)
+  @HttpCode(200)
+  async voiceRepeat(
+    @Query('n') id: string,
+    @Query('r') round: string,
+    @Body() body: Record<string, unknown>,
+    @Headers('x-twilio-signature') signature: string | undefined,
+    @Req() req: WebhookReq,
+    @Res({ passthrough: true }) res: WebhookRes,
+  ) {
+    return this.notify.voiceKey(id ?? '', Number(round), this.verified(req, body, signature, res));
+  }
+
+  /** İmza denetimi; geçerse form alanları ve TwiML içerik türü. */
+  private verified(
+    req: WebhookReq,
+    body: Record<string, unknown>,
+    signature: string | undefined,
+    res: WebhookRes,
+  ): Record<string, string> {
     const params = Object.fromEntries(
       Object.entries(body ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string'),
     );
     const base = (process.env.CPAAS_WEBHOOK_BASE ?? '').replace(/\/+$/, '');
     if (!this.notify.verifyWebhook(`${base}${req.originalUrl}`, params, signature))
       throw fail(ForbiddenException, 'A-ERR-SIGNATURE');
-    await this.notify.smsStatus(id ?? '', params);
     res.setHeader('content-type', 'text/xml; charset=utf-8');
-    return '<Response/>';
+    return params;
   }
 }

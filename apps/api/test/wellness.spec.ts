@@ -130,7 +130,12 @@ describe('plan ve dönemler', () => {
       { frequency: 'DAILY', localTime: '11:00', windowMin: 60 },
       new Date('2026-11-11T05:00:00Z'),
     );
-    await wellness.sweep(new Date('2026-11-11T08:01:00Z'));
+    await wellness.sweep(new Date('2026-11-11T08:31:00Z')); // kaydırma en çok 29 dk: arama kuyrukta
+    await h.pg.query(
+      `INSERT INTO signal.signal (time, device_id, protected_person_id, kind, value, payload, idempotency_key)
+       VALUES ('2026-11-11T08:00:00Z', 'watch', $1, 'STEPS', 200, '{}', 'adim')`,
+      [id],
+    ); // hareketli: kaçan arama yerinde kontrol açmaz
     await wellness.sweep(new Date('2026-11-11T09:01:00Z'));
     expect((await wellness.checks({ personId: id, status: ['MISSED'] })).length).toBe(1);
     expect(await alerts()).toContain('O-WELLNESS-MISSED');
@@ -192,34 +197,22 @@ describe('plan ve dönemler', () => {
     expect((await wellness.checks({ personId: id, status: ['DONE_OK'] })).length).toBe(1);
   });
 
-  it('ulaşılamadı → 30 dk sonra bir kez daha; yine ulaşılamazsa KAÇIRILDI + aileye F-WELLNESS-MISSED', async () => {
+  it('hiç olay açılmadan kaçan arama: uyarının eventId alanı null (arama kaydının kimliği değil)', async () => {
     const id = await person();
     await wellness.setPlan(
       OWNER,
       id,
-      { frequency: 'DAILY', localTime: '11:00', channel: 'CALL' },
+      { frequency: 'DAILY', localTime: '11:00', windowMin: 60 },
       new Date('2026-11-11T05:00:00Z'),
     );
-    await wellness.sweep(new Date('2026-11-11T09:01:00Z'));
-    let [c] = await wellness.checks({ personId: id, status: ['IN_PROGRESS'] });
-    await events.claim(c!.eventId!, OP);
-    await events.closeByOperator(c!.eventId!, OP, 'UNREACHABLE');
-    await h.worker().drain();
-    const retry = (await wellness.checks({ personId: id, status: ['SCHEDULED'] })).find((x) => x.id === c!.id)!;
-    expect(retry).toMatchObject({ outcome: 'UNREACHABLE', eventId: null });
-    await wellness.sweep(new Date(Date.parse(retry.dueAt) + 60_000));
-    [c] = await wellness.checks({ personId: id, status: ['IN_PROGRESS'] });
-    expect(c!.id).toBe(retry.id);
-    await events.claim(c!.eventId!, OP);
-    await events.closeByOperator(c!.eventId!, OP, 'UNREACHABLE');
-    await h.worker().drain();
-    expect((await wellness.checks({ personId: id, status: ['MISSED'] }))[0]).toMatchObject({ id: c!.id });
-    const codes = (
-      await h.rows<{ envelope: { payload: { code: string; audience: string } } }>(
-        "SELECT envelope FROM event.outbox WHERE topic = 'notify.requested'",
-      )
-    ).map((r) => `${r.envelope.payload.audience}:${r.envelope.payload.code}`);
-    expect(codes).toContain('FAMILY:F-WELLNESS-MISSED');
+    await h.rows("UPDATE event.check_call SET status = 'IN_PROGRESS'"); // başlatma yarıda kaldı, olay açılmadı
+    await wellness.sweep(new Date('2026-11-11T12:00:00Z'));
+    expect((await wellness.checks({ personId: id, status: ['MISSED'] })).map((c) => c.eventId)).toEqual([null]);
+    const sent = await h.rows<{ e: string | null }>(
+      `SELECT envelope->'payload'->>'eventId' AS e FROM event.outbox
+       WHERE envelope->'payload'->>'code' = 'O-WELLNESS-MISSED'`,
+    );
+    expect(sent).toEqual([{ e: null }]);
   });
 
   it('kuyrukta P1 bekliyorken düzenli arama ertelenir (dönemin ikinci yarısına kadar)', async () => {

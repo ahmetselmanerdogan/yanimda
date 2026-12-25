@@ -16,9 +16,19 @@ export interface DeviceClaims {
   typ: 'device';
   iat: number;
   exp: number;
+  /**
+   * H58 kayıt sürümü: token'ın verildiği eşleşmenin anı (`device.enrolled_at`, ms). `iat` saniyelidir; aynı saniyede
+   * yeniden eşleşen cihazda eski token'ı ayırt edemez. Önceki sürümün verdiği token'da yoktur.
+   */
+  er?: number;
 }
 
 export const DEVICE_TOKEN_TTL_SEC = 365 * 24 * 3600;
+/**
+ * T-103 (S-C-089): süresi dolmuş token'la alarm sinyali bu süre boyunca yine kabul edilir (cihaz etkinse). Aylarca
+ * kapalı kalan ya da yenileyememiş saatin SOS'u yalnız belgenin tarihi yüzünden düşmez.
+ */
+export const DEVICE_TOKEN_ALARM_GRACE_SEC = 90 * 24 * 3600;
 /** İstemci bu süreden az kaldığında yeniler (POST /devices/{id}/token). */
 export const DEVICE_TOKEN_REFRESH_BEFORE_SEC = 30 * 24 * 3600;
 
@@ -69,6 +79,12 @@ export function parseDeviceTokenSecrets(spec: string): Map<string, string> {
   return keys;
 }
 
+/**
+ * T-103 (S-C-113): rastgele anahtar yalnız açıkça geliştirme / test ortamında. NODE_ENV unutulmuş ya da `staging` gibi
+ * bir değerse API açılmaz — yoksa her yeniden başlatmada tüm cihazlar sessizce kopardı.
+ */
+const randomSecretAllowed = (env: NodeJS.ProcessEnv) => env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
+
 let devSecret: string | undefined;
 function devRandom(): string {
   if (!devSecret) {
@@ -88,15 +104,15 @@ function devRandom(): string {
 export const LEGACY_KID = 'legacy';
 
 /**
- * Ortamdan anahtarlık. Üretimde `DEVICE_TOKEN_SECRETS` veya `DEVICE_TOKEN_SECRET` (≥ 32) zorunlu; ikisi birlikte
+ * Ortamdan anahtarlık. `DEVICE_TOKEN_SECRETS` veya `DEVICE_TOKEN_SECRET` (≥ 32) zorunlu; ikisi birlikte
  * olabilir: `DEVICE_TOKEN_SECRET` listede `legacy` yoksa sona eklenmiş `legacy` girdisi sayılır (eski `kid`'siz
- * token'lar süreleri dolana kadar doğrulanır). Biçim bozuksa her ortamda hata. Geliştirmede ikisi de yoksa süreç
- * başına rastgele (uyarıyla).
+ * token'lar süreleri dolana kadar doğrulanır). Biçim bozuksa her ortamda hata. Yalnız `NODE_ENV=development` / `test`
+ * iken ikisi de yoksa süreç başına rastgele (uyarıyla).
  */
 export function deviceTokenKeyring(env: NodeJS.ProcessEnv = process.env): DeviceTokenKeyring {
-  const prod = env.NODE_ENV === 'production';
+  const random = randomSecretAllowed(env);
   const single = env.DEVICE_TOKEN_SECRET;
-  if (single && single.length < MIN_SECRET && prod) throw new Error('DEVICE_TOKEN_SECRET 32 karakterden kısa');
+  if (single && single.length < MIN_SECRET && !random) throw new Error('DEVICE_TOKEN_SECRET 32 karakterden kısa');
   const legacy = single && single.length >= MIN_SECRET ? single : undefined;
   if (env.DEVICE_TOKEN_SECRETS?.trim()) {
     const all = parseDeviceTokenSecrets(env.DEVICE_TOKEN_SECRETS);
@@ -108,20 +124,25 @@ export function deviceTokenKeyring(env: NodeJS.ProcessEnv = process.env): Device
     return { signer: { kid: kid === LEGACY_KID ? undefined : kid, secret }, keys, legacy: listed ?? legacy };
   }
   if (legacy) return legacyKeyring(legacy);
-  if (prod) throw new Error('DEVICE_TOKEN_SECRETS veya DEVICE_TOKEN_SECRET (en az 32 karakter) üretimde zorunlu');
+  if (!random)
+    throw new Error(
+      'DEVICE_TOKEN_SECRETS veya DEVICE_TOKEN_SECRET (en az 32 karakter) zorunlu (yalnız NODE_ENV=development / test hariç)',
+    );
   return legacyKeyring(devRandom());
 }
 
 /**
  * Tek sabit sır (BLE adres özeti yedeği, `bridged.service.ts`): `DEVICE_TOKEN_SECRET` (≥ 32). Rotasyonla değişen
  * `DEVICE_TOKEN_SECRETS` buraya karışmaz (özet değişirse köprülü cihazlar kimlik kaybeder); yalnız o tanımlıysa
- * üretimde `BLE_ADDRESS_PEPPER` gerekir. Geliştirmede süreç başına rastgele.
+ * `BLE_ADDRESS_PEPPER` gerekir. Yalnız geliştirme / testte süreç başına rastgele.
  */
 export function deviceTokenSecret(env: NodeJS.ProcessEnv = process.env): string {
   const s = env.DEVICE_TOKEN_SECRET;
   if (s && s.length >= MIN_SECRET) return s;
-  if (env.NODE_ENV === 'production')
-    throw new Error('DEVICE_TOKEN_SECRET (en az 32 karakter) veya BLE_ADDRESS_PEPPER üretimde zorunlu');
+  if (!randomSecretAllowed(env))
+    throw new Error(
+      'DEVICE_TOKEN_SECRET (en az 32 karakter) veya BLE_ADDRESS_PEPPER zorunlu (yalnız NODE_ENV=development / test hariç)',
+    );
   return devRandom();
 }
 
@@ -135,7 +156,8 @@ export function signDeviceToken(
 ): { token: string; claims: DeviceClaims } {
   const { signer } = asKeyring(key);
   const iat = Math.floor(now.getTime() / 1000);
-  const claims: DeviceClaims = { sub: c.sub, pp: c.pp, kind: c.kind, typ: 'device', iat, exp: iat + ttlSec };
+  const er = c.er === undefined ? {} : { er: c.er };
+  const claims: DeviceClaims = { sub: c.sub, pp: c.pp, kind: c.kind, typ: 'device', iat, exp: iat + ttlSec, ...er };
   const body = `${header(signer.kid)}.${b64(JSON.stringify(claims))}`;
   const sig = createHmac('sha256', signer.secret).update(body).digest('base64url');
   return { token: `${body}.${sig}`, claims };
@@ -154,11 +176,15 @@ function headerKid(h: string): string | undefined | null {
   return typeof kid === 'string' && KID.test(kid) && kid !== LEGACY_KID && h === header(kid) ? kid : null;
 }
 
-/** İmza, başlık ve süre geçerliyse claim'ler; değilse null (nedeni dışarı sızdırılmaz). */
+/**
+ * İmza, başlık ve süre geçerliyse claim'ler; değilse null (nedeni dışarı sızdırılmaz). `graceSec`: süresi en çok bu
+ * kadar önce dolmuş token'a da claim döner — çağıran yetkiyi alarm sinyaliyle sınırlar (T-103, S-C-089).
+ */
 export function verifyDeviceToken(
   token: string,
   key: string | DeviceTokenKeyring,
   now = new Date(),
+  graceSec = 0,
 ): DeviceClaims | null {
   const ring = asKeyring(key);
   const parts = token.split('.');
@@ -179,6 +205,6 @@ export function verifyDeviceToken(
   }
   if (c.typ !== 'device' || typeof c.sub !== 'string' || typeof c.pp !== 'string' || typeof c.exp !== 'number')
     return null;
-  if (c.exp <= Math.floor(now.getTime() / 1000)) return null;
+  if (c.exp + graceSec <= Math.floor(now.getTime() / 1000)) return null;
   return c as DeviceClaims;
 }
