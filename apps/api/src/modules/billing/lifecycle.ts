@@ -207,8 +207,17 @@ export function onPaymentEvent(
     return { patch: refs, outcome: 'stale' };
   const seen: Patch = stale ? {} : { lastProviderEventAt: ev.occurredAt };
   const received = now > ev.occurredAt ? now : ev.occurredAt;
-  // Sayfanın sonucu saatler sonra da sorulur: zaten bağlı ödemenin geç okunan sonucu, arada istenen iptali geri almaz.
-  const newPayment = !(ev.providerSubscriptionRef && ev.providerSubscriptionRef === f.providerSubscriptionRef);
+  // Sayfanın sonucu saatler sonra da sorulur: zaten bağlı ve etkin ödemenin geç okunan sonucu, arada istenen (dönem
+  // sonuna yazılmış, ileri tarihli) iptali geri almaz. Etkin olmayan abonelikte ya da anı geçmiş iptalde (açık olay
+  // yüzünden bekleyen, ödemeden önceki iptal) ödeme iptali düşürür: kimlik önceden bağlanmış olabilir (iyzico PENDING,
+  // Stripe invoice.paid); iptal kalsaydı ödenmiş aboneliğin koruması olay kapanınca kapanırdı.
+  const lateResult =
+    !!ev.providerSubscriptionRef &&
+    ev.providerSubscriptionRef === f.providerSubscriptionRef &&
+    f.status === 'ACTIVE' &&
+    !!f.cancelAt &&
+    f.cancelAt > now;
+  const newPayment = !lateResult;
   switch (ev.type) {
     case 'CHECKOUT_COMPLETED':
     case 'PAYMENT_SUCCEEDED':

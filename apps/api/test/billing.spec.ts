@@ -149,6 +149,18 @@ describe('yaşam döngüsü (saf)', () => {
     ).toBe('ignored');
   });
 
+  // Denetim: açık acil olay yüzünden bekleyen iptalden (cancelAt = iptal anı) sonra ödeyen müşterinin iptali düşer.
+  // Sağlayıcı kimliği sonuçtan önce bağlanmış olabilir (iyzico önce PENDING okunur; Stripe'ta invoice.paid önce gelir):
+  // iptal kalırsa olay kapanınca ödenmiş abonelik CANCELED olur, koruma kapanır.
+  it('bekleyen iptalden sonra ödeme: sağlayıcı kimliği önceden bağlı olsa da iptal düşer; etkin abonelikte ileri tarihli iptal kalır', () => {
+    const done = pev('CHECKOUT_COMPLETED', plus(6), { providerSubscriptionRef: 'sub_1' });
+    const waiting = facts({ providerSubscriptionRef: 'sub_1', cancelAt: plus(5) });
+    expect(onPaymentEvent('s', waiting, done).patch).toMatchObject({ status: 'ACTIVE', cancelAt: null });
+    expect(onPaymentEvent('s', { ...waiting, status: 'ACTIVE' }, done).patch).toMatchObject({ cancelAt: null });
+    const canceling = facts({ status: 'ACTIVE', providerSubscriptionRef: 'sub_1', cancelAt: plus(30) });
+    expect(onPaymentEvent('s', canceling, done).patch).not.toHaveProperty('cancelAt');
+  });
+
   it('ön bildirimler: denemede 7 ve 1 gün, yıllıkta 30 ve 7 gün; her biri bir kez; aylıkta yok', () => {
     expect(dueReminder('s', facts(), plus(22))).toBeNull();
     expect(dueReminder('s', facts(), plus(23))?.kind).toBe('TRIAL_7D');
