@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 import { FieldCipher } from '../../src/common/field-cipher';
 import { configureHttpSecurity } from '../../src/common/http-security';
+import { configureServerTimeouts } from '../../src/common/http-server';
 import { ProblemFilter } from '../../src/common/problem.filter';
 import { BillingController } from '../../src/modules/billing/billing.controller';
 import { type BillingConfig, BillingService } from '../../src/modules/billing/billing.service';
@@ -96,6 +97,7 @@ beforeAll(async () => {
     configureHttpSecurity(app, { TRUST_PROXY: hops });
     app.setGlobalPrefix('v1');
     app.useGlobalFilters(new ProblemFilter());
+    configureServerTimeouts(app.getHttpServer(), {}); // main.ts gibi; 5 sn'lik varsayılan ECONNRESET verir
     await app.listen(0, '127.0.0.1');
     urls[hops] = `${await app.getUrl()}/v1`.replace('[::1]', '127.0.0.1');
     closers.push(() => app.close());
@@ -376,8 +378,7 @@ describe('S-C-007 SMS sağlayıcısı kesik', () => {
     expect(logs.join('\n')).not.toMatch(/5321234567|example\.com/);
   });
 
-  // ÜRÜN HATASI (billing.service.ts sendCode): sağlayıcı yokken ya da hata verince düz Error → katalogsuz 500.
-  it.fails.each(Object.keys(down))('S-C-007: %s → yeniden gönder anlaşılır 503 olmalı', async (k) => {
+  it.each(Object.keys(down))('S-C-007: %s → yeniden gönder anlaşılır 503 olmalı', async (k) => {
     billing = build(down[k]);
     const s = await signup();
     const r = await resend(s);
@@ -385,14 +386,24 @@ describe('S-C-007 SMS sağlayıcısı kesik', () => {
     expect(catalogs.tr[r.body.code as string]).toBeDefined();
   });
 
-  // ÜRÜN HATASI (billing.service.ts sendCode): sayaç gönderimden önce artıyor; kesinti sırasındaki denemeler hakkı bitirir.
-  it.fails('S-C-007: gitmeyen SMS gönderim hakkını tüketmemeli', async () => {
+  it('S-C-007: gitmeyen SMS gönderim hakkını tüketmemeli', async () => {
     billing = build(down['sendSms hata fırlatır']);
     const s = await signup();
     // Uç sınırı (saatte 5) ayrı: burada yalnız servisin sayacı.
     for (let i = 0; i < 4; i++) await errorOf(billing.resendPhoneCode(s.subscriptionId, s.signupToken));
     billing = build();
     expect(await errorOf(billing.resendPhoneCode(s.subscriptionId, s.signupToken))).toMatchObject({ status: 200 });
+  });
+
+  it('S-C-007: kesintide art arda 10 deneme ucu kilitlemez; sağlayıcı dönünce saatte 5 SMS sınırı aynen sürer', async () => {
+    billing = build(down['sendSms hata fırlatır']);
+    const s = await signup();
+    for (let i = 0; i < 10; i++)
+      expect(await resend(s)).toMatchObject({ status: 503, body: { code: 'F-ERR-SMS-DOWN' } });
+    billing = build();
+    const r = [];
+    for (let i = 0; i < 6; i++) r.push((await resend(s)).status);
+    expect(r).toEqual([200, 200, 200, 200, 200, 429]);
   });
 });
 

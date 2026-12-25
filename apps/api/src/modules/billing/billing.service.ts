@@ -207,7 +207,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(OutboxBus) private readonly outbox: OutboxBus,
-    @Inject(REDIS) private readonly redis: Pick<Redis, 'set' | 'get' | 'del' | 'incr' | 'expire'>,
+    @Inject(REDIS) private readonly redis: Pick<Redis, 'set' | 'get' | 'del' | 'incr' | 'decr' | 'expire'>,
     @Inject(BILLING_PROFILE)
     private readonly profile: Pick<ProfileService, 'create' | 'authorize' | 'assertPersonLimit'>,
     @Inject(CONSUMER_ACCOUNTS) private readonly accounts: ConsumerAccounts,
@@ -357,7 +357,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  /** Doğrulama kodunu yeniden gönder (abonelik başına saatte 5). */
+  /** Doğrulama kodunu yeniden gönder (abonelik başına saatte toplam 5 SMS, kayıttaki ilk SMS dahil). */
   async resendPhoneCode(subscriptionId: string, token: unknown): Promise<PhoneCodeSent> {
     const sub = await this.bySignupToken(subscriptionId, token);
     return this.sendCodeTo(sub.id, await this.ownerOf(sub.protectedPersonId));
@@ -1316,12 +1316,20 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async sendCode(subscriptionId: string, phone: string): Promise<string> {
-    if (!this.sms) throw new Error('SMS sağlayıcısı yok');
-    await this.limit(`signup:otp-sent:${subscriptionId}`, OTP_MAX_SENDS, 3600);
+    if (!this.sms) throw fail(HttpStatus.SERVICE_UNAVAILABLE, 'F-ERR-SMS-DOWN');
+    const sent = `signup:otp-sent:${subscriptionId}`;
+    await this.limit(sent, OTP_MAX_SENDS, 3600);
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     await this.redis.set(`signup:otp:${subscriptionId}`, this.otpHash(subscriptionId, code), 'EX', OTP_TTL_SEC);
     await this.redis.del(`signup:otp:${subscriptionId}:fail`);
-    await this.sms.sendSms(phone, t('S-SIGNUP-CODE', 'tr', { code }));
+    try {
+      await this.sms.sendSms(phone, t('S-SIGNUP-CODE', 'tr', { code }));
+    } catch (e) {
+      // Gitmeyen SMS hakkı tüketmez: sağlayıcı dönünce kullanıcı hemen yeniden isteyebilsin (S-C-007).
+      await this.redis.decr(sent).catch(() => 0);
+      this.log.warn(`Doğrulama SMS'i gönderilemedi (abonelik=${subscriptionId}): ${safeError(e)}`);
+      throw fail(HttpStatus.SERVICE_UNAVAILABLE, 'F-ERR-SMS-DOWN');
+    }
     return code;
   }
 

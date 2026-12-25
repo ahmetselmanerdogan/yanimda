@@ -3622,7 +3622,10 @@ paths:
         '503': { $ref: '#/components/responses/Problem' }
   /signup/{id}/phone/code:
     post:
-      summary: Telefon doğrulama kodunu yeniden gönder (saatte 5). T-060
+      summary: Telefon doğrulama kodunu yeniden gönder. T-060
+      description: |
+        Saatte toplam 5 SMS (kayıttaki ilk gönderim dahil, yani 4 yeniden gönderim); aşılırsa 429 F-WEB-ERROR-TOO-MANY.
+        SMS sağlayıcısı yoksa ya da göndermezse 503 F-ERR-SMS-DOWN; gitmeyen SMS hakkı tüketmez.
       operationId: resendSignupCode
       security: [{ signupToken: [] }]
       parameters: [{ $ref: '#/components/parameters/SubscriptionId' }]
@@ -3644,6 +3647,7 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /signup/{id}/phone/verify:
     post:
       summary: Telefonu doğrula → Keycloak `phone_number_verified=true`. T-060
@@ -3819,7 +3823,8 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
   /protected-persons/{id}/subscription/phone/code:
     post:
-      summary: Giriş yapmış hesap sahibinin telefonuna doğrulama kodu (saatte 5). T-107
+      summary: Giriş yapmış hesap sahibinin telefonuna doğrulama kodu. T-107
+      description: Sınır ve hatalar `/signup/{id}/phone/code` ile aynı ve ortaktır (saatte toplam 5 SMS; 503 F-ERR-SMS-DOWN).
       operationId: sendSubscriptionPhoneCode
       security: [{ userToken: [] }]
       parameters: [{ $ref: '#/components/parameters/PersonId' }]

@@ -7119,6 +7119,10 @@
     "channel": "family",
     "text": "Kod hatalı"
   },
+  "F-ERR-SMS-DOWN": {
+    "channel": "family",
+    "text": "Doğrulama SMS'i şu an gönderilemiyor. Birkaç dakika sonra yeniden deneyin."
+  },
   "F-ERR-SUB-CANCELED": {
     "channel": "family",
     "text": "Abonelik iptal edilmiş"

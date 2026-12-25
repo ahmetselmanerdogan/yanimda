@@ -14,7 +14,7 @@ import {
 } from '@nestjs/common';
 
 import { OpenApiBody } from '../../common/openapi-body';
-import { RateLimit, WEBHOOK_LIMIT } from '../../common/rate-limit';
+import { RateLimit, type RateLimitOptions, WEBHOOK_LIMIT } from '../../common/rate-limit';
 import type { Actor } from '../profile/contacts';
 import { ProfileGuard } from '../profile/profile.controller';
 import { BillingService } from './billing.service';
@@ -22,6 +22,12 @@ import { ContactNoticeService } from './contact-notice.service';
 import { MemberSignupService } from './member-signup.service';
 import { supportInfo } from './support';
 import { TerminationService } from './termination.service';
+
+/**
+ * Yalnız istek seli için: giden SMS'i servis sayar (saatte 5). Bu sayaç gitmeyen SMS'leri de saydığından daha geniştir;
+ * yoksa kısa bir sağlayıcı kesintisi kullanıcıyı bir saat kilitlerdi (S-C-007).
+ */
+const SMS_LIMIT: RateLimitOptions = { name: 'signup-sms', limit: 20, windowSec: 3600, by: 'param:id' };
 
 interface RawRequest {
   rawBody?: Buffer;
@@ -81,7 +87,7 @@ export class BillingController {
   }
 
   @Post('signup/:id/phone/code')
-  @RateLimit({ name: 'signup-sms', limit: 5, windowSec: 3600, by: 'param:id' })
+  @RateLimit(SMS_LIMIT)
   @HttpCode(200)
   resend(@Param('id') id: string, @Headers('x-signup-token') token?: string) {
     return this.billing.resendPhoneCode(id, token);
@@ -174,7 +180,7 @@ export class SubscriptionController {
 
   /** POST …/phone/code — hesap sahibi telefonunu giriş yaptıktan sonra doğrular. */
   @Post(':id/subscription/phone/code')
-  @RateLimit({ name: 'signup-sms', limit: 5, windowSec: 3600, by: 'param:id' })
+  @RateLimit(SMS_LIMIT)
   @HttpCode(202)
   phoneCode(@Param('id') id: string, @Req() req: RawRequest) {
     return this.billing.sendPhoneCodeForPerson(req.actor!, id);
