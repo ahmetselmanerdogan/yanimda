@@ -9,6 +9,8 @@ import type { Db, Tx } from '../../db/client';
 import { deviceModel, protectedPerson } from '../../db/schema';
 import { DEFAULT_TIER, isWearable } from '../event/coverage';
 import { activeDevices, countDevices } from '../event/coverage.service';
+import { DEFAULT_TIMEZONE } from '../event/night';
+import { localParts } from '../report/daily-summary';
 
 /**
  * T-085 (S1.7) kişi başına cihaz sınırları: en çok 6 etkin cihaz, en çok 3 alarm sınıfı (A) giyilebilir, tam 1 yaşlı
@@ -97,13 +99,30 @@ export async function devicesToReplace(
   return out;
 }
 
-/** Aileye F-DEVICE-LIMIT (gün başına bir kez; dağıtım T-053). Reddedilen kaydın transaction'ı dışında yazılır. */
-export async function notifyDeviceLimit(outbox: Pick<OutboxBus, 'publish'>, protectedPersonId: string, now: Date) {
+/** Kişinin yerel günü (YYYY-MM-DD): "günde bir" bildirimlerin tekillik anahtarı (H59; UTC günü TR'de 03:00'te değişir). */
+export async function personDay(db: Pick<Db, 'select'>, protectedPersonId: string, now: Date): Promise<string> {
+  const [p] = await db
+    .select({ timezone: protectedPerson.timezone })
+    .from(protectedPerson)
+    .where(eq(protectedPerson.id, protectedPersonId));
+  return localParts(now, p?.timezone ?? DEFAULT_TIMEZONE).day;
+}
+
+/**
+ * Aileye F-DEVICE-LIMIT (kişinin yerel günü başına bir kez; dağıtım T-053). Reddedilen kaydın transaction'ı dışında
+ * yazılır.
+ */
+export async function notifyDeviceLimit(
+  db: Pick<Db, 'select'>,
+  outbox: Pick<OutboxBus, 'publish'>,
+  protectedPersonId: string,
+  now: Date,
+) {
   const payload: NotifyRequest = {
     code: 'F-DEVICE-LIMIT',
     audience: 'FAMILY',
     protectedPersonId,
-    dedupeKey: `device-limit:${protectedPersonId}:${now.toISOString().slice(0, 10)}`,
+    dedupeKey: `device-limit:${protectedPersonId}:${await personDay(db, protectedPersonId, now)}`,
   };
   await outbox.publish(TOPICS.notifyRequested, {
     eventId: uuidv7(),

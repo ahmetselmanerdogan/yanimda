@@ -170,6 +170,7 @@ export function dunya(h: Harness, o: { redis?: unknown; saat?: () => Date } = {}
       devices,
       (p) => (p === 'FAKE_PENDANT' ? ORTAK_SIRRI : null),
       o.saat ?? (() => new Date()),
+      h.outbox,
     ),
     links: new VendorLinkService(h.db, h.outbox, devices, cipher),
   };

@@ -98,6 +98,7 @@ Kulaklıklar yalnız B sınıfıdır (bağlıyken nabız) ve pil ömrü \~6 saat
 **Ortak devreye alma notu (T-085).** Listenin otomatikleşebilen kısmı sahte ortağa (FAKE_PENDANT) karşı API test paketidir (`apps/api/test/oem-partner.spec.ts`); gerçek ortak aynı paketi kendi test ortamında geçmelidir:
 
 - İmzalı webhook `POST /v1/webhooks/partners/{ortak}`: `X-Partner-Timestamp` (±5 dk), `X-Partner-Nonce` (teslim başına tek), `X-Partner-Signature: v1=<HMAC-SHA256(sır, "ts.nonce.gövde")>`. Sır ortamdan (`PARTNER_<KOD>_WEBHOOK_SECRET`), kodda yok.
+- Yeniden deneme: her denemede zaman damgası, nonce ve imza yenilenir, üretici olay kimliği aynı kalır. Eski imzayla deneme 5 dakikadan sonra 401 alır ve içindeki SOS alınmaz; imzası doğru ama süresi geçmiş teslim denetime yazılır, amire O-OEM-STALE gider ve ortağın hattı aranır.
 - Tekrar koruması: aynı nonce 409. Idempotency: aynı üretici olay kimliği yeni teslimle gelirse tekrar sayılır, olay ikinci kez açılmaz.
 - Sinyal başına ret ve denetim: bilinmeyen cihaz, okunamayan olay, model profili dışındaki sinyal (ör. radyo kolyeden konum, C sınıfından düşme).
 - SOS uçtan uca ≤15 sn: 20 SOS (ortak gecikmesi 1–10 sn) %95 zamanında kuyrukta; 10 düşme kolyeden iptalle kapanıyor.
@@ -387,7 +388,7 @@ vitals: { learnDays: 14, minValidDays: 7, sustainedMin: 10, comboMin: 5, cooldow
 - Saat/kolye: W-CHARGE-DONE, W-WEAR-REMIND, W-BAT-PLAN
 - Telefon: P-CHARGE-COVER, P-CHARGE-DONE, P-WEAR-REMIND, P-CHARGE-NOW, P-COVERAGE-\*
 - Aile: F-CHARGE-GAP, F-COVERAGE-NONE, F-COVERAGE-BACK, F-PENDANT-BATTERY, F-DEVICE-LIMIT, F-VITAL-TREND, F-UI-COVERAGE-\*, F-UI-NIGHT-CHARGE-WARN, F-UI-DEVICES
-- Operatör: O-TYPE-COVERAGE\_GAP, O-TYPE-WELFARE\_CHECK, O-SCRIPT-COVERAGE, O-SCRIPT-VITALS, O-SCRIPT-APPLE-112, O-UI-DEVICES, O-UI-112-DEADLINE, O-RES-SKIPPED\_OFFLINE, O-OEM-LATENCY, O-SERVICE-BATTERY
+- Operatör: O-TYPE-COVERAGE\_GAP, O-TYPE-WELFARE\_CHECK, O-SCRIPT-COVERAGE, O-SCRIPT-VITALS, O-SCRIPT-APPLE-112, O-UI-DEVICES, O-UI-112-DEADLINE, O-RES-SKIPPED\_OFFLINE, O-OEM-LATENCY, O-OEM-STALE, O-SERVICE-BATTERY
 - Sesli: V-VITAL-ASK, V-NO-OPERATOR (T-106: aileye F-NO-OPERATOR olarak push + SMS + sesli arama; aranan 1'e basmazsa sıradaki yakın)
 
 ## 9. Güvenlik, KVKK, tıbbi cihaz mevzuatı ve OEM sözleşmeleri

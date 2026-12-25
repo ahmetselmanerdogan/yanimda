@@ -356,7 +356,7 @@ describe('Cihaz sınırları (S1.7) → 409 F-DEVICE-LIMIT + aileye bildirim', (
     expect(DEVICE_LIMITS.alarmWearables).toBe(3);
     const companion = new CompanionService(h.db, h.redis as never, h.outbox, enrollment);
     const phone = { deviceId: PHONE, protectedPersonId: PERSON, kind: 'ANDROID_PHONE' };
-    expect(await problemCode(companion.enrollCompanion(phone, { deviceId: ID(5) }))).toBe('409:F-DEVICE-LIMIT');
+    expect(await problemCode(companion.enrollCompanion(phone, { deviceId: ID(5) }))).toBe('409:P-ERR-WATCH-LIMIT');
     expect((await limitNotices())[0]!.n).toBe(1);
     // Aynı saatin yeniden kaydı (mevcut cihaz) sınıra takılmaz.
     expect((await companion.enrollCompanion(phone, { deviceId: WATCH })).created).toBe(false);

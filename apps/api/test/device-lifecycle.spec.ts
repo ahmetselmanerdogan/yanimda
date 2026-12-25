@@ -197,7 +197,8 @@ describe('cihaz-13: yeni telefon eskisinin yerine geçer', () => {
     await openEvent(1, false, [OLD]);
     const inv = await enrollment.createInvite(PERSON);
     const enroll = () => enrollment.enroll({ inviteCode: inv.code, deviceId: NEW, kind: 'ANDROID_PHONE' }, '1.1.1.1');
-    expect(await code(enroll())).toBe('409:F-ERR-DEVICE-OPEN-EVENT');
+    // Yaşlının telefonu gösterir: aileye yazılmış "cihaz kaldırılamaz" metni yerine eşleştirmenin kendi kodu.
+    expect(await code(enroll())).toBe('409:P-ERR-PAIR-OPEN-EVENT');
     expect(await active()).toEqual([OLD]);
     expect(await facts()).toEqual([OLD]);
     expect((await enrollment.authenticate(`Bearer ${old.body.token}`)).deviceId).toBe(OLD);

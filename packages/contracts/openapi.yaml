@@ -2438,7 +2438,10 @@ paths:
         (signal.signal + outbox, tek transaction) yazılır. Sır ortamdan `PARTNER_<KOD>_WEBHOOK_SECRET` (tanımsızsa 404);
         sahte ortak FAKE_PENDANT üretimde yalnız `PARTNER_FAKE_ENABLED=true` ile açılır.
         İmza: `X-Partner-Timestamp` (unix sn, ±300 sn), `X-Partner-Nonce` (teslim başına tek, 8–128 karakter),
-        `X-Partner-Signature: v1=<hex>` = HMAC-SHA256(sır, "<ts>.<nonce>.<ham gövde>"). Geçersiz / pencere dışı 401;
+        `X-Partner-Signature: v1=<hex>` = HMAC-SHA256(sır, "<ts>.<nonce>.<ham gövde>"). Geçersiz / pencere dışı 401
+        (`A-ERR-SIGNATURE` / `A-ERR-SIGNATURE-STALE`). Her yeniden denemede zaman damgası, nonce ve imza YENİLENİR, olay
+        kimliği (`id`) AYNI kalır: eski imzayla yeniden deneme 5 dakikadan sonra hep reddedilir ve içindeki SOS alınmaz.
+        İmzası doğru ama süresi geçmiş teslim denetime yazılır ve amire O-OEM-STALE gider (ortak ve saat başına bir);
         aynı nonce başarılı teslimden sonra 409 (hiçbir şey yazılmaz; gövde hatası 4xx veya 5xx nonce’u serbest
         bırakır). idempotencyKey üretici olay kimliğinden türetilir: aynı olay yeni teslimle gelirse `duplicates`.
         Sinyal başına ret (yalnız o
@@ -3043,15 +3046,15 @@ paths:
         yeni cihaz aynı kategorideki eskisinin yerine geçer (telefon telefonun; 4. saat en uzun süredir görülmeyenin):
         eskisi emekli olur, hesap sahibine F-DEVICE-REPLACED (24 saat içinde `POST
         /protected-persons/{id}/devices/{deviceId}/restore`), diğer üyelere F-DEVICE-REPLACED-MEMBER. Kişinin açık P1 / P2
-        olayı varken yerine geçme 409 `F-ERR-DEVICE-OPEN-EVENT` (kod tüketilmez; olay kapanınca yeniden denenir). Aynı kategoriden yer açılamıyorsa ya da ailenin kaldırdığı bir
-        cihaz geri dönüyorsa 409, `code` F-DEVICE-LIMIT (davet kodu tüketilmez) ve aileye F-DEVICE-LIMIT bildirimi.
+        olayı varken yerine geçme 409 `P-ERR-PAIR-OPEN-EVENT` (kod tüketilmez; olay kapanınca aynı kodla yeniden denenir).
+        Aynı kategoriden yer açılamıyorsa ya da ailenin kaldırdığı bir cihaz geri dönüyorsa 409, `code` F-DEVICE-LIMIT (davet kodu tüketilmez) ve aileye F-DEVICE-LIMIT bildirimi.
         deviceId istemcide üretilir (UUID, küçük harf) ve sinyallerde aynen kullanılır. Yanıt yolda kaybolursa aynı
         cihaz aynı kodla kodun süresi içinde yeniden dener ve 200 ile yeni token alır. Yanlış/süresi dolmuş/başka
         cihazın kullandığı kod 400; kayıtlı deviceId 409; aynı IP'den 15 dk'da 10 hatalı kod 429. Tüm
         IP'lerden 100 hatalı koddan sonra pencere sonuna kadar hatası olan IP 429 alır, diğerlerinden 15 sn'de bir deneme
         kabul edilir (429 alan istemci 15–30 sn sonra yeniden dener); amire O-ENROLL-LIMIT uyarısı gider.
-        İstemci 409'ları `code` ile ayırır: F-DEVICE-LIMIT → yaşlıya P-PAIR-LIMIT, F-ERR-DEVICE-OPEN-EVENT → `detail`
-        metni (ikisinde de yeni deviceId ile denemez); P-ERR-DEVICE-EXISTS veya kodsuz 409 → yeni deviceId ile bir kez daha.
+        İstemci 409'ları `code` ile ayırır: F-DEVICE-LIMIT → yaşlıya P-PAIR-LIMIT, P-ERR-PAIR-OPEN-EVENT → kendi
+        metni (`detail`) (ikisinde de yeni deviceId ile denemez); P-ERR-DEVICE-EXISTS veya kodsuz 409 → yeni deviceId ile bir kez daha.
       operationId: enrollDevice
       security: [] # davet kodu kimlik doğrular
       requestBody:
@@ -3281,7 +3284,8 @@ paths:
         Aynı kişinin etkin saati yeniden → 200 + yeni token; aile / yönetici tarafından kaldırılmış saat 409
         `P-ERR-WATCH-REMOVED` (yalnız aile `POST /devices/{id}/restore` ile yeniden ekler; sonra bu çağrı 200 + yeni
         token); başka kişinin cihazı 409 `P-ERR-DEVICE-EXISTS` (telefon yaşlıya P-SETUP-WATCH-OTHER gösterir, saat eşli
-        sayılmaz); telefon olmayan token 403.
+        sayılmaz); kişinin cihaz sınırı doluysa 409 `P-ERR-WATCH-LIMIT` (aileye F-DEVICE-LIMIT bildirimi; yer açılınca
+        yeniden denenir); telefon olmayan token 403.
       operationId: enrollCompanion
       security: [{ deviceToken: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]

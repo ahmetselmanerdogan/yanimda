@@ -16,6 +16,11 @@ export interface DeviceClaims {
   typ: 'device';
   iat: number;
   exp: number;
+  /**
+   * H58 kayıt sürümü: token'ın verildiği eşleşmenin anı (`device.enrolled_at`, ms). `iat` saniyelidir; aynı saniyede
+   * yeniden eşleşen cihazda eski token'ı ayırt edemez. Önceki sürümün verdiği token'da yoktur.
+   */
+  er?: number;
 }
 
 export const DEVICE_TOKEN_TTL_SEC = 365 * 24 * 3600;
@@ -151,7 +156,8 @@ export function signDeviceToken(
 ): { token: string; claims: DeviceClaims } {
   const { signer } = asKeyring(key);
   const iat = Math.floor(now.getTime() / 1000);
-  const claims: DeviceClaims = { sub: c.sub, pp: c.pp, kind: c.kind, typ: 'device', iat, exp: iat + ttlSec };
+  const er = c.er === undefined ? {} : { er: c.er };
+  const claims: DeviceClaims = { sub: c.sub, pp: c.pp, kind: c.kind, typ: 'device', iat, exp: iat + ttlSec, ...er };
   const body = `${header(signer.kid)}.${b64(JSON.stringify(claims))}`;
   const sig = createHmac('sha256', signer.secret).update(body).digest('base64url');
   return { token: `${body}.${sig}`, claims };

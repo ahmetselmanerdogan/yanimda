@@ -5917,6 +5917,10 @@
     "channel": "console",
     "text": "Ortak cihaz"
   },
+  "O-OEM-STALE": {
+    "channel": "console",
+    "text": "Ortak cihaz merkezinden gelen bildirim eski olduğu için alınmadı; içinde alarm olabilir. Ortağın 7/24 hattını arayın, açık alarm olup olmadığını sorun."
+  },
   "O-ENROLL-LIMIT": {
     "channel": "console",
     "text": "Cihaz eşleştirmede çok sayıda yanlış kod denendi. Yeni kayıtlar 15 dakika boyunca yavaşlatıldı; teknik ekibe haber verin."
@@ -7223,6 +7227,14 @@
   "P-ERR-SELF-AS-WATCH": {
     "channel": "phone",
     "text": "Telefon kendini saat olarak kaydedemez"
+  },
+  "P-ERR-PAIR-OPEN-EVENT": {
+    "channel": "phone",
+    "text": "Açık bir acil durum var. Durum kapanınca aynı kodu yeniden deneyin."
+  },
+  "P-ERR-WATCH-LIMIT": {
+    "channel": "phone",
+    "text": "Saat eklenemedi. En çok 3 saat ya da kolye, toplam 6 cihaz bağlanabilir. Ailenizden kullanılmayan bir cihazı kaldırmasını isteyin."
   },
   "P-ERR-WATCH-REMOVED": {
     "channel": "phone",

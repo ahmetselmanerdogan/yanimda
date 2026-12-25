@@ -15,6 +15,9 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import { fail } from '../../common/catalog-error';
 import { validateBody } from '../../common/openapi-body';
+import { OutboxBus } from '../../common/outbox';
+import { safeError } from '../../common/safe-error';
+import { raiseSupervisorAlert } from '../../common/supervisor-alert';
 import { DB, type Db } from '../../db/client';
 import { auditLog, device, partnerDelivery, partnerLatency, vendorLink } from '../../db/schema';
 import { DeviceService } from '../device/device.service';
@@ -86,6 +89,8 @@ export class PartnerWebhookService {
     @Inject(DeviceService) private readonly devices: Pick<DeviceService, 'partnerAdapter'>,
     @Optional() @Inject(PARTNER_SECRETS) secrets?: PartnerSecrets,
     @Optional() @Inject(PARTNER_CLOCK) clock?: () => Date,
+    /** H56: süresi geçmiş teslimde amir uyarısı. */
+    @Optional() @Inject(OutboxBus) private readonly outbox?: Pick<OutboxBus, 'publish' | 'notifyCommitted'>,
   ) {
     this.secrets = secrets ?? partnerSecretsFromEnv();
     this.clock = clock ?? (() => new Date());
@@ -100,9 +105,13 @@ export class PartnerWebhookService {
     const ts = Number(header(input.headers, TIMESTAMP_HEADER));
     const nonce = header(input.headers, NONCE_HEADER) ?? '';
     if (!Number.isInteger(ts) || !NONCE.test(nonce)) throw fail(UnauthorizedException, 'A-ERR-SIGNATURE-HEADERS');
-    if (Math.abs(now.getTime() / 1000 - ts) > SIGNATURE_TOLERANCE_SEC)
-      throw fail(UnauthorizedException, 'A-ERR-SIGNATURE-STALE');
-    if (!signatureValid(secret, ts, nonce, input.rawBody, header(input.headers, SIGNATURE_HEADER))) {
+    const stale = Math.abs(now.getTime() / 1000 - ts) > SIGNATURE_TOLERANCE_SEC;
+    const valid = signatureValid(secret, ts, nonce, input.rawBody, header(input.headers, SIGNATURE_HEADER));
+    // H56: imzası doğru ama süresi geçmiş teslim ortağın kendisidir (kesintiden sonra eski imzayla yeniden deneme ya da
+    // kayan saat); içinde SOS olabilir. Tekrar koruması gereği yazılmaz ama sessiz kalmaz.
+    if (stale && valid) await this.reportStale(partner, nonce, now);
+    if (stale) throw fail(UnauthorizedException, 'A-ERR-SIGNATURE-STALE');
+    if (!valid) {
       this.log.warn(`${partner}: imza geçersiz`);
       throw fail(UnauthorizedException, 'A-ERR-SIGNATURE');
     }
@@ -224,6 +233,35 @@ export class PartnerWebhookService {
         ),
       );
     return new Map(rows.map((r) => [r.vendorDeviceId, { deviceId: r.deviceId, personId: r.personId }]));
+  }
+
+  /**
+   * Süresi geçmiş teslim: denetim + amire O-OEM-STALE (ortak ve saat başına bir). Daha önce işlenmiş teslimin kopyası
+   * (nonce kayıtlı) yalnız denetime yazılır. Yazım hatası yanıtı değiştirmez.
+   */
+  private async reportStale(partner: string, nonce: string, now: Date) {
+    this.log.warn(`${partner}: imzası doğru, süresi geçmiş teslim reddedildi — O-OEM-STALE`);
+    try {
+      const [seen] = await this.db
+        .select({ nonce: partnerDelivery.nonce })
+        .from(partnerDelivery)
+        .where(and(eq(partnerDelivery.partner, partner), eq(partnerDelivery.nonce, nonce)));
+      await this.audit(partner, seen ? 'partner.webhook_replay' : 'partner.webhook_stale', {});
+      const outbox = this.outbox;
+      if (seen || !outbox) return;
+      const raised = await this.db.transaction((tx) =>
+        raiseSupervisorAlert(tx, outbox, {
+          code: 'O-OEM-STALE',
+          eventId: `partner:${partner}`,
+          eventType: 'PARTNER',
+          at: now.toISOString(),
+          dedupeKey: `oem-stale:${partner}:${Math.floor(now.getTime() / 3_600_000)}`,
+        }),
+      );
+      if (raised) outbox.notifyCommitted();
+    } catch (e) {
+      this.log.warn(`O-OEM-STALE yazılamadı: ${safeError(e)}`);
+    }
   }
 
   private async audit(partner: string, action: string, data: Record<string, unknown>) {

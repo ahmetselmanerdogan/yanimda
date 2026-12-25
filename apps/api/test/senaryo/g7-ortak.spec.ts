@@ -118,6 +118,32 @@ describe('imzalı teslim', () => {
     expect((await olaylar(u.h, p)).map((x) => [x.type, x.priority])).toEqual([['SOS', 1]]);
   });
 
+  // Karar H56: imzası doğru ama süresi geçmiş teslim sessiz kalmaz; yanıt aynıdır (401, sinyal yazılmaz).
+  it('S-C-097: süresi geçmiş geçerli imza → denetim ve amire saatte bir O-OEM-STALE', async () => {
+    const say = async (action: string) =>
+      (await u.h.rows('SELECT 1 FROM audit.log WHERE action = $1', [action])).length;
+    const uyari = () => u.h.rows("SELECT event_id, event_type FROM event.supervisor_alert WHERE code = 'O-OEM-STALE'");
+    const once = await say('partner.webhook_stale');
+    for (let i = 0; i < 3; i++)
+      expect(ozet(await teslim([olay('SOS')], { farkSn: -360 }))).toBe('401:A-ERR-SIGNATURE-STALE');
+    expect(await say('partner.webhook_stale')).toBe(once + 3);
+    expect(await uyari()).toEqual([{ event_id: 'partner:FAKE_PENDANT', event_type: 'PARTNER' }]);
+    saat = new Date(saat.getTime() + 3600 * SN);
+    await teslim([olay('SOS')], { farkSn: -360 });
+    expect(await uyari()).toHaveLength(2);
+    expect(await sinyaller()).toEqual([]);
+  });
+  it('S-C-097: imzası bozuk eski istek ve işlenmiş teslimin geç kopyası uyarı üretmez', async () => {
+    const uyari = () => u.h.rows("SELECT 1 FROM event.supervisor_alert WHERE code = 'O-OEM-STALE'");
+    expect(ozet(await teslim([olay('SOS')], { farkSn: -360, sir: 'baska-sir' }))).toBe('401:A-ERR-SIGNATURE-STALE');
+    const e = olay('SOS');
+    const nonce = randomUUID();
+    expect((await teslim([e], { nonce })).status).toBe(202);
+    saat = new Date(saat.getTime() + 360 * SN);
+    expect(ozet(await teslim([e], { nonce, farkSn: -360 }))).toBe('401:A-ERR-SIGNATURE-STALE');
+    expect(await uyari()).toEqual([]);
+  });
+
   it('S-C-098: aynı nonce 409 ve denetim; aynı olay yeni nonce ile duplicates; tek olay', async () => {
     const e = olay('SOS');
     const nonce = randomUUID();
