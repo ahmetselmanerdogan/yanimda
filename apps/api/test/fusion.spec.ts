@@ -12,6 +12,7 @@ import {
   corroborates,
   corroborationPair,
   IM_OK_SCREEN,
+  sameMoment,
   wornAlarm,
 } from '../src/modules/event/fusion';
 import { loadRulePack, type RulePack, staticRules } from '../src/modules/event/rules.loader';
@@ -332,5 +333,25 @@ describe('S3.7 konum birleştirme (açık P1/P2)', () => {
       true,
     );
     expect(betterLocation(null, net('2026-11-11T09:59:00Z'), now, 120)).toBe(true);
+  });
+
+  it('aynı yer: yalnız daha yeni ölçüm yazılır; `at`’siz eski kayıt da tazelenir', () => {
+    const now = new Date('2026-11-11T10:00:00Z');
+    const at = (t?: string) => ({ lat: 1, lng: 2, source: 'GPS' as const, ...(t ? { at: t } : {}) });
+    const [t1, t2] = ['2026-11-11T09:58:00Z', '2026-11-11T09:59:00Z'];
+    expect(betterLocation(at(t1), at(t2), now, 120)).toBe(true);
+    expect(betterLocation(at(t1), at(t1), now, 120)).toBe(false);
+    expect(betterLocation(at(t2), at(t1), now, 120)).toBe(false);
+    expect(betterLocation(at(), at(t1), now, 120)).toBe(true);
+    expect(betterLocation(at(t1), at(), now, 120)).toBe(false);
+  });
+
+  it('iki düşmenin cihazdaki anları: pencere + 2 dk içinde aynı an sayılır', () => {
+    const t = '2026-11-11T10:00:00Z';
+    const once = (sn: number) => new Date(Date.parse(t) - sn * 1000).toISOString();
+    expect(sameMoment(t, once(210), 90)).toBe(true);
+    expect(sameMoment(once(210), t, 90)).toBe(true);
+    expect(sameMoment(t, once(211), 90)).toBe(false);
+    expect(sameMoment(t, 'bozuk', 90)).toBe(false);
   });
 });

@@ -98,6 +98,11 @@ export const QUEUE_STATES: EventState[] = [
   'DISPATCH',
 ];
 
+/** Bundan küçük fark ağ gecikmesidir, saat hatası değil. */
+const CLOCK_JITTER_MS = 2 * 60_000;
+/** Saat sapması için okunan en çok geçmiş satır (5 dk'da bir kalp atışıyla iki haftadan uzun). */
+const CLOCK_HISTORY_ROWS = 5000;
+
 interface QueueRow {
   id: string;
   type: string;
@@ -415,8 +420,10 @@ export class EventRepository {
   }
 
   /**
-   * Cihazın bu sinyalden önceki gönderimlerinde (son 200) alım anı ile cihaz saati arasındaki en küçük fark (ms).
-   * Saati doğru, bağlı cihazda sıfıra yakındır; tamponda bekleyen sinyaller en küçüğü değiştirmez. Geçmiş yoksa null.
+   * Cihaz saatinin sunucudan geriliği (ms; ileride eksi), bilinmiyorsa null. Bu sinyalden önce veri alınan son 20
+   * dakikanın her birinde alım anı ile cihaz saati arasındaki en küçük farka bakılır. Biri sıfıra yakınsa saat
+   * doğrudur (gerisi tamponda beklemiştir). Hepsi gecikmişse bu, saat hatası da tampon da olabilir: yalnız en az üç ayrı
+   * dakikada aynı kalan fark saat hatası sayılır; tek seferde ya da azalarak boşalan tampon sayılmaz.
    */
   async clockLagMs(s: Signal): Promise<number | null> {
     const received = new Date(s.receivedAt ?? Date.now()).toISOString();
@@ -425,9 +432,31 @@ export class EventRepository {
         SELECT time, received_at FROM signal.signal
         WHERE protected_person_id = ${s.protectedPersonId} AND device_id = ${s.deviceId}
           AND received_at < ${received}::timestamptz
-        ORDER BY time DESC LIMIT 200) p`)) as unknown as { rows: { lag: number | null }[] };
-    const lag = r.rows[0]?.lag;
-    return lag === null || lag === undefined ? null : Number(lag);
+        ORDER BY time DESC LIMIT ${CLOCK_HISTORY_ROWS}) p
+      GROUP BY date_trunc('minute', received_at)
+      ORDER BY date_trunc('minute', received_at) DESC LIMIT 20`)) as unknown as { rows: { lag: number }[] };
+    if (!r.rows.length) return null;
+    const lags = r.rows.map((x) => Number(x.lag));
+    const least = Math.min(...lags);
+    if (least <= CLOCK_JITTER_MS) return least;
+    return lags.filter((l) => l <= least + CLOCK_JITTER_MS).length >= 3 ? least : null;
+  }
+
+  /** Olayın kaynaklarından bu cihazın verdiği alarmlar (`at`: cihaz saati, ms). Cihazın cevapsız sorusu alarm değildir. */
+  async alarmsOfDevice(
+    tx: Tx,
+    sourceIds: string[],
+    deviceId: string,
+  ): Promise<{ key: string; kind: string; at: number }[]> {
+    const r = (await tx.execute(sql`
+      SELECT idempotency_key AS key, kind, extract(epoch FROM time)::float8 * 1000 AS at FROM signal.signal
+      WHERE device_id = ${deviceId} AND kind IN ('SOS', 'FALL', 'INACTIVITY')
+        AND payload->>'unconfirmed' IS DISTINCT FROM 'true' AND payload->>'unanswered' IS DISTINCT FROM 'true'
+        AND idempotency_key IN (${sql.join(
+          sourceIds.map((k) => sql`${k}`),
+          sql`, `,
+        )})`)) as unknown as { rows: { key: string; kind: string; at: number }[] };
+    return r.rows.map((x) => ({ ...x, at: Math.round(Number(x.at)) }));
   }
 
   /** Olay için bu kodla `since`'ten beri amir uyarısı yazıldı mı. */

@@ -17,6 +17,14 @@ export function corroborates(eventCreatedAt: string, at: string, windowSec: numb
   return Number.isFinite(d) && d <= windowSec * 1000;
 }
 
+/** Cihaz saatleri arasında kabul edilen fark (S3.3). */
+const CLOCK_SLACK_SEC = 120;
+
+/** S3.3 (karar H42): iki düşmenin cihazdaki anları da pencere + saat payı içinde mi. */
+export function sameMoment(a: string, b: string, windowSec: number): boolean {
+  return Math.abs(Date.parse(a) - Date.parse(b)) <= (windowSec + CLOCK_SLACK_SEC) * 1000;
+}
+
 /**
  * S3.3 + S3.4: doğrulama iki farklı, şarjda olmayan cihazın düşmesini ister. Şarjdaki cihazın düşmesi (şarjından
  * düşen saat en sık yanlış düşmedir) doğrulama sayılmaz; sinyal kendi "şarjda" bilgisini taşıyorsa zaten yok sayılır
@@ -70,7 +78,9 @@ export function betterLocation(
   gpsFreshSec: number,
 ): boolean {
   if (!current) return true;
-  if (current.lat === incoming.lat && current.lng === incoming.lng && current.source === incoming.source) return false;
+  // Aynı yer: yalnız daha yeni ölçüm yazılır (konumun yaşı tazelensin).
+  if (current.lat === incoming.lat && current.lng === incoming.lng && current.source === incoming.source)
+    return !!incoming.at && (!current.at || Date.parse(incoming.at) > Date.parse(current.at));
   if (incoming.at && current.at && Date.parse(incoming.at) < Date.parse(current.at)) return false;
   return locationRank(incoming, now, gpsFreshSec) <= locationRank(current, now, gpsFreshSec);
 }

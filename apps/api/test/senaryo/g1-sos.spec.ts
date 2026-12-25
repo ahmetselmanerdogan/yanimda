@@ -179,9 +179,7 @@ describe('tamponda beklemiş SOS', () => {
     },
   );
 
-  // ÜRÜN HATASI: event.repository.ts clockLagMs yalnız tampondan gelmiş sinyallerin gecikmesini saat kayması sayıyor;
-  // operatör saatler önce basılmış SOS'u "şimdi" görüyor. Geçmişi doğru saatli cihazda (yukarıdaki test) sorun yok.
-  it.fails.each([10 * DK, 6 * SAAT])(
+  it.each([10 * DK, 6 * SAAT])(
     'S-A-022: geçmişi olmayan saat %i ms beklemiş kalp atışı + SOS partisi gönderir → gecikme gizlenmez',
     async (yas) => {
       const atis = d.govde('saat', 'HEARTBEAT', { gecikme: yas + DK });
@@ -193,6 +191,46 @@ describe('tamponda beklemiş SOS', () => {
       const ev = await d.olay();
       expect(ev).toMatchObject({ type: 'SOS', state: 'OPERATOR_QUEUE', priority: 1 });
       expect(ev.signalAt).toBe(s.occurredAt);
+      // Gecikme mi saat hatası mı bilinemez: operatör gösterilen saate güvenmesin.
+      expect(ev.notes.map((n) => n.code)).toEqual(['O-NOTE-CLOCK-UNSURE']);
     },
   );
+
+  it('S-A-022: uzun çevrimdışı kalan saat 250 beklemiş kalp atışı ve 6 saatlik SOS getirir → basış anı görünür', async () => {
+    for (let i = 0; i < 3; i++) {
+      await d.gonder('saat', 'HEARTBEAT');
+      await d.gec(5 * DK);
+    }
+    await d.gec(27 * SAAT);
+    const atislar = Array.from({ length: 250 }, (_, i) =>
+      d.govde('saat', 'HEARTBEAT', { gecikme: 6 * SAAT + (250 - i) * 5 * DK }),
+    );
+    for (let i = 0; i < 250; i += 50) await d.h.signals.accept(atislar.slice(i, i + 50));
+    await vi.advanceTimersByTimeAsync(5);
+    const s = await d.gonder('saat', 'SOS', { gecikme: 6 * SAAT });
+    const ev = await d.olay();
+    expect(ev).toMatchObject({ type: 'SOS', state: 'OPERATOR_QUEUE', priority: 1, signalAt: s.occurredAt });
+    expect(ev.notes).toEqual([]); // saatin doğru olduğu biliniyor
+  });
+
+  it('S-A-022: tampon parça parça, dakikalar arayla boşalırsa da gecikme saat kayması sanılmaz', async () => {
+    // Her partinin en yeni sinyali farklı gecikmededir; sabit değilse sapma değildir.
+    for (const saat of [20, 15, 10, 8]) {
+      await d.gonder('saat', 'HEARTBEAT', { gecikme: saat * SAAT });
+      await d.gec(5 * DK);
+    }
+    const s = await d.gonder('saat', 'SOS', { gecikme: 6 * SAAT });
+    expect((await d.olay()).signalAt).toBe(s.occurredAt);
+  });
+
+  it('S-A-022: saati sürekli 30 dk geri saatin taze SOS’u gecikmiş görünmez, not düşmez', async () => {
+    for (let i = 0; i < 4; i++) {
+      await d.gonder('saat', 'HEARTBEAT', { gecikme: 30 * DK });
+      await d.gec(5 * DK);
+    }
+    await d.gonder('saat', 'SOS', { gecikme: 30 * DK });
+    const ev = await d.olay();
+    expect(Math.abs(Date.parse(ev.signalAt!) - Date.now())).toBeLessThan(DK);
+    expect(ev.notes).toEqual([]);
+  });
 });

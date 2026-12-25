@@ -1175,6 +1175,14 @@
     "channel": "console",
     "text": "Olay kuyruğa düştükten sonra kişi cihazdan \"İyiyim\" dedi. Yine de arayın."
   },
+  "O-NOTE-NOT-WORN": {
+    "channel": "console",
+    "text": "Düşmeyi bildiren cihaz o sırada takılı görünmüyordu. Yine de arayın."
+  },
+  "O-NOTE-CLOCK-UNSURE": {
+    "channel": "console",
+    "text": "Alarmın saati kesin değil: cihazın saati yanlış olabilir. Alarmı yeni verilmiş sayın."
+  },
   "O-NOTE-HELP-ASKED": {
     "channel": "console",
     "text": "Kişi otomatik aramada yardım istedi."

@@ -180,18 +180,18 @@ describe('cevap ve öğrenme modu', () => {
 });
 
 describe('başka cihazda hareket', () => {
-  // ÜRÜN HATASI / açık karar: docs/07 S3.5 hareketsizliği hiçbir takılı cihazda hareket yoksa sayar; event motoru
-  // yalnız sinyali gönderen cihaza bakıyor. Yön güvenli (fazla soru), kaçırılan alarm yok.
-  it.fails.each([
+  // Karar H40: olay motoru yalnız sinyali gönderen cihaza bakar; fazla soru güvenli yöndür. docs/07 S3.5 buna göre
+  // düzeltildi, beklenti "olay açılmaz"dan "kişiye sorulur"a döndü.
+  it.each([
     ['STEPS', DK],
     ['STEPS', 29 * DK],
     ['ON_BODY', DK],
-  ])('S-A-034: saatte %s %i ms önce, telefon INACTIVITY → olay açılmaz (S3.5)', async (tur, once) => {
+  ])('S-A-034: saatte %s %i ms önce, telefon INACTIVITY → yine kişiye sorulur (S3.5)', async (tur, once) => {
     await d.gonder('saat', 'HEARTBEAT', { device: { onWrist: true } });
     await d.gonder('saat', tur, { value: 1200, device: { onWrist: true } });
     await d.gec(once);
     await d.gonder('telefon', 'INACTIVITY', { value: 45 });
-    expect(await d.olaylar()).toEqual([]);
+    expect(await d.olay()).toMatchObject({ type: 'INACTIVITY', priority: 2, state: 'DEVICE_PROMPT' });
   });
 
   it.each([

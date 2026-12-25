@@ -71,19 +71,70 @@ describe('pencere içinde "İyiyim"', () => {
     },
   );
 
-  // ÜRÜN HATASI (kural boşluğu, güvenli yön): onUserAnswer soru anından önce alınan cevabı BEFORE_PROMPT sayıyor
-  // (docs/07 S3.6). Aynı partideki iptal, kaynağı bu düşme olduğu hâlde hep daha önce alınmıştır; kişinin iptal ettiği
-  // düşme P1 olarak operatöre gidiyor.
-  it.fails('S-A-002: çevrimdışı saat düşmeyi ve kendi iptalini aynı partide getirir → operatöre düşmez', async () => {
+  /** Çevrimdışı saatin düşmesi ve `sn` sonraki kendi iptali, 10 dk sonra tek partide. */
+  const cevrimdisi = (sn: number, cihaz: Cihaz = 'saat', kaynak = true) => {
     const dusme = d.govde('saat', 'FALL', { gecikme: 10 * DK });
-    const iptal = d.govde('saat', 'CANCEL', {
-      gecikme: 10 * DK - 20 * SN,
-      payload: { sourceSignalId: dusme.idempotencyKey },
+    const iptal = d.govde(cihaz, 'CANCEL', {
+      gecikme: 10 * DK - sn * SN,
+      payload: kaynak ? { sourceSignalId: dusme.idempotencyKey } : {},
     });
-    await d.parti(dusme, iptal);
+    return { dusme, iptal };
+  };
+  // Karar H12 (docs/07 S3.6): kendi düşmesinin, soru süresi + 2 dk içindeki iptali alım sırasından bağımsız geçerlidir.
+  it.each([1, 20, 179])(
+    'S-A-002: çevrimdışı saat düşmeyi ve %i sn sonraki kendi iptalini aynı partide getirir → operatöre düşmez',
+    async (sn) => {
+      const { dusme, iptal } = cevrimdisi(sn);
+      await d.parti(dusme, iptal);
+      await d.gec(2 * DK);
+      const ev = await d.olay();
+      expect(gecisler(ev)).toEqual(IPTAL);
+      expect(ev.confirmedOutcome).toBe('FALSE_ALARM');
+      expect(await d.denetim('event.answer_accepted', ev.id)).toEqual([
+        { reason: 'OFFLINE_CANCEL', kind: 'CANCEL', idempotencyKey: iptal.idempotencyKey },
+      ]);
+    },
+  );
+
+  it.each([
+    ['düşmeden önce', -5, 'saat', true],
+    ['soru süresi + 2 dk geçmiş', 181, 'saat', true],
+    ['kaynak yazılmamış', 20, 'saat', false],
+    ['başka saat', 20, 'saat2', true],
+    ['telefon', 20, 'telefon', true],
+  ] as [string, number, Cihaz, boolean][])(
+    'S-A-002: aynı partideki iptal %s → istisna uygulanmaz, düşme operatöre gider',
+    async (_ad, sn, cihaz, kaynak) => {
+      const { dusme, iptal } = cevrimdisi(sn, cihaz, kaynak);
+      await d.parti(dusme, iptal);
+      await d.gec(2 * DK);
+      expect(gecisler(await d.olay())).toEqual(KUYRUK);
+    },
+  );
+
+  it('S-A-002: iptalden sonra aynı saatte yeni düşme varsa eski düşmenin iptali olayı kapatmaz', async () => {
+    const { dusme, iptal } = cevrimdisi(20);
+    const ikinci = d.govde('saat', 'FALL', { gecikme: 9 * DK });
+    await d.parti(dusme, ikinci, iptal);
     await d.gec(2 * DK);
-    expect(gecisler(await d.olay())).toEqual(IPTAL);
+    expect(gecisler(await d.olay())).toEqual(KUYRUK);
   });
+
+  it.each(['tek parti', 'ayrı istekler'])(
+    'S-A-002: kolyenin taze düşmesi açıkken saatin 10 dk önceki düşmesi ve iptali gelir (%s) → olay kapanmaz',
+    async (nasil) => {
+      await d.gonder('kolye', 'FALL');
+      const { dusme, iptal } = cevrimdisi(20);
+      if (nasil === 'tek parti') await d.parti(dusme, iptal);
+      else {
+        await d.parti(dusme);
+        await d.gec(SN);
+        await d.parti(iptal);
+      }
+      await d.gec(2 * DK);
+      expect(gecisler(await d.olay())).toEqual(KUYRUK);
+    },
+  );
 });
 
 describe('kuyruktan sonra gelen "İyiyim"', () => {
@@ -215,14 +266,26 @@ describe('açık alarm dışı olaya düşme', () => {
     },
   );
 
-  // ÜRÜN HATASI (düşük): docs/07 S3.4 "cihaz takılı değildi" notu ister; olayda (not, geçiş) böyle bir bilgi yok.
-  it.fails('S-A-008: takılı olmayan saatten düşme P1 açılır ve olay "takılı değildi" bilgisini taşır', async () => {
+  it('S-A-008: takılı olmayan saatten düşme P1 açılır ve olay "takılı değildi" bilgisini taşır', async () => {
     await d.gonder('saat', 'HEARTBEAT', { device: { onWrist: false } });
     await d.gonder('saat', 'FALL', { device: { onWrist: false } });
     const ev = await d.olay();
-    if (ev.type !== 'FALL' || ev.priority !== 1) return; // asıl davranış bozulursa it.fails bunu yakalar
-    const notlar = [...ev.notes.map((n) => n.code), ...ev.transitions.map((t) => t.note ?? '')];
-    expect(notlar.join(' ')).toMatch(/takılı değil|NOT_WORN|OFF_BODY/i);
+    expect(ev).toMatchObject({ type: 'FALL', priority: 1 });
+    expect(ev.notes.map((n) => n.code)).toEqual(['O-NOTE-NOT-WORN']);
+  });
+  it.each([
+    ['takılı', { device: { onWrist: true } }, []],
+    ['takılı bilgisi hiç yok', {}, []],
+  ])('S-A-008: %s saatten düşme → "takılı değildi" notu düşmez', async (_ad, ek, notlar) => {
+    await d.gonder('saat', 'FALL', ek);
+    expect((await d.olay()).notes).toEqual(notlar);
+  });
+  it('S-A-008: saat çıkarıldı olayı beklerken aynı saatten düşme → olay düşmeye döner, notu taşır', async () => {
+    await d.gonder('saat', 'OFF_BODY');
+    await d.gonder('saat', 'FALL');
+    const ev = await d.olay();
+    expect(ev).toMatchObject({ type: 'FALL', priority: 1, state: 'OPERATOR_QUEUE' });
+    expect(ev.notes.map((n) => n.code)).toEqual(['O-NOTE-NOT-WORN']);
   });
   it('S-A-008: takılı olmayan saatten düşme yine P1 olay açar, soru sorulur', async () => {
     await d.gonder('saat', 'HEARTBEAT', { device: { onWrist: false } });
@@ -336,15 +399,55 @@ describe('cevap hangi düşmeye ait', () => {
     },
   );
 
-  // ÜRÜN HATASI: event.service.ts answerOlderThanAlarm yalnız aynı cihazın alarmıyla karşılaştırıyor; başka cihazın
-  // (telefon IM_OK) dakikalar önce basılmış cevabı yeni düşmeyi FALSE_ALARM kapatıyor, operatör hiç görmüyor.
-  it.fails('S-A-012: telefonun tamponunda kalmış eski "İyiyim"i (olay kimliksiz) yeni düşmeyi kapatmaz', async () => {
+  it('S-A-012: telefonun tamponunda kalmış eski "İyiyim"i (olay kimliksiz) yeni düşmeyi kapatmaz', async () => {
     const { e2, gecikme } = await yeniDusme();
     await d.gonder('telefon', 'OK', { gecikme, payload: { screen: 'IM_OK', prompt: 'FALL' } });
     expect((await d.events.get(e2)).state).toBe('DEVICE_PROMPT');
+    expect((await d.denetim('event.answer_ignored', e2)).map((a) => a.reason)).toEqual(['BEFORE_PROMPT']);
     await d.gec(60 * SN);
     expect((await d.events.get(e2)).state).toBe('OPERATOR_QUEUE');
+    // Aynı eski cevap kuyruktaki olaya da "kişi İyiyim dedi" notu düşürmez; taze cevap düşürür.
+    await d.gonder('telefon', 'OK', { gecikme: gecikme + DK, payload: { screen: 'IM_OK' } });
+    expect((await d.events.get(e2)).notes).toEqual([]);
+    await d.gonder('telefon', 'OK', { payload: { screen: 'IM_OK' } });
+    expect((await d.events.get(e2)).notes.map((n) => n.code)).toEqual(['O-NOTE-LATE-OK']);
   });
+
+  const IM_OK = { screen: 'IM_OK' };
+  it('S-A-012: telefonun bütün geçmişi tampondan geldiyse de eski "İyiyim" taze sanılmaz', async () => {
+    const { e2, gecikme } = await yeniDusme();
+    // Aynı partideki kalp atışlarının gecikmesi saat kayması değildir.
+    for (let i = 5; i > 0; i--) await d.gonder('telefon', 'HEARTBEAT', { gecikme: gecikme + i * SN });
+    await d.gonder('telefon', 'OK', { gecikme, payload: IM_OK });
+    expect((await d.events.get(e2)).state).toBe('DEVICE_PROMPT');
+  });
+
+  it.each([
+    ['saati doğru telefon, taze', 0, 0, true],
+    ['saati 30 dk geri telefon, taze', 30 * DK, 0, true],
+    ['saati 30 dk geri telefon, 5 dk beklemiş', 30 * DK, 5 * DK, false],
+    ['saati doğru telefon, 119 sn önce', 0, 119 * SN, true],
+    ['saati doğru telefon, 130 sn önce', 0, 130 * SN, false],
+  ])('S-A-012: %s "İyiyim" → sapma düşülerek ölçülür', async (_ad, geri, bekleme, kapanir) => {
+    for (let i = 0; i < 4; i++) {
+      await d.gonder('telefon', 'HEARTBEAT', { gecikme: geri });
+      await d.gec(5 * DK);
+    }
+    await d.gonder('saat', 'FALL');
+    await d.gonder('telefon', 'OK', { gecikme: geri + bekleme, payload: IM_OK });
+    expect((await d.olay()).state).toBe(kapanir ? 'CLOSED' : 'DEVICE_PROMPT');
+  });
+
+  it.each(['eventId', 'sourceSignalId'])(
+    'S-A-012: eski görünen telefon cevabı %s ile bu düşmeye bağlıysa kabul edilir',
+    async (alan) => {
+      const dusme = await d.gonder('saat', 'FALL');
+      const { id } = await d.olay();
+      const bag = alan === 'eventId' ? { eventId: id } : { sourceSignalId: dusme.idempotencyKey };
+      await d.gonder('telefon', 'OK', { gecikme: 30 * DK, payload: { ...IM_OK, ...bag } });
+      expect((await d.olay()).state).toBe('CLOSED');
+    },
+  );
 
   it.each([
     ['yok', undefined, true],
