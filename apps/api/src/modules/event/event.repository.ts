@@ -504,12 +504,12 @@ export class EventRepository {
     return !!r;
   }
 
-  /** Bu kaynağın bağlı olduğu olay (en yenisi). */
-  async idBySource(sourceId: string): Promise<string | null> {
+  /** Bu kaynağın kişide bağlı olduğu olay (en yenisi). Anahtar kişiye göredir (H13). */
+  async idBySource(sourceId: string, personId: string): Promise<string | null> {
     const [r] = await this.db
       .select({ id: event.id })
       .from(event)
-      .where(arrayContains(event.sourceSignalIds, [sourceId]))
+      .where(and(arrayContains(event.sourceSignalIds, [sourceId]), eq(event.protectedPersonId, personId)))
       .orderBy(desc(event.createdAt))
       .limit(1);
     return r?.id ?? null;

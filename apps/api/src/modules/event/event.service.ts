@@ -743,7 +743,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
 
   private async raiseDirect(type: 'SOS' | 'FALL', s: EventSource): Promise<RaisedEvent> {
     const created = await this.create(type, { ...s, direct: true });
-    const eventId = await this.repo.idBySource(s.sourceId);
+    const eventId = await this.repo.idBySource(s.sourceId, s.protectedPersonId);
     if (!eventId) throw new Error('Ham olay açılamadı');
     return { eventId, created };
   }
@@ -825,10 +825,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     },
   ): Promise<string | null> {
     await this.create(type, { ...s });
-    const r = (await this.db.execute(sql`
-      SELECT id::text AS id FROM event.event WHERE ${s.sourceId} = ANY(source_signal_ids)
-      ORDER BY created_at DESC LIMIT 1`)) as unknown as { rows: { id: string }[] };
-    return r.rows[0]?.id ?? null;
+    return this.repo.idBySource(s.sourceId, s.protectedPersonId);
   }
 
   // ---- Taramalar ----
@@ -925,7 +922,12 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         break;
       case 'notify':
         await this.db.transaction((tx) =>
-          this.notify(tx, s.protectedPersonId, d.notices, { dedupeBase: `signal:${s.idempotencyKey}` }),
+          // H13: anahtar cihaza göredir; iki kişiye bakan yakın ikinci kişinin pil uyarısını da alır. Önceki sürümün
+          // (cihazsız) anahtarıyla planlanmış uyarı, dağıtım anında yeniden teslim edilirse tekrarlanmaz.
+          this.notify(tx, s.protectedPersonId, d.notices, {
+            dedupeBase: `signal:${s.idempotencyKey}:${s.deviceId}`,
+            legacyDedupeBase: `signal:${s.idempotencyKey}`,
+          }),
         );
         break;
       case 'ignore':
@@ -2192,7 +2194,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     tx: Tx,
     protectedPersonId: string,
     notices: Notice[],
-    opts: { dedupeBase: string; eventId?: string },
+    opts: { dedupeBase: string; legacyDedupeBase?: string; eventId?: string },
   ) {
     for (const n of notices) {
       const payload: NotifyRequest = {
@@ -2200,6 +2202,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         audience: n.audience,
         protectedPersonId,
         dedupeKey: `${opts.dedupeBase}:${n.code}`,
+        ...(opts.legacyDedupeBase ? { legacyDedupeKey: `${opts.legacyDedupeBase}:${n.code}` } : {}),
         ...(opts.eventId ? { eventId: opts.eventId } : {}),
       };
       await this.outbox.publish(

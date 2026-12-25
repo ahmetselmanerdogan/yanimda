@@ -159,7 +159,7 @@ describe('Pil bildirimleri (olay yok)', () => {
     ).map((r) => r.k);
     expect(keys).toHaveLength(4);
     expect(new Set(keys)).toEqual(
-      new Set([`signal:${s.idempotencyKey}:W-BAT-10`, `signal:${s.idempotencyKey}:F-BAT-10`]),
+      new Set(['W-BAT-10', 'F-BAT-10'].map((c) => `signal:${s.idempotencyKey}:${s.deviceId}:${c}`)), // H13: cihaza göre
     );
   });
 });

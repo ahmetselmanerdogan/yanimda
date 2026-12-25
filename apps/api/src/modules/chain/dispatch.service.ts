@@ -227,6 +227,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         location: event.location,
         createdAt: event.createdAt,
         sourceSignalIds: event.sourceSignalIds,
+        sourceDeviceIds: event.sourceDeviceIds,
       })
       .from(event)
       .where(eq(event.id, eventId));
@@ -550,7 +551,13 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   /** Betik hiç açılmadan 112 arandıysa söylenen yer: betikle aynı kural (location.ts). */
   private async placeOf(
     tx: Tx,
-    ev: { protectedPersonId: string; location: unknown; createdAt: Date; sourceSignalIds: string[] },
+    ev: {
+      protectedPersonId: string;
+      location: unknown;
+      createdAt: Date;
+      sourceSignalIds: string[];
+      sourceDeviceIds: string[];
+    },
     at: Date,
   ): Promise<string | null> {
     const person = await personFacts(tx, ev.protectedPersonId, at);

@@ -185,9 +185,19 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     return !!r;
   }
 
+  private async plannedAs(dedupeKey: string, personId: string): Promise<boolean> {
+    const [r] = await this.db
+      .select({ id: notification.id })
+      .from(notification)
+      .where(and(eq(notification.dedupeKey, dedupeKey), eq(notification.protectedPersonId, personId)))
+      .limit(1);
+    return !!r;
+  }
+
   /** Alıcıları çözüp satırları yazar (idempotent). Kaç satır yazıldığını döner. */
   async plan(req: NotifyRequest, now = new Date()): Promise<number> {
     const code = notifyCode(req.code);
+    if (req.legacyDedupeKey && (await this.plannedAs(req.legacyDedupeKey, req.protectedPersonId))) return 0;
     const d = deliveryFor(code);
     const base = {
       dedupeKey: req.dedupeKey,

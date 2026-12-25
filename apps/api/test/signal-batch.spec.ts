@@ -1,8 +1,14 @@
 import type { Signal } from '@yanimda/contracts';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Tx } from '../src/db/client';
+import { ChainService } from '../src/modules/chain/chain.service';
+import { measuredAt } from '../src/modules/chain/person';
+import { loadProcedures } from '../src/modules/chain/procedures';
+import { RecordingPush } from '../src/modules/device/push.port';
 import { ProtectionService } from '../src/modules/event/protection.service';
+import { MetricsService } from '../src/modules/metrics/metrics.service';
+import { NotifyService } from '../src/modules/notify/notify.service';
 import { createHarness, type Harness, sig } from './support/harness';
 
 /**
@@ -201,6 +207,101 @@ describe('H13: tekillik cihaza göre', () => {
     // Aynı cihazın eski kopyaya gitmiş sinyali: zaman kaymış olsa da tekrar sayılır.
     const kaymis = { ...x, occurredAt: new Date(Date.parse(x.occurredAt) + 5000).toISOString() };
     expect(await h.signals.accept([kaymis])).toMatchObject({ accepted: 0, duplicates: 1 });
+  });
+
+  describe('aynı anahtarı üreten başka kişinin sinyali okunmaz', () => {
+    const DK = 60_000;
+    const B = '0190c000-0000-7000-8000-0000000000b1';
+    /** A'nın 10 dk önceki SOS'u ile B'nin şimdiki SOS'u aynı anahtarı taşır; B'nin olayı döner. */
+    async function ikiSos() {
+      const now = Date.now();
+      const at = (ms: number) => new Date(now - ms).toISOString();
+      const konum = { lat: 41, lng: 29, accuracyM: 20 };
+      const events = h.events();
+      await h.signals.accept([
+        sig('SOS', {
+          ...ayni,
+          deviceId: 'cihaz-a',
+          protectedPersonId: 'pp-a',
+          occurredAt: at(10 * DK),
+          location: konum,
+          payload: { platformSosFlow: true },
+        }),
+      ]);
+      await h.pg.query("UPDATE signal.signal SET received_at = $1 WHERE device_id = 'cihaz-a'", [at(10 * DK)]);
+      await h.signals.accept([
+        sig('SOS', { ...ayni, deviceId: 'cihaz-b', protectedPersonId: B, occurredAt: at(1000), location: konum }),
+      ]);
+      await h.worker().drain();
+      const ev = (await events.all()).find((e) => e.protectedPersonId === B)!;
+      return { events, ev, now };
+    }
+
+    it('konumun ölçüm anı, Apple akışı ve kuyruk süresi kişinin kendi sinyalinden', async () => {
+      const { events, ev, now } = await ikiSos();
+      expect(now - (await measuredAt(h.db, { ...ev, location: { lat: 41, lng: 29 } })).getTime()).toBe(1000);
+      const v = await new ChainService(h.db, events, loadProcedures('TR')).get(ev.id);
+      expect(v.ladder.platformSosFlow).toBe(false);
+      const metrics = new MetricsService(h.db, events);
+      await metrics.onTransition({ eventId: ev.id, from: 'ESCALATED', to: 'OPERATOR_QUEUE' });
+      const text = await metrics.registry.metrics();
+      const sum = /^signal_to_screen_seconds_sum\S* (\S+)$/m.exec(text);
+      expect(sum, text).not.toBeNull();
+      expect(Number(sum![1])).toBeLessThan(60);
+    });
+
+    it('ham olay kişinin kendi olayını döner', async () => {
+      const events = h.events();
+      const a = await events.raiseRaw('pp-a', 'SOS', 'ortak-kaynak', 'x');
+      const b = await events.raiseRaw('pp-b', 'SOS', 'ortak-kaynak', 'x');
+      expect((await events.get(a.eventId)).protectedPersonId).toBe('pp-a');
+      expect((await events.get(b.eventId)).protectedPersonId).toBe('pp-b');
+      await events.raiseRaw('pp-a', 'SOS', 'ortak-kaynak', 'x'); // yeniden teslim
+      expect(await events.raiseRaw('pp-a', 'SOS', 'ortak-kaynak', 'x')).toEqual({ eventId: a.eventId, created: false });
+    });
+
+    describe('pil bildirimi', () => {
+      let notify: NotifyService;
+      beforeEach(async () => {
+        await saat();
+        await h.pg.exec(`INSERT INTO profile.protected_person (id, display_name) VALUES ('${B}', 'Deneme 2');
+          INSERT INTO profile.family_member (id, protected_person_id, subject, role) VALUES
+            (gen_random_uuid(), '${KISI}', 'evlat', 'OWNER'), (gen_random_uuid(), '${B}', 'evlat', 'OWNER');
+          INSERT INTO notify.push_target (id, subject, platform, token)
+            VALUES (gen_random_uuid(), 'evlat', 'FCM', '${'fcm-evlat-'.padEnd(40, 'x')}');`);
+        h.events();
+        notify = new NotifyService(h.db, new RecordingPush(), null, null, { NOTIFY_SWEEP_MS: '0' });
+        notify.subscribe();
+      });
+      afterEach(async () => {
+        await notify.settled();
+        notify.onModuleDestroy();
+      });
+      const pil = (deviceId: string, protectedPersonId: string) =>
+        sig('BATTERY', { ...ayni, deviceId, protectedPersonId, value: 9 });
+      const alan = async () =>
+        (
+          await h.rows<{ p: string }>(
+            "SELECT protected_person_id AS p FROM notify.notification WHERE code = 'F-BAT-10' ORDER BY 1 DESC",
+          )
+        ).map((r) => r.p);
+
+      it('iki kişiye de bakan yakına aynı anahtarlı iki pil uyarısı da gider', async () => {
+        await h.signals.accept([pil(SAAT, KISI)]);
+        await h.signals.accept([pil('cihaz-b', B)]);
+        await h.worker().drain();
+        expect(await alan()).toEqual([KISI, B]);
+      });
+
+      it('eski sürümün planladığı uyarı, dağıtım anında yeniden teslim edilirse ikinci kez gitmez', async () => {
+        const eski = `signal:${ayni.idempotencyKey}:F-BAT-10`;
+        await notify.plan({ code: 'F-BAT-10', audience: 'FAMILY', protectedPersonId: KISI, dedupeKey: eski });
+        await h.signals.accept([pil(SAAT, KISI)]);
+        await h.signals.accept([pil('cihaz-b', B)]);
+        await h.worker().drain();
+        expect(await alan()).toEqual([KISI, B]);
+      });
+    });
   });
 });
 

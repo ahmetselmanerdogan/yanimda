@@ -762,7 +762,7 @@ export class ChainService implements OnModuleInit, OnModuleDestroy {
       cancelledByDeviceId: ev.cancelledByDeviceId ?? null,
       possibleEmergency: !impaired && !!run?.steps.some((s) => s.result === 'SILENT'),
       hearingSpeechImpaired: impaired,
-      platformSosFlow: await platformSosFlow(q, ev.sourceSignalIds),
+      platformSosFlow: await platformSosFlow(q, ev.protectedPersonId, ev.sourceSignalIds),
       welfareReason: ev.type === 'WELFARE_CHECK' ? await welfareReasonOf(q, ev.id) : null,
       prompts: await promptsOf(q, ev.id, new Date()),
     };
@@ -1072,7 +1072,7 @@ async function promptsOf(q: Db | Tx, eventId: string, now: Date): Promise<Device
 const corroboratorOf = (ev: EventRecord) => (ev.corroboratedAt ? (ev.sourceDeviceIds[1] ?? null) : null);
 
 /** S5.7: olayın sinyallerinden biri kaynağın kendi SOS akışını (ör. Apple düşme → 112) çalıştırdığını bildirdi mi. */
-async function platformSosFlow(q: Db | Tx, keys: string[]): Promise<boolean> {
+async function platformSosFlow(q: Db | Tx, personId: string, keys: string[]): Promise<boolean> {
   if (!keys.length) return false;
   const list = sql.join(
     keys.map((k) => sql`${k}`),
@@ -1080,7 +1080,8 @@ async function platformSosFlow(q: Db | Tx, keys: string[]): Promise<boolean> {
   );
   const r = (await q.execute(sql`
     SELECT 1 FROM signal.signal
-    WHERE idempotency_key IN (${list}) AND payload->'payload'->>'platformSosFlow' = 'true'
+    WHERE idempotency_key IN (${list}) AND protected_person_id = ${personId}
+      AND payload->'payload'->>'platformSosFlow' = 'true'
     LIMIT 1`)) as unknown as { rows: unknown[] };
   return r.rows.length > 0;
 }
