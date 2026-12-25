@@ -260,20 +260,21 @@ export class AssignmentService implements OnApplicationBootstrap, OnModuleDestro
 
   /**
    * Teklifi kaçıran operatör molaya yalnız başka müsait ve yanıt veren operatör varsa alınır (E2, S-B-035); elinde açık P1/P2
-   * daha varsa hiç alınmaz (E3). Tek sorgu, sabit sırada satır kilidi: aynı anda kaçırılan iki teklifte ikinci işlem birincinin
-   * sonucunu bekler ve kilitten sonraki satırı görür; ikisi birden molaya geçip hizmeti operatörsüz bırakamaz.
+   * daha varsa hiç alınmaz (E3). Operatörün kendisi ve yanıt verenler tek sorguda, sabit sırada kilitlenir
+   * (InboundService.takeBreak ile aynı küme ve sıra: kilitlenme olmaz). Aynı anda kaçırılan iki teklifte ikinci işlem
+   * birincinin sonucunu bekler ve kilitten sonraki satırı görür; ikisi birden molaya geçip hizmeti operatörsüz bırakamaz.
    */
   private async breakIfCovered(tx: Tx, op: string, missedEventId: string, now: Date): Promise<boolean> {
+    const locked = (await tx.execute(sql`
+      SELECT o.subject, coalesce(${respondingOperator(now)}, false) AS responding
+      FROM identity.operator o WHERE o.subject = ${op} OR (${respondingOperator(now)})
+      ORDER BY o.subject FOR UPDATE`)) as unknown as { rows: { subject: string; responding: boolean }[] };
+    if (!locked.rows.some((o) => o.subject !== op && o.responding)) return false;
     const r = (await tx.execute(sql`
-      WITH free AS MATERIALIZED (
-        SELECT o.subject FROM identity.operator o WHERE ${respondingOperator(now)} ORDER BY o.subject FOR UPDATE
-      )
       UPDATE identity.operator x
       SET status = 'BREAK', status_at = ${now.toISOString()}::timestamptz, status_by = 'system',
           status_reason = 'ASSIGN_MISSED'
-      WHERE x.subject = ${op} AND x.status = 'AVAILABLE'
-        AND EXISTS (SELECT 1 FROM free WHERE free.subject <> x.subject)
-        AND ${openUrgentCount(op, missedEventId)} = 0
+      WHERE x.subject = ${op} AND x.status = 'AVAILABLE' AND ${openUrgentCount(op, missedEventId)} = 0
       RETURNING x.subject`)) as unknown as { rows: unknown[] };
     return r.rows.length === 1;
   }
