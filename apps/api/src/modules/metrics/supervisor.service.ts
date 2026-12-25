@@ -251,8 +251,8 @@ export class SupervisorService {
 
   /**
    * PUT /v1/supervisor/operators/{sub}/status — amir operatör durumunu değiştirir (audit). Elinde gerçek açık P1/P2
-   * olan operatör molaya alınamaz (S-B-033, 409): önce olay devredilir ya da kuyruğa bırakılır. OFFLINE serbesttir:
-   * bilgisayarı kapanan operatörü yönlendirmeden çıkarmanın yolu odur, olayı kilit süresi kuyruğa döndürür.
+   * olan operatör molaya ya da çevrim dışına alınamaz (S-B-033, 409): önce olay devredilir ya da kuyruğa bırakılır.
+   * Bilgisayarı kapanan operatöre zaten teklif ve arama gitmez (son görülme 90 sn).
    */
   async setStatus(subject: string, status: unknown, by: string, now = new Date()) {
     if (typeof subject !== 'string' || !subject || subject.length > 200)
@@ -261,7 +261,7 @@ export class SupervisorService {
       throw fail(BadRequestException, 'A-ERR-FIELD-ENUM', { field: 'status', values: OPERATOR_STATUSES.join(' | ') });
     const s = status as OperatorStatus;
     return this.db.transaction(async (tx) => {
-      if (s === 'BREAK') {
+      if (s !== 'AVAILABLE') {
         // Operatör satırı kilidi: aynı anda yazılan teklif (AssignmentService.reserve) ya önce görünür ya da sonra gelir.
         await tx.execute(sql`SELECT 1 FROM identity.operator WHERE subject = ${subject} FOR UPDATE`);
         const r = (await tx.execute(sql`SELECT ${openUrgentCount(subject)} AS n`)) as unknown as Rows<{ n: number }>;

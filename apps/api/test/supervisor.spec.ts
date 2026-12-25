@@ -184,16 +184,18 @@ describe('eylemler', () => {
     expect((await sup.dashboard()).operators[0]).toMatchObject({ subject: 'op-9', status: 'OFFLINE', name: 'Mehmet' });
   });
 
-  it('T-104 (E3): elinde gerçek açık P1/P2 olan operatör molaya alınamaz (409); çevrim dışı ve test olayı serbest', async () => {
+  it('T-104 (E3): elinde gerçek açık P1/P2 olan operatör molaya ya da çevrim dışına alınamaz (409); test olayı serbest', async () => {
     await deliver(sig('SOS', { protectedPersonId: 'pp-e3' }));
     const id = (await events.all())[0]!.id;
     await events.claim(id, 'op-1');
-    await expect(sup.setStatus('op-1', 'BREAK', 'sup-1')).rejects.toMatchObject({
-      status: 409,
-      response: { code: 'O-ERR-OPEN-URGENT' },
-    });
-    expect(await sup.setStatus('op-1', 'OFFLINE', 'sup-1')).toMatchObject({ status: 'OFFLINE' });
+    for (const s of ['BREAK', 'OFFLINE'])
+      await expect(sup.setStatus('op-1', s, 'sup-1')).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'O-ERR-OPEN-URGENT' },
+      });
+    expect(await sup.setStatus('op-1', 'AVAILABLE', 'sup-1')).toMatchObject({ status: 'AVAILABLE' });
     await events.unclaim(id, 'sup-1');
+    expect(await sup.setStatus('op-1', 'OFFLINE', 'sup-1')).toMatchObject({ status: 'OFFLINE' });
     expect(await sup.setStatus('op-1', 'BREAK', 'sup-1')).toMatchObject({ status: 'BREAK' });
     await deliver(sig('TEST', { protectedPersonId: 'pp-e3t' }));
     const test = (await events.all()).find((e) => e.isTest)!.id;
