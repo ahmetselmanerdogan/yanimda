@@ -2,11 +2,24 @@
 
 Web abonelik: kayıt, ödeme sağlayıcısı, webhook, deneme / ödeme bekleme / askı, tek tık iptal.
 
-- `lifecycle.ts` — saf durum kuralları (tablo testli). TRIAL (ilk gerçek olay veya 30 gün) → ödeme yoksa PAST_DUE
-  (7 gün koruma, F-SUB-PAY) → askıda (türetilmiş; koruma kapalı, F-SUB-SUSPENDED). Ödeme → ACTIVE. CANCELED son durum.
-- `billing.service.ts` — kayıt (Keycloak hesabı + `ProfileService.create` + TRIAL), telefon OTP (Redis, sha256),
-  checkout, webhook uygulama (tek transaction: `profile.payment_webhook` tekrar ayıklama + durum + outbox bildirim +
-  audit), iptal, tarama (`BILLING_SWEEP_MS`), `event.created` ile denemenin bitmesi.
+- `launch-gate.ts` — canlı kapısı (T-107): üretimde aydınlatma sürümü "taslak-", yasal metinlerde "[YER TUTUCU]" ya da
+  taslak fiyat varken kayıt, davetli kaydı, uygulamadan kişi ekleme ve ödeme 503 F-ERR-SIGNUP-OFF; başka uç etkilenmez.
+- `legal-texts.ts` — yasal metinlerin sürümü ve sha256'sı; onaylar `profile.consent`'e bunlarla yazılır.
+- `lifecycle.ts` — saf durum kuralları (tablo testli). TRIAL 30 gün; erken yalnız operatöre ulaşan gerçek SOS / düşme
+  bitirir, olay kapandıktan 24 saat (acil durumda 72 saat) sonra ("iyiyim" ile kapanan bitirmez). Ödeme yoksa PAST_DUE
+  (7 gün koruma) → askıda (türetilmiş; koruma kapalı). Ödeme → ACTIVE. İptal: ödenmiş dönemde CANCELING (koruma dönem
+  sonuna kadar), diğerlerinde hemen CANCELED. Süren olayda koruma hiçbir yoldan kapanmaz. Hesap sahibi başına bir
+  deneme.
+- `billing.service.ts` — kayıt (Keycloak hesabı + `ProfileService.create` + TRIAL), telefon OTP (Redis, sha256; girişten
+  sonra da), checkout (iki ayrı sözleşme onayı), webhook uygulama (tek transaction: `profile.payment_webhook` tekrar
+  ayıklama + durum + outbox bildirim + audit), iptal / geri alma / yeniden başlatma, tarama (`BILLING_SWEEP_MS`).
+  Her ödeme sayfası `profile.checkout_session`'da: iki sekmede iki ödeme çift tahsilat işaretlenir, ikincisi sağlayıcıda
+  kapatılır (iade elle). Yenileme haberi 3 gün gecikirse sağlayıcıya sorulur.
+- `provider-cancel.ts` — sağlayıcı iptal kuyruğu (`profile.provider_cancel`; ulaşılamazsa artan aralıkla yeniden).
+- `termination.service.ts` — hesabı kapatma (vefat, bakım evi, diğer); süren acil olay beklenir, 30 gün sonra kişisel
+  veri silinir. Vefatta aileye hiçbir bildirim gitmez.
+- `member-signup.service.ts`, `contact-notice.service.ts`, `support.ts` — hesabı olmayan davetli kaydı; aranacak kişiye
+  bilgi SMS'i ve "Beni çıkar"; destek / satıcı bilgisi.
 - `providers/` — `PaymentProvider` soyutlaması: `iyzico.ts` (Abonelik Checkout Form, IYZWSv2, X-IYZ-SIGNATURE-V3),
   `stripe.ts` (Checkout Session, Stripe-Signature), `fake.ts` (geliştirme/test; `/odeme/sahte`), `registry.ts`
   (TR → iyzico, US → Stripe; `PAYMENT_PROVIDER=fake`).

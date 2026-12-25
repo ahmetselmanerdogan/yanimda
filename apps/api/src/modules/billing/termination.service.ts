@@ -20,6 +20,7 @@ import {
   memberInvite,
   protectedPerson,
   subscription,
+  vendorLink,
   vitalAlert,
   vitalProfile,
   vitalReview,
@@ -273,6 +274,12 @@ export class TerminationService {
       await tx.delete(dailySummary).where(eq(dailySummary.protectedPersonId, id));
       for (const x of [vitalSample, vitalAlert, vitalReview, vitalProfile])
         await tx.delete(x).where(eq(x.protectedPersonId, id));
+      for (const t of ['vital_daily', 'vital_baseline', 'vital_silence'])
+        await tx.execute(sql`DELETE FROM health.${sql.identifier(t)} WHERE protected_person_id = ${id}`);
+      await tx
+        .update(vendorLink)
+        .set({ vendorAccountEnc: null, tokenEnc: null })
+        .where(eq(vendorLink.protectedPersonId, id));
       await tx
         .update(device)
         .set({ nickname: null, voiceNumber: null, pushToken: null, bridgeAddressHash: null })

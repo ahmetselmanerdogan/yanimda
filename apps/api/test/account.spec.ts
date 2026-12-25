@@ -1,4 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -618,6 +620,11 @@ describe('hesabı kapatma', () => {
   it('30 gün sonra kişisel veri silinir; abonelik, olay ve rıza kaydı kalır', async () => {
     const { p, sub } = await setup();
     await profile.setMedical(ALICE, p.id, { allergies: ['Penisilin'] });
+    await h.pg.query(
+      `INSERT INTO health.vital_daily (protected_person_id, day, kind, slice, median, min, max, n)
+       VALUES ($1, '2026-11-01', 'HR', 'REST', 70, 60, 80, 5)`,
+      [p.id],
+    );
     await termination.terminate(ALICE, p.id, { reason: 'CARE_HOME' });
     expect(await termination.sweep(plus(29, new Date()))).toEqual({ completed: 0, purged: 0 });
     expect(await termination.sweep(plus(31, new Date()))).toEqual({ completed: 0, purged: 1 });
@@ -630,7 +637,13 @@ describe('hesabı kapatma', () => {
       city: null,
       door_access_note_enc: null,
     });
-    for (const t of ['profile.contact', 'profile.family_member', 'health.medical_summary', 'profile.check_plan'])
+    for (const t of [
+      'profile.contact',
+      'profile.family_member',
+      'health.medical_summary',
+      'health.vital_daily',
+      'profile.check_plan',
+    ])
       expect(await h.rows(`SELECT 1 FROM ${t}`), t).toEqual([]);
     expect(await h.rows(`SELECT status FROM profile.subscription WHERE id = $1`, [sub])).toEqual([
       { status: 'CANCELED' },
@@ -647,6 +660,17 @@ describe('hesabı kapatma', () => {
     expect(await termination.sweep(plus(31, new Date()))).toEqual({ completed: 0, purged: 0 });
     expect((await profile.get(ALICE, p.id)).displayName).toBe('Ayşe Y.');
   });
+});
+
+it('veri envanteri şemadaki her tabloyu anar (docs/security/veri-envanteri.md)', async () => {
+  const doc = readFileSync(join(__dirname, '../../../docs/security/veri-envanteri.md'), 'utf8');
+  const tables = await h.rows<{ name: string }>(
+    `SELECT table_schema || '.' || table_name AS name FROM information_schema.tables
+     WHERE table_type = 'BASE TABLE' AND table_schema IN
+       ('audit', 'chain', 'device', 'event', 'health', 'identity', 'notify', 'profile', 'signal', 'telephony')`,
+  );
+  expect(tables.length).toBeGreaterThan(40);
+  expect(tables.map((t) => t.name).filter((n) => !doc.includes(`\`${n}\``))).toEqual([]);
 });
 
 describe('destek bilgisi', () => {
