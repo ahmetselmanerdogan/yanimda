@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 import { bus } from '../../src/common/bus';
 import { InMemoryTimers } from '../../src/common/timers/memory-timers';
+import { AbsorbedSourceService } from '../../src/modules/event/absorbed-source.service';
 import type { EventService } from '../../src/modules/event/event.service';
 import { loadRulePack, type RulePack } from '../../src/modules/event/rules.loader';
 import { ScreeningWebhookController } from '../../src/modules/screening/screening.controller';
@@ -304,9 +305,16 @@ describe('S-B-106 SOS ve düşme', () => {
 });
 
 describe('S-B-107 saat takılmadı ön elemesi', () => {
+  const WATCH = { deviceId: 'saat', source: { kind: 'WEAROS_WATCH', role: 'WATCH' } };
+  const PHONE = { deviceId: 'telefon', source: { kind: 'ANDROID_PHONE', role: 'PHONE' } };
+  /** 10 Kasım 2026, İstanbul duvar saati: kapsama sinyalin ve taramanın anıyla hesaplanır, testin saatiyle değil. */
+  const at = (hhmm: string) => new Date(`2026-11-10T${hhmm}:00.000+03:00`);
+  const on = (hhmm: string) => ({ occurredAt: at(hhmm).toISOString() });
+
   async function watchOffOk() {
     await tel.setContacts(PERSON, [{ role: 'ELDER', phone: phone('2') }]);
-    await deliver('OFF_BODY', { occurredAt: '2026-11-10T09:00:00.000Z' });
+    await deliver('HEARTBEAT', { ...PHONE, ...on('12:00') });
+    await deliver('OFF_BODY', { ...WATCH, ...on('12:00') });
     const [ev] = await events.all();
     expect(ev).toMatchObject({ type: 'WATCH_OFF' });
     await timers.fire(ev!.id, 'watch-off-operator');
@@ -330,19 +338,45 @@ describe('S-B-107 saat takılmadı ön elemesi', () => {
 
   it('S-B-107: "iyiyim" sonrası saat takılır (ON_BODY) → kendiliğinden kapanır, zamanlayıcı kalmaz', async () => {
     const id = await watchOffOk();
-    await deliver('ON_BODY');
+    await deliver('ON_BODY', { ...WATCH, ...on('16:30') });
     expect(await events.get(id)).toMatchObject({ state: 'CLOSED', confirmedOutcome: 'OK' });
     expect(timers.pendingIds()).toEqual([]);
     expect(await events.queue()).toEqual([]);
   });
 
-  it('S-B-107: "iyiyim" sonrası saat şarja kondu (CHARGE_START) → operatöre düşmez, olay izsiz de kalmaz', async () => {
+  // Eski beklenti yanlıştı, kod doğru: çıkarma 10 Kasım'da, şarj testin koştuğu günde bildiriliyor, telefon da hiç
+  // bildirilmiyordu. Motor haftalardır hiçbir SOS yolu olmadığını görüp S4.7 olayını (60 dk) haklı olarak açıyordu.
+  // Bu yola gerçekte girilmez: kapsama YOK'sa bekleyen WATCH_OFF 60. dakikada operatöre çıkar (aşağıdaki test).
+  it('S-B-107: "iyiyim" sonrası saat şarja kondu (gündüz, plan dışı) → olay kapanır, boşluk ancak 120. dakikada açılır', async () => {
     const id = await watchOffOk();
-    await deliver('CHARGE_START');
-    const ev = await events.get(id);
-    // Şarj, saatin nerede olduğunu açıklar: olay kapanır (kapsama ayrıca izlenir) ya da bekleme sürer.
-    expect(ev.state).toBe('CLOSED');
+    await deliver('HEARTBEAT', { ...PHONE, ...on('16:29') });
+    await deliver('CHARGE_START', { ...WATCH, ...on('16:30') });
+    expect(await events.get(id)).toMatchObject({ state: 'CLOSED', confirmedOutcome: 'OK' });
     expect(timers.pendingIds()).toEqual([]);
-    expect(await events.queue()).toEqual([]);
+    const sweep = async (hhmm: string) => {
+      await deliver('HEARTBEAT', { ...PHONE, ...on(hhmm) });
+      await events.sweepProtection(at(hhmm));
+      return (await events.all()).filter((e) => e.id !== id).map((e) => [e.type, e.priority, e.state]);
+    };
+    expect(await sweep('16:31')).toEqual([]);
+    expect(await sweep('18:29')).toEqual([]);
+    expect(await sweep('18:30')).toEqual([['COVERAGE_GAP', 3, 'DEVICE_PROMPT']]); // docs/07 S4.4: önce sesli ön eleme
+  });
+
+  it('S-B-107: telefon da yoksa (kapsama YOK) 60. dakikada operatöre; şarja konunca ön elemeli boşluk olarak sürer', async () => {
+    await tel.setContacts(PERSON, [{ role: 'ELDER', phone: phone('2') }]);
+    await deliver('OFF_BODY', { ...WATCH, ...on('12:00') });
+    const [off] = await events.all();
+    await events.sweepProtection(at('12:59'));
+    expect((await events.get(off!.id)).state).toBe('DEVICE_PROMPT');
+    await events.sweepProtection(at('13:00')); // S4.7
+    expect((await events.get(off!.id)).state).toBe('OPERATOR_QUEUE');
+    await deliver('CHARGE_START', { ...WATCH, ...on('13:05') });
+    expect((await events.get(off!.id)).state).toBe('CLOSED');
+    await new AbsorbedSourceService(h.db).onClosed(off!.id);
+    await events.sweepProtection(at('13:06'));
+    expect((await events.all()).filter((e) => e.state !== 'CLOSED')).toMatchObject([
+      { type: 'COVERAGE_GAP', priority: 3, state: 'DEVICE_PROMPT' },
+    ]);
   });
 });
