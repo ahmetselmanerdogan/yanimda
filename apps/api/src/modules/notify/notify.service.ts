@@ -72,8 +72,10 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Notify');
   private unsub: (() => void)[] = [];
   private timer?: NodeJS.Timeout;
-  private draining?: Promise<void>;
-  private again = false;
+  private readonly lanes: Record<LaneName, { running?: Promise<void>; again: boolean }> = {
+    main: { again: false },
+    owner: { again: false },
+  };
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -208,47 +210,94 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
 
   // ---- 2. dağıtım ----
 
-  /** Arka planda boşalt (tek uçuş; çalışırken gelen istek bir tur daha ister). */
+  /**
+   * Arka planda boşalt. İki bağımsız hat: hesap sahibi satırları numarayı dış servisten (Keycloak) okur; o servis
+   * yanıt vermezken yakınların SMS'i ve araması beklemesin.
+   */
   kick() {
-    if (this.draining) {
-      this.again = true;
+    this.run('main');
+    this.run('owner');
+  }
+
+  /** Hat başına tek uçuş; çalışırken gelen istek bir tur daha ister. */
+  private run(name: LaneName) {
+    const lane = this.lanes[name];
+    if (lane.running) {
+      lane.again = true;
       return;
     }
-    this.draining = (async () => {
+    lane.running = (async () => {
       do {
-        this.again = false;
-        await this.drain().catch((e) => this.log.warn(`Dağıtım: ${safeError(e)}`));
-      } while (this.again);
-    })().finally(() => (this.draining = undefined));
+        lane.again = false;
+        await this.pass(name, () => new Date()).catch((e) => this.log.warn(`Dağıtım (${name}): ${safeError(e)}`));
+      } while (lane.again);
+    })().finally(() => (lane.running = undefined));
   }
 
-  /** Testler: arka plan turunun bitmesini bekle. */
+  /** Testler: arka plan turlarının bitmesini bekle. */
   async settled() {
-    while (this.draining) await this.draining;
+    const running = () => Object.values(this.lanes).flatMap((l) => l.running ?? []);
+    while (running().length) await Promise.all(running());
   }
 
-  /** Vadesi gelenleri gönder, süresi dolan push'lar için SMS yedeğini planla. Gönderilen satır sayısı. */
+  /** İki hattı da `now`'dan ilerleyen saatle boşaltır (testler). Gönderilen satır sayısı. */
   async drain(now = new Date()): Promise<number> {
+    const skew = now.getTime() - Date.now();
+    const clock = () => new Date(Date.now() + skew);
+    let total = 0;
+    for (;;) {
+      const n = (await this.pass('main', clock)) + (await this.pass('owner', clock));
+      if (!n) return total;
+      total += n;
+    }
+  }
+
+  /**
+   * Bir hattın turu: vadesi gelen satırlar, sonra (ana hatta) süresi dolan yedekler. Saat her adımda yeniden okunur:
+   * uzun turda sonraki partinin kirası geçmişte kalıp başka API örneği aynı SMS'i yeniden göndermesin.
+   */
+  private async pass(lane: LaneName, clock: () => Date): Promise<number> {
     let n = 0;
     for (;;) {
-      const batch = await this.claim(now);
-      if (!batch.length) break;
-      // Sahibin numarası dış servisten okunur: o satırlar sona, diğer yakınlar beklemesin.
-      batch.sort((a, b) => Number(a.recipientKind === 'OWNER') - Number(b.recipientKind === 'OWNER'));
-      for (const row of batch) await this.finish(row, await this.send(row), now);
+      const batch = await this.claim(clock(), lane);
+      if (lane === 'owner') await Promise.all(batch.map((row) => this.dispatch(row, clock)));
+      else for (const row of batch) await this.dispatch(row, clock);
       n += batch.length;
+      if (batch.length) continue;
+      if (lane === 'main') {
+        if (!(await this.fallbacks(clock()))) break;
+        this.run('owner'); // yedek sahibe planlanmış olabilir
+      } else {
+        if (n) this.run('main'); // ulaşılamayan sahibin yedeği (sıradaki arama)
+        break;
+      }
     }
-    if (await this.fallbacks(now)) n += await this.drain(now);
     return n;
   }
 
-  private async claim(now: Date): Promise<Row[]> {
+  private async dispatch(row: Row, clock: () => Date) {
+    if (!(await this.renew(row, clock()))) return;
+    await this.finish(row, await this.send(row), clock());
+  }
+
+  /** Sıra bu satıra gelene kadar kira dolduysa ve başka örnek aldıysa (deneme sayısı arttı) gönderilmez. */
+  private async renew(row: Row, now: Date): Promise<boolean> {
+    const [mine] = await this.db
+      .update(notification)
+      .set({ leaseUntil: new Date(now.getTime() + LEASE_MS) })
+      .where(claimed(row))
+      .returning({ id: notification.id });
+    return !!mine;
+  }
+
+  private async claim(now: Date, lane: LaneName): Promise<Row[]> {
     const r = (await this.db.execute(sql`
       UPDATE notify.notification SET status = 'sending', attempts = attempts + 1,
         lease_until = ${new Date(now.getTime() + LEASE_MS)}
       WHERE id IN (
         SELECT id FROM notify.notification
-        WHERE (status = 'queued' AND next_attempt_at <= ${now}) OR (status = 'sending' AND lease_until < ${now})
+        WHERE ((status = 'queued' AND next_attempt_at <= ${now}) OR (status = 'sending' AND lease_until < ${now}))
+          AND (recipient_kind = 'OWNER') = ${lane === 'owner'}
         ORDER BY urgency DESC, created_at
         LIMIT ${BATCH} FOR UPDATE SKIP LOCKED)
       RETURNING id`)) as unknown as { rows: { id: string }[] };
@@ -271,14 +320,14 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
         .update(notification)
         .set({ status: 'sent', sentAt: now, providerId: o.providerId ?? null, leaseUntil: null, error: null })
         // Sağlayıcının teslim raporu bu yazımdan önce geldiyse sonucu ezilmez.
-        .where(and(eq(notification.id, row.id), eq(notification.status, 'sending')));
+        .where(claimed(row));
       return;
     }
     if (o.kind === 'skipped') {
       await this.db
         .update(notification)
         .set({ status: 'skipped', error: o.error, leaseUntil: null, fallbackAt: row.fallbackAt ? now : null })
-        .where(eq(notification.id, row.id));
+        .where(claimed(row));
       if (o.error !== 'taken-over') await this.checkUnreached(row, now);
       return;
     }
@@ -296,7 +345,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
               nextAttemptAt: new Date(now.getTime() + 1000 * 2 ** row.attempts),
             },
       )
-      .where(eq(notification.id, row.id));
+      .where(claimed(row));
     if (o.kind === 'failed' && o.invalidTarget && row.recipientKind === 'PUSH_TARGET')
       await this.db.delete(pushTarget).where(eq(pushTarget.id, row.recipientId));
     if (giveUp) {
@@ -878,6 +927,11 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     return !!this.cpaas?.verify(url, params, signature);
   }
 }
+
+type LaneName = 'main' | 'owner';
+/** Satır hâlâ bizim aldığımız denemede: rapor gelmedi, başka örnek yeniden almadı. */
+const claimed = (row: Pick<Row, 'id' | 'attempts'>) =>
+  and(eq(notification.id, row.id), eq(notification.status, 'sending'), eq(notification.attempts, row.attempts));
 
 type Recipient = { kind: Row['recipientKind']; id: string };
 const VOICE = { channel: 'voice' } as const;

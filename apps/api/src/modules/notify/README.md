@@ -7,6 +7,10 @@
 - `fcm-client.ts` — FCM HTTP v1 (bağımlılıksız). Kişinin cihazlarına push `device/device-push.ts` üzerinden.
 - `notify.controller.ts` — `/v1/me/push-target`, `/v1/notifications/{id}/ack`, `/v1/webhooks/notify/{sms,voice,voice-repeat}`.
 
+Dağıtım iki bağımsız hatta yürür: hesap sahibi satırları (numara Keycloak'tan, en çok 1,5 sn beklenir) ayrı hattadır;
+Keycloak yanıt vermezken yakınların SMS'i ve araması gecikmez. Satır gönderilmeden hemen önce kirası yenilenir, başka
+API örneği aldıysa gönderilmez.
+
 ## Teslim sınıfları
 
 | Sınıf        | Kodlar                                               | Push              | SMS                                              | Sesli arama                                  |

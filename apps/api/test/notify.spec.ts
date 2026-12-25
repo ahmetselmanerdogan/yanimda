@@ -593,7 +593,7 @@ describe('T-106 hesap sahibi', () => {
     withOwner();
     await notify.plan(req('F-EVT-FALL'));
     await notify.settled();
-    expect(cpaas.sms.map((x) => x.to)).toEqual([PHONES.kizi, PHONES.oglu, OWNER_PHONE]);
+    expect(cpaas.sms.map((x) => x.to).sort()).toEqual([PHONES.kizi, PHONES.oglu, OWNER_PHONE]);
 
     cpaas.sms.length = 0;
     withOwner(async () => PHONES.oglu);
@@ -649,6 +649,70 @@ describe('T-106 hesap sahibi', () => {
         5,
       ).phoneOf('s'),
     ).rejects.toThrow('timeout');
+  });
+
+  it('hesap kaynağı önbelleği: aynı anda ve art arda tek okuma; hata ve boş sonuç saklanmaz', async () => {
+    let calls = 0;
+    let result: () => Promise<unknown> = async () => ({ phone: OWNER_PHONE, phoneVerified: true });
+    const o = ownerContactsFrom({ get: () => ({ contactOf: () => (calls++, result()) }) } as never);
+    expect(await Promise.all([o.phoneOf('s'), o.phoneOf('s')])).toEqual([OWNER_PHONE, OWNER_PHONE]);
+    await o.phoneOf('s');
+    expect(calls).toBe(1);
+    result = async () => {
+      throw new Error('x');
+    };
+    await expect(o.phoneOf('b')).rejects.toThrow();
+    result = async () => null;
+    expect(await o.phoneOf('b')).toBeNull();
+    expect(await o.phoneOf('b')).toBeNull();
+    expect(calls).toBe(4);
+  });
+});
+
+describe('T-106 dağıtım: yavaş hesap kaynağı ve kira', () => {
+  it('Keycloak asılıyken yakınların SMS ve araması gecikmez; sahip numarası gelince SMS’i gider', async () => {
+    let release!: (p: string) => void;
+    const hung = new Promise<string>((r) => (release = r));
+    withOwner(() => hung);
+    for (const k of ['a', 'b', 'c']) await notify.plan(req('F-EVT-FALL', 'FAMILY', k)); // üç sahip satırı asılı
+    await vi.waitFor(() => expect(cpaas.sms).toHaveLength(6));
+    await notify.plan(req('F-EVT-SOS', 'FAMILY', 'yeni')); // sonra gelen yeni olay
+    await vi.waitFor(() => expect([cpaas.sms.length, cpaas.tts.length]).toEqual([8, 4]));
+    expect(cpaas.sms.some((x) => x.to === OWNER_PHONE)).toBe(false);
+    release(OWNER_PHONE);
+    await notify.settled();
+    expect(cpaas.sms.filter((x) => x.to === OWNER_PHONE)).toHaveLength(4);
+  });
+
+  it('uzun tur: her satırın kirası gönderimden hemen önce tazelenir, ikinci örnek aynı satırı göndermez', async () => {
+    const lease = async () =>
+      (
+        await h.rows<{ s: number }>(
+          `SELECT extract(epoch FROM lease_until - now())::float AS s FROM notify.notification
+           WHERE status = 'sending' ORDER BY lease_until DESC LIMIT 1`,
+        )
+      )[0]!.s;
+    const other = new NotifyService(h.db, devicePush, fcm, cpaas, { NOTIFY_SWEEP_MS: '0' });
+    const sent: string[] = [];
+    let first = true;
+    cpaas.sendSms = async (to) => {
+      sent.push(to);
+      if (first) {
+        first = false;
+        // Tur uzadı: partideki öteki satırların kirası doldu, ikinci örnek onları alıp gönderdi.
+        await h.pg.exec(`UPDATE notify.notification SET lease_until = now() - interval '1 second'
+          WHERE status = 'sending' AND channel = 'VOICE'`);
+        await other.drain();
+      }
+      expect(await lease()).toBeGreaterThan(20);
+      return { providerId: 'SM1' };
+    };
+    await h.pg.exec('DELETE FROM notify.push_target');
+    await notify.plan(req('F-EVT-FALL'));
+    await notify.settled();
+    expect(sent.sort()).toEqual([PHONES.kizi, PHONES.oglu]);
+    expect(cpaas.tts).toHaveLength(1);
+    expect((await rows()).map((r) => r.status)).toEqual(['sent', 'sent', 'sent']);
   });
 });
 
