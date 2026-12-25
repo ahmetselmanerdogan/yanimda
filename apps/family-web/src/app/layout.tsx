@@ -4,6 +4,7 @@ import type { Metadata, Viewport } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 
+import { Footer } from '@/components/Support';
 import { t } from '@/lib/i18n';
 
 import { themeCss } from './theme';
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           <Link href="/hesap">{t('F-WEB-ACCOUNT-PAGE')}</Link>
         </header>
         <main>{children}</main>
+        <Footer />
       </body>
     </html>
   );

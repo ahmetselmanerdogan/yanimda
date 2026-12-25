@@ -1,9 +1,10 @@
 'use client';
 
-import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 
+import { Check } from '@/components/Check';
+import { Contract, contractConsents, NO_CONTRACT } from '@/components/Contract';
 import { Field } from '@/components/Field';
 import { Steps } from '@/components/Steps';
 import { api, ApiError, type Plan, type PlansResponse } from '@/lib/api';
@@ -16,11 +17,12 @@ import {
   formatPrice,
   normalizePhone,
   validateAccount,
+  validateElder,
 } from '@/lib/flow';
-import { t } from '@/lib/i18n';
+import { legalPending, t } from '@/lib/i18n';
 import { loadSession, saveSession, type SignupSession } from '@/lib/session';
 
-type Stage = 'plan' | 'account' | 'phone' | 'payment';
+type Stage = 'plan' | 'account' | 'elder' | 'phone' | 'payment';
 
 const emptyForm: AccountForm = {
   firstName: '',
@@ -28,21 +30,34 @@ const emptyForm: AccountForm = {
   email: '',
   phone: '',
   elderName: '',
+  elderFullName: '',
+  city: '',
+  district: '',
+  line: '',
   kvkkRead: false,
   explicitConsent: false,
 };
 
+const ADDRESS_FIELDS = [
+  ['city', 'F-WEB-ADDRESS-CITY'],
+  ['district', 'F-WEB-ADDRESS-DISTRICT'],
+  ['line', 'F-WEB-ADDRESS-LINE'],
+] as const;
+
 const codeOf = (e: unknown, step: Parameters<typeof errorCode>[1]) =>
-  e instanceof ApiError ? errorCode(e.status, step) : 'F-WEB-ERROR';
+  e instanceof ApiError ? errorCode(e.status, step, e.code) : 'F-WEB-ERROR';
 
 /**
- * C-01 web abonelik sihirbazı: (1) paket → (2) hesap + telefon doğrulama + ödeme → (3) /kayit/tamam.
+ * C-01 web abonelik sihirbazı: (1) paket → (2) hesap → korunan kişi ve adresi →
+ * telefon doğrulama → ödeme → (3) /kayit/tamam.
  * Parola burada sorulmaz: Keycloak e-postadaki bağlantıyla e-posta doğrulatıp parola belirletir.
  */
 export function Wizard() {
   const router = useRouter();
   const params = useSearchParams();
   const [country, setCountry] = useState<Country>('TR');
+  // Tek ülke açıkken seçim gösterilmez; liste ülke değişirken kaybolmasın diye ayrı tutulur.
+  const [countries, setCountries] = useState<Country[]>([]);
   const [plans, setPlans] = useState<PlansResponse | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [stage, setStage] = useState<Stage>('plan');
@@ -54,6 +69,8 @@ export function Wizard() {
   const [code, setCode] = useState('');
   const [devCode, setDevCode] = useState<string | undefined>();
   const [billing, setBilling] = useState({ city: '', address: '' });
+  const [contract, setContract] = useState(NO_CONTRACT);
+  const [contractInvalid, setContractInvalid] = useState(false);
   const checkoutRef = useRef<HTMLDivElement>(null);
   // WCAG 2.4.3: adım değişince odak yeni adımın başlığına (ekran okuyucu yeni adımı okur, Tab baştan başlar).
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -80,7 +97,11 @@ export function Wizard() {
     setPlans(null);
     api
       .plans(country)
-      .then((p) => live && setPlans(p))
+      .then((p) => {
+        if (!live) return;
+        setPlans(p);
+        setCountries(p.countries);
+      })
       .catch(() => live && setError('F-WEB-ERROR'));
     return () => {
       live = false;
@@ -89,9 +110,17 @@ export function Wizard() {
 
   const set = <K extends keyof AccountForm>(k: K, v: AccountForm[K]) => setForm((f) => ({ ...f, [k]: v }));
 
-  async function submitAccount(e: FormEvent) {
+  function submitAccount(e: FormEvent) {
     e.preventDefault();
     const errs = validateAccount(form, country);
+    setErrors(errs);
+    setError(null);
+    if (!Object.keys(errs).length) setStage('elder');
+  }
+
+  async function submitElder(e: FormEvent) {
+    e.preventDefault();
+    const errs = validateElder(form);
     setErrors(errs);
     if (Object.keys(errs).length || !plan || !plans) return;
     setBusy(true);
@@ -106,7 +135,11 @@ export function Wizard() {
           email: form.email.trim(),
           phone: normalizePhone(form.phone, country),
         },
-        protectedPerson: { displayName: form.elderName.trim() },
+        protectedPerson: {
+          displayName: form.elderName.trim(),
+          fullName: form.elderFullName.trim(),
+          address: { line: form.line.trim(), district: form.district.trim(), city: form.city.trim() },
+        },
         consents: { kvkkNoticeVersion: plans.kvkkNoticeVersion, explicitConsent: form.explicitConsent },
       });
       const s: SignupSession = {
@@ -116,13 +149,18 @@ export function Wizard() {
         trialEndsAt: r.trialEndsAt,
         country,
         phoneVerified: false,
+        phoneLater: r.phoneVerification === 'UNAVAILABLE',
       };
       saveSession(s);
       setSession(s);
       setDevCode(r.devCode);
+      // Fatura adresi çoğunlukla aynı: ön doldurulur, değiştirilebilir.
+      setBilling({ city: form.city.trim(), address: `${form.line.trim()} ${form.district.trim()}`.slice(0, 200) });
       setStage('phone');
     } catch (err) {
-      setError(codeOf(err, 'signup'));
+      const c = codeOf(err, 'signup');
+      setError(c);
+      if (c === 'F-WEB-ERROR-EMAIL-TAKEN') setStage('account'); // e-posta önceki adımda düzeltilir
     } finally {
       setBusy(false);
     }
@@ -151,6 +189,9 @@ export function Wizard() {
     setError(null);
     try {
       setDevCode((await api.resendCode(session.subscriptionId, session.token)).devCode);
+      const s = { ...session, phoneLater: false };
+      saveSession(s);
+      setSession(s);
     } catch (err) {
       setError(codeOf(err, 'other'));
     }
@@ -158,7 +199,10 @@ export function Wizard() {
 
   async function pay(e: FormEvent) {
     e.preventDefault();
-    if (!session) return;
+    if (!session || !plans) return;
+    const consents = contractConsents(contract, plans.legal);
+    setContractInvalid(!consents);
+    if (!consents) return;
     if (session.country === 'TR' && (!billing.city.trim() || !billing.address.trim())) {
       setError('F-WEB-ERROR-INVALID');
       return;
@@ -169,15 +213,20 @@ export function Wizard() {
       const s = await api.checkout(
         session.subscriptionId,
         session.token,
+        consents,
         session.country === 'TR' ? { city: billing.city.trim(), address: billing.address.trim() } : undefined,
       );
       openCheckout(s, checkoutRef.current);
       if (s.kind === 'embed') setBusy(false);
     } catch (err) {
-      setError(codeOf(err, 'checkout'));
+      const c = codeOf(err, 'checkout');
+      setError(c);
+      if (c === 'F-ERR-PHONE-NOT-VERIFIED') setStage('phone');
       setBusy(false);
     }
   }
+
+  const toDone = () => session && router.push(`/kayit/tamam?sub=${session.subscriptionId}`);
 
   return (
     <>
@@ -194,11 +243,18 @@ export function Wizard() {
           <h2 id="plan-h" tabIndex={-1} ref={headingRef}>
             {t('F-WEB-STEP-1')}
           </h2>
-          <label htmlFor="country">{t('F-WEB-COUNTRY')}</label>
-          <select id="country" value={country} onChange={(e) => setCountry(e.target.value as Country)}>
-            <option value="TR">{t('F-WEB-COUNTRY-TR')}</option>
-            <option value="US">{t('F-WEB-COUNTRY-US')}</option>
-          </select>
+          {countries.length > 1 && (
+            <>
+              <label htmlFor="country">{t('F-WEB-COUNTRY')}</label>
+              <select id="country" value={country} onChange={(e) => setCountry(e.target.value as Country)}>
+                {countries.map((c) => (
+                  <option value={c} key={c}>
+                    {t(`F-WEB-COUNTRY-${c}`)}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
           {plans && (
             <>
               <p>{t('F-WEB-TRIAL', { days: plans.trialDays })}</p>
@@ -273,7 +329,20 @@ export function Wizard() {
             error={errors.phone}
             onChange={(e) => set('phone', e.target.value)}
           />
-          <h2>{t('F-WEB-ELDER')}</h2>
+          <div className="row">
+            <button type="button" className="secondary" onClick={() => setStage('plan')}>
+              {t('F-WEB-BACK')}
+            </button>
+            <button type="submit">{t('F-WEB-CONTINUE')}</button>
+          </div>
+        </form>
+      )}
+
+      {stage === 'elder' && plan && (
+        <form onSubmit={submitElder} noValidate aria-labelledby="elder-h">
+          <h2 id="elder-h" tabIndex={-1} ref={headingRef}>
+            {t('F-WEB-ELDER')}
+          </h2>
           <Field
             id="elderName"
             label={t('F-WEB-ELDER-NAME')}
@@ -282,53 +351,52 @@ export function Wizard() {
             error={errors.elderName}
             onChange={(e) => set('elderName', e.target.value)}
           />
-          <p className="alert">{t('F-WEB-LEGAL-PENDING')}</p>
-          <label className="check">
-            <input
-              id="kvkkRead"
-              type="checkbox"
-              checked={form.kvkkRead}
-              aria-invalid={!!errors.kvkkRead}
-              aria-describedby={errors.kvkkRead ? 'kvkkRead-err' : undefined}
-              onChange={(e) => set('kvkkRead', e.target.checked)}
+          <Field
+            id="elderFullName"
+            label={t('F-WEB-ELDER-FULL-NAME')}
+            type="text"
+            value={form.elderFullName}
+            error={errors.elderFullName}
+            onChange={(e) => set('elderFullName', e.target.value)}
+          />
+          <h3>{t('F-WEB-ADDRESS')}</h3>
+          <p className="muted">{t('F-WEB-ADDRESS-HINT')}</p>
+          {ADDRESS_FIELDS.map(([k, label]) => (
+            <Field
+              key={k}
+              id={k}
+              label={t(label)}
+              type="text"
+              value={form[k]}
+              error={errors[k]}
+              onChange={(e) => set(k, e.target.value)}
             />
-            <span>
-              <Link href="/kvkk#aydinlatma" target="_blank">
-                {t('F-WEB-KVKK-NOTICE')}
-              </Link>
-              {' — '}
-              {t('F-WEB-KVKK-READ')}
-            </span>
-          </label>
-          {errors.kvkkRead && (
-            <p id="kvkkRead-err" className="error" role="alert">
-              {t(errors.kvkkRead)}
-            </p>
-          )}
-          <label className="check">
-            <input
-              id="explicitConsent"
-              type="checkbox"
-              checked={form.explicitConsent}
-              aria-invalid={!!errors.explicitConsent}
-              aria-describedby={errors.explicitConsent ? 'explicitConsent-err' : undefined}
-              onChange={(e) => set('explicitConsent', e.target.checked)}
-            />
-            <span>
-              <Link href="/kvkk#acik-riza" target="_blank">
-                {t('F-WEB-CONSENT-TEXT')}
-              </Link>
-              {' — '}
-              {t('F-WEB-CONSENT')}
-            </span>
-          </label>
-          {errors.explicitConsent && (
-            <p id="explicitConsent-err" className="error" role="alert">
-              {t(errors.explicitConsent)}
-            </p>
-          )}
+          ))}
+          <section className="card" aria-labelledby="limits-h">
+            <h3 id="limits-h">{t('F-WEB-LIMITS-TITLE')}</h3>
+            <p>{t('F-WEB-LIMITS')}</p>
+          </section>
+          {legalPending('F-WEB-KVKK-BODY', 'F-WEB-CONSENT-BODY') && <p className="alert">{t('F-WEB-LEGAL-PENDING')}</p>}
+          <Check
+            id="kvkkRead"
+            href="/kvkk#aydinlatma"
+            linkCode="F-WEB-KVKK-NOTICE"
+            textCode="F-WEB-KVKK-READ"
+            checked={form.kvkkRead}
+            error={errors.kvkkRead}
+            onChange={(v) => set('kvkkRead', v)}
+          />
+          <Check
+            id="explicitConsent"
+            href="/kvkk#acik-riza"
+            linkCode="F-WEB-CONSENT-TEXT"
+            textCode="F-WEB-CONSENT"
+            checked={form.explicitConsent}
+            error={errors.explicitConsent}
+            onChange={(v) => set('explicitConsent', v)}
+          />
           <div className="row">
-            <button type="button" className="secondary" onClick={() => setStage('plan')}>
+            <button type="button" className="secondary" onClick={() => setStage('account')}>
               {t('F-WEB-BACK')}
             </button>
             <button type="submit" disabled={busy}>
@@ -344,7 +412,11 @@ export function Wizard() {
             {t('F-WEB-PHONE')}
           </h2>
           <p className="alert ok">{t('F-WEB-EMAIL-SENT')}</p>
-          <p>{t('F-WEB-PHONE-CODE-SENT', { phone: normalizePhone(form.phone, country) || '' })}</p>
+          {session.phoneLater ? (
+            <p className="alert">{t('F-WEB-PHONE-LATER')}</p>
+          ) : (
+            <p>{t('F-WEB-PHONE-CODE-SENT', { phone: normalizePhone(form.phone, country) || '' })}</p>
+          )}
           {devCode && <p className="muted">{t('F-WEB-DEV-CODE', { code: devCode })}</p>}
           <Field
             id="code"
@@ -364,6 +436,11 @@ export function Wizard() {
             <button type="button" className="secondary" onClick={resend}>
               {t('F-WEB-PHONE-RESEND')}
             </button>
+            {session.phoneLater && (
+              <button type="button" className="secondary" onClick={toDone}>
+                {t('F-WEB-CONTINUE')}
+              </button>
+            )}
           </div>
         </form>
       )}
@@ -395,16 +472,13 @@ export function Wizard() {
               />
             </>
           )}
+          <Contract id="" value={contract} invalid={contractInvalid} onChange={setContract} />
           <p className="muted">{t('F-WEB-PAY-SECURE')}</p>
           <div className="row">
-            <button type="submit" disabled={busy}>
-              {t('F-WEB-PAY')}
+            <button type="submit" disabled={busy || !plans}>
+              {t('F-WEB-PAY-CONFIRM')}
             </button>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => router.push(`/kayit/tamam?sub=${session.subscriptionId}`)}
-            >
+            <button type="button" className="secondary" onClick={toDone}>
               {t('F-WEB-PAY-LATER')}
             </button>
           </div>

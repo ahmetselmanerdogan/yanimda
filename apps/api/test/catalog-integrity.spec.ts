@@ -32,8 +32,8 @@ const CHANNEL: Record<string, string> = {
 const UNUSED_ALLOWED: Record<string, string> = {
   // Konsol yeni olay bandı O-UI-NEW-EVENT/O-UI-NEW-ALARM kullanır; kişinin adı ve semti kuyruk bandında gösterilmez.
   'O-NEW-SOS': 'yerine O-UI-NEW-EVENT',
-  // Aile web akışında adımlar kendi eylem metnini kullanır (F-WEB-CHOOSE, F-WEB-CREATE-ACCOUNT, F-WEB-PAY …).
-  'F-WEB-CONTINUE': 'adım düğmeleri özel metinli',
+  // Sipariş düğmesi ödeme yükümlülüğünü açıkça söylemeli (mesafeli sözleşme, T-107).
+  'F-WEB-PAY': 'yerine F-WEB-PAY-CONFIRM',
 };
 
 function sources(dir: string, out: string[] = []): string[] {

@@ -2714,10 +2714,6 @@
     "channel": "family",
     "text": "Hesap sahibi yap"
   },
-  "F-WEB-MEMBERS-TRANSFER-LABEL": {
-    "channel": "family",
-    "text": "{who} hesap sahibi olsun"
-  },
   "F-WEB-MEMBERS-TRANSFER-CONFIRM": {
     "channel": "family",
     "text": "Hesap sahipliği devredilsin mi? Ödeme ve güvenlik ayarlarını artık bu kişi yönetir."

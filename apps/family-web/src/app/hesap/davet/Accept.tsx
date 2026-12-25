@@ -3,24 +3,33 @@
 import Link from 'next/link';
 import { type FormEvent, useEffect, useState } from 'react';
 
+import { Check } from '@/components/Check';
 import { Field } from '@/components/Field';
 import { api, ApiError } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { memberErrorCode, normalizeMemberCode } from '@/lib/members';
-import { accessToken, login } from '@/lib/oidc';
+import { freshToken, login } from '@/lib/oidc';
+
+import { MemberSignupForm } from './MemberSignupForm';
 
 /** T-040 aile davetini kabul (C-02): hesap sahibinin ilettiği kodu giren aile hesabı "Aile üyesi" olur. */
 export function Accept() {
   const [token, setToken] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [noAccount, setNoAccount] = useState(false);
   const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [kvkk, setKvkk] = useState(false);
+  const [kvkkMissing, setKvkkMissing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    setToken(accessToken());
-    setReady(true);
+    void freshToken().then((at) => {
+      setToken(at);
+      setReady(true);
+    });
   }, []);
 
   async function submit(e: FormEvent) {
@@ -31,10 +40,17 @@ export function Accept() {
       setError('F-MEMBER-CODE-INVALID');
       return;
     }
-    setBusy(true);
+    setKvkkMissing(!kvkk);
     setError(null);
+    if (!kvkk) return;
+    setBusy(true);
     try {
-      await api.acceptMemberInvite(token, normalized);
+      const { kvkkNoticeVersion } = await api.plans('TR');
+      await api.acceptMemberInvite(token, {
+        code: normalized,
+        kvkkVersion: kvkkNoticeVersion,
+        ...(name.trim() ? { displayName: name.trim() } : {}),
+      });
       setDone(true);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) setToken(null);
@@ -50,9 +66,18 @@ export function Accept() {
     return (
       <>
         <h1>{t('F-WEB-MEMBERS-ACCEPT-TITLE')}</h1>
-        <button type="button" onClick={() => void login('/hesap/davet')}>
-          {t('F-WEB-LOGIN')}
-        </button>
+        {noAccount ? (
+          <MemberSignupForm />
+        ) : (
+          <div className="row">
+            <button type="button" onClick={() => void login('/hesap/davet')}>
+              {t('F-WEB-LOGIN')}
+            </button>
+            <button type="button" className="secondary" onClick={() => setNoAccount(true)}>
+              {t('F-WEB-MEMBERS-NO-ACCOUNT')}
+            </button>
+          </div>
+        )}
       </>
     );
 
@@ -87,6 +112,24 @@ export function Accept() {
           maxLength={20}
           value={code}
           onChange={(e) => setCode(e.target.value)}
+        />
+        <Field
+          id="member-name"
+          label={t('F-WEB-MEMBERS-NAME')}
+          type="text"
+          autoComplete="name"
+          maxLength={100}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <Check
+          id="member-kvkk"
+          href="/kvkk#aydinlatma"
+          linkCode="F-WEB-KVKK-NOTICE"
+          textCode="F-WEB-KVKK-READ"
+          checked={kvkk}
+          error={kvkkMissing && !kvkk ? 'F-WEB-REQUIRED' : undefined}
+          onChange={setKvkk}
         />
         <div className="row">
           <button type="submit" disabled={busy}>

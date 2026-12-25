@@ -1,14 +1,16 @@
-import { t } from '@/lib/i18n';
+import { KvkkContact } from '@/components/Support';
+import { legalPending, t } from '@/lib/i18n';
 
-/** KVKK aydınlatma ve açık rıza metinleri — YER TUTUCU, hukuk onayı bekliyor. */
+/** KVKK aydınlatma ve açık rıza metinleri. Taslak uyarısı yalnız metin yer tutucuyken görünür. */
 export default function Kvkk() {
   return (
     <>
-      <p className="alert">{t('F-WEB-LEGAL-PENDING')}</p>
+      {legalPending('F-WEB-KVKK-BODY', 'F-WEB-CONSENT-BODY') && <p className="alert">{t('F-WEB-LEGAL-PENDING')}</p>}
       <h1 id="aydinlatma">{t('F-WEB-KVKK-NOTICE')}</h1>
-      <p>{t('F-WEB-KVKK-BODY')}</p>
+      <p className="legal">{t('F-WEB-KVKK-BODY')}</p>
+      <KvkkContact />
       <h2 id="acik-riza">{t('F-WEB-CONSENT-TEXT')}</h2>
-      <p>{t('F-WEB-CONSENT-BODY')}</p>
+      <p className="legal">{t('F-WEB-CONSENT-BODY')}</p>
     </>
   );
 }
