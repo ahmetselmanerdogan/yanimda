@@ -71,11 +71,14 @@ const pev = (type: PaymentEvent['type'], at: Date, extra: Partial<PaymentEvent> 
 const plus = (d: number, base = T0) => new Date(base.getTime() + d * DAY);
 
 describe('yaşam döngüsü (saf)', () => {
-  it('deneme: 30 gün koruma, sonra 7 gün ödeme bekliyor, sonra askıda', () => {
+  it('deneme: 30 gün koruma, sonra tarama PAST_DUE yazana dek ödeme bekliyor; bildirimsiz askı yok', () => {
     const f = facts({ trialEndsAt: null });
     expect(effective(f, plus(29))).toMatchObject({ status: 'TRIAL', protectionActive: true });
     expect(effective(f, plus(31))).toMatchObject({ status: 'PAYMENT_PENDING', protectionActive: true });
-    expect(effective(f, plus(38))).toMatchObject({ status: 'SUSPENDED', protectionActive: false });
+    expect(effective(f, plus(38))).toMatchObject({ status: 'PAYMENT_PENDING', protectionActive: true });
+    const pd = { ...f, ...onSweep('s', f, plus(38))!.patch } as SubscriptionFacts;
+    expect(effective(pd, plus(44))).toMatchObject({ status: 'PAYMENT_PENDING', protectionActive: true });
+    expect(effective(pd, plus(45))).toMatchObject({ status: 'SUSPENDED', protectionActive: false });
     expect(effective(null, T0)).toMatchObject({ status: null, protectionActive: true });
   });
 

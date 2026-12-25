@@ -291,6 +291,11 @@ export const checkoutSession = profileSchema.table(
     completedAt: timestamptz('completed_at'),
     providerSubscriptionRef: text('provider_subscription_ref'),
     doubleCharge: boolean('double_charge').notNull().default(false),
+    /** 0048: ödeyen sağlayıcı müşterisi (iade / ters ibraz eşlemesi). */
+    providerCustomerRef: text('provider_customer_ref'),
+    /** 0048: sonucu bilinmeyen sayfanın yeniden sorulması. */
+    checkAttempts: integer('check_attempts').notNull().default(0),
+    nextCheckAt: timestamptz('next_check_at'),
   },
   (t) => [primaryKey({ columns: [t.provider, t.ref] })],
 );
@@ -333,6 +338,9 @@ export const paymentWebhook = profileSchema.table(
     subscriptionId: uuid('subscription_id'),
     outcome: text('outcome').notNull(),
     receivedAt: timestamptz('received_at').notNull().defaultNow(),
+    providerSubscriptionRef: text('provider_subscription_ref'),
+    /** 0048: para alındı, abonelik bulunamadı; taramada yeniden eşlenir, olmazsa O-PAYMENT-REVIEW. */
+    needsReview: boolean('needs_review').notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.provider, t.providerEventId] })],
 );

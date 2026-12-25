@@ -53,6 +53,8 @@ export interface AlertView {
   /** true: "Gördüm" kapatmaz, koşul bitince `resolvedAt` dolar. */
   persistent: boolean;
   resolvedAt: string | null;
+  /** O-PAYMENT-REVIEW'da bakılacak kayıt: `subscription:<id>` ya da `payment:<sağlayıcı>:<olay>`; diğerlerinde null. */
+  paymentRef: string | null;
 }
 type Rows<T> = { rows: T[] };
 type AlertRow = typeof supervisorAlert.$inferSelect;
@@ -310,4 +312,5 @@ const toView = (r: AlertRow, names: Map<string, string>): AlertView => ({
   ackedBy: r.ackedBy,
   persistent: r.persistent,
   resolvedAt: r.resolvedAt?.toISOString() ?? null,
+  paymentRef: r.code === 'O-PAYMENT-REVIEW' ? r.eventId : null,
 });

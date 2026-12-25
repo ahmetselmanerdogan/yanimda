@@ -1171,6 +1171,10 @@
     "channel": "console",
     "text": "Telefon sistemi çalışmıyor. Masa hattından arayın."
   },
+  "O-PAYMENT-REVIEW": {
+    "channel": "console",
+    "text": "Ödeme elle incelenmeli: iki kez alınmış ya da hiçbir aboneliğe bağlanamamış."
+  },
   "O-NOTE-LATE-OK": {
     "channel": "console",
     "text": "Olay kuyruğa düştükten sonra kişi cihazdan \"İyiyim\" dedi. Yine de arayın."

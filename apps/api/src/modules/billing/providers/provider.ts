@@ -27,6 +27,9 @@ export interface RemoteSubscription {
   periodEnd?: Date;
 }
 
+/** Sağlayıcı bu sürede yanıt vermezse istek bırakılır (çağıran 502 döner ya da sonra yeniden dener). */
+export const PROVIDER_TIMEOUT_MS = 10_000;
+
 export interface WebhookInput {
   rawBody: Buffer;
   headers: Record<string, string | string[] | undefined>;
@@ -63,7 +66,9 @@ export interface PaymentProvider {
    * değişmez (yanlış okunan yanıt koruma kapatmasın ya da ödenmemiş dönemi ödenmiş saymasın).
    */
   readonly reconcileLogOnly?: boolean;
-  /** Tarayıcı dönüşü (iyzico callback token'ı) → tamamlanma olayı. Yalnız iyzico. */
+  /** İade / ters ibraz bildiriminde müşteri yoksa tahsilattan okunur (`ch_…` ya da `pi_…`). Yalnız Stripe. */
+  customerOf?(chargeRef: string): Promise<string | undefined>;
+  /** Ödeme sayfasının sonucu (iyzico): tarayıcı dönüşünde ve dönmeyen sayfalar için taramada okunur. */
   completeCheckout?(checkoutRef: string): Promise<PaymentEvent>;
 }
 

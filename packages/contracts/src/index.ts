@@ -632,7 +632,8 @@ export interface SupervisorAlert {
   code: string;
   /**
    * Olay kimliği; T-085 OEM ortak uyarısında (O-OEM-LATENCY) `partner:<kod>`, T-103 sistem uyarısında
-   * `system:<ad>`; olaysız uyarıda (O-NO-OPERATOR; araması hiç başlamamış O-WELLNESS-MISSED) null.
+   * `system:<ad>`; olaysız uyarıda (O-NO-OPERATOR; araması hiç başlamamış O-WELLNESS-MISSED) null. Ödeme uyarısında
+   * (O-PAYMENT-REVIEW) `subscription:<id>` ya da `payment:<sağlayıcı>:<olay>`.
    */
   eventId: string | null;
   /** Olay türü; ortak uyarısında PARTNER, olaysız / sistem uyarısında SYSTEM (konsol O-TYPE-*). */
