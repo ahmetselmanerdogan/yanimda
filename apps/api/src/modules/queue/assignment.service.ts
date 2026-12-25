@@ -14,6 +14,7 @@ import { safeError } from '../../common/safe-error';
 import { DB, type Db, type Tx } from '../../db/client';
 import { assignment, auditLog } from '../../db/schema';
 import { EventService } from '../event/event.service';
+import { alarmSince, personReachedSql } from '../event/reached.sql';
 import { loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { availableOperator, openUrgentCount, respondingOperator } from '../metrics/operators';
 import { SyntheticService } from '../metrics/synthetic.service';
@@ -141,8 +142,13 @@ export class AssignmentService implements OnApplicationBootstrap, OnModuleDestro
       is_test: boolean;
       escalated_at: Date | string | null;
       left_by: string | null;
+      emergency: boolean;
+      reached: boolean;
     }>(sql`
       SELECT e.id::text AS id, e.type, e.priority, e.head_of_queue, e.is_test, e.escalated_at,
+             EXISTS (SELECT 1 FROM event.transition t WHERE t.event_id = e.id AND t.to_state = 'CONFIRMED_EMERGENCY')
+               AS emergency,
+             ${personReachedSql(sql`e.id`, sql`coalesce(${alarmSince}, e.created_at)`)} AS reached,
              (SELECT l.actor_id FROM audit.log l WHERE l.entity_id = e.id::text AND l.action = ${HANDOVER_ACTION}
                 AND l.at > ${new Date(now.getTime() - HANDOVER_COOLDOWN_SEC * 1000).toISOString()}::timestamptz
               ORDER BY l.id DESC LIMIT 1) AS left_by
@@ -163,6 +169,8 @@ export class AssignmentService implements OnApplicationBootstrap, OnModuleDestro
             state: 'OPERATOR_QUEUE',
             isTest: r.is_test,
             escalatedAt: r.escalated_at ? new Date(r.escalated_at).toISOString() : null,
+            emergencyConfirmed: r.emergency,
+            personReached: r.reached,
           },
           pack,
         ),
@@ -260,20 +268,21 @@ export class AssignmentService implements OnApplicationBootstrap, OnModuleDestro
 
   /**
    * Teklifi kaçıran operatör molaya yalnız başka müsait ve yanıt veren operatör varsa alınır (E2, S-B-035); elinde açık P1/P2
-   * daha varsa hiç alınmaz (E3). Tek sorgu, sabit sırada satır kilidi: aynı anda kaçırılan iki teklifte ikinci işlem birincinin
-   * sonucunu bekler ve kilitten sonraki satırı görür; ikisi birden molaya geçip hizmeti operatörsüz bırakamaz.
+   * daha varsa hiç alınmaz (E3). Operatörün kendisi ve yanıt verenler tek sorguda, sabit sırada kilitlenir
+   * (InboundService.takeBreak ile aynı küme ve sıra: kilitlenme olmaz). Aynı anda kaçırılan iki teklifte ikinci işlem
+   * birincinin sonucunu bekler ve kilitten sonraki satırı görür; ikisi birden molaya geçip hizmeti operatörsüz bırakamaz.
    */
   private async breakIfCovered(tx: Tx, op: string, missedEventId: string, now: Date): Promise<boolean> {
+    const locked = (await tx.execute(sql`
+      SELECT o.subject, coalesce(${respondingOperator(now)}, false) AS responding
+      FROM identity.operator o WHERE o.subject = ${op} OR (${respondingOperator(now)})
+      ORDER BY o.subject FOR UPDATE`)) as unknown as { rows: { subject: string; responding: boolean }[] };
+    if (!locked.rows.some((o) => o.subject !== op && o.responding)) return false;
     const r = (await tx.execute(sql`
-      WITH free AS MATERIALIZED (
-        SELECT o.subject FROM identity.operator o WHERE ${respondingOperator(now)} ORDER BY o.subject FOR UPDATE
-      )
       UPDATE identity.operator x
       SET status = 'BREAK', status_at = ${now.toISOString()}::timestamptz, status_by = 'system',
           status_reason = 'ASSIGN_MISSED'
-      WHERE x.subject = ${op} AND x.status = 'AVAILABLE'
-        AND EXISTS (SELECT 1 FROM free WHERE free.subject <> x.subject)
-        AND ${openUrgentCount(op, missedEventId)} = 0
+      WHERE x.subject = ${op} AND x.status = 'AVAILABLE' AND ${openUrgentCount(op, missedEventId)} = 0
       RETURNING x.subject`)) as unknown as { rows: unknown[] };
     return r.rows.length === 1;
   }

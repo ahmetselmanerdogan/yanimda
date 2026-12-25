@@ -136,6 +136,43 @@ describe.skipIf(!URL_)('iki API sunucusu, gerçek Postgres', () => {
     }
   }, 120_000);
 
+  it('T-113: bağlantısı kopan operatör teklifi kaçırırken molaya basar: satırlar aynı sırada kilitlenir, kilitlenme yok', async () => {
+    await pair();
+    await q(
+      `INSERT INTO identity.operator (subject, kind, status, status_at, last_seen_at)
+       VALUES ('op-3', 'OPERATOR', 'BREAK', now(), now() + interval '1 minute')`,
+    );
+    await q("UPDATE identity.operator SET status = 'BREAK' WHERE subject = 'op-2'");
+    await bus.deliver<Signal>('signal.received', {
+      payload: sig('SOS', { protectedPersonId: 'pp-1' }),
+    } as unknown as KafkaEnvelope<Signal>);
+    expect((await servers[0]!.assign.run(later(0))).assigned).toBe(1);
+    await q("UPDATE identity.operator SET status = 'AVAILABLE' WHERE subject <> 'op-1'");
+    await q("UPDATE identity.operator SET last_seen_at = now() - interval '1 hour' WHERE subject = 'op-1'");
+    await q("UPDATE event.supervisor_flag SET enabled = false WHERE key = 'auto_assign'");
+
+    // op-2'nin satırı tutulurken iki işlem de başlar: biri op-1'i sona bırakıyorsa ötekiyle birbirini bekler.
+    const holder = await pools[0]!.connect();
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    await holder.query('BEGIN');
+    await holder.query("SELECT 1 FROM identity.operator WHERE subject = 'op-2' FOR UPDATE");
+    const both = Promise.allSettled([
+      servers[0]!.assign.run(later(21)),
+      sleep(300).then(() => servers[1]!.inbound.takeBreak('op-1', undefined, later(21))),
+    ]);
+    await sleep(700);
+    await holder.query('COMMIT');
+    holder.release();
+    const [run, brk] = await both;
+    await q("UPDATE event.supervisor_flag SET enabled = true WHERE key = 'auto_assign'");
+    expect(run).toMatchObject({ status: 'fulfilled', value: { missed: 1 } });
+    expect(brk!.status).toBe('fulfilled');
+    expect(await q("SELECT subject FROM identity.operator WHERE status = 'AVAILABLE' ORDER BY subject")).toEqual([
+      { subject: 'op-2' },
+      { subject: 'op-3' },
+    ]);
+  }, 60_000);
+
   it('üçüncü operatör müsaitse ikisi de molaya alınır', async () => {
     for (let i = 0; i < ROUNDS; i++) expect(await round(true)).toEqual(['BREAK', 'BREAK', 'AVAILABLE']);
   }, 120_000);

@@ -15,6 +15,7 @@ import type { Redis } from 'ioredis';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import { bus as globalBus, type LocalBus } from '../../common/bus';
+import { withTimeout } from '../../common/redis';
 import { safeError } from '../../common/safe-error';
 import { EventService } from '../event/event.service';
 import { loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
@@ -28,6 +29,8 @@ export const QUEUE_WS_PATH = '/v1/ws/queue';
 const CHANNEL = 'yanimda:queue';
 const AUTH_TIMEOUT_MS = 5_000;
 const PING_MS = 30_000;
+/** Yayın çekirdek teslimin içindedir: Redis susarsa SOS'un olayı bunu beklemesin, yerel istemcilere geçilir. */
+const PUBLISH_TIMEOUT_MS = 500;
 const SNAPSHOT_LIMIT = 200;
 const ALLOWED: Role[] = ['OPERATOR', 'SUPERVISOR'];
 /** Kimlik sunucusu kapalıyken süresi dolan bağlantı bu aralıkla yeniden denetlenir (sunucu dönünce uzatma biter). */
@@ -334,7 +337,7 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
     if ('eventId' in f && !f.eventId) return;
     if (this.redis && this.redis.status === 'ready') {
       try {
-        await this.redis.publish(CHANNEL, JSON.stringify(f));
+        await withTimeout(this.redis.publish(CHANNEL, JSON.stringify(f)), PUBLISH_TIMEOUT_MS);
         return;
       } catch (e) {
         this.log.warn(`Redis yayını başarısız, yalnız yerel: ${safeError(e)}`);
@@ -399,6 +402,8 @@ export class QueueGateway implements OnApplicationBootstrap, OnApplicationShutdo
   }
 
   private heartbeat() {
+    // Abone bağlantısı komut göndermez: yarı açık kalırsa yalnız bu yoklama fark eder (cevap yoksa soket yenilenir).
+    if (this.sub?.status === 'ready') void this.sub.ping().catch(() => undefined);
     for (const c of this.clients) {
       if (!c.alive) {
         c.ws.terminate();

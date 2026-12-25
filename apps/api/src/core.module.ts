@@ -7,13 +7,14 @@ import {
   type OnApplicationBootstrap,
   type OnApplicationShutdown,
 } from '@nestjs/common';
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 import type { Pool } from 'pg';
 
 import { bus } from './common/bus';
 import { HealthController } from './common/health.controller';
 import { OutboxBus } from './common/outbox';
 import { OutboxWorker } from './common/outbox.worker';
+import { BoundedRedis } from './common/redis';
 import { BullTimers } from './common/timers/bull-timers';
 import { TIMERS } from './common/timers/timers';
 import { createDb, createPool, DB, type Db, PG_POOL, pgExecutor } from './db/client';
@@ -70,10 +71,7 @@ class Lifecycle implements OnApplicationBootstrap, OnApplicationShutdown {
     {
       provide: REDIS,
       useFactory: () => {
-        const redis = new Redis(process.env.REDIS_URL ?? 'redis://localhost:6379', {
-          maxRetriesPerRequest: 1,
-          enableOfflineQueue: false, // Redis yoksa komut hemen hata verir → veritabanı tekilliğine düşülür
-        });
+        const redis = new BoundedRedis(process.env.REDIS_URL ?? 'redis://localhost:6379');
         let last = 0;
         redis.on('error', (e) => {
           if (Date.now() - last > 30_000) log.warn(`Redis: ${e.message}`);

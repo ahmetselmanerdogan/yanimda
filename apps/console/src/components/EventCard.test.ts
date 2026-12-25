@@ -258,9 +258,10 @@ describe('zaman çizelgesinde tek kelimelik notlar', () => {
 });
 
 describe('kişiyle görüşüldü mü', () => {
-  it('cihaz adımı ulaşıldı ya da cihaz sorusuna "İyiyim"; yakını sayılmaz', () => {
+  it('cihaz adımı ulaşıldı ve değerlendirildi; değerlendirilmemiş adım ve yakını sayılmaz', () => {
     expect(personReached(detail({}, [step(1, { result: 'REACHED' })]))).toBe(false);
-    expect(personReached(detail({}, [step(1, { target: 'WATCH', result: 'REACHED' })]))).toBe(true);
+    expect(personReached(detail({}, [step(1, { target: 'WATCH', result: 'REACHED' })]))).toBe(false);
+    expect(personReached(detail({}, [step(1, { target: 'WATCH', result: 'REACHED', assessment: 'OK' })]))).toBe(true);
     expect(personReached(null)).toBe(false);
   });
 });

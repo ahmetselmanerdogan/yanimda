@@ -4315,9 +4315,11 @@ components:
               personReached:
                 type: boolean
                 description: |
-                  Kişiyle görüşüldü (kapanış denetiminin kuralı): kişinin cihazına adım REACHED, yanındaki yakını "iyi" dedi,
-                  cihaz sorusuna "iyiyim" ya da kişinin cevaplanmış gelen araması. false iken gerçek P1 / P2'nin OK /
-                  FALSE_ALARM kapanışı gerekçe ister (O-ERR-CLOSE-REASON).
+                  Kişiye ulaşıldı (kapanış denetimi, 112 süresi ve geri sayım için tek tanım): son alarmdan sonra kişinin
+                  cihazına adım REACHED ve durumu değerlendirildi (assessment), yanındaki yakını "iyi" dedi, cihaz
+                  sorusuna "iyiyim" ya da kişinin cevaplanmış gelen araması. Ardından cihaz sorusuna yardım cevabı
+                  geldiyse false. false iken gerçek P1 / P2'nin OK / FALSE_ALARM kapanışı gerekçe ister
+                  (O-ERR-CLOSE-REASON).
               timeline:
                 description: T-105 geçişler ve aileden gelen "yolda" notları (from = to), eskiden yeniye
                 type: array
@@ -5631,7 +5633,7 @@ components:
         call112DeadlineAt:
           type: [string, 'null']
           format: date-time
-          description: Kuyruğa düşüş + call112DeadlineSec (SOS 180, düşme 300, hareketsizlik 1200; P1'e yükselen diğer türlerde SOS'unki); testte ve diğer türlerde null
+          description: Kuyruğa düşüş + call112DeadlineSec (SOS 180, düşme 300, hareketsizlik 1200; P1'e yükselen diğer türlerde SOS'unki); testte ve diğer türlerde null. Kişiye ulaşıldıysa (personReached) ve acil teyidi yoksa null
         call112DeadlineSec: { type: [integer, 'null'] }
         corroborated: { type: boolean, description: İki farklı cihaz 90 sn içinde düşme bildirdi }
         sourceDeviceCount: { type: integer, description: Olayı bildiren farklı cihaz sayısı ("2 cihaz") }
@@ -5946,7 +5948,7 @@ components:
         call112DeadlineAt:
           type: [string, 'null']
           format: date-time
-          description: 'T-104: 112 son sınırı (escalatedAt + call112DeadlineSec); sınırı olmayan türde, testte ve 112 bildirildikten sonra null'
+          description: 'T-104: 112 son sınırı (escalatedAt + call112DeadlineSec); sınırı olmayan türde, testte, 112 bildirildikten sonra ve kişiye ulaşıldıysa (personReached; acil teyidi yoksa) null'
         signalAt:
           type: [string, 'null']
           format: date-time
@@ -5961,6 +5963,8 @@ components:
         emergencyConfirmed:
           type: boolean
           description: Acil teyidi verildi; olay kuyruğa dönse de true kalır (üstlenen operatörde doğrudan CONFIRMED_EMERGENCY)
+        personReached:
+          { type: boolean, description: 'T-113: kişiye ulaşıldı (olay görünümündeki personReached ile aynı)' }
         person:
           oneOf:
             - type: 'null'

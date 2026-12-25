@@ -39,7 +39,13 @@ import { DB, type Db, type Tx } from '../../db/client';
 import { auditLog, call, devicePrompt, event } from '../../db/schema';
 import { subscriptionProtection } from '../billing/subscription-protection';
 import { deviceSummaries } from '../event/coverage.service';
-import { type EventRecord, EventService, OPERATOR_STATES, type OperatorCtx } from '../event/event.service';
+import {
+  emergencyConfirmed,
+  type EventRecord,
+  EventService,
+  OPERATOR_STATES,
+  type OperatorCtx,
+} from '../event/event.service';
 import {
   call112DeadlineSecOf,
   ladderOf,
@@ -626,6 +632,7 @@ export class ChainService implements OnModuleInit, OnModuleDestroy {
     const mine = !!viewer && viewer === ev.operatorId && OPERATOR_STATES.has(ev.state);
     const chain = run ? view(run) : null;
     const sub = await subscriptionProtection(q, personId, now);
+    const personReached = await this.events.personReached(ev.id, q);
     return {
       event: ev,
       chain: chain && {
@@ -637,7 +644,7 @@ export class ChainService implements OnModuleInit, OnModuleDestroy {
         ),
       },
       calls: (await this.telephony?.callsFor(ev.id, q)) ?? [],
-      ladder: await this.ladderView(q, ev, run, person),
+      ladder: await this.ladderView(q, ev, run, person, personReached),
       location: await this.locationOf(q, ev, person, now),
       personFlags: {
         noAddress: !person?.address,
@@ -649,7 +656,7 @@ export class ChainService implements OnModuleInit, OnModuleDestroy {
       hold: person?.hold ?? null,
       subscription: { status: sub.status, protectionActive: sub.protectionActive },
       timeline: await timelineOf(q, ev),
-      personReached: await this.events.personReached(ev.id, q),
+      personReached,
     };
   }
 
@@ -751,11 +758,13 @@ export class ChainService implements OnModuleInit, OnModuleDestroy {
     ev: EventRecord,
     run: Run | null,
     person: PersonFacts | null,
+    personReached: boolean,
   ): Promise<LadderView> {
     const sec = ev.isTest ? null : call112DeadlineSecOf(this.rules.current(), ev);
     const impaired = !!person?.impaired;
     return {
-      call112DeadlineAt: call112Deadline(ev, sec),
+      // Kişiye ulaşıldıysa geri sayım durur; acil teyidinde 112 bildirilene kadar sürer (queue-view.ts ile aynı).
+      call112DeadlineAt: personReached && !emergencyConfirmed(ev) ? null : call112Deadline(ev, sec),
       call112DeadlineSec: sec,
       corroborated: !!ev.corroboratedAt,
       sourceDeviceCount: ev.sourceDeviceIds.length,

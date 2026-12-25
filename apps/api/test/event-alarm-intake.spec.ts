@@ -588,3 +588,55 @@ describe('alarm–cevap birleşimleri (E5)', () => {
     expect((await events.all()).map((e) => [e.type, e.state])).toEqual([['FALL', 'DEVICE_PROMPT']]);
   });
 });
+
+describe('T-113: çevrimdışı saat hareketsizliği ve kendi "İyiyim"ini birlikte getirdi', () => {
+  const t0 = () => Date.now() - 30 * 60_000;
+  /** Hareketsizlik `at` anında, cevap `after` ms sonra; ikisi de 30 dk sonra birlikte ulaşır. */
+  async function together(after: number, answer: Record<string, unknown> = {}, kind = 'INACTIVITY') {
+    const at = t0();
+    const alarm = sig(kind, { value: 45, occurredAt: new Date(at).toISOString() });
+    const ok = sig('OK', {
+      occurredAt: new Date(at + after).toISOString(),
+      payload: { sourceSignalId: alarm.idempotencyKey },
+      ...answer,
+    });
+    await h.signals.accept([alarm, ok]);
+    await h.worker().drain();
+    return (await events.all())[0]!;
+  }
+
+  it('soru süresi (120 sn) + 2 dk içindeki kendi cevabı olayı kapatır', async () => {
+    const ev = await together(90_000);
+    expect(ev).toMatchObject({ state: 'CLOSED', cancelledByDeviceId: 'dev-1' });
+    expect((await audits('event.answer_accepted', ev.id)).map((a) => a.data.reason)).toEqual(['OFFLINE_CANCEL']);
+  });
+
+  it.each([
+    ['süre + 2 dk’dan sonra', 5 * 60_000, {}],
+    ['alarmdan önce', -60_000, {}],
+    ['kaynağı belirtilmemiş', 90_000, { payload: {} }],
+    ['başka alarmın cevabı', 90_000, { payload: { sourceSignalId: 'baska' } }],
+    ['başka cihazdan', 90_000, { deviceId: 'dev-2' }],
+  ])('%s gelen cevap olayı kapatmaz', async (_ad, after, answer) => {
+    const ev = await together(after, answer);
+    expect(ev.state).toBe('DEVICE_PROMPT');
+    expect(await audits('event.answer_ignored', ev.id)).toHaveLength(1);
+  });
+
+  it('SOS’a hiç uygulanmaz', async () => {
+    expect(await together(90_000, {}, 'SOS')).toMatchObject({ type: 'SOS', state: 'OPERATOR_QUEUE' });
+  });
+
+  it('cevap olayı açan alarma ait olmalı: olaya sonradan eklenen hareketsizliğin cevabı kapatmaz', async () => {
+    const at = t0();
+    const first = sig('INACTIVITY', { value: 45, occurredAt: new Date(at - 60_000).toISOString() });
+    const second = sig('INACTIVITY', { value: 46, occurredAt: new Date(at).toISOString() });
+    const ok = sig('OK', {
+      occurredAt: new Date(at + 60_000).toISOString(),
+      payload: { sourceSignalId: second.idempotencyKey },
+    });
+    await h.signals.accept([first, second, ok]);
+    await h.worker().drain();
+    expect((await events.all()).map((e) => [e.state, e.sourceSignalIds.length])).toEqual([['DEVICE_PROMPT', 2]]);
+  });
+});

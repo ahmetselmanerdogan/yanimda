@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { type Job, Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 
+import { withTimeout } from '../redis';
 import { safeError } from '../safe-error';
 import { assertKind, type TimerHandler, type TimerJob, timerJobId, type TimerKind, type Timers } from './timers';
 
@@ -25,13 +26,12 @@ export interface BullTimersOptions {
 
 type AddResult = 'added' | 'exists' | 'deferred';
 
-const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> => {
-  p.catch(() => undefined); // zaman aşımından sonra gelen ret işlenmemiş kalmasın
-  return Promise.race([
-    p,
-    new Promise<T>((_, reject) => setTimeout(() => reject(new Error('Redis zaman aşımı')), ms).unref()),
-  ]);
-};
+/** Redis bir kez cevap vermeyince bu süre (ms) sorulmaz: art arda kurulum ve iptaller ayrı ayrı beklemesin. */
+const REDIS_SKIP_MS = 10_000;
+/** İşçinin bağlantıları: en uzun bloklayan okumadan (BullMQ: 10 sn) belirgin uzun olmalı. */
+const WORKER_SOCKET_TIMEOUT_MS = 30_000;
+/** Tamamlanan işin izi: yedek, işi başka kopyanın bitirdiğini bundan anlar. En uzun yedek payından çok uzun. */
+const KEEP_COMPLETED_SEC = 3600;
 
 /**
  * T-013 BullMQ zamanlayıcıları. İş kimliği `<olayId>.<tür>` → aynı iş iki kez kurulmaz; iptal = remove.
@@ -40,7 +40,11 @@ const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> => {
  * Hayati olaylar için iki katmanlı güvence:
  *  1. Kurulum anında Redis yoksa → iş yerel zamanlayıcıyla aynı sürede tetiklenir.
  *  2. Kurulduktan sonra Redis çökerse → süreç içi yedek (süre + backupGraceMs) tetikler.
- *     BullMQ işi başarıyla biterse yedek iptal edilir. İşleyiciler durum kontrolüyle çift tetiklemeye dayanıklıdır.
+ *     İş bu süreçte biterse yedek silinir. Başka API kopyası bitirdiyse yedek tetiklenmeden önce Redis'e bakar
+ *     (`doneElsewhere`): iş tamamlanmış ya da ileri bir ana yeniden kurulmuşsa çalışmaz. Redis cevap vermezse, iş
+ *     kaybolmuş, takılmış ya da başarısızsa çalışır. İşleyiciler durum kontrolüyle çift tetiklemeye dayanıklıdır.
+ *  3. Redis bağlı ama sessizse (donmuş süreç) her çağrı addTimeoutMs ile sınırlıdır; sonra REDIS_SKIP_MS boyunca
+ *     beklemeden yerel yedeğe geçilir ve soket yenilenir.
  *
  * Kendini yeniden kuran işleyici (denetim bulgusu; ör. 'dispatch-check'): işleyici çalışırken iş Redis'te 'active'
  * durumdadır ve aynı kimlikle `queue.add` sessizce no-op olur. Bu yüzden 'active' işe gelen kurulum bekletilir
@@ -61,26 +65,31 @@ export class BullTimers implements Timers {
   /** 'active' iş bitince kurulacak işler: iş kimliği → iş + mutlak süre + yoklama zamanlayıcısı. */
   private readonly deferred = new Map<string, { job: TimerJob; dueAt: number; poll: NodeJS.Timeout }>();
   private lastErrLog = 0;
+  private skipUntil = 0;
 
   constructor(private readonly opts: BullTimersOptions) {
     this.addTimeoutMs = opts.addTimeoutMs ?? 2000;
     this.backupGraceMs = opts.backupGraceMs ?? 15_000;
     this.deferPollMs = opts.deferPollMs ?? 1000;
     this.queue = new Queue(opts.queueName ?? 'timers', {
-      connection: this.conn(),
+      connection: this.conn(this.addTimeoutMs),
       prefix: opts.prefix,
       defaultJobOptions: {
         attempts: opts.attempts ?? 5,
         backoff: { type: 'exponential', delay: 1000 },
-        removeOnComplete: true,
+        removeOnComplete: { age: KEEP_COMPLETED_SEC },
         removeOnFail: { count: 1000 },
       },
     });
     this.queue.on('error', (e) => this.logErr('kuyruk', e));
   }
 
-  private conn(): Redis {
-    const c = new Redis(this.opts.url, { maxRetriesPerRequest: null }); // BullMQ gereği
+  /**
+   * `socketTimeout`: gönderilen komuta bu sürede hiç veri gelmezse soket yenilenir. Komut başına sınır (commandTimeout)
+   * konmaz: işçinin bloklayan okuması bilerek uzun sürer.
+   */
+  private conn(socketTimeout: number): Redis {
+    const c = new Redis(this.opts.url, { maxRetriesPerRequest: null, socketTimeout }); // null: BullMQ gereği
     c.on('error', (e) => this.logErr('bağlantı', e));
     this.conns.push(c);
     return c;
@@ -100,7 +109,7 @@ export class BullTimers implements Timers {
   async start(): Promise<void> {
     if (this.worker) return;
     this.worker = new Worker(this.opts.queueName ?? 'timers', (job: Job<TimerJob>) => this.run(job.data), {
-      connection: this.conn(),
+      connection: this.conn(WORKER_SOCKET_TIMEOUT_MS),
       prefix: this.opts.prefix,
       concurrency: this.opts.concurrency ?? 10,
     });
@@ -116,22 +125,37 @@ export class BullTimers implements Timers {
     });
   }
 
+  /** Redis işi, en çok addTimeoutMs. Cevap gelmezse bir süre Redis hiç beklenmez. */
+  private async ask<T>(fn: () => Promise<T>): Promise<T> {
+    if (Date.now() < this.skipUntil) throw new Error('Redis az önce cevap vermedi');
+    let answered = false;
+    const p = fn();
+    p.then(
+      () => (answered = true),
+      () => (answered = true),
+    );
+    try {
+      return await withTimeout(p, this.addTimeoutMs);
+    } catch (e) {
+      if (!answered) this.skipUntil = Date.now() + REDIS_SKIP_MS;
+      throw e;
+    }
+  }
+
   async schedule(eventId: string, kind: TimerKind, delayMs: number, data?: Record<string, unknown>): Promise<void> {
     assertKind(kind);
     const id = timerJobId(eventId, kind);
     const job: TimerJob = { eventId, kind, ...(data ? { data } : {}) };
     const t0 = Date.now();
     try {
-      const r = await withTimeout(this.add(id, job, delayMs, t0 + delayMs), this.addTimeoutMs);
-      if (r === 'deferred') {
-        // Eski iş zaten çalışıyor; onun yedeği artık gereksiz, yeni kurulumun yedeği kurulur.
-        this.clearBackup(id);
-        this.setBackup(id, job, delayMs + this.backupGraceMs);
-      } else if (!this.backups.has(id)) this.setBackup(id, job, delayMs + this.backupGraceMs);
+      const r = await this.ask(() => this.add(id, job, delayMs, t0 + delayMs));
+      // Yeni iş (ya da çalışan eskinin ardından kurulacak iş): eldeki yedek öncekine aittir, yenisiyle değişir.
+      if (r !== 'exists') this.clearBackup(id);
+      if (!this.backups.has(id)) this.setBackup(id, job, delayMs + this.backupGraceMs, true);
     } catch (e) {
       this.log.error(`Zamanlayıcı Redis'e yazılamadı (${kind}), yerel yedek kuruldu: ${safeError(e)}`);
       this.clearBackup(id);
-      this.setBackup(id, job, Math.max(0, delayMs - (Date.now() - t0)));
+      this.setBackup(id, job, Math.max(0, delayMs - (Date.now() - t0)), false);
     }
   }
 
@@ -161,12 +185,12 @@ export class BullTimers implements Timers {
     this.deferred.delete(id);
     const delayMs = Math.max(0, d.dueAt - Date.now());
     try {
-      const r = await withTimeout(this.add(id, d.job, delayMs, d.dueAt), this.addTimeoutMs);
-      if (r !== 'deferred' && !this.backups.has(id)) this.setBackup(id, d.job, delayMs + this.backupGraceMs);
+      const r = await this.ask(() => this.add(id, d.job, delayMs, d.dueAt));
+      if (r !== 'deferred' && !this.backups.has(id)) this.setBackup(id, d.job, delayMs + this.backupGraceMs, true);
     } catch (e) {
       this.log.error(`Zamanlayıcı Redis'e yazılamadı (${d.job.kind}), yerel yedek kuruldu: ${safeError(e)}`);
       this.clearBackup(id);
-      this.setBackup(id, d.job, Math.max(0, d.dueAt - Date.now()));
+      this.setBackup(id, d.job, Math.max(0, d.dueAt - Date.now()), false);
     }
   }
 
@@ -176,8 +200,7 @@ export class BullTimers implements Timers {
     clearTimeout(this.deferred.get(id)?.poll);
     this.deferred.delete(id);
     try {
-      const job = await withTimeout(this.queue.getJob(id), this.addTimeoutMs);
-      await job?.remove();
+      await this.ask(async () => (await this.queue.getJob(id))?.remove());
     } catch (e) {
       // Çalışmakta olan iş silinemez veya Redis yok: işleyici durum kontrolüyle no-op olur.
       this.log.warn(`Zamanlayıcı iptal edilemedi (${kind}): ${safeError(e)}`);
@@ -201,15 +224,37 @@ export class BullTimers implements Timers {
     for (const c of this.conns) c.disconnect();
   }
 
-  private setBackup(id: string, job: TimerJob, ms: number) {
-    this.backups.set(
-      id,
-      setTimeout(() => {
+  /** `inRedis`: iş Redis'e de yazıldı; süre dolunca önce başka kopyanın bitirip bitirmediğine bakılır. */
+  private setBackup(id: string, job: TimerJob, ms: number, inRedis: boolean) {
+    const timer = setTimeout(() => {
+      void (async () => {
+        const done = inRedis && (await this.doneElsewhere(id));
+        // Sorgu sürerken iş iptal edildi, yeniden kuruldu ya da bu süreçte bitti: bu yedek artık geçersiz.
+        if (this.backups.get(id) !== timer) return;
         this.backups.delete(id);
+        if (done) return;
         this.log.warn(`Zamanlayıcı yerel yedekten tetiklendi (${job.kind})`);
-        this.run(job).catch((e) => this.log.error(`Yedek zamanlayıcı işleyicisi başarısız: ${safeError(e)}`));
-      }, ms),
-    );
+        await this.run(job);
+      })().catch((e) => this.log.error(`Yedek zamanlayıcı işleyicisi başarısız: ${safeError(e)}`));
+    }, ms);
+    this.backups.set(id, timer);
+  }
+
+  /**
+   * İşi başka API kopyası bitirdi mi? Yalnız kesin kanıtta true: iş tamamlanmış ya da aynı kimlikle ileri bir ana yeniden
+   * kurulmuş (o kurulumun kendi yedeği vardır). İz yoksa (Redis verisi silinmiş) ya da Redis cevap vermiyorsa false:
+   * fazladan çalışmak zararsızdır, hiç çalışmamak alarmı susturur.
+   */
+  private async doneElsewhere(id: string): Promise<boolean> {
+    try {
+      return await this.ask(async () => {
+        const job = await this.queue.getJob(id);
+        if (!job || this.deferred.has(id)) return false;
+        return (await job.getState()) === 'completed' || job.timestamp + (job.opts.delay ?? 0) > Date.now();
+      });
+    } catch {
+      return false;
+    }
   }
 
   private clearBackup(id: string) {

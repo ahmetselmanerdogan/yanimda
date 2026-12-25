@@ -595,7 +595,7 @@ export interface ChainView {
 
 /** T-087/T-088 (docs/07 S5, S3.3): konsolun olay ekranındaki merdiven özeti. */
 export interface LadderView {
-  /** Kuyruğa düşüş + kural paketinin 112 son sınırı; sınır yoksa (tür/test) null. */
+  /** Kuyruğa düşüş + kural paketinin 112 son sınırı; sınır yoksa (tür/test) ya da kişiye ulaşıldıysa null. */
   call112DeadlineAt: string | null;
   call112DeadlineSec: number | null;
   /** İki farklı cihaz 90 sn içinde düşme bildirdi. */

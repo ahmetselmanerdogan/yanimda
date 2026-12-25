@@ -520,7 +520,10 @@ describe('operatör kilidi', () => {
       const id = await durumda('DISPATCH');
       await h.worker().drain(); // süreç 112 olayından açılır
       expect(k.timers.delayOf(`${id}.dispatch-check`)).toBe(sla * 60_000);
-      for (let i = 0; i < 5; i++) await dispatch.check({ eventId: id, kind: 'dispatch-check' });
+      // T-113: vakti gelmeyen denetim uyarı yazmaz; beş denetim 5 dk arayla (ESCALATE yinelemesi 30 dk'dan önce).
+      const t0 = Date.now() + sla * 60_000;
+      for (let i = 0; i < 5; i++)
+        await dispatch.check({ eventId: id, kind: 'dispatch-check' }, new Date(t0 + i * 5 * 60_000));
       const kodlar = await uyarilar(h, id);
       expect([say(kodlar, 'O-DISPATCH-REMIND'), say(kodlar, 'O-DISPATCH-ESCALATE')]).toEqual([2, 1]);
       await k.timers.cancel(id, 'dispatch-check');

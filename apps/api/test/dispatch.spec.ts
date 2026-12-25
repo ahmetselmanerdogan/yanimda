@@ -67,6 +67,15 @@ async function dispatched() {
   return ev!.id;
 }
 
+/** T-113: vakti gelmemiş takip işi uyarı yazmaz. Süreç `min` dakika önce başlamış (son denetim de o kadar önce) olur. */
+const age = (id: string, min: number) =>
+  h.pg.query(
+    `UPDATE event.dispatch SET notified_at = notified_at - make_interval(mins => $2),
+       on_scene_at = on_scene_at - make_interval(mins => $2), last_check_at = last_check_at - make_interval(mins => $2)
+     WHERE event_id = $1`,
+    [id, min],
+  );
+
 describe('112 süreci', () => {
   it('112 adımı ulaşıldı → süreç NOTIFIED, takip zamanlayıcısı kurulur (idempotent)', async () => {
     const id = await dispatched();
@@ -104,12 +113,14 @@ describe('112 süreci', () => {
 
   it('ekip ulaşmadıysa takip zamanlayıcısı amire uyarı verir ve yeniden kurulur; ulaşınca uyarı türü değişir', async () => {
     const id = await dispatched();
+    await age(id, 15);
     await timers.fire(id, 'dispatch-check');
     let alerts = (await outbox('supervisor.alert')).map((p) => p.code);
     expect(alerts).toContain('O-DISPATCH-REMIND');
     expect(timers.pendingIds()).toContain(`${id}.dispatch-check`);
     expect((await dispatch.get(id))!.checks).toBe(1);
     await dispatch.update(id, op, { status: 'ON_SCENE' });
+    await age(id, 60);
     await timers.fire(id, 'dispatch-check');
     alerts = (await outbox('supervisor.alert')).map((p) => p.code);
     expect(alerts).toContain('O-DISPATCH-OPEN');
@@ -215,6 +226,7 @@ describe('112 süreci', () => {
   it('sınır 3 iken üç uyarısı gitmiş açık süreç (T-105 öncesi): sıradaki denetim ESCALATE yayar; hemen gelen tekrar iş yaymaz, takip sürer (T-113)', async () => {
     const id = await dispatched();
     await h.pg.query('UPDATE event.dispatch SET checks = 3 WHERE event_id = $1', [id]);
+    await age(id, 15);
     await timers.fire(id, 'dispatch-check');
     await dispatch.check({ eventId: id, kind: 'dispatch-check' });
     expect((await outbox('supervisor.alert')).map((p) => p.code)).toEqual(['O-DISPATCH-ESCALATE']);

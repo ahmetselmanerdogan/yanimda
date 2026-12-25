@@ -138,11 +138,12 @@ const kinSaysOk = (s: StepView) => s.assessment === 'OK' && s.withPerson === tru
 
 /**
  * Kişiyle görüşüldü mü: sunucu söyler (kapanış denetimiyle aynı sorgu, kişinin kendi gelen araması dahil). Alan yoksa
- * (eski API) adımlardan hesaplanır: cihaz adımı ulaşıldı, yanındaki yakını "iyi" dedi ya da soruya "İyiyim" cevabı var.
+ * (eski API) adımlardan hesaplanır: cihaz adımı ulaşıldı ve durumu değerlendirildi, yanındaki yakını "iyi" dedi ya da
+ * soruya "İyiyim" cevabı var. Değerlendirmesiz "ulaşıldı" (hat kesildi, konuşamıyor) görüşme değildir.
  */
 export const personReached = (d: CardFactsSource | null): boolean =>
   d?.personReached ??
-  (!!d?.chain?.steps.some((s) => s.result === 'REACHED' && (isDeviceStep(s) || kinSaysOk(s))) ||
+  (!!d?.chain?.steps.some((s) => s.result === 'REACHED' && ((isDeviceStep(s) && !!s.assessment) || kinSaysOk(s))) ||
     !!d?.ladder?.prompts?.some((p) => p.answer === 'OK'));
 type CardFactsSource = Pick<EventWithChain, 'chain' | 'ladder' | 'personReached'> & {
   event?: Pick<EventRecord, 'transitions'>;

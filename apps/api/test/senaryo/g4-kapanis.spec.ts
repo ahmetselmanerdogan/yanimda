@@ -51,9 +51,17 @@ describe('S-B-070 kişiyle konuşulmadan "iyi" kapanış', () => {
     expect(await w.audit(id, 'event.closed_unverified')).toMatchObject([{ actor_id: OP, data: { type, outcome } }]);
   });
 
-  it('S-B-070: kişinin cihazına ulaşıldıysa gerekçe istenmez, uyarı çıkmaz (karşı örnek)', async () => {
+  // T-113: değerlendirmesiz "ulaşıldı" (hat kesildi, konuşamıyor) görüşme sayılmaz; 112 süresi taramasıyla aynı tanım.
+  it('S-B-070: kişinin cihazına ulaşıldı ama durumu değerlendirilmedi → gerekçesiz 400', async () => {
     const { id } = await w.claimed('SOS');
     await w.result(id, 1, { result: 'REACHED' });
+    const r = await w.closeEvent(id, { outcome: 'OK' });
+    expect([r.status, r.body.code]).toEqual([400, 'O-ERR-CLOSE-REASON']);
+  });
+
+  it('S-B-070: kişiye ulaşıldı ve durumu değerlendirildiyse gerekçe istenmez, uyarı çıkmaz (karşı örnek)', async () => {
+    const { id } = await w.claimed('SOS');
+    await w.result(id, 1, { result: 'REACHED', assessment: 'OK' });
     expect((await w.closeEvent(id, { outcome: 'OK' })).status).toBe(204);
     expect(await w.alertsOf(id)).toEqual([]);
   });

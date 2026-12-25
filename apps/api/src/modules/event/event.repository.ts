@@ -14,6 +14,7 @@ import {
   transition,
 } from '../../db/schema';
 import type { DeviceFact } from './coverage';
+import { alarmSince, personReachedSql } from './reached.sql';
 
 export type ActorKind = 'SYSTEM' | 'USER' | 'OPERATOR';
 
@@ -91,6 +92,8 @@ export interface QueueItem {
   repeatCount: number;
   /** Acil teyidi verildi (kuyruğa dönse de sürer): 112 aranmadıysa önce o. EventService kuralının aynısı. */
   emergencyConfirmed: boolean;
+  /** T-113: kişiye ulaşıldı (olay görünümündeki alanla aynı); acil teyidi yoksa 112 geri sayımı durur. */
+  personReached: boolean;
   person: { displayName: string; age: number | null } | null;
 }
 
@@ -122,6 +125,32 @@ export const clockLagSql = (s: Pick<Signal, 'receivedAt' | 'protectedPersonId' |
   GROUP BY date_trunc('minute', received_at)
   ORDER BY date_trunc('minute', received_at) DESC LIMIT 20`;
 
+/** Takip araması en çok 7 gün sonraya planlanır (MAX_FOLLOW_UP_HOURS); bundan 3 gün geç kalan plan unutulmuştur. */
+const FOLLOW_UP_MAX_MS = 7 * 86_400_000;
+const FOLLOW_UP_LATE_MS = 3 * 86_400_000;
+/** Zamanlayıcının kendi yedeğine tanınan süre. */
+const FOLLOW_UP_GRACE_MS = 2 * 60_000;
+
+/**
+ * Planlanmış, vadesi geçmiş ve hiç açılmamış takip aramalarının kaynak olayları. Son kapanan olaylardan başlar
+ * (event_closed_at_idx, 0051); plan denetim kaydındadır ({hours} ya da {minutes}).
+ */
+export const overdueFollowUpsSql = (now: Date) => {
+  const at = (ms: number) => sql`${new Date(now.getTime() - ms).toISOString()}::timestamptz`;
+  return sql`
+    SELECT e.id::text AS id FROM event.event e
+    CROSS JOIN LATERAL (
+      SELECT a.at + make_interval(secs => coalesce((a.data ->> 'hours')::float8 * 3600,
+                                                   (a.data ->> 'minutes')::float8 * 60)) AS due
+      FROM audit.log a
+      WHERE a.entity_type = 'event' AND a.entity_id = e.id::text AND a.action = 'event.follow_up_planned'
+      ORDER BY a.id DESC LIMIT 1) p
+    WHERE e.state = 'CLOSED' AND NOT e.is_test AND e.closed_at > ${at(FOLLOW_UP_MAX_MS + FOLLOW_UP_LATE_MS)}
+      AND p.due < ${at(FOLLOW_UP_GRACE_MS)} AND p.due > ${at(FOLLOW_UP_LATE_MS)}
+      AND NOT EXISTS (SELECT 1 FROM event.event f WHERE f.source_signal_ids @> ARRAY['follow-up:' || e.id::text])
+    ORDER BY p.due LIMIT 100`;
+};
+
 interface QueueRow {
   id: string;
   type: string;
@@ -138,6 +167,7 @@ interface QueueRow {
   family_unreachable_at?: Date | string | null;
   alarm_count?: number;
   emergency_confirmed?: boolean;
+  person_reached?: boolean;
   display_name: string | null;
   birth_year: number | null;
   total?: number;
@@ -161,6 +191,7 @@ function toQueueItem(r: QueueRow, now: Date): QueueItem {
     familyUnreachableAt: isoOrNull(r.family_unreachable_at ?? null),
     repeatCount: Math.max(0, (r.alarm_count ?? 0) - 1),
     emergencyConfirmed: r.emergency_confirmed === true,
+    personReached: r.person_reached === true,
     person:
       r.display_name === null
         ? null
@@ -346,6 +377,7 @@ export class EventRepository {
              count(*) OVER ()::int AS total,
              EXISTS (SELECT 1 FROM event.transition t WHERE t.event_id = e.id AND t.to_state = 'CONFIRMED_EMERGENCY')
                AS emergency_confirmed,
+             ${personReachedSql(sql`e.id`, sql`coalesce(${alarmSince}, e.created_at)`)} AS person_reached,
              (SELECT a.expires_at FROM event.assignment a WHERE a.event_id = e.id AND a.outcome IS NULL
               ORDER BY a.id DESC LIMIT 1) AS offer_until
       FROM ${event} e
@@ -520,25 +552,46 @@ export class EventRepository {
     return r?.id ?? null;
   }
 
-  /**
-   * T-102 kapanış denetimi: kişinin kendisiyle konuşuldu mu? Zincirde kişinin saatine / telefonuna adım REACHED,
-   * kişinin yanında olduğu teyit edilen yakının "iyi" cevabı (T-105 withPerson), operatörün cihaz sorusuna "iyiyim"
-   * cevabı ya da kişinin bu olaya bağlı, cevaplanmış gelen araması. Eşleşmemiş arayan (rolü boş) kişinin kendisi
-   * sayılmaz: komşusu da olabilir. Olay görünümündeki `personReached` de budur.
-   */
+  /** T-102 kapanış denetimi ve olay görünümündeki `personReached`: kişiye ulaşıldı mı (tanım: reached.sql.ts). */
   async reachedPerson(tx: Q, eventId: string): Promise<boolean> {
     const r = (await tx.execute(sql`
-      SELECT EXISTS (SELECT 1 FROM chain.chain_step s JOIN chain.chain_run r ON r.id = s.run_id
-                     WHERE r.event_id = ${eventId}::uuid AND s.result = 'REACHED'
-                       AND (s.target IN ('WATCH', 'ELDER_PHONE', 'VOICE_DEVICE')
-                            OR (s.with_person IS TRUE AND s.assessment = 'OK')))
-          OR EXISTS (SELECT 1 FROM event.device_prompt d WHERE d.event_id = ${eventId}::uuid AND d.answer = 'OK')
-          OR EXISTS (SELECT 1 FROM telephony.inbound_call i
-                     WHERE i.event_id = ${eventId}::uuid AND i.answered_at IS NOT NULL
-                       AND i.caller_role = 'ELDER') AS reached`)) as unknown as {
-      rows: { reached: boolean }[];
-    };
+      SELECT ${personReachedSql(sql`e.id`, sql`coalesce(${alarmSince}, e.created_at)`)} AS reached
+      FROM event.event e WHERE e.id = ${eventId}::uuid`)) as unknown as { rows: { reached: boolean }[] };
     return r.rows[0]?.reached === true;
+  }
+
+  /** Vadesi geçmiş, açılmamış takip aramalarının kaynak olay kimlikleri. */
+  async overdueFollowUps(now: Date): Promise<string[]> {
+    const r = (await this.db.execute(overdueFollowUpsSql(now))) as unknown as { rows: { id: string }[] };
+    return r.rows.map((x) => x.id);
+  }
+
+  /** `before`'dan önce açılmış, hâlâ bekleyen ve hatırlatılmamış "saat çıkarıldı" olayları. */
+  async unremindedWatchOff(before: Date): Promise<string[]> {
+    const rows = await this.db
+      .select({ id: event.id })
+      .from(event)
+      .where(
+        and(
+          eq(event.state, 'DEVICE_PROMPT'),
+          eq(event.type, 'WATCH_OFF'),
+          eq(event.isTest, false),
+          lt(event.createdAt, before),
+          sql`NOT EXISTS (SELECT 1 FROM audit.log a WHERE a.entity_type = 'event' AND a.entity_id = ${event.id}::text
+                          AND a.action = 'event.watch_off_reminded')`,
+        ),
+      );
+    return rows.map((r) => r.id);
+  }
+
+  /** Olay için bu denetim eylemi yazılmış mı. */
+  async audited(tx: Tx, eventId: string, action: string): Promise<boolean> {
+    const [r] = await tx
+      .select({ id: auditLog.id })
+      .from(auditLog)
+      .where(and(eq(auditLog.entityType, 'event'), eq(auditLog.entityId, eventId), eq(auditLog.action, action)))
+      .limit(1);
+    return !!r;
   }
 
   /** Cihaz sorusu süresi `before`'dan önce dolmuş, hâlâ DEVICE_PROMPT olan olaylar. */
