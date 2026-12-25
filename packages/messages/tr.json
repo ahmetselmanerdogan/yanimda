@@ -1093,7 +1093,8 @@
   },
   "O-P2-UNCLAIMED": {
     "channel": "console",
-    "text": "Olay ({type}) uzun süredir üstlenilmedi. Amir: üstlenin ya da bir operatöre verin."
+    "text": "Öncelikli olay ({type}) hâlâ üstlenilmedi. Amir: üstlenin ya da bir operatöre verin.",
+    "action": "Üstlen"
   },
   "O-112-DEADLINE": {
     "channel": "console",

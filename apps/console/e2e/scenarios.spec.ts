@@ -147,6 +147,25 @@ test.describe('senaryolar', () => {
     await close.getByRole('button', { name: 'Kapat' }).click();
     await expect(page.locator(`.queue-row[data-event-id="${id}"]`)).toHaveCount(0);
   });
+  test('T-113 kapatma penceresi açıkken yeni SOS → seçim silinir, operatör yeniden karar verir → kapanır', async ({
+    page,
+  }) => {
+    const before = await rowIds(page);
+    const person = await sendSignal(page, 'SOS');
+    const id = await claimNew(page, before);
+    await page.keyboard.press('c');
+    const dialog = page.getByRole('dialog', { name: 'Olayı kapat' });
+    const outcome = dialog.getByLabel('Ulaşılamadı');
+    await outcome.check();
+    await sendSignal(page, 'SOS', person);
+    await expect(dialog.getByTestId('close-new-alarm')).toContainText('SOS');
+    await expect(outcome).not.toBeChecked();
+    await expect(dialog.getByRole('button', { name: 'Kapat' })).toBeDisabled();
+    await page.waitForTimeout(500); // yenilenen ayrıntı
+    await outcome.check();
+    await dialog.getByRole('button', { name: 'Kapat' }).click();
+    await expect(page.locator(`.queue-row[data-event-id="${id}"]`)).toHaveCount(0);
+  });
   test('T-040 kişi kartı: tıbbi özet yalnız olay üstlenilince, adres ve kapı notuyla görünür', async ({ page }) => {
     const admin = process.env.ADMIN_TOKEN;
     test.skip(!admin, 'ADMIN_TOKEN gerekli (kişi profili yönetici ucuyla yüklenir)');
