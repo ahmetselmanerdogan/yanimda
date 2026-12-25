@@ -186,6 +186,34 @@ describe('kişi bantları, abonelik, bekletme, notlar', () => {
   });
 });
 
+describe('T-102 / T-106: kuyrukta acil teyidi ve aileye ulaşmayan bildirim', () => {
+  const plain = (h: string) => h.replaceAll('&#x27;', "'");
+  const confirmed = [{ to: 'CONFIRMED_EMERGENCY' }, { to: 'OPERATOR_QUEUE' }] as never;
+  it('kuyruğa dönen acil teyitli olay: "112 henüz aranmadı"; üstlenilince kalkar', () => {
+    const d = detail();
+    Object.assign(d.event, { state: 'OPERATOR_QUEUE', operatorId: undefined, transitions: confirmed });
+    expect(render(d)).toContain(t('O-UI-EMERGENCY-WAITS'));
+    Object.assign(d.event, { state: 'OPERATOR_ASSIGNED' });
+    expect(render(d)).toContain(t('O-UI-EMERGENCY-WAITS'));
+    Object.assign(d.event, { state: 'CONFIRMED_EMERGENCY' });
+    expect(render(d)).not.toContain(t('O-UI-EMERGENCY-WAITS'));
+    Object.assign(d.event, { state: 'OPERATOR_QUEUE', transitions: [{ to: 'OPERATOR_QUEUE' }] });
+    expect(render(d)).not.toContain(t('O-UI-EMERGENCY-WAITS'));
+  });
+  it('familyUnreachableAt doluysa not; null olunca (geç teslim) ya da eski API’de yok', () => {
+    const at = '2026-12-01T10:02:00Z';
+    const note = t('O-NOTE-FAMILY-UNREACHABLE');
+    const d = detail();
+    expect(plain(render(d))).not.toContain(note);
+    d.event.familyUnreachableAt = at;
+    d.event.notes = [{ code: 'O-NOTE-FAMILY-UNREACHABLE', at }];
+    expect(plain(render(d)).split(note)).toHaveLength(2); // bir kez
+    d.event.notes = null;
+    d.event.familyUnreachableAt = null;
+    expect(plain(render(d))).not.toContain(note);
+  });
+});
+
 describe('zaman çizelgesi', () => {
   it('geçişler, aile "yolda" notu; operatör kimliği ve ham kod gösterilmez', () => {
     const at = '2026-12-01T10:00:00Z';

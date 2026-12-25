@@ -2,7 +2,7 @@ import { type ReactNode, useRef, useState } from 'react';
 
 import { type Api, ApiError, errorText, isUnsupported, type QueueItem } from '../lib/api';
 import { t } from '../lib/i18n';
-import { heldBy, isConfirmed } from '../lib/queue';
+import { heldBy, releasesTo } from '../lib/queue';
 import { LogoutDialog } from './Dialogs';
 
 type GuardApi = Pick<Api, 'queue' | 'handover'>;
@@ -92,7 +92,7 @@ export function useLogoutGuard(x: { api: GuardApi; me: string; onLogout(): void;
         events={events.map((i) => ({
           id: i.eventId,
           label: [t(`O-TYPE-${i.type}`), i.person?.displayName].filter(Boolean).join(' · '),
-          confirmed: isConfirmed(i.state),
+          returns: releasesTo(i.state),
         }))}
         error={error}
         onRelease={(note) => void release(events, note)}

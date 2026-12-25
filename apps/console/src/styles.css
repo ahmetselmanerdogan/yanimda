@@ -241,6 +241,18 @@ h3 {
   color: #ff8a80;
   font-weight: 600;
 }
+.row-emergency {
+  align-self: start;
+  background: var(--help);
+  color: #fff;
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-weight: 600;
+}
+.queue-row.deadline-passed .row-emergency {
+  background: #fff;
+  color: #1a1a1a;
+}
 .queue-row.deadline-passed .row-orphan {
   color: #fff;
 }
@@ -1273,12 +1285,7 @@ table.data td {
   background: var(--surface-2);
   border-radius: 4px;
 }
-.alert-item.persistent,
-.alert-item.a-O-DISPATCH-ESCALATE,
-.alert-item.a-O-QUEUE-UNCLAIMED,
-.alert-item.a-O-P1-UNCLAIMED,
-.alert-item.a-O-DISPATCH-REMIND,
-.alert-item.a-O-DISPATCH-NO-ARRIVAL {
+.alert-item.danger {
   border-left-color: var(--help);
 }
 @media (max-width: 767px) {

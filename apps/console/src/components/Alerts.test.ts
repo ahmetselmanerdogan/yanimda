@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { OperatorCard, SupervisorAlertView } from '../lib/api';
 import { t } from '../lib/i18n';
-import { AlertList, alertText, OncallTile, openAlerts } from './Alerts';
+import { alarmPerson, AlertList, alertText, OncallTile, openAlerts } from './Alerts';
 
 /** T-108 amir uyarıları: süregelen uyarıda "Gördüm" yok, düzelen kalkar, olay açılır / üstlenilir / atanır. */
 const alert = (id: string, x: Partial<SupervisorAlertView> = {}): SupervisorAlertView => ({
@@ -41,6 +41,9 @@ const list = (alerts: SupervisorAlertView[], operators: OperatorCard[] = []) =>
       onOpen: noop,
       onClaim: noop,
       onAssign: noop,
+      personName: async () => null,
+      onManual: noop,
+      onMissed: noop,
     }),
   );
 
@@ -67,6 +70,38 @@ describe('uyarı listesi', () => {
       const html = list([alert('a', { eventId, persistent: true })], [op('o1')]);
       expect(html).not.toContain('<button');
     }
+  });
+  it('olayı açılamamış alarm: kişi ve "Olay aç ve ara"; olay düğmeleri yok', () => {
+    const a = alert('a', {
+      code: 'O-ALARM-NO-EVENT',
+      eventId: null,
+      eventType: 'FALL',
+      protectedPersonId: 'p1',
+    });
+    expect(alarmPerson(a)).toEqual({ personId: 'p1', type: 'FALL' });
+    expect(alarmPerson({ ...a, eventId: 'signal:k1', eventType: 'SOS' })).toEqual({ personId: 'p1', type: 'SOS' });
+    expect(alarmPerson({ ...a, eventId: 'e1' })).toBeNull(); // olayı var: olaydan gidilir
+    expect(alarmPerson({ ...a, protectedPersonId: null })).toBeNull(); // eski API
+    const html = list([a]);
+    expect(html).toContain(t('O-ALARM-NO-EVENT'));
+    expect(html).toContain(t('O-UI-ALERT-PERSON-HIDDEN')); // ad gelene kadar (ya da amire kapalıysa)
+    expect(html).toContain(t('O-UI-ALERT-MANUAL'));
+    expect(html).not.toContain(`>${t('O-UI-ALERT-OPEN')}<`);
+    expect(html).not.toContain('p1'); // kişi kimliği sayfaya yazılmaz
+  });
+  it('bağlanamadan kapanan belirsiz arama: olay değil, cevapsız aramalar açılır', () => {
+    for (const eventId of [null, 'inbound:i1']) {
+      const html = list([alert('a', { code: 'O-INBOUND-AMBIGUOUS-LOST', eventId, eventType: 'SYSTEM' })]);
+      expect(html).toContain(`>${t('O-UI-MISSED-TITLE')}<`);
+      expect(html).not.toContain(`>${t('O-UI-ALERT-OPEN')}<`);
+      expect(html).not.toContain(t('O-UI-ALERT-MANUAL'));
+    }
+  });
+  it('renk: müdahale isteyen kırmızı, bakılacak sarı, süregelen hep kırmızı', () => {
+    const cls = (x: Partial<SupervisorAlertView>) => /class="alert-item (\w+)"/.exec(list([alert('a', x)]))![1];
+    expect(cls({ code: 'O-112-DEADLINE' })).toBe('danger');
+    expect(cls({ code: 'O-ENROLL-LIMIT', eventType: 'SYSTEM' })).toBe('warn');
+    expect(cls({ code: 'O-OEM-LATENCY', persistent: true })).toBe('danger');
   });
   it('atama yalnız müsait ve çevrimiçi operatöre', () => {
     const html = list(

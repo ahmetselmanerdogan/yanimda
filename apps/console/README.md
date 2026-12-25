@@ -25,11 +25,14 @@ Yakın adımında "ulaşıldı"dan sonra E / H: kişinin yanında mı.
   Tarayıcı sesi askıya aldıysa "Sesi aç" bandı; sayfadaki ilk dokunuş ya da tuş sesi açar.
 - **Kimlik sunucusu yok:** ağ hatasında oturum 15 dk korunur (`lib/auth.ts`, API'nin `AUTH_GRACE_SEC` süresiyle aynı).
   Reddedilen yenileme (`invalid_grant`) uzatılmaz.
-- **`/konsol?event=<id>`:** olayı seçer; bildirim ve amir panosu bu adresi açar. Açık sekmede sayfa yenilenmez: yenileme
+- **`/konsol?event=<id>`:** olayı seçer; bildirim ve amir panosu bu adresi açar (`?missed=1` cevapsız aramaları). Açık sekmede sayfa yenilenmez: yenileme
   süren görüşmeyi koparırdı.
-- **Devir ve çıkış:** elde açık olay varken önce devir (konsol, amir panosu ve yönetim panelinde aynı). Teyitli olay
-  kuyruğa dönmez: müsait operatör varsa hedef zorunlu, yoksa sahipsiz kalacağı açıkça seçilir. Operatör listesi yalnız
-  amirde dolar.
+- **Devir ve çıkış:** elde açık olay varken önce devir (konsol, amir panosu ve yönetim panelinde aynı). Acil
+  teyitli olay kuyruğun başına döner; satırda ve kartta "acil teyitli" yazar. "İyi" teyitli ve 112 süreci başlamış olay
+  kuyruğa dönmez: müsait operatör varsa hedef zorunlu, yoksa sahipsiz kalacağı açıkça seçilir. Hedefler
+  `GET /v1/operators/available`'dan; uç yoksa yalnız amirde, panodan dolar (`lib/handover.ts`).
+- **Kapanış kuralları** (`lib/card.ts`) sunucununkiyle aynıdır; `close-rules.test.ts` sunucu kaynağını çalıştırıp
+  karşılaştırır. Yeni amir uyarısı kodu `ALERT_TONE` tablosuna eklenir (`alert-codes.test.ts` sunucuyu tarar).
 
 ## Eğitim modu (T-026)
 
@@ -38,7 +41,8 @@ Yakın adımında "ulaşıldı"dan sonra E / H: kişinin yanında mı.
 ## Tarayıcı testleri (yığın gerekmez)
 
 `PW_CHANNEL=chrome pnpm --filter @yanimda/console test:layout`: eğitim modunda düzen ve akış, taklit API ile eski ve yeni
-sunucu yanıtları (`e2e-layout/api.spec.ts`), sahte saatle alarm ve bırakma davranışı (`e2e-layout/alarm.spec.ts`).
+sunucu yanıtları (`e2e-layout/api.spec.ts`), sahte saatle alarm ve bırakma davranışı (`e2e-layout/alarm.spec.ts`),
+paketler arası akışlar (`e2e-layout/integration.spec.ts`).
 
 ## Uçtan uca testler
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 
-import { type Api, ApiError, CALL_ACTIVE, type CallView, type EventWithChain } from './api';
+import { type Api, ApiError, CALL_ACTIVE, type CallView, type EventWithChain, type PersonHit } from './api';
 import { has, t } from './i18n';
 import type { IncomingSos, PhoneSnapshot } from './softphone';
 
@@ -128,21 +128,47 @@ export function watchGone(
   };
 }
 
-/** Gelen aramanın eşleşme durumu: "Arayan: yakını · açık olayı yok"; eşleşmediyse "Kayıtlı olmayan numara". */
-export function callerText(c: IncomingSos): string {
+/** Telefon barındaki arayan: gelen arama ya da süren "Geri ara" görüşmesi (kimin aradığı kayıttan bilinmez). */
+export type Caller = IncomingSos & { callback?: boolean };
+/** Numara birden çok kişide kayıtlı: hangisi olduğu sorulup seçilir. */
+export const isAmbiguous = (c: IncomingSos) => (c.candidates ?? 0) > 1;
+
+/**
+ * Gelen aramanın eşleşme durumu: "Arayan: yakını · açık olayı yok"; numara birden çok kişideyse kaç kişi; eşleşmediyse
+ * "Kayıtlı olmayan numara".
+ */
+export function callerText(c: Caller): string {
+  if (c.callback) return t('O-UI-CALLER-CALLBACK');
+  if (isAmbiguous(c)) return t('O-UI-CALLER-AMBIGUOUS', { n: c.candidates! });
   const code = c.callerRole ? `O-UI-CALLER-${c.callerRole}` : null;
   if (code && has(code)) return c.eventId ? t(code) : `${t(code)} · ${t('O-UI-INBOUND-NO-EVENT')}`;
   return t(c.eventId ? 'O-UI-INBOUND-EVENT' : 'O-UI-INBOUND-UNKNOWN');
 }
 
+/** Süren aramadaki numaranın kayıtlı olduğu kişiler. Sunucu aday yoksa sorgu ister (400): boş liste, kişi aranır. */
+export async function candidatePersons(api: Pick<Api, 'searchPersons'>, inboundId: string): Promise<PersonHit[]> {
+  try {
+    return (await api.searchPersons(null, inboundId)).items;
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 'O-ERR-SEARCH-QUERY') return [];
+    throw e;
+  }
+}
+
+// ---- `?missed=1`: amir uyarısından cevapsız aramalar listesi ----
+export const missedParam = (search: string = window.location.search): boolean =>
+  new URLSearchParams(search).get('missed') === '1';
+export const clearMissedParam = () => dropParam('missed');
+
 // ---- `?event=<id>`: bildirimden ve amir panosundan açılan olay ----
 export const eventParam = (search: string = window.location.search): string | null =>
   new URLSearchParams(search).get('event') || null;
 /** Açılan olayın adresi temizlenir: yenilemede yeniden seçtirmez. */
-export function clearEventParam(): void {
+export const clearEventParam = () => dropParam('event');
+function dropParam(name: string): void {
   const p = new URLSearchParams(window.location.search);
-  if (!p.has('event')) return;
-  p.delete('event');
+  if (!p.has(name)) return;
+  p.delete(name);
   const q = p.toString();
   window.history.replaceState({}, '', `${window.location.pathname}${q ? `?${q}` : ''}`);
 }

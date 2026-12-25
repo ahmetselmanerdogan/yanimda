@@ -2,8 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import type { DispatchScript, StepView } from '../lib/api';
-import { closeFacts, closeNeedsReason, summaryChoices } from '../lib/card';
+import { ApiError, type DispatchScript, type StepView } from '../lib/api';
+import { type CloseFacts, closeFacts, closeNeedsReason, suggestedSummary } from '../lib/card';
 import { action, t } from '../lib/i18n';
 import { commandFor } from '../lib/keys';
 import { EscalateDialog, HandoverDialog, LogoutDialog } from './Dialogs';
@@ -73,10 +73,47 @@ describe('devir ve çıkış', () => {
     expect(html).toContain(t('O-UI-LOGOUT-HELD'));
     expect(html).toContain('SOS · Ayşe K.');
   });
-  it('teyitli olay kuyruğa dönmez: müsait operatör varsa hedef zorunlu, yoksa sahipsiz bırakmak açıkça seçilir', () => {
+  const plain = (h: string) => h.replaceAll('&#x27;', "'").replaceAll('&quot;', '"');
+  it('acil teyitli olay kuyruğun başına döner: kuyruk seçilebilir, 112 hatırlatılır, sahipsizlik onayı yok', () => {
+    const h = plain(
+      renderToStaticMarkup(
+        createElement(HandoverDialog, { busy: false, targets: [], returns: 'front', onSubmit: noop, onCancel: noop }),
+      ),
+    );
+    expect(h).toContain(t('O-UI-HANDOVER-QUEUE'));
+    expect(h).toContain(t('O-UI-HANDOVER-EMERGENCY'));
+    expect(h).not.toContain(t('O-UI-HANDOVER-ORPHAN-WARN'));
+    expect(h).not.toContain(`>${t('O-UI-HANDOVER-ORPHAN')}<`);
+    const out = plain(
+      renderToStaticMarkup(
+        createElement(LogoutDialog, {
+          busy: false,
+          events: [{ id: 'e1', label: 'SOS', returns: 'front' }],
+          onRelease: noop,
+          onCancel: noop,
+        }),
+      ),
+    );
+    expect(out).toContain(t('O-UI-LOGOUT-EMERGENCY'));
+    expect(out).toContain(t('O-UI-HANDOVER-EMERGENCY'));
+    expect(out).not.toContain('checkbox');
+    expect(out).toContain(`>${t('O-UI-LOGOUT-RELEASE')}<`);
+  });
+  it('hedefte açık olay sayısı görünür; bilinmiyorsa yalnız ad', () => {
+    const targets = [
+      { id: 'o2', name: 'Zehra', openEvents: 1 },
+      { id: 'o3', name: 'Can' },
+    ];
+    const h = renderToStaticMarkup(
+      createElement(HandoverDialog, { busy: false, targets, onSubmit: noop, onCancel: noop }),
+    );
+    expect(h).toContain(`>${t('O-UI-HANDOVER-TARGET', { name: 'Zehra', n: 1 })}<`);
+    expect(h).toContain('>Can<');
+  });
+  it('112 süreci ve "iyi" teyidi kuyruğa dönmez: müsait operatör varsa hedef zorunlu, yoksa sahipsiz bırakmak açıkça seçilir', () => {
     const html = (targets: { id: string; name: string }[]) =>
       renderToStaticMarkup(
-        createElement(HandoverDialog, { busy: false, targets, confirmed: true, onSubmit: noop, onCancel: noop }),
+        createElement(HandoverDialog, { busy: false, targets, returns: 'ownerless', onSubmit: noop, onCancel: noop }),
       );
     for (const h of [html([]), html([{ id: 'o2', name: 'Zehra' }])]) {
       expect(h).not.toContain(t('O-UI-HANDOVER-QUEUE'));
@@ -86,20 +123,20 @@ describe('devir ve çıkış', () => {
     expect(html([])).toContain(`>${t('O-UI-HANDOVER-ORPHAN')}<`);
     expect(html([{ id: 'o2', name: 'Zehra' }])).not.toContain(`>${t('O-UI-HANDOVER-ORPHAN')}<`);
   });
-  it('çıkışta teyitli olay: sahipsiz kalacağı yazar ve ayrıca onay ister', () => {
-    const html = (confirmed: boolean) =>
+  it('çıkışta kuyruğa dönmeyen olay: sahipsiz kalacağı yazar ve ayrıca onay ister', () => {
+    const html = (returns: 'queue' | 'ownerless') =>
       renderToStaticMarkup(
         createElement(LogoutDialog, {
           busy: false,
-          events: [{ id: 'e1', label: 'SOS', confirmed }],
+          events: [{ id: 'e1', label: 'SOS', returns }],
           onRelease: noop,
           onCancel: noop,
         }),
       );
-    expect(html(true)).toContain(t('O-UI-LOGOUT-ORPHAN-ACK'));
-    expect(html(true)).toContain(t('O-UI-LOGOUT-RELEASE-ORPHAN'));
-    expect(html(false)).not.toContain('checkbox');
-    expect(html(false)).toContain(t('O-UI-LOGOUT-RELEASE'));
+    expect(html('ownerless')).toContain(t('O-UI-LOGOUT-ORPHAN-ACK'));
+    expect(html('ownerless')).toContain(t('O-UI-LOGOUT-RELEASE-ORPHAN'));
+    expect(html('queue')).not.toContain('checkbox');
+    expect(html('queue')).toContain(t('O-UI-LOGOUT-RELEASE'));
   });
   it('kısayollar: D devret, değerlendirmede E / H', () => {
     const k = (key: string) => ({ key, ctrlKey: false, metaKey: false, altKey: false, editing: false });
@@ -121,53 +158,51 @@ describe('kapanış', () => {
     expect(closeNeedsReason('UNREACHABLE', real)).toBe(false);
     expect(closeNeedsReason(null, real)).toBe(false);
   });
-  describe('aileye yanlış özet önerilmez', () => {
-    const none = { reached: false, okConfirmed: false, kinReached: false, notified112: false };
-    it('kimseye ulaşılmadıysa "yakınlarına haber verdik" yok', () => {
-      expect(summaryChoices('UNREACHABLE', none)).toEqual([]);
-      expect(summaryChoices('UNREACHABLE', { ...none, kinReached: true })).toEqual(['F-SUM-UNREACHABLE']);
-      expect(summaryChoices('UNREACHABLE', { ...none, notified112: true })).toEqual(['F-SUM-112']);
-      expect(summaryChoices('UNREACHABLE', { ...none, notified112: true, kinReached: true })[0]).toBe('F-SUM-112');
+  describe('aileye yanlış özet önerilmez (seçilebilenler: close-rules.test)', () => {
+    const facts: CloseFacts = { reached: false, okConfirmed: false, kinReached: false, dispatched: false };
+    const none = { ...facts, notified112: false };
+    it('kimseye ulaşılmadıysa "yakınlarına haber verdik" seçili gelmez', () => {
+      expect(suggestedSummary('UNREACHABLE', none)).toBe('');
+      expect(suggestedSummary('UNREACHABLE', { ...none, kinReached: true })).toBe('F-SUM-UNREACHABLE');
+      expect(suggestedSummary('UNREACHABLE', { ...none, kinReached: true, notified112: true })).toBe('F-SUM-112');
     });
-    it('kişiyle ya da yanındaki yakınıyla görüşülmediyse "yanlış alarm olduğunu doğruladık" yok', () => {
-      expect(summaryChoices('FALSE_ALARM', none)).toEqual([]);
-      expect(summaryChoices('FALSE_ALARM', { ...none, kinReached: true })).toEqual([]); // yanında değil
-      expect(summaryChoices('FALSE_ALARM', { ...none, reached: true })).toEqual(['F-SUM-FALSE']);
-      expect(summaryChoices('FALSE_ALARM', { ...none, okConfirmed: true })).toEqual(['F-SUM-FALSE', 'F-SUM-OK']);
+    it('görüşülmediyse "yanlış alarm olduğunu doğruladık" seçili gelmez', () => {
+      expect(suggestedSummary('FALSE_ALARM', { ...none, kinReached: true })).toBe(''); // yanında değil
+      expect(suggestedSummary('FALSE_ALARM', { ...none, reached: true })).toBe('F-SUM-FALSE');
+      expect(suggestedSummary('FALSE_ALARM', { ...none, okConfirmed: true })).toBe('F-SUM-FALSE');
     });
-    it('"görüştük, iyi" yalnız iyi olduğu teyitliyse; sunucunun reddedeceği eşleşme sunulmaz', () => {
-      expect(summaryChoices('OK', none)).toEqual([]);
-      expect(summaryChoices('OK', { ...none, reached: true })).toEqual([]);
-      expect(summaryChoices('OK', { ...none, okConfirmed: true })).toEqual(['F-SUM-OK']);
+    it('"görüştük, iyi" yalnız teyitle; acil yalnız 112 arandıysa', () => {
+      expect(suggestedSummary('OK', { ...none, reached: true })).toBe('');
+      expect(suggestedSummary('OK', { ...none, okConfirmed: true })).toBe('F-SUM-OK');
+      expect(suggestedSummary('EMERGENCY', { ...none, okConfirmed: true })).toBe('');
+      expect(suggestedSummary('EMERGENCY', { ...none, dispatched: true })).toBe('F-SUM-112');
+      expect(suggestedSummary(null, { ...none, okConfirmed: true })).toBe('');
     });
-    it('acil: yalnız 112 arandıysa; test: hiç', () => {
-      const all = { reached: true, okConfirmed: true, kinReached: true, notified112: true };
-      expect(summaryChoices('EMERGENCY', { ...all, notified112: false })).toEqual([]);
-      expect(summaryChoices('EMERGENCY', all)).toEqual(['F-SUM-112']);
-      expect(summaryChoices('TEST', all)).toEqual([]);
-      expect(summaryChoices(null, all)).toEqual([]);
-    });
+    const facts0 = facts;
     it('gerçekler adımlardan: ulaşılan yakın, yanındayken "iyi", 112 yakın sayılmaz', () => {
       const facts = (x: Partial<StepView>) =>
         closeFacts({ chain: { procedureVersion: 1, current: null, steps: [{ ...step, ...x } as StepView] } });
       const kin = { kind: 'CALL_CONTACT', target: 'CONTACT' } as const;
-      expect(facts({ ...kin, result: 'NO_ANSWER' })).toEqual({ reached: false, okConfirmed: false, kinReached: false });
+      expect(facts({ ...kin, result: 'NO_ANSWER' })).toEqual(facts0);
       expect(facts({ ...kin, result: 'REACHED', assessment: 'OK', withPerson: false })).toEqual({
-        reached: false,
-        okConfirmed: false,
+        ...facts0,
         kinReached: true,
       });
-      expect(facts({ ...kin, result: 'REACHED', assessment: 'OK', withPerson: true }).okConfirmed).toBe(true);
+      expect(facts({ ...kin, result: 'REACHED', assessment: 'OK', withPerson: true })).toMatchObject({
+        reached: true,
+        okConfirmed: true,
+      });
       expect(facts({ kind: 'CALL_NEIGHBOR', target: 'NEIGHBOR', result: 'REACHED' }).kinReached).toBe(true);
       expect(facts({ kind: 'CALL_112', target: 'EMERGENCY', result: 'REACHED' }).kinReached).toBe(false);
       expect(facts({ kind: 'CALL_WATCH', target: 'WATCH', result: 'REACHED', assessment: 'OK' })).toEqual({
+        ...facts0,
         reached: true,
         okConfirmed: true,
-        kinReached: false,
       });
-      expect(closeFacts(null)).toEqual({ reached: false, okConfirmed: false, kinReached: false });
+      expect(closeFacts(null)).toEqual(facts0);
     });
   });
+  const plain = (h: string) => h.replaceAll('&#x27;', "'").replaceAll('&quot;', '"');
   it('pencere: tek sonuç seçili gelir; özet ve zorunlu gerekçe görünür, test olayında özet yok', () => {
     const panel = (x: Partial<Parameters<typeof ClosePanel>[0]>) =>
       renderToStaticMarkup(
@@ -175,7 +210,7 @@ describe('kapanış', () => {
           allowed: ['EMERGENCY'],
           initialNote: '',
           busy: false,
-          facts: { reached: false, okConfirmed: false, kinReached: false },
+          facts: { reached: false, okConfirmed: false, kinReached: false, dispatched: false },
           called112: true,
           priority: 1,
           isTest: false,
@@ -189,10 +224,25 @@ describe('kapanış', () => {
     // Doğru özet yoksa seçili gelen "gönderme"dir; aileye kendiliğinden bir şey gitmez.
     const alone = panel({ allowed: ['UNREACHABLE'], called112: false });
     expect(alone).toMatch(new RegExp(`<option value="" selected="">${t('O-UI-SUM-NONE')}`));
-    expect(alone).not.toContain(t('O-UI-SUM-UNREACHABLE'));
+    expect(alone).toContain(t('O-UI-SUM-UNREACHABLE')); // sunucu kabul eder: operatör seçebilir
     const reason = panel({ allowed: ['FALSE_ALARM'] });
     expect(reason).toContain(t('O-UI-CLOSE-REASON'));
     expect(reason).toMatch(new RegExp(`disabled=""[^>]*>${action('O-UI-CLOSE')}`));
+    // Neden istendiği yazılı ve alanla bağlı.
+    expect(plain(reason)).toContain(t('O-UI-CLOSE-REASON-HINT'));
+    expect(reason).toMatch(/<textarea[^>]*aria-describedby="close-note-why"/);
+    expect(reason).not.toContain('aria-invalid');
+    expect(panel({ allowed: ['UNREACHABLE'] })).not.toContain('close-note-why');
+    // Sunucu yine de isterse (ör. öncelik bu arada yükseldi) alan zorunlu ve işaretli, metin pencerede.
+    const refused = plain(
+      panel({ allowed: ['OK'], priority: 3, error: new ApiError(400, 'x', 'O-ERR-CLOSE-REASON'), initialNote: 'a' }),
+    );
+    expect(refused).toMatch(/<textarea[^>]*aria-invalid="true"/);
+    expect(refused).toMatch(/<textarea[^>]*required=""/);
+    expect(refused).toContain(t('O-ERR-CLOSE-REASON'));
+    const other = plain(panel({ error: new ApiError(400, 'x', 'O-ERR-SUMMARY-MISMATCH') }));
+    expect(other).toContain(t('O-ERR-SUMMARY-MISMATCH'));
+    expect(other).not.toContain('aria-invalid');
     expect(panel({ allowed: ['FALSE_ALARM'], initialNote: 'komşu gördü, iyi' })).not.toMatch(
       new RegExp(`disabled=""[^>]*>${action('O-UI-CLOSE')}`),
     );

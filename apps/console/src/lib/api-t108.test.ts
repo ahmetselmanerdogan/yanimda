@@ -39,7 +39,9 @@ describe('T-108 uçları', () => {
     await api.revealNumber('e1', 3, 'CPAAS_DOWN');
     await api.reopenStep('e1', 3, 'saat dışı ama yakında');
     await api.searchPersons('ayş', 'i1');
+    await api.searchPersons(null, 'i1');
     await api.manualEvent('p1', 'SOS', 'telefonda yardım istedi');
+    await api.availableOperators();
     await api.setMyStatus('BREAK', 'MEAL');
     await api.setMyStatus('AVAILABLE');
     await api.close('e1', 'OK', undefined, undefined, undefined, { code: 'F-SUM-OK', note: 'iyi' });
@@ -47,11 +49,28 @@ describe('T-108 uçları', () => {
       ['/v1/events/e1/chain/steps/3/reveal-number', { reason: 'CPAAS_DOWN' }],
       ['/v1/events/e1/chain/steps/3/reopen', { reason: 'saat dışı ama yakında' }],
       ['/v1/operator/persons/search', { q: 'ayş', inboundId: 'i1' }],
+      ['/v1/operator/persons/search', { inboundId: 'i1' }],
       ['/v1/events/manual', { personId: 'p1', type: 'SOS', reason: 'telefonda yardım istedi' }],
+      ['/v1/operators/available', undefined],
       ['/v1/operators/me/status', { status: 'BREAK', reason: 'MEAL' }],
       ['/v1/operators/me/status', { status: 'AVAILABLE' }],
       ['/v1/events/e1/close', { outcome: 'OK', familySummary: { code: 'F-SUM-OK', note: 'iyi' } }],
     ]);
+  });
+
+  it.each(['O-ERR-OPEN-URGENT', 'O-ERR-LAST-OPERATOR'])(
+    'durum değişikliği 409 %s: katalog metni, genel hata değil',
+    async (code) => {
+      stub(409, { code, detail: 'x' });
+      expect(errorText(await api.setMyStatus('BREAK', 'MEAL').catch((x: unknown) => x))).toBe(t(code));
+      expect(errorText(await api.setOperatorStatus('o1', 'OFFLINE').catch((x: unknown) => x))).toBe(t(code));
+    },
+  );
+  it('"Adımı geri aç" süren aramada 409: ne yapılacağı yazılır', async () => {
+    stub(409, { code: 'O-ERR-CALL-IN-PROGRESS', detail: 'x' });
+    expect(errorText(await api.reopenStep('e1', 2, 'neden').catch((x: unknown) => x))).toBe(
+      t('O-ERR-CALL-IN-PROGRESS'),
+    );
   });
 
   it('eski sunucu (uç yok): İngilizce "Cannot GET" gösterilmez; katalog kodlu 404 "uç yok" sayılmaz', async () => {

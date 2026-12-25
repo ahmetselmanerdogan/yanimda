@@ -8,9 +8,11 @@ import { ApiError, type CallView, type EventWithChain } from './api';
 import {
   activeCallOf,
   callerText,
+  candidatePersons,
   clearEventParam,
   deskTalking,
   eventParam,
+  missedParam,
   nextCallback,
   nextDesk,
   nextLive,
@@ -142,6 +144,34 @@ describe('telefon barı', () => {
       t('O-UI-SEARCH'),
     );
   });
+  it('numara birden çok kişide kayıtlı: sorulur ve seçtirilir; açık olay da varsa iki yol da durur', () => {
+    const c = { inboundId: 'in1', eventId: null, callerRole: null, candidates: 3 };
+    expect(callerText(c)).toBe(t('O-UI-CALLER-AMBIGUOUS', { n: 3 }));
+    expect(callerText({ ...c, candidates: 1 })).toBe(t('O-UI-INBOUND-UNKNOWN'));
+    const talking = (caller: PhoneSnapshot['caller']) =>
+      bar({ phone: phone({ connected: true, inbound: true, caller }), onSearch: noop, onOpenEvent: noop });
+    expect(talking(c)).toContain(`>${t('O-UI-CALLER-PICK')}<`);
+    expect(talking(c)).not.toContain(`>${t('O-UI-SEARCH')}<`);
+    const both = talking({ ...c, eventId: 'e' });
+    expect(both).toContain(t('O-UI-CALLER-AMBIGUOUS', { n: 3 }));
+    expect(both).toContain(`>${t('O-UI-CALLER-PICK')}<`);
+    expect(both).toContain(`>${action('O-UI-INBOUND-EVENT')}<`);
+  });
+  it('geri aramada arayanın kaydı bilinmez: "kayıtlı olmayan numara" denmez', () => {
+    const html = bar({ phone: phone({ connected: true }), callbackId: 'in1', onSearch: noop });
+    expect(html).toContain(t('O-UI-CALLER-CALLBACK'));
+    expect(html).not.toContain(t('O-UI-INBOUND-UNKNOWN'));
+  });
+  it('adaylar: `q` olmadan sorulur; aday yoksa (400) sessizce aramaya geçilir, başka hata gösterilir', async () => {
+    const hit = { personId: 'p1', name: 'Ayşe K.', district: null, phoneMasked: null };
+    const searchPersons = vi.fn(async () => ({ items: [hit] }));
+    expect(await candidatePersons({ searchPersons }, 'in1')).toEqual([hit]);
+    expect(searchPersons).toHaveBeenCalledWith(null, 'in1');
+    const fail = (e: Error) => candidatePersons({ searchPersons: async () => Promise.reject(e) }, 'in1');
+    expect(await fail(new ApiError(400, 'x', 'O-ERR-SEARCH-QUERY'))).toEqual([]);
+    await expect(fail(new ApiError(400, 'x', 'O-ERR-SEARCH-REASON'))).rejects.toThrow(); // süren arama yok
+    await expect(fail(new ApiError(429, 'x'))).rejects.toThrow();
+  });
   it('giden aramada arayan bilgisi yok: bayat kayıt yanlış olayı açtırmaz', () => {
     const outgoing = { phone: phone({ connected: true }), call: call('c1', 'in-progress'), onOpenEvent: noop };
     expect(bar(outgoing)).not.toContain('phone-caller');
@@ -214,6 +244,13 @@ describe('?event= adresi', () => {
     });
     clearEventParam();
     expect(replaceState).toHaveBeenCalledWith({}, '', '/konsol?training=1');
+  });
+});
+
+describe('?missed= adresi', () => {
+  it('yalnız istenince', () => {
+    expect(missedParam('?missed=1')).toBe(true);
+    expect(missedParam('?event=e1')).toBe(false);
   });
 });
 

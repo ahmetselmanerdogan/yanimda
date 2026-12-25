@@ -12,6 +12,8 @@ interface Props {
   now: number;
   /** Kilitlerin değerlendirildiği an: bağlantı kopukken kopma anı (bkz. isOrphan). */
   lockNow?: number;
+  /** Kuyrukta bekleyen acil teyitli olaylar (lib/handover useEmergencyRows). */
+  emergency?: ReadonlySet<string>;
   onSelect(id: string): void;
 }
 
@@ -37,7 +39,7 @@ export function revealOption(el: Pick<Element, 'scrollIntoView'> | null | undefi
  * aria-activedescendant ile duyurulur. Ok tuşları ve Enter konsolun genel klavye işleyicisindedir (E-10): odak
  * listede de olsa başka yerde de aynı seçimi taşır.
  */
-export function QueueList({ items, selected, me, now, lockNow = now, onSelect }: Props) {
+export function QueueList({ items, selected, me, now, lockNow = now, emergency, onSelect }: Props) {
   const active = selected && items.some((i) => i.eventId === selected) ? optionId(selected) : undefined;
   // Klavyeyle (ok tuşları) seçilen satır görünür alanda kalsın; liste kaydırılmadan seçim gözden kaçmasın.
   useEffect(() => {
@@ -61,6 +63,7 @@ export function QueueList({ items, selected, me, now, lockNow = now, onSelect }:
               item={i}
               active={i.eventId === selected}
               orphan={isOrphan(i, me, lockNow)}
+              emergency={!!emergency?.has(i.eventId)}
               me={me}
               now={now}
               onSelect={onSelect}
@@ -76,6 +79,7 @@ function QueueRow({
   item,
   active,
   orphan,
+  emergency,
   me,
   now,
   onSelect,
@@ -83,6 +87,7 @@ function QueueRow({
   item: QueueItem;
   active: boolean;
   orphan: boolean;
+  emergency: boolean;
   me: string;
   now: number;
   onSelect(id: string): void;
@@ -112,6 +117,7 @@ function QueueRow({
       <span className="queue-main">
         <strong>{t(`O-TYPE-${item.type}`)}</strong>
         {item.isTest && <span className="badge-test">{t('O-UI-TEST')}</span>}
+        {emergency && <span className="row-emergency small">{t('O-UI-ROW-EMERGENCY')}</span>}
         <span className="muted small">{item.person?.displayName ?? t('O-UI-PERSON-UNKNOWN')}</span>
         {delayed && <span className="row-delayed small">{delayed}</span>}
       </span>

@@ -26,6 +26,8 @@ export interface IncomingSos {
   eventId: string | null;
   /** T-108: rehberde eşleşen arayanın rolü; eşleşmediyse (ya da eski sunucuda) null. */
   callerRole: CallerRole | null;
+  /** Numara birden çok kişide kayıtlı: kaç kişi (arayan bilinmiyor, operatör sorup seçer). */
+  candidates?: number;
 }
 const CALLER_ROLES: readonly CallerRole[] = ['ELDER', 'CONTACT', 'NEIGHBOR', 'KEY_HOLDER'];
 
@@ -200,11 +202,13 @@ class Phone implements Softphone {
         if (inboundId) {
           this.ringing = call;
           const role = call.customParameters?.get('callerRole');
+          const candidates = Number(call.customParameters?.get('candidates'));
           this.set({
             incoming: {
               inboundId,
               eventId: call.customParameters?.get('eventId') || null,
               callerRole: CALLER_ROLES.find((r) => r === role) ?? null,
+              ...(candidates > 1 ? { candidates } : {}),
             },
           });
           return;

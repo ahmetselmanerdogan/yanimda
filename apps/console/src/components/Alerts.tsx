@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import type { OperatorCard, SupervisorAlertView, SupervisorDashboard } from '../lib/api';
 import { has, t } from '../lib/i18n';
@@ -13,12 +13,49 @@ export function alertText(a: Pick<SupervisorAlertView, 'code' | 'eventType'>): s
   return t(a.code, has(type) ? { type: t(type) } : {});
 }
 
+type Tone = 'danger' | 'warn';
+/** Uyarının rengi: kırmızı şimdi müdahale ister, sarı bugün bakılır. Sunucunun her kodu burada olmalı (alert-codes.test). */
+export const ALERT_TONE: Record<string, Tone> = {
+  'O-112-DEADLINE': 'danger',
+  'O-ALARM-DLQ': 'danger',
+  'O-ALARM-NO-EVENT': 'danger',
+  'O-CLOSE-NO-112': 'danger',
+  'O-CLOSE-UNREACHABLE-NO-112': 'danger',
+  'O-CPAAS-DOWN': 'danger',
+  'O-DISPATCH-ESCALATE': 'danger',
+  'O-DISPATCH-NO-ARRIVAL': 'danger',
+  'O-DISPATCH-REMIND': 'danger',
+  'O-EMERGENCY-NO-112': 'danger',
+  'O-FIRST-CALL-LATE': 'danger',
+  'O-INBOUND-AMBIGUOUS-LOST': 'danger',
+  'O-INBOUND-WAITING': 'danger',
+  'O-LOCK-LOST': 'danger',
+  'O-NO-OPERATOR': 'danger',
+  'O-P1-UNCLAIMED': 'danger',
+  'O-QUEUE-UNCLAIMED': 'danger',
+  'O-ASSIGN-MISSED': 'warn',
+  'O-CLOSE-UNVERIFIED': 'warn',
+  'O-DISPATCH-OPEN': 'warn',
+  'O-ENROLL-LIMIT': 'warn',
+  'O-OEM-LATENCY': 'warn',
+  'O-OPERATOR-OVERLOAD': 'warn',
+  'O-VITAL-UNCLAIMED': 'warn',
+  'O-WELLNESS-MISSED': 'warn',
+};
+export const alertTone = (code: string): Tone => ALERT_TONE[code] ?? 'danger';
+
 /** Açık uyarılar: düzelen (resolvedAt) kalkar, süregelen sorun en üstte kalır. */
 export const openAlerts = (xs: SupervisorAlertView[]): SupervisorAlertView[] =>
   xs.filter((x) => !x.resolvedAt).sort((a, b) => Number(!!b.persistent) - Number(!!a.persistent));
 
-/** Uyarının açılabilir olayı (ortak uyarısı `partner:<kod>` olay değildir). */
+/** Uyarının açılabilir olayı (`partner:<kod>`, `signal:<anahtar>`, `inbound:<id>` olay değildir). */
 const eventOf = (a: SupervisorAlertView) => (a.eventId && !a.eventId.includes(':') ? a.eventId : null);
+
+/** Olayı açılamamış alarmın kişisi: amir olayı elle açar, numaralar ve arama düğmesi o olayın kartındadır. */
+export function alarmPerson(a: SupervisorAlertView): { personId: string; type: 'SOS' | 'FALL' } | null {
+  if (eventOf(a) || !a.protectedPersonId) return null;
+  return { personId: a.protectedPersonId, type: a.eventType === 'FALL' ? 'FALL' : 'SOS' };
+}
 
 /** T-108 (operasyon-3, sistem-5) amir uyarıları: panonun en üstünde; olayı aç, üstlen, operatöre ata. */
 export function AlertList({
@@ -29,6 +66,9 @@ export function AlertList({
   onOpen,
   onClaim,
   onAssign,
+  personName,
+  onManual,
+  onMissed,
 }: {
   alerts: SupervisorAlertView[];
   operators: OperatorCard[];
@@ -37,6 +77,12 @@ export function AlertList({
   onOpen(eventId: string): void;
   onClaim(eventId: string): void;
   onAssign(eventId: string, operatorId: string): void;
+  /** Kişinin adı; amire kapalıysa (403) hata verir. */
+  personName(personId: string): Promise<string | null>;
+  /** Olayı olmayan alarm: olayı elle aç. */
+  onManual(a: SupervisorAlertView, personId: string, type: 'SOS' | 'FALL'): void;
+  /** Cevapsız aramalar listesine git. */
+  onMissed(): void;
 }) {
   const items = openAlerts(alerts);
   const free = operators.filter((o) => o.online && o.status === 'AVAILABLE');
@@ -56,8 +102,9 @@ export function AlertList({
         <ul className="alert-list">
           {items.map((a) => {
             const eventId = eventOf(a);
+            const person = alarmPerson(a);
             return (
-              <li key={a.id} className={`alert-item a-${a.code}${a.persistent ? ' persistent' : ''}`}>
+              <li key={a.id} className={`alert-item ${a.persistent ? 'danger' : alertTone(a.code)}`} data-code={a.code}>
                 <time className="muted small">{hhmm(a.at)}</time>
                 <span>{alertText(a)}</span>
                 {eventId && (
@@ -70,6 +117,24 @@ export function AlertList({
                     </button>
                     <AssignPicker operators={free} busy={busy} onAssign={(op) => onAssign(eventId, op)} />
                   </>
+                )}
+                {person && (
+                  <>
+                    <PersonName id={person.personId} load={personName} />
+                    <button
+                      type="button"
+                      className="danger"
+                      disabled={busy}
+                      onClick={() => onManual(a, person.personId, person.type)}
+                    >
+                      {t('O-UI-ALERT-MANUAL')}
+                    </button>
+                  </>
+                )}
+                {a.code === 'O-INBOUND-AMBIGUOUS-LOST' && (
+                  <button type="button" onClick={onMissed}>
+                    {t('O-UI-MISSED-TITLE')}
+                  </button>
                 )}
                 {a.persistent ? (
                   <span className="muted small">{t('O-UI-ALERT-PERSISTENT')}</span>
@@ -84,6 +149,26 @@ export function AlertList({
         </ul>
       )}
     </section>
+  );
+}
+
+/** Ad ayrı uçtan gelir ve yalnız ekranda durur. Gelmezse kişi yine açılabilir: ne yapılacağı yazılır. */
+function PersonName({ id, load }: { id: string; load(id: string): Promise<string | null> }) {
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void load(id).then(
+      (n) => live && setName(n),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [id]); // `load` her çizimde yenilenir; ad yalnız kişi değişince sorulur
+  return name ? (
+    <strong>{t('O-UI-ALERT-PERSON', { name })}</strong>
+  ) : (
+    <span className="muted small">{t('O-UI-ALERT-PERSON-HIDDEN')}</span>
   );
 }
 
