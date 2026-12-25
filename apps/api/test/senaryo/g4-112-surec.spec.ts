@@ -145,10 +145,13 @@ describe('S-B-063 yetki', () => {
     expect((await w.s.dispatch.update(id, admin, { status: 'ON_SCENE' })).status).toBe('ON_SCENE');
   });
 
-  // Ürün hatası: sözleşme "SUPERVISOR/ADMIN her süreci" der; uç yalnız OPERATOR ve SUPERVISOR rolüne açık.
-  it.fails('S-B-063: yalnız ADMIN rolü olan yönetici HTTP ucundan da günceller', async () => {
+  it('S-B-063: yalnız ADMIN rolü olan yönetici HTTP ucundan da görür ve günceller; olayın kendisi kapalı kalır', async () => {
     const id = await dispatched();
-    expect((await w.close112(id, { caseRef: 'A-1' }, as('adm-1', 'ADMIN'))).status).toBe(200);
+    const admin = as('adm-1', 'ADMIN');
+    expect((await w.close112(id, { caseRef: 'A-1' }, admin)).status).toBe(200);
+    expect((await w.api('GET', `/events/${id}/dispatch`, undefined, admin)).body).toMatchObject({ caseRef: 'A-1' });
+    expect((await w.api('GET', '/events/dispatches?open=1', undefined, admin)).status).toBe(200);
+    expect((await w.api('GET', `/events/${id}`, undefined, admin)).status).toBe(403);
   });
 
   it.each([as(OP), as('op-2'), as(SUP, 'SUPERVISOR')])(
