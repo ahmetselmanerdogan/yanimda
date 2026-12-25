@@ -164,7 +164,7 @@ function LiveApp() {
     );
   return (
     <Console
-      operator={{ sub: p.sub, name }}
+      operator={{ sub: p.sub, name, ...(typeof p.sid === 'string' ? { session: p.sid } : {}) }}
       backend={backend}
       onLogout={logout}
       {...(supervisor ? { onSupervisor: () => go('board') } : {})}

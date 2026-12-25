@@ -83,15 +83,62 @@ function play(tones: number[], volume: number): boolean {
   }
 }
 
-// ---- vardiya başı hoparlör testi: oturum boyunca bir kez (sekme deposu; çıkışta silinir) ----
+// ---- vardiya başı hoparlör testi: oturum boyunca bir kez ----
+/**
+ * Onay, kimlik sunucusunun oturum kimliğiyle (`sid`) saklanır ve aynı tarayıcının sekmeleri arasında paylaşılır: ikinci
+ * sekme operatörü yeniden teste sokup hesabını molaya düşürmesin. Yeni giriş yeni oturumdur, test yeniden istenir.
+ * Oturum kimliği yoksa yalnız bu sekmede geçerlidir. Çıkışta silinir.
+ */
 const CHECK_KEY = 'yanimda.sound-check';
-const store = (): Storage | undefined => {
+export interface SoundOwner {
+  sub: string;
+  session?: string;
+}
+const store = (kind: 'localStorage' | 'sessionStorage'): Storage | undefined => {
   try {
-    return window.sessionStorage;
+    return window[kind];
   } catch {
     return undefined; // depolama kapalı: test her açılışta sorulur
   }
 };
-export const soundConfirmed = (sub: string): boolean => store()?.getItem(CHECK_KEY) === sub;
-export const confirmSound = (sub: string): void => store()?.setItem(CHECK_KEY, sub);
-export const clearSoundCheck = (): void => store()?.removeItem(CHECK_KEY);
+const place = (o: SoundOwner) => store(o.session ? 'localStorage' : 'sessionStorage');
+const valueOf = (o: SoundOwner) => (o.session ? `${o.sub}:${o.session}` : o.sub);
+export const soundConfirmed = (o: SoundOwner): boolean => place(o)?.getItem(CHECK_KEY) === valueOf(o);
+export const confirmSound = (o: SoundOwner): void => place(o)?.setItem(CHECK_KEY, valueOf(o));
+export const clearSoundCheck = (): void => {
+  store('localStorage')?.removeItem(CHECK_KEY);
+  store('sessionStorage')?.removeItem(CHECK_KEY);
+};
+/** Aynı oturumun başka sekmesinde onaylandı. */
+export function onSoundConfirmed(o: SoundOwner, fn: () => void): () => void {
+  const l = (e: StorageEvent) => {
+    if (e.key === CHECK_KEY && soundConfirmed(o)) fn();
+  };
+  window.addEventListener('storage', l);
+  return () => window.removeEventListener('storage', l);
+}
+
+/** Hoparlör testi yapılmadan Müsait görünen operatör bu süre sonunda molaya alınır. */
+export const SOUND_CHECK_MS = 30_000;
+/**
+ * Testsiz Müsait kalan operatör alarmı duymadan olay alır: molaya alınır. Hemen değil: testi birkaç saniyede bitiren
+ * tek operatör servisi bir an bile operatörsüz bırakmasın. Yalnız ekranda görünen sekme sayar (arkada unutulan sekme
+ * hesabı molaya düşürmesin). Sunucu reddederse (409, son müsait operatör) aynı aralıkla yeniden denenir: başka
+ * operatör gelince mola gerçekleşir.
+ */
+export function guardUnheard(x: { visible(): boolean; takeBreak(): Promise<unknown> }): () => void {
+  let seenMs = 0;
+  let asking = false;
+  const id = setInterval(() => {
+    if (asking || !x.visible()) return;
+    seenMs += 1_000;
+    if (seenMs < SOUND_CHECK_MS) return;
+    seenMs = 0;
+    asking = true;
+    void x
+      .takeBreak()
+      .catch(() => undefined)
+      .finally(() => (asking = false));
+  }, 1_000);
+  return () => clearInterval(id);
+}

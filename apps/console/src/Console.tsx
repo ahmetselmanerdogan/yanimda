@@ -71,6 +71,8 @@ import {
   alertSound,
   confirmSound,
   deadlineSound,
+  guardUnheard,
+  onSoundConfirmed,
   soundConfirmed,
   type SoundState,
   unlockSound,
@@ -80,13 +82,13 @@ import { type Pane, useViewport } from './lib/viewport';
 
 /** Kilit P1/P2'de 90 sn; arka plandaki sekme zamanlayıcıyı dakikada bire indirse de yetişir. */
 const HEARTBEAT_MS = 15_000;
-/** Hoparlör testi yapılmadan Müsait görünen operatör bu süre sonunda molaya alınır (T-108). */
-const SOUND_CHECK_MS = 30_000;
 
 /** T-023 operatör konsolu: düzen 04 "Operatör konsolu" (üst bar, kuyruk, olay kartı, kişi paneli, telefon barı). */
 export interface Operator {
   sub: string;
   name: string;
+  /** Kimlik sunucusunun oturum kimliği (hoparlör testi oturum boyunca bir kez). */
+  session?: string;
 }
 
 export function Console({
@@ -107,6 +109,7 @@ export function Console({
   onAdmin?(): void;
 }) {
   const me = operator.sub;
+  const session = operator.session;
   const operatorName = operator.name;
   const api = backend.api;
 
@@ -116,7 +119,7 @@ export function Console({
   const [mode, setMode] = useState<Mode>('normal');
   const [withPerson, setWithPerson] = useState<boolean | null>(null);
   const [triage, setTriage] = useState(NO_TRIAGE);
-  const [soundOk, setSoundOk] = useState(() => training || soundConfirmed(me));
+  const [soundOk, setSoundOk] = useState(() => training || soundConfirmed({ sub: me, session }));
   const [dialog, setDialog] = useState<'sound' | 'break' | 'search' | 'missed' | 'handover' | null>(() =>
     soundOk ? null : 'sound',
   );
@@ -451,25 +454,27 @@ export function Console({
       window.removeEventListener('keydown', open);
     };
   }, []);
-  // Önceki vardiyadan Müsait kalmış operatör testi yapmazsa alarmı duymadan olay alır: molaya alınır. Hemen değil:
-  // testi birkaç saniyede bitiren tek operatör servisi bir an bile operatörsüz bırakmasın. Son müsait operatörse
-  // sunucu 409 ile Müsait tutar.
+  useEffect(
+    () =>
+      onSoundConfirmed({ sub: me, session }, () => {
+        setSoundOk(true);
+        setDialog((d) => (d === 'sound' ? null : d));
+      }),
+    [me, session],
+  );
+  // Önceki vardiyadan Müsait kalmış operatör testi yapmazsa molaya alınır.
   const unheard = !soundOk && !heldKey && myStatus === 'AVAILABLE';
   useEffect(() => {
     if (!unheard) return;
-    const id = setTimeout(
-      () =>
-        void api
-          .setMyStatus('BREAK', 'TECH')
-          .then((r) => {
-            wantAvailable.current = true;
-            setMyStatus(r.status);
-            setFlash(t('O-UI-SOUND-BREAK'));
-          })
-          .catch(() => undefined),
-      SOUND_CHECK_MS,
-    );
-    return () => clearTimeout(id);
+    return guardUnheard({
+      visible: () => document.visibilityState === 'visible',
+      takeBreak: () =>
+        api.setMyStatus('BREAK', 'TECH').then((r) => {
+          wantAvailable.current = true;
+          setMyStatus(r.status);
+          setFlash(t('O-UI-SOUND-BREAK'));
+        }),
+    });
   }, [unheard, api]);
   const ops = useOpsStatus(api);
   const banners = bannersOf({
@@ -897,7 +902,7 @@ export function Console({
         <SoundCheckDialog
           play={async () => (await unlockSound()) && alertSound('SOS', 1)}
           onConfirm={() => {
-            confirmSound(me);
+            confirmSound({ sub: me, session });
             setSoundOk(true);
             setDialog(null);
             if (wantAvailable.current) void putMyStatus('AVAILABLE');
