@@ -1,5 +1,5 @@
 import type { ChainStep, ChainView, StepAssessment, StepResult, StepTarget, StepTriage } from '@yanimda/contracts';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import type { Db, Tx } from '../../db/client';
@@ -114,6 +114,26 @@ export class ChainRepository {
         triage: s.triage ?? null,
       })
       .where(and(eq(chainStep.runId, runId), eq(chainStep.n, s.n)));
+  }
+
+  /** 112 betiğinin gösterdiği yer. Yer yoksa boş metin: "gösterildi ama yer yoktu", hiç gösterilmediyse NULL. */
+  async saveSpokenPlace(tx: Tx, runId: string, n: number, place: string | null): Promise<void> {
+    await tx
+      .update(chainStep)
+      .set({ spokenPlace: place ?? '' })
+      .where(and(eq(chainStep.runId, runId), eq(chainStep.n, n)));
+  }
+
+  /** Betiğin en son gösterdiği yer (null: yer yoktu); betik hiç açılmadıysa undefined. Kişisel veri: log'a yazılmaz. */
+  async shownPlace(tx: Tx, eventId: string): Promise<string | null | undefined> {
+    const [r] = await tx
+      .select({ place: chainStep.spokenPlace })
+      .from(chainStep)
+      .innerJoin(chainRun, eq(chainRun.id, chainStep.runId))
+      .where(and(eq(chainRun.eventId, eventId), isNotNull(chainStep.spokenPlace)))
+      .orderBy(desc(chainStep.n))
+      .limit(1);
+    return r && (r.place || null);
   }
 
   /** Adım sonucu denetim kaydı (append-only audit.log). Not metni yazılmaz (PII olabilir). operatorId yoksa SYSTEM. */

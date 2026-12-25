@@ -12,3 +12,5 @@ ALTER TABLE chain.chain_step ADD COLUMN triage jsonb;
 ALTER TABLE chain.chain_step ADD COLUMN with_person boolean;
 -- Atlanmış adımı operatör geri açtı: sistem o adımı bir daha kendiliğinden atlamaz.
 ALTER TABLE chain.chain_step ADD COLUMN reopened_at timestamptz;
+-- 112 betiğinin operatöre gösterdiği yer (dispatch.spoken_place bundan yazılır). Kişisel veri: log'a, denetime yazılmaz.
+ALTER TABLE chain.chain_step ADD COLUMN spoken_place text;

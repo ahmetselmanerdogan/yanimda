@@ -269,6 +269,40 @@ describe('112 şablonu', () => {
       expect((await script(id))[0]).toEqual({ key: 'O-112-OPEN-NO-CITY', text: `${OPEN} Olay yerinde değilim.` });
     });
 
+    it('evden uzakta ama konum eskidi (cihaz sustu): yine önce konum, sonra kayıtlı ev adresi; adım atlanmaz', async () => {
+      await add(address);
+      const id = await claimed(PERSON, 'INACTIVITY');
+      const at = (lat: number, accuracyM: number, min: number) =>
+        h.pg.query('UPDATE event.event SET location = $2 WHERE id = $1', [
+          id,
+          JSON.stringify({ lat, lng: 29.0, accuracyM, at: new Date(Date.now() - min * 60_000 - 5_000).toISOString() }),
+        ]);
+      await at(41.03, 10, 14);
+      expect((await chain.get(id)).location).toMatchObject({ state: 'UNKNOWN', ageMin: 14 }); // S5.5: şüphede atlama yok
+      expect((await script(id)).slice(0, 3)).toEqual([
+        { key: 'O-112-OPEN', text: `${OPEN} Konya ilindeki bir kişi için arıyorum, olay yerinde değilim.` },
+        {
+          key: 'O-112-LAST-LOCATION-ACC',
+          text: 'Bilinen son konumu: 41.03000, 29.00000, yaklaşık 10 metre, 14 dakika önce.',
+        },
+        { key: 'O-112-HOME-REGISTERED', text: 'Kayıtlı ev adresi: Çınar Sk. 4 D:2, Selçuklu, Konya.' },
+      ]);
+      await at(42, 10, 14); // ~110 km: kayıtlı il söylenmez
+      expect((await script(id))[0]!.key).toBe('O-112-OPEN-NO-CITY');
+      await at(41.002, 60, 14); // hata payı düşülünce uzak değil: ev adresi önce
+      expect((await script(id)).map((l) => l.key).slice(1, 3)).toEqual(['O-112-ADDRESS', 'O-112-LAST-LOCATION-ACC']);
+      await h.pg.query(
+        "UPDATE profile.protected_person SET hold_mode = 'TRAVEL', hold_until = now() + interval '1 day'",
+      );
+      await at(41.03, 10, 14);
+      expect((await script(id)).map((l) => l.key).slice(0, 4)).toEqual([
+        'O-112-OPEN-NO-CITY',
+        'O-112-HOLD-TRAVEL',
+        'O-112-LAST-LOCATION-ACC',
+        'O-112-HOME-REGISTERED',
+      ]);
+    });
+
     it('konum kaba: ev adresi önce, bilinen son konum da okunur', async () => {
       await add(address);
       const id = await claimed(PERSON, 'INACTIVITY', { location: { lat: 41.05, lng: 29.0, accuracyM: 900 } });
@@ -319,7 +353,14 @@ describe('112 şablonu', () => {
         impaired: false,
         hold: null,
       };
-      const base = { type: 'SOS' as const, confirmedBy: null, location: null, triage: latestTriage([]), year: YEAR };
+      const base = {
+        type: 'SOS' as const,
+        confirmedBy: null,
+        location: null,
+        locationFirst: false,
+        triage: latestTriage([]),
+        year: YEAR,
+      };
       const s = buildDispatchScript({
         ...base,
         person,

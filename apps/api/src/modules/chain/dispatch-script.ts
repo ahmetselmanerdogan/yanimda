@@ -34,6 +34,8 @@ export interface ScriptInput {
   confirmedBy: 'PERSON' | 'CONTACT' | null;
   person: PersonFacts | null;
   location: EventLocationView | null;
+  /** Konum ev adresinden önce okunur (location.ts `locationFirst`). */
+  locationFirst: boolean;
   triage: StepTriage;
   medical: Medical | null;
   doorNote: string | null;
@@ -65,11 +67,12 @@ export function buildDispatchScript(i: ScriptInput): DispatchScript {
 
   const away = loc?.state === 'AWAY';
   const elsewhere =
-    (away && (loc.distanceM ?? 0) > SAME_CITY_M) || (p?.hold?.reason === 'TRAVEL' && loc?.state !== 'HOME');
+    (i.locationFirst && (loc?.distanceM ?? 0) > SAME_CITY_M) || (p?.hold?.reason === 'TRAVEL' && loc?.state !== 'HOME');
   if (p?.city && !elsewhere) add('O-112-OPEN', { city: p.city });
   else add('O-112-OPEN-NO-CITY');
 
-  // 2. yer: evde değilse konum önce, ev adresi ikinci. Şüphede ev adresi önce, bilinen konum da söylenir.
+  // 2. yer: evde değilse konum önce, ev adresi ikinci; konum eskiyse "evinde değil" denmez, "bilinen son konumu" denir.
+  // Kaba konumda ya da şüphede ev adresi önce, bilinen konum da söylenir.
   const address = p?.address ? clean(p.address) : null;
   const last = () => {
     if (!loc) return;
@@ -82,10 +85,11 @@ export function buildDispatchScript(i: ScriptInput): DispatchScript {
     if (address) add('O-112-HOME-REGISTERED', { address });
   } else {
     if (p?.hold && loc?.state !== 'HOME') add(HOLD[p.hold.reason]);
-    if (address) add('O-112-ADDRESS', { address });
+    if (i.locationFirst) last();
+    if (address) add(i.locationFirst ? 'O-112-HOME-REGISTERED' : 'O-112-ADDRESS', { address });
     else if (p?.home && loc?.state !== 'HOME')
       add('O-112-HOME-LOCATION', { coords: coordsText({ lat: p.home.lat, lon: p.home.lng }) });
-    if (!address || loc?.state === 'UNKNOWN') last();
+    if (!i.locationFirst && (!address || loc?.state === 'UNKNOWN')) last();
   }
 
   // 3. kişi

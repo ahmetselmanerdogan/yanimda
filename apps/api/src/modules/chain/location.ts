@@ -43,13 +43,29 @@ export function locationView(
   };
 }
 
+/**
+ * T-105: 112'ye önce konum mu, ev adresi mi okunur. Adım atlatmadan ayrı karar: isabetli ve hata payı düşülünce bile
+ * uzak olan konum eskise de önce okunur (yaşı söylenir). Cihaz sustu diye ekip, kişinin bulunmadığı eve gitmesin.
+ */
+export function locationFirst(loc: EventLocationView | null, awayFromHomeM: number): boolean {
+  if (!loc || loc.state !== 'UNKNOWN') return loc?.state === 'AWAY';
+  const { distanceM: d, accuracyM: acc } = loc;
+  return d !== null && acc !== null && acc <= LOCATION_ACCURACY_M && d - acc > awayFromHomeM;
+}
+
 /** Okunacak koordinat: 5 basamak (≈1 m). */
 export const coordsText = (p: { lat: number; lon: number }) => `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
 
-/** 112'ye söylenen yer (dispatch.spoken_place): kişi evden uzaktaysa konumu, değilse ev adresi, o da yoksa konum. */
-export function spokenPlace(loc: EventLocationView | null, address: string | null): string | null {
-  if (loc?.state === 'AWAY') return coordsText(loc);
-  return address ?? (loc ? coordsText(loc) : null);
+/** 112'ye söylenen yer (dispatch.spoken_place): betiğin ilk okuttuğu yer (dispatch-script.ts ile aynı sıra). */
+export function spokenPlace(
+  loc: EventLocationView | null,
+  first: boolean,
+  person: { address: string | null; home: Point | null } | null,
+): string | null {
+  if (loc && first) return coordsText(loc);
+  if (person?.address) return person.address;
+  if (person?.home && loc?.state !== 'HOME') return coordsText({ lat: person.home.lat, lon: person.home.lng });
+  return loc ? coordsText(loc) : null;
 }
 /** `spokenPlace` koordinat mı (adres değil). */
 export const isCoords = (s: string) => /^-?\d+\.\d{5}, -?\d+\.\d{5}$/.test(s);

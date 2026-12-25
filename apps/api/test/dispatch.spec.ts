@@ -285,6 +285,76 @@ describe('112 süreci', () => {
     expect(JSON.stringify(audit)).not.toMatch(/Çınar|41\.05/);
   });
 
+  describe("T-105: 112'ye söylenen yer betiğin gösterdiğidir", () => {
+    const PP = '01960000-0000-7000-8000-0000000000d4';
+    const HOME = 'Çınar Sk. 4, Konya';
+    const AWAY = '41.05000, 29.00000';
+    const T0 = Date.now();
+    const min = (m: number) => new Date(T0 + m * 60_000);
+    let id: string;
+    beforeEach(async () => {
+      await h.pg.query(
+        `INSERT INTO profile.protected_person (id, display_name, address_line, city, lat, lng)
+         VALUES ($1, 'Ayşe', 'Çınar Sk. 4', 'Konya', 41.0, 29.0)`,
+        [PP],
+      );
+      await bus.deliver<Signal>('signal.received', {
+        payload: sig('SOS', { protectedPersonId: PP }),
+      } as unknown as KafkaEnvelope<Signal>);
+      id = (await events.all())[0]!.id;
+      await chain.claim(id, OP);
+      await chain.escalate112(id, OP, { reason: 'UNREACHABLE' });
+    });
+    const locate = (lat: number) =>
+      h.pg.query('UPDATE event.event SET location = $2 WHERE id = $1', [
+        id,
+        JSON.stringify({ lat, lng: 29, accuracyM: 20, at: min(0).toISOString() }),
+      ]);
+    const script = async (at: Date) => (await chain.dispatchScript(id, OP, 'dispatch112', at)).text;
+    const n112 = async () => (await chain.get(id)).chain!.current!;
+    const reached = async (at: Date) => {
+      await chain.stepResult(id, await n112(), OP, { result: 'REACHED' }, at);
+      await h.worker().drain();
+      return (await dispatch.get(id))!.spokenPlace;
+    };
+
+    it('betik ev adresini okuttu, sonuç yazılmadan konum geldi: kayıtta okunan yer', async () => {
+      expect(await script(min(1))).toContain(HOME);
+      await locate(41.05);
+      expect(await reached(min(2))).toBe(HOME);
+    });
+
+    it('betik 9. dakikada konumu okuttu, sonuç 11. dakikada yazıldı: kayıtta konum', async () => {
+      await locate(41.05);
+      expect(await script(min(9))).toContain(`Son konumu: ${AWAY}`);
+      expect(await reached(min(11))).toBe(AWAY);
+    });
+
+    it('yeniden açılan betik kaydı günceller; "Okundu"dan sonra değişmez; 112 yeniden denenirse son okunan', async () => {
+      await script(min(1));
+      await locate(41.05);
+      await script(min(2));
+      await chain.scriptRead(id, await n112(), OP, min(3));
+      await locate(41.0);
+      await script(min(4));
+      await chain.stepResult(id, await n112(), OP, { result: 'BUSY' }, min(5));
+      expect(await reached(min(6))).toBe(AWAY);
+    });
+
+    it('betik hiç açılmadıysa hesaplanır: eskimiş ama uzak ve isabetli konum ev adresinden önce', async () => {
+      await locate(41.05);
+      expect(await reached(min(14))).toBe(AWAY);
+    });
+
+    it('yer ne olay görünümünde ne denetimde ne outbox’ta', async () => {
+      await script(min(1));
+      expect(JSON.stringify((await chain.get(id, OP)).chain)).not.toContain('Çınar');
+      await reached(min(2));
+      const trace = [await h.rows('SELECT data FROM audit.log'), await h.rows('SELECT envelope FROM event.outbox')];
+      expect(JSON.stringify(trace)).not.toContain('Çınar');
+    });
+  });
+
   it('112 takip araması işaretlenir, sayılır ve denetlenir; geçersiz followUp 400', async () => {
     const id = await dispatched();
     const v = await dispatch.update(id, op, { followUp: true, note: '112: ekip 5 dk uzakta' });

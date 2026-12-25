@@ -54,7 +54,7 @@ import {
   SKIP,
   voiceTargetOf,
 } from './ladder';
-import { locationView, type RawLocation } from './location';
+import { locationFirst, locationView, type RawLocation, spokenPlace } from './location';
 import { DEFAULT_TZ, isTriage, latestTriage, measuredAt, type PersonFacts, personFacts } from './person';
 import { buildSteps, loadProcedures, type ProcedurePack, stepOf } from './procedures';
 import { p1OfflineSkipMinOf, provinceOf } from './rule-extras';
@@ -479,8 +479,11 @@ export class ChainService {
       async (c) => {
         const card = await this.cardOf(c, operatorId, 'dispatch112');
         const person = await personFacts(c.tx, c.ev.protectedPersonId, c.now);
-        const steps = (await this.repo.run(c.ev.id, c.tx))?.steps ?? [];
+        const run = await this.repo.run(c.ev.id, c.tx);
+        const steps = run?.steps ?? [];
         const reached = steps.filter((s) => s.result === 'REACHED' && s.kind !== CALL_112);
+        const location = await this.locationOf(c.tx, c.ev, person, c.now);
+        const first = locationFirst(location, ladderOf(this.rules.current()).awayFromHomeM);
         const script = buildDispatchScript({
           type: c.ev.type,
           confirmedBy: reached.some((s) => isDeviceStep(s))
@@ -489,12 +492,18 @@ export class ChainService {
               ? 'CONTACT'
               : null,
           person,
-          location: await this.locationOf(c.tx, c.ev, person, c.now),
+          location,
+          locationFirst: first,
           triage: latestTriage(steps),
           medical: card?.medical ?? null,
           doorNote: card?.doorAccessNote ?? null,
           year: c.now.getUTCFullYear(),
         });
+        // 112'ye söylenen yer burada saklanır (dispatch.spoken_place bundan yazılır): sonuç dakikalar sonra girilince
+        // yeniden hesaplanan yer, okunandan farklı çıkabilir. "Okundu"dan sonra değişmez.
+        const step = steps.find((s) => s.kind === CALL_112 && !s.result);
+        if (run && step && !step.scriptReadAt)
+          await this.repo.saveSpokenPlace(c.tx, run.id, step.n, spokenPlace(location, first, person));
         await this.repo.audit(c.tx, c.ev.id, operatorId, 'event.script_viewed', { kind });
         return script;
       },

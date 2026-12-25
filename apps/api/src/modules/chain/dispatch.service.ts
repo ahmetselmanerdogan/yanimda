@@ -29,7 +29,8 @@ import { type TimerJob, TIMERS, type Timers } from '../../common/timers/timers';
 import { DB, type Db, type Tx } from '../../db/client';
 import { auditLog, chainRun, chainStep, dispatch, dispatchUpdate, event } from '../../db/schema';
 import { ladderOf, loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
-import { locationView, type RawLocation, spokenPlace } from './location';
+import { ChainRepository } from './chain.repository';
+import { locationFirst, locationView, type RawLocation, spokenPlace } from './location';
 import { measuredAt, personFacts } from './person';
 
 /**
@@ -124,6 +125,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 @Injectable()
 export class DispatchService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Dispatch');
+  private readonly chain: ChainRepository;
   private unsub?: () => void;
 
   constructor(
@@ -132,6 +134,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     @Optional() @Inject(TIMERS) private readonly timers?: Timers,
     @Optional() @Inject(RULES) private readonly rules?: RulesProvider,
   ) {
+    this.chain = new ChainRepository(db);
     this.timers?.on('dispatch-check', (job) => this.check(job));
   }
 
@@ -173,6 +176,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       .where(eq(event.id, eventId));
     if (!ev || ev.isTest) return false; // test olayında gerçek 112 aranmaz: süreç yok
     const opened = await this.db.transaction(async (tx) => {
+      const shown = await this.chain.shownPlace(tx, eventId);
       const ins = await tx
         .insert(dispatch)
         .values({
@@ -181,7 +185,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
           notifiedAt: at,
           notifiedBy: by,
           reason: await this.reasonOf(tx, eventId),
-          spokenPlace: await this.placeOf(tx, ev, at),
+          spokenPlace: shown === undefined ? await this.placeOf(tx, ev, at) : shown,
         })
         .onConflictDoNothing()
         .returning({ id: dispatch.eventId });
@@ -426,23 +430,24 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     return s ? 'EMERGENCY_CONFIRMED' : 'UNREACHABLE';
   }
 
-  /** 112'ye söylenen yer; betikle aynı kural (location.ts). */
+  /** Betik hiç açılmadan 112 arandıysa söylenen yer: betikle aynı kural (location.ts). */
   private async placeOf(
     tx: Tx,
     ev: { protectedPersonId: string; location: unknown; createdAt: Date; sourceSignalIds: string[] },
     at: Date,
   ): Promise<string | null> {
     const person = await personFacts(tx, ev.protectedPersonId, at);
+    const { awayFromHomeM } = ladderOf((this.rules ?? staticRules(loadRulePack())).current());
     const loc = ev.location
       ? locationView(
           ev.location as RawLocation,
           await measuredAt(tx, { ...ev, createdAt: ev.createdAt.toISOString() }),
           person?.home ?? null,
-          ladderOf((this.rules ?? staticRules(loadRulePack())).current()).awayFromHomeM,
+          awayFromHomeM,
           at,
         )
       : null;
-    return spokenPlace(loc, person?.address ?? null);
+    return spokenPlace(loc, locationFirst(loc, awayFromHomeM), person);
   }
 
   private view(row: Row, timeline: (typeof dispatchUpdate.$inferSelect)[], now: Date): DispatchView {

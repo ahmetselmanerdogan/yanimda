@@ -401,8 +401,10 @@ paths:
         notu T-040 şifreli profilden bu istek anında çözülür (`health.medical_viewed`).
         T-105: metin `lines` satırlarıdır, 112'nin sorduğu sırayla: açılış ve il, yer, kişi, ne oldu, bilinç ve
         solunum, sağlık, kapı notu. Bilinmeyen bilginin satırı yoktur ("bilinmiyor" okunmaz). Kişi evde değilse
-        (location.state AWAY) konum önce, "Kayıtlı ev adresi" ikinci; şüphede (UNKNOWN) ev adresi önce, bilinen son
-        konum da okunur. `fields` eski alanlarda "bilinmiyor" ile dolar.
+        (location.state AWAY) konum önce, "Kayıtlı ev adresi" ikinci. İsabetli ve uzak konum 10 dk'yı geçince
+        (UNKNOWN) de önce okunur, ama "evinde değil" yerine "bilinen son konumu" denir. Kaba ya da eve yakın konumda ev
+        adresi önce, bilinen son konum da okunur. `fields` eski alanlarda "bilinmiyor" ile dolar.
+        Gösterilen yer 112 adımında saklanır; 112 süreci açılınca `spokenPlace` budur ("Okundu"dan sonra değişmez).
       operationId: getDispatchScript
       security: [{ operatorToken: [] }]
       parameters:

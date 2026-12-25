@@ -527,6 +527,8 @@ export const chainStep = chainSchema.table(
     triage: jsonb('triage'),
     withPerson: boolean('with_person'),
     reopenedAt: timestamptz('reopened_at'),
+    /** 0042: 112 betiğinin operatöre gösterdiği yer (yalnız 112 adımında; '' = yer yoktu). Kişisel veri. */
+    spokenPlace: text('spoken_place'),
   },
   (t) => [primaryKey({ columns: [t.runId, t.n] })],
 );

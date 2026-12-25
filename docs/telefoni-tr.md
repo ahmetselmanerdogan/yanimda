@@ -75,7 +75,8 @@ Konsolda 112 adımı:
 2. Masa hattı tanımlıysa geri arama numarası gösterilir (`CPAAS_AGENT_NUMBER`, ulusal biçim) — 112 sorarsa okunur.
 3. Operatör 112 betiğini satır satır okur; "Okundu" işaretlenir. Sıra (T-105, O-112-*): kim arıyor ve hangi il, yer,
    kişi ve yaş, ne oldu, bilinç ve solunum, hastalıklar, ilaçlar, alerjiler, kapı notu. Bilinmeyen bilginin satırı
-   yoktur. Kişi evde değilse önce son konumu, sonra kayıtlı ev adresi okunur.
+   yoktur. Kişi evde değilse (konum eskimiş olsa da) önce son konumu, sonra kayıtlı ev adresi okunur. 112 kaydına
+   betikte gösterilen yer yazılır.
 4. "Sabit hattan aradım" (A) adımı arandı olarak işaretler (CPaaS araması açılmaz).
 5. Sonuç **elle** girilir (1 ulaşıldı, 2 cevap yok, 3 meşgul, 4 yanlış numara); 112'nin söyledikleri nota yazılır.
    Ulaşıldı → olay "112 yönlendirildi".

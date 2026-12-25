@@ -1,3 +1,4 @@
+ALTER TABLE chain.chain_step DROP COLUMN IF EXISTS spoken_place;
 ALTER TABLE chain.chain_step DROP COLUMN IF EXISTS reopened_at;
 ALTER TABLE chain.chain_step DROP COLUMN IF EXISTS with_person;
 ALTER TABLE chain.chain_step DROP COLUMN IF EXISTS triage;
