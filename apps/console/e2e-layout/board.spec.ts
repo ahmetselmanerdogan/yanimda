@@ -34,6 +34,7 @@ for (const to of ['Amir panosu', 'Yönetim'])
     await expect(behind).toContainText('Elinizde 1 olay');
     await expect(page.locator('.layout')).toBeHidden();
     await expect(page.locator('.layout')).toHaveAttribute('inert', '');
+    if (to === 'Amir panosu') await expect(page.locator('.conn:visible')).toHaveText('Canlı');
     const before = calls.filter((c) => c === BEAT).length;
     await expect.poll(() => calls.filter((c) => c === BEAT).length, { timeout: 20_000 }).toBeGreaterThan(before);
     // Arkadaki konsolun kısayolları panoda çalışmaz (Ctrl+3: "Devret").

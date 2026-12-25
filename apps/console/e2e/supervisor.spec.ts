@@ -22,7 +22,8 @@ test('ihlal 5 sn içinde listede; uyarılar en üstte', async ({ page }) => {
   await page.getByRole('button', { name: 'Amir panosu' }).click();
   await expect(page).toHaveURL(/\/supervisor$/);
   await expect(page.getByTestId('tile-waiting')).toBeVisible();
-  await expect(page.locator('.conn')).toHaveText('Canlı');
+  // Konsol arkada gizli ve bağlı kalır (T-113); panonun kendi göstergesi görünendir.
+  await expect(page.locator('.conn:visible')).toHaveText('Canlı');
   // T-082: amir panosu da axe ciddi/kritik ihlalsiz.
   const ax = await new AxeBuilder({ page }).analyze();
   expect(
