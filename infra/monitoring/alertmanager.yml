@@ -43,7 +43,7 @@ inhibit_rules:
 
 receivers:
   # Deadman: POST'u kabul eden dış izleyicinin ping adresi (ör. https://hc-ping.com/<uuid>), secrets/heartbeat_url.
-  # Dış izleyicide süre 5 dk, tolerans 5 dk; kesintide PagerDuty/Telegram'a dış servis bildirir (README "İzleme").
+  # Dış izleyicide süre 1 dk, tolerans 1 dk (T-104); kesintide PagerDuty/Telegram'a dış servis bildirir (README "İzleme").
   - name: heartbeat
     webhook_configs:
       - url_file: /etc/alertmanager/secrets/heartbeat_url
