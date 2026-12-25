@@ -42,7 +42,7 @@ import { type ChainContact, chainContacts, contactForStep, pickKeyHolder } from 
 import { type EventPersonCard, ProfileService } from '../profile/profile.service';
 import { type CallView, TelephonyService } from '../telephony/telephony.service';
 import { ChainRepository, currentStep, type Run, view } from './chain.repository';
-import { buildDispatchScript, type DispatchScript } from './dispatch-script';
+import { buildDispatchScript, type DispatchScript, type ScriptInput } from './dispatch-script';
 import {
   autoSkip,
   call112Deadline,
@@ -106,10 +106,18 @@ const AFTER_112 = new Set<EventState>(['CONFIRMED_EMERGENCY', 'DISPATCH', 'FOLLO
 const ignoreHours = (ev: Pick<EventRecord, 'priority' | 'state'>, step?: Pick<ChainStep, 'reopenedAt'>) =>
   ev.priority === 1 || AFTER_112.has(ev.state) || !!step?.reopenedAt;
 
+/**
+ * E1 sürüm geçişi: `off` iken `withPerson` alanını hiç göndermeyen (eski) konsolun yakın adımındaki "iyi"si teyit
+ * sayılır; `false` gönderen konsolunki yine sayılmaz. Varsayılan açık (güvenli yön: zincir sürer).
+ */
+const requireWithPerson = () => process.env.CHAIN_REQUIRE_WITH_PERSON !== 'off';
+
 const FAMILY_NOTE_MAX = 200;
 const NOTE_MAX = 2000;
 const REASON_MAX = 500;
 const CALL_112 = 'CALL_112';
+/** Olay yükseltilince yerine yeni plan gelen eski adımların gerekçesi. */
+const UPGRADED = 'upgraded';
 
 const text = (v: unknown, max: number, field: string): string | undefined => {
   if (v === undefined || v === null || v === '') return undefined;
@@ -251,8 +259,8 @@ export class ChainService {
         // T-087 (S5.1): "bağlandı, ses yok" yalnız sesli cihaz aramasında (otomatik cevap) anlamlıdır.
         if (b.result === 'SILENT' && !isDeviceStep(step)) throw fail(BadRequestException, 'O-ERR-SILENT-DEVICE-ONLY');
         // T-105 (S-B-053): yakını uzaktan "iyidir" dediyse kişiye ulaşılmış değildir; zincir sürer.
-        const hearsay =
-          b.result === 'REACHED' && b.assessment === 'OK' && CONTACT_TARGETS.has(step.target) && !b.withPerson;
+        const contactOk = b.result === 'REACHED' && b.assessment === 'OK' && CONTACT_TARGETS.has(step.target);
+        const hearsay = contactOk && !b.withPerson && (b.withPerson === false || requireWithPerson());
         Object.assign(step, {
           result: b.result,
           assessment: b.assessment,
@@ -305,7 +313,7 @@ export class ChainService {
           kind: step.kind,
           result: b.result,
           assessment: b.assessment ?? null,
-          ...(hearsay ? { withPerson: false } : {}),
+          ...(hearsay ? { withPerson: false } : contactOk && !b.withPerson ? { withPerson: null } : {}),
         });
         await this.advance(c, run);
         return this.result(c, run);
@@ -346,7 +354,9 @@ export class ChainService {
 
   /**
    * T-105: atlanmış adımı geri aç (ör. saat dışı diye atlanan anahtar sahibi). 112 bekliyorsa önce o tamamlanır; 112
-   * arandıktan sonra (DISPATCH) yakın adımları yine açılabilir: kapıyı açacak kişiyi aramak için.
+   * arandıktan sonra (DISPATCH) yakın adımları yine açılabilir: kapıyı açacak kişiyi aramak için. Aranmakta olan (sonucu
+   * yazılmamış) adım varken açılmaz: geri açılan adım sıraya girer, süren aramanın sonucu yazılamaz olurdu. Yükseltilen
+   * olayın eski planı da açılmaz; yeni planda aynı kişiler vardır.
    */
   async reopen(id: string, n: number, operatorId: string, body: unknown, now?: Date): Promise<EventWithChain> {
     const reason = text((body as { reason?: unknown } | null)?.reason, REASON_MAX, 'reason');
@@ -358,12 +368,13 @@ export class ChainService {
         const run = await this.ensureRun(c);
         const step = run.steps.find((s) => s.n === n);
         if (!step) throw fail(ConflictException, 'O-ERR-STEP-NONE');
-        if (step.result !== 'SKIPPED' && step.result !== 'OFFLINE_SKIPPED')
+        if ((step.result !== 'SKIPPED' && step.result !== 'OFFLINE_SKIPPED') || step.reason === UPGRADED)
           throw fail(ConflictException, 'O-ERR-STEP-NOT-SKIPPED');
         if (c.ev.state === 'CONFIRMED_EMERGENCY') throw fail(ConflictException, 'O-ERR-STEP-112-FIRST');
         const open = c.ev.state === 'OPERATOR_ASSIGNED' || c.ev.state === 'CONTACT_CHAIN';
         if (!open && !(c.ev.state === 'DISPATCH' && step.kind !== CALL_112))
           throw fail(ConflictException, 'O-ERR-STEP-STATE');
+        if (run.steps.some((s) => s.calledAt && !s.result)) throw fail(ConflictException, 'O-ERR-CALL-IN-PROGRESS');
         const was = { result: step.result, code: step.reason?.startsWith('O-') ? step.reason : null };
         Object.assign(step, {
           result: undefined,
@@ -451,12 +462,14 @@ export class ChainService {
     if (b.notified112 !== undefined && typeof b.notified112 !== 'boolean')
       throw fail(BadRequestException, 'A-ERR-FIELD-BOOLEAN', { field: 'notified112' });
     const notified112 = b.notified112 === true;
-    const summary = parseSummary(b.familySummary, outcome);
+    const summary = parseSummary(b.familySummary);
     return this.events.operate(
       id,
       operatorId,
       async (c) => {
         const run = await this.repo.run(c.ev.id, c.tx);
+        if (summary && !summaryFits(summary.code, { outcome, notified112, ev: c.ev, steps: run?.steps ?? [] }))
+          throw fail(BadRequestException, 'O-ERR-SUMMARY-MISMATCH');
         await c.finish(outcome, note, hours, notified112);
         if (summary) await c.tx.update(event).set({ familySummary: summary }).where(eq(event.id, c.ev.id));
         if (run) await this.skipPending(c, run, operatorId, 'closed');
@@ -481,16 +494,11 @@ export class ChainService {
         const person = await personFacts(c.tx, c.ev.protectedPersonId, c.now);
         const run = await this.repo.run(c.ev.id, c.tx);
         const steps = run?.steps ?? [];
-        const reached = steps.filter((s) => s.result === 'REACHED' && s.kind !== CALL_112);
         const location = await this.locationOf(c.tx, c.ev, person, c.now);
         const first = locationFirst(location, ladderOf(this.rules.current()).awayFromHomeM);
         const script = buildDispatchScript({
           type: c.ev.type,
-          confirmedBy: reached.some((s) => isDeviceStep(s))
-            ? 'PERSON'
-            : reached.some((s) => s.assessment === 'EMERGENCY')
-              ? 'CONTACT'
-              : null,
+          confirmedBy: confirmedBy(steps, await this.repo.escalateReason(c.tx, c.ev.id)),
           person,
           location,
           locationFirst: first,
@@ -739,7 +747,7 @@ export class ChainService {
    */
   private async replan(c: OperatorCtx, run: Run): Promise<Run> {
     for (const s of run.steps.filter((x) => !x.result)) {
-      Object.assign(s, { result: 'SKIPPED', reason: 'upgraded', completedAt: c.now.toISOString() });
+      Object.assign(s, { result: 'SKIPPED', reason: UPGRADED, completedAt: c.now.toISOString() });
       await this.repo.updateStep(c.tx, run.id, s);
     }
     const base = run.steps.at(-1)?.n ?? 0;
@@ -807,14 +815,45 @@ export class ChainService {
   }
 }
 
-/** Kapanışta aileye bırakılan özet. "İyi olduğunu söyledi" kişiye ulaşılmadan ya da acil kapanışta yazılamaz. */
-function parseSummary(v: unknown, outcome: string): { code: FamilySummaryCode; note: string | null } | null {
+const said = (s: ChainStep, assessment: StepAssessment) => s.result === 'REACHED' && s.assessment === assessment;
+/** Kişi kendisi "iyiyim" dedi ya da yakını yanındayken "iyi" dedi. */
+const okConfirmed = (s: ChainStep) =>
+  said(s, 'OK') && (isDeviceStep(s) || (CONTACT_TARGETS.has(s.target) && s.withPerson === true));
+
+/** 112 betiğinin "ne oldu" satırı: yalnız gerçekten söylenen (ScriptInput.confirmedBy). */
+function confirmedBy(steps: ChainStep[], escalated: DispatchReason | undefined): ScriptInput['confirmedBy'] {
+  if (steps.some((s) => isDeviceStep(s) && said(s, 'EMERGENCY'))) return 'PERSON';
+  if (escalated === 'CONTACT_REQUESTED' || steps.some((s) => CONTACT_TARGETS.has(s.target) && said(s, 'EMERGENCY')))
+    return 'CONTACT';
+  return steps.some(okConfirmed) ? 'AFTER_OK' : null;
+}
+
+/** Aileye bırakılan özet olayda olanla uyuşuyor mu: olmamış bir şey ("görüştük", "112 yönlendirildi") söylenmez. */
+function summaryFits(
+  code: FamilySummaryCode,
+  x: { outcome: string; notified112: boolean; ev: EventRecord; steps: ChainStep[] },
+): boolean {
+  switch (code) {
+    case 'F-SUM-OK':
+      return x.outcome !== 'UNREACHABLE' && x.outcome !== 'EMERGENCY' && x.steps.some(okConfirmed);
+    case 'F-SUM-112':
+      return (
+        x.ev.transitions.some((s) => s.to === 'DISPATCH') ||
+        (x.notified112 && (x.outcome === 'EMERGENCY' || x.outcome === 'UNREACHABLE'))
+      );
+    case 'F-SUM-FALSE':
+      return x.outcome === 'FALSE_ALARM';
+    case 'F-SUM-UNREACHABLE':
+      return x.outcome === 'UNREACHABLE';
+  }
+}
+
+/** Kapanışta aileye bırakılan özet (biçim; zincirle uyumu `summaryFits`). */
+function parseSummary(v: unknown): { code: FamilySummaryCode; note: string | null } | null {
   if (v === undefined || v === null) return null;
   const b = v as { code?: unknown; note?: unknown };
   const code = FAMILY_SUMMARY_CODES.find((x) => x === b.code);
   if (!code) throw fail(BadRequestException, 'A-ERR-FIELD-INVALID', { field: 'familySummary.code' });
-  if (code === 'F-SUM-OK' && (outcome === 'UNREACHABLE' || outcome === 'EMERGENCY'))
-    throw fail(BadRequestException, 'O-ERR-SUMMARY-MISMATCH');
   return { code, note: text(b.note, FAMILY_NOTE_MAX, 'familySummary.note') ?? null };
 }
 

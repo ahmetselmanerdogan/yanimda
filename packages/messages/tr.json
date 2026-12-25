@@ -644,6 +644,10 @@
     "channel": "console",
     "text": "Yakınıyla görüştük, acil yardım istiyor."
   },
+  "O-112-WHAT-AFTER-OK": {
+    "channel": "console",
+    "text": "Daha önce iyi olduğu bildirildi, şimdi acil yardım gerekiyor."
+  },
   "O-112-CONSCIOUS-YES": {
     "channel": "console",
     "text": "Bilinci açık."

@@ -113,6 +113,12 @@ cosign verify "$API_IMAGE" --certificate-identity-regexp 'https://github.com/ahm
 - **Migration**: tek seferlik `migrate` servisi (`node dist/db/cli.js migrate`, API ile aynı imaj), `api`/`worker`
   ondan sonra açılır (`service_completed_successfully`); api/worker'da `DB_MIGRATE_ON_START=false`. Ayrıntı ve geri
   dönüş: aşağıda "Migration ve geri dönüş".
+- **Sürüm kapısı: API ile konsol birlikte (T-105)** — birleştirme ve yayın engeli. API, yakın / komşu / anahtar sahibi
+  adımındaki "iyi"yi ancak konsol `withPerson: true` gönderirse teyit sayar. Yayından önce üçü de işaretlenir:
+  - [ ] Bu sürümün `CONSOLE_IMAGE`'ı "Kişinin yanında mı?" sorusunu soruyor ve `withPerson` gönderiyor (deneme olayında
+        yakın adımı → yanında → iyi → olay durumu "İyi").
+  - [ ] API ve konsol aynı dağıtımda çıkıyor; açık konsol sekmeleri yenileniyor (eski sekme alanı göndermez).
+  - [ ] API tek başına çıkmak zorundaysa `.env.prod.api`'de `CHAIN_REQUIRE_WITH_PERSON=off`; konsol çıkınca silinir.
 - **Sırlar** (en az yetki): her servis yalnız kendi dosyasını görür. `.env.prod` dağıtım değişkenleridir (alan adı,
   imajlar, CIDR, CA yolu; **sır yok**, hiçbir kaba `env_file` değil). `.env.prod.api` → api/worker/migrate;
   `.env.prod.keycloak` → keycloak (DB, yönetici, SMTP, hizmet hesabı istemci sırları); `.env.prod.synthetic` →

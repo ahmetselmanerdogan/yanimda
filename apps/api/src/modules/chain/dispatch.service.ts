@@ -434,13 +434,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
    * EMERGENCY_CONFIRMED, zincir 112'ye kimseye ulaşılamadan geldiyse UNREACHABLE.
    */
   private async reasonOf(tx: Tx, eventId: string): Promise<DispatchReason> {
-    const [a] = await tx
-      .select({ data: auditLog.data })
-      .from(auditLog)
-      .where(and(eq(auditLog.entityId, eventId), eq(auditLog.action, 'chain.escalate_112')))
-      .orderBy(desc(auditLog.id))
-      .limit(1);
-    const chosen = (a?.data as { reason?: DispatchReason } | undefined)?.reason;
+    const chosen = await this.chain.escalateReason(tx, eventId);
     if (chosen) return chosen;
     const [s] = await tx
       .select({ n: chainStep.n })

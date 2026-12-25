@@ -30,8 +30,11 @@ export interface DispatchScript {
 
 export interface ScriptInput {
   type: EventType;
-  /** Kişinin kendisiyle / yakınıyla görüşüldü ve acil; null: kimseye ulaşılamadı. */
-  confirmedBy: 'PERSON' | 'CONTACT' | null;
+  /**
+   * Acil olduğunu kim söyledi: kişinin kendisi / yakını. AFTER_OK: önce "iyi" teyidi alındı, sonra kötüleşti ("ona
+   * ulaşamadık" da "acil istiyor" da doğru olmaz). null: söyleyen yok, olay türünün satırı okunur.
+   */
+  confirmedBy: 'PERSON' | 'CONTACT' | 'AFTER_OK' | null;
   person: PersonFacts | null;
   location: EventLocationView | null;
   /** Konum ev adresinden önce okunur (location.ts `locationFirst`). */
@@ -101,6 +104,7 @@ export function buildDispatchScript(i: ScriptInput): DispatchScript {
   // 4. ne oldu
   if (i.confirmedBy === 'PERSON') add('O-112-WHAT-CONFIRMED');
   else if (i.confirmedBy === 'CONTACT') add('O-112-WHAT-CONTACT');
+  else if (i.confirmedBy === 'AFTER_OK') add('O-112-WHAT-AFTER-OK');
   else add(WHAT[i.type] ?? 'O-112-WHAT-OTHER');
 
   // 5. bilinç ve solunum

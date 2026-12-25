@@ -1,4 +1,12 @@
-import type { ChainStep, ChainView, StepAssessment, StepResult, StepTarget, StepTriage } from '@yanimda/contracts';
+import type {
+  ChainStep,
+  ChainView,
+  DispatchReason,
+  StepAssessment,
+  StepResult,
+  StepTarget,
+  StepTriage,
+} from '@yanimda/contracts';
 import { and, asc, desc, eq, isNotNull } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -114,6 +122,17 @@ export class ChainRepository {
         triage: s.triage ?? null,
       })
       .where(and(eq(chainStep.runId, runId), eq(chainStep.n, s.n)));
+  }
+
+  /** Operatörün 112 kısayolunda seçtiği son gerekçe kodu; kısayol kullanılmadıysa ya da serbest metinse undefined. */
+  async escalateReason(tx: Tx, eventId: string): Promise<DispatchReason | undefined> {
+    const [a] = await tx
+      .select({ data: auditLog.data })
+      .from(auditLog)
+      .where(and(eq(auditLog.entityId, eventId), eq(auditLog.action, 'chain.escalate_112')))
+      .orderBy(desc(auditLog.id))
+      .limit(1);
+    return (a?.data as { reason?: DispatchReason } | undefined)?.reason;
   }
 
   /** 112 betiğinin gösterdiği yer. Yer yoksa boş metin: "gösterildi ama yer yoktu", hiç gösterilmediyse NULL. */

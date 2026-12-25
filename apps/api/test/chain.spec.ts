@@ -1,5 +1,5 @@
 import type { KafkaEnvelope, Signal } from '@yanimda/contracts';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { bus } from '../src/common/bus';
 import { InMemoryTimers } from '../src/common/timers/memory-timers';
@@ -359,6 +359,38 @@ describe('üstlenme ve zincir', () => {
     expect(r.chain!.steps[3]).toMatchObject({ withPerson: true });
   });
 
+  describe('T-105: withPerson göndermeyen eski konsol (CHAIN_REQUIRE_WITH_PERSON)', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+    const contactOk = async (extra: object, person = 'pp-1') => {
+      const id = await queued('SOS', person);
+      await chain.claim(id, OP);
+      for (const n of [1, 2, 3]) await chain.stepResult(id, n, OP, { result: 'NO_ANSWER' });
+      const r = await chain.stepResult(id, 4, OP, { result: 'REACHED', assessment: 'OK', ...extra });
+      return { id, state: r.event.state, reason: r.chain!.steps[3]!.reason };
+    };
+    const refused = { state: 'CONTACT_CHAIN', reason: 'O-STEP-OK-NOT-WITH' };
+
+    it('varsayılan: alan yoksa teyit sayılmaz', async () => {
+      expect(await contactOk({})).toMatchObject(refused);
+    });
+
+    it('off: alanı göndermeyen konsolun teyidi sayılır ve denetimde ayırt edilir; "yanında değil" yine sayılmaz', async () => {
+      vi.stubEnv('CHAIN_REQUIRE_WITH_PERSON', 'off');
+      const { id, state } = await contactOk({});
+      expect(state).toBe('CONFIRMED_OK');
+      const audit = await h.rows<{ data: object }>(
+        "SELECT data FROM audit.log WHERE action = 'chain.step.result' AND entity_id = $1 ORDER BY id DESC LIMIT 1",
+        [id],
+      );
+      expect(audit[0]!.data).toMatchObject({ n: 4, withPerson: null });
+      // Kişiyle görüşüldüğü bilinmiyor: aileye "iyi olduğunu söyledi" denemez.
+      expect(await status(chain.close(id, OP, { outcome: 'OK', familySummary: { code: 'F-SUM-OK' } }))).toBe(400);
+      expect(await contactOk({ withPerson: false }, 'pp-2')).toMatchObject(refused);
+    });
+  });
+
   it('T-105 (S-B-122): CALLBACK olayında acil teyit → 112 adımı eklenir ve 112 süreci işler', async () => {
     const id = await queued('CALLBACK_REQUEST');
     await chain.claim(id, OP);
@@ -394,6 +426,40 @@ describe('üstlenme ve zincir', () => {
     expect(done.event.state).toBe('DISPATCH'); // 112 süreci değişmez
     expect(done.chain!.current).toBeNull();
     expect(await status(chain.reopen(id, N112, OP, { reason: 'x' }))).toBe(409);
+  });
+
+  it('T-105: aranmakta olan adım varken geri açılmaz (sonucu 409 ile yazılamaz kalmasın); sonucu yazılınca açılır', async () => {
+    const id = await queued();
+    await chain.claim(id, OP);
+    await chain.stepResult(id, 1, OP, { result: 'SKIPPED', reason: 'saat çevrimdışı' });
+    await chain.stepResult(id, 2, OP, { result: 'NO_ANSWER' });
+    await chain.call(id, 3, OP);
+    await expect(chain.reopen(id, 1, OP, { reason: 'saat geri geldi' })).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'O-ERR-CALL-IN-PROGRESS' },
+    });
+    expect((await chain.stepResult(id, 3, OP, { result: 'NO_ANSWER' })).chain!.current).toBe(4);
+    expect((await chain.reopen(id, 1, OP, { reason: 'saat geri geldi' })).chain!.current).toBe(1);
+  });
+
+  it('T-105: yükseltilen olayın eski planı geri açılmaz (yeni planda aynı adımlar var)', async () => {
+    const id = await queued('TEST');
+    await chain.claim(id, OP);
+    await deliver(sig('SOS', { protectedPersonId: 'pp-1' }));
+    const r = await chain.get(id);
+    expect(r.chain!.steps[0]).toMatchObject({ result: 'SKIPPED', reason: 'upgraded' });
+    await chain.claim(id, OP);
+    expect(await status(chain.reopen(id, 1, OP, { reason: 'x' }))).toBe(409);
+  });
+
+  it('T-105: "iyi" teyidiyle atlanmış yakın adımı, sonradan 112 aranınca açılabilir (kapıyı açacak kişi)', async () => {
+    const id = await queued();
+    await chain.claim(id, OP);
+    await chain.stepResult(id, 1, OP, { result: 'REACHED', assessment: 'OK' });
+    const r = await chain.escalate112(id, OP, { reason: 'CONTACT_REQUESTED' });
+    expect(r.chain!.steps[3]).toMatchObject({ kind: 'CALL_CONTACT', reason: 'resolved' });
+    await chain.stepResult(id, r.chain!.current!, OP, { result: 'REACHED' });
+    expect((await chain.reopen(id, 4, OP, { reason: 'anahtar' })).chain!.current).toBe(4);
   });
 
   it('adım sonucu outbox (chain.step.result) ve audit.log; not metni audit’e yazılmaz', async () => {

@@ -594,7 +594,8 @@ paths:
         anahtar sahibi yok (O-SKIP-NO-KEY-HOLDER), P2 ve altında anahtar sahibi saat dışında (O-SKIP-OUT-OF-HOURS;
         P1'de ve 112 sonrasında saate bakılmaz). Sistem 112'yi, komşuyu, anahtar sahibini aramaz; P1'i kapatmaz.
         T-105: CONTACT / KEY_HOLDER / NEIGHBOR adımında OK yalnız withPerson = true ise CONFIRMED_OK yapar; değilse
-        adım reason O-STEP-OK-NOT-WITH ile kapanır ve zincir sürer. triage dört sorunun cevabıdır (112 betiğine girer).
+        adım reason O-STEP-OK-NOT-WITH ile kapanır ve zincir sürer (CHAIN_REQUIRE_WITH_PERSON=off iken alanı hiç
+        göndermeyen eski konsolun OK'u sayılır; false yine sayılmaz). triage dört sorunun cevabıdır (112 betiğine girer).
       operationId: stepResult
       security: [{ operatorToken: [] }]
       parameters: [{ $ref: '#/components/parameters/EventId' }, { $ref: '#/components/parameters/StepN' }]
@@ -622,8 +623,9 @@ paths:
     post:
       summary: Atlanmış adımı geri aç (ör. saat dışı anahtar sahibi). T-105
       description: |
-        Yalnız olayı yürüten operatör; gerekçe zorunlu, denetlenir. Adım SKIPPED / OFFLINE_SKIPPED değilse, 112 adımı
-        bekliyorsa ya da olay teyit edildiyse / kapandıysa 409. 112 arandıktan sonra (DISPATCH) yakın adımları açılabilir;
+        Yalnız olayı yürüten operatör; gerekçe zorunlu, denetlenir. Adım SKIPPED / OFFLINE_SKIPPED değilse (yükseltilen
+        olayın eski planı, reason upgraded, dahil), 112 adımı bekliyorsa ya da olay teyit edildiyse / kapandıysa 409.
+        Aranmış ama sonucu yazılmamış adım varken 409 (O-ERR-CALL-IN-PROGRESS). 112 arandıktan sonra (DISPATCH) yakın adımları açılabilir;
         sonucu 112 sürecini değiştirmez. Geri açılan adım sistemce yeniden atlanmaz.
       operationId: reopenStep
       security: [{ operatorToken: [] }]
@@ -729,8 +731,10 @@ paths:
                     (sonuç UNREACHABLE kalır); false → CLOSED + audit + amire O-CLOSE-UNREACHABLE-NO-112.
                 familySummary:
                   description: |
-                    T-105 aileye bırakılan özet (olay ekranında). F-SUM-OK, UNREACHABLE ya da EMERGENCY sonucuyla 400
-                    (O-ERR-SUMMARY-MISMATCH).
+                    T-105 aileye bırakılan özet (olay ekranında). Olayda olanla uyuşmazsa 400 (O-ERR-SUMMARY-MISMATCH):
+                    F-SUM-OK kişi REACHED + OK ya da yakını withPerson = true ile OK dediyse (EMERGENCY / UNREACHABLE
+                    sonucuyla olmaz); F-SUM-112 olay DISPATCH'ten geçtiyse ya da EMERGENCY / UNREACHABLE sonucuyla
+                    notified112 = true ise; F-SUM-FALSE yalnız FALSE_ALARM, F-SUM-UNREACHABLE yalnız UNREACHABLE sonucuyla.
                   type: [object, 'null']
                   required: [code]
                   properties:

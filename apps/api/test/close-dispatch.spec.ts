@@ -129,16 +129,80 @@ describe('T-105 aileye bırakılan özet', () => {
     (await h.rows<{ s: unknown }>('SELECT family_summary AS s FROM event.event WHERE id = $1', [id]))[0]!.s;
   it('kapanışla yazılır; kod ve not doğrulanır; "iyi" özeti ulaşılamadı sonucuyla reddedilir', async () => {
     const id = await claimed();
+    await chain.stepResult(id, 1, 'op-1', { result: 'REACHED', assessment: 'OK' });
     const close = (familySummary: unknown, outcome = 'OK') => chain.close(id, 'op-1', { outcome, familySummary });
     expect(await status(close({ code: 'F-SUM-X' }))).toBe(400);
     expect(await status(close({ code: 'F-SUM-OK', note: 'x'.repeat(201) }))).toBe(400);
     expect(await status(close({ code: 'F-SUM-OK' }, 'UNREACHABLE'))).toBe(400);
-    expect((await events.get(id)).state).toBe('OPERATOR_ASSIGNED');
+    expect((await events.get(id)).state).toBe('CONFIRMED_OK');
     await close({ code: 'F-SUM-OK', note: 'Akşam yine arayacağız' });
     expect(await summary(id)).toEqual({ code: 'F-SUM-OK', note: 'Akşam yine arayacağız' });
     const b = await claimed('pp-b');
     await chain.close(b, 'op-1', { outcome: 'FALSE_ALARM' });
     expect(await summary(b)).toBeNull();
+  });
+
+  describe('özet zincirle uyuşmalı (aileye olmamış şey söylenmez)', () => {
+    type Prep = (id: string) => Promise<unknown>;
+    const step = (id: string, n: number, body: object) => chain.stepResult(id, n, 'op-1', body);
+    const unreachedUntil = async (id: string, n: number) => {
+      for (let i = 1; i < n; i++) await step(id, i, { result: 'NO_ANSWER' });
+    };
+    const none: Prep = () => Promise.resolve();
+    const contactSays =
+      (withPerson?: boolean): Prep =>
+      async (id) => {
+        await unreachedUntil(id, 4);
+        await step(id, 4, { result: 'REACHED', assessment: 'OK', ...(withPerson ? { withPerson } : {}) });
+      };
+    const personOk: Prep = (id) => step(id, 1, { result: 'REACHED', assessment: 'OK' });
+    const personBad: Prep = (id) => step(id, 1, { result: 'REACHED', assessment: 'EMERGENCY' });
+    const called112: Prep = async (id) => {
+      const r = await chain.escalate112(id, 'op-1', { reason: 'UNREACHABLE' });
+      await step(id, r.chain!.current!, { result: 'REACHED' });
+    };
+    const n112 = { notified112: true };
+
+    it.each<[string, string, string, Prep, object]>([
+      ['F-SUM-OK', 'OK', 'kimseyle görüşülmedi', none, {}],
+      ['F-SUM-OK', 'OK', 'yakını uzaktan "iyidir" dedi', contactSays(), {}],
+      ['F-SUM-OK', 'OK', 'görüşüldü ama değerlendirme girilmedi', (id) => step(id, 1, { result: 'REACHED' }), {}],
+      ['F-SUM-OK', 'EMERGENCY', 'acil', personBad, {}],
+      ['F-SUM-112', 'EMERGENCY', '112 aranmadı', personBad, {}],
+      ['F-SUM-112', 'UNREACHABLE', '112 aranmadı', none, {}],
+      ['F-SUM-112', 'OK', 'sonuç iyi', personOk, n112],
+      ['F-SUM-FALSE', 'OK', 'sonuç iyi', personOk, {}],
+      ['F-SUM-FALSE', 'UNREACHABLE', 'ulaşılamadı', none, {}],
+      ['F-SUM-FALSE', 'EMERGENCY', 'acil', personBad, {}],
+      ['F-SUM-UNREACHABLE', 'OK', 'sonuç iyi', personOk, {}],
+      ['F-SUM-UNREACHABLE', 'FALSE_ALARM', 'yanlış alarm', none, {}],
+      ['F-SUM-UNREACHABLE', 'EMERGENCY', 'acil', personBad, {}],
+    ])('%s + %s (%s) → 400, olay kapanmaz', async (code, outcome, _, prep, extra) => {
+      const id = await claimed();
+      await prep(id);
+      await expect(chain.close(id, 'op-1', { outcome, ...extra, familySummary: { code } })).rejects.toMatchObject({
+        status: 400,
+        response: { code: 'O-ERR-SUMMARY-MISMATCH' },
+      });
+      expect((await events.get(id)).state).not.toBe('CLOSED');
+      expect(await summary(id)).toBeNull();
+    });
+
+    it.each<[string, string, string, Prep, object]>([
+      ['F-SUM-OK', 'OK', 'kişi iyi olduğunu söyledi', personOk, {}],
+      ['F-SUM-OK', 'OK', 'yakını yanında', contactSays(true), {}],
+      ['F-SUM-OK', 'FALSE_ALARM', 'kişi iyi olduğunu söyledi', personOk, {}],
+      ['F-SUM-112', 'EMERGENCY', 'zincirde arandı', called112, {}],
+      ['F-SUM-112', 'EMERGENCY', 'zincir dışında arandı', personBad, n112],
+      ['F-SUM-112', 'UNREACHABLE', 'zincir dışında arandı', none, n112],
+      ['F-SUM-FALSE', 'FALSE_ALARM', 'yanlış alarm', none, {}],
+      ['F-SUM-UNREACHABLE', 'UNREACHABLE', 'ulaşılamadı', none, {}],
+    ])('%s + %s (%s) → yazılır', async (code, outcome, _, prep, extra) => {
+      const id = await claimed();
+      await prep(id);
+      await chain.close(id, 'op-1', { outcome, ...extra, familySummary: { code } });
+      expect(await summary(id)).toMatchObject({ code });
+    });
   });
 });
 
@@ -339,6 +403,58 @@ describe('112 şablonu', () => {
         { key: 'O-112-BREATHING-NO', text: 'Rahat nefes alamıyor.' },
         { key: 'O-112-BLEEDING', text: 'Kanaması ya da şiddetli ağrısı var.' },
       ]);
+    });
+
+    describe('"ne oldu" satırı yalnız söyleneni söyler', () => {
+      const what = async (id: string) =>
+        (await script(id)).filter((l) => l.key.startsWith('O-112-WHAT')).map((l) => l.key);
+      const step = (id: string, n: number, body: object) => chain.stepResult(id, n, 'op-1', body);
+      const toContact = async (id: string) => {
+        for (const n of [1, 2, 3]) await step(id, n, { result: 'NO_ANSWER' });
+      };
+
+      it('kişi "iyiyim" dedi, sonra kızı 112 istedi: yakını istedi denir', async () => {
+        const id = await claimed(PERSON, 'FALL');
+        await step(id, 1, { result: 'REACHED', assessment: 'OK' });
+        await chain.escalate112(id, 'op-1', { reason: 'CONTACT_REQUESTED' });
+        expect(await what(id)).toEqual(['O-112-WHAT-CONTACT']);
+      });
+
+      it.each([
+        ['kişi', async (id: string) => step(id, 1, { result: 'REACHED', assessment: 'OK' })],
+        [
+          'yanındaki yakını',
+          async (id: string) => {
+            await toContact(id);
+            await step(id, 4, { result: 'REACHED', assessment: 'OK', withPerson: true });
+          },
+        ],
+      ])('önce %s "iyi" dedi, sonra kötüleşti: ne "acil istiyor" ne "ulaşamadık"', async (_, ok) => {
+        const id = await claimed(PERSON, 'FALL');
+        await ok(id);
+        await chain.escalate112(id, 'op-1', { reason: 'EMERGENCY_CONFIRMED' });
+        expect((await script(id)).find((l) => l.key.startsWith('O-112-WHAT'))).toEqual({
+          key: 'O-112-WHAT-AFTER-OK',
+          text: 'Daha önce iyi olduğu bildirildi, şimdi acil yardım gerekiyor.',
+        });
+      });
+
+      it('değerlendirme girilmediyse ya da yakını uzaktan "iyidir" dediyse olay türünün satırı', async () => {
+        const id = await claimed(PERSON, 'FALL');
+        await step(id, 1, { result: 'REACHED' });
+        await step(id, 2, { result: 'NO_ANSWER' });
+        await step(id, 3, { result: 'NO_ANSWER' });
+        await step(id, 4, { result: 'REACHED', assessment: 'OK' });
+        await chain.escalate112(id, 'op-1', { reason: 'UNREACHABLE' });
+        expect(await what(id)).toEqual(['O-112-WHAT-FALL']);
+      });
+
+      it('yakını acil dedi: yakınıyla görüşüldü', async () => {
+        const id = await claimed(PERSON);
+        await toContact(id);
+        await step(id, 4, { result: 'REACHED', assessment: 'EMERGENCY' });
+        expect(await what(id)).toEqual(['O-112-WHAT-CONTACT']);
+      });
     });
 
     it('saf: resmi ad, sağlık ve kapı satırları; kişi yoksa kişi ve yer satırı yok', () => {
