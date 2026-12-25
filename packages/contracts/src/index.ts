@@ -485,6 +485,22 @@ export type StepAssessment = 'OK' | 'EMERGENCY';
 export type StepTarget =
   'WATCH' | 'ELDER_PHONE' | 'VOICE_DEVICE' | 'CONTACT' | 'KEY_HOLDER' | 'NEIGHBOR' | 'EMERGENCY' | 'FAMILY';
 
+/** T-105 kişiye ya da yanındakine sorulan dört soru (operatör işaretler). */
+export type TriageAnswer = 'YES' | 'NO' | 'UNKNOWN';
+export interface StepTriage {
+  conscious: TriageAnswer;
+  breathing: TriageAnswer;
+  bleedingOrPain: TriageAnswer;
+  fell: TriageAnswer;
+}
+/** T-105 adımda aranan yakın / komşu / anahtar sahibi. Numara yok; yalnız olayı yürüten operatöre döner. */
+export interface StepParty {
+  name: string | null;
+  relation: string | null;
+  hasKey: boolean;
+  arrivalMin: number | null;
+}
+
 export interface ChainStep {
   n: number;
   /** Kural paketindeki adım türü (CALL_WATCH, CALL_CONTACT, CALL_112 …). */
@@ -507,7 +523,52 @@ export interface ChainStep {
   operatorId?: string;
   completedAt?: string;
   scriptReadAt?: string;
+  /** Yakın / komşu / anahtar sahibi kişinin yanında (aksi halde "iyi" teyit sayılmaz). */
+  withPerson?: boolean;
+  /** Atlanmış adımı operatör geri açtı; sistem bir daha kendiliğinden atlamaz. */
+  reopenedAt?: string;
+  /** Yalnız olayı yürüten operatöre. */
+  triage?: StepTriage;
+  party?: StepParty;
 }
+
+/**
+ * T-105 olay anındaki konum. HOME / AWAY yalnız konum taze (≤ 10 dk) ve isabetliyse (≤ 100 m) söylenir; aksi halde
+ * UNKNOWN: komşu ve anahtar sahibi adımları atlanmaz. Konum hiç yoksa görünümde null.
+ */
+export interface EventLocationView {
+  state: 'HOME' | 'AWAY' | 'UNKNOWN';
+  /** Kayıtlı ev konumuna uzaklık (m); ev konumu yoksa null. */
+  distanceM: number | null;
+  accuracyM: number | null;
+  ageMin: number;
+  lat: number;
+  lon: number;
+}
+/** T-105 operatör kartındaki kişi uyarıları. */
+export interface PersonFlags {
+  noAddress: boolean;
+  noContacts: boolean;
+  /** Kişinin ili merkezin ilinden farklı ve anlaşmalı iller içinde değil: 112 çağrısı başka ile düşer. */
+  outOfProvince: boolean;
+  city: string | null;
+  /** Kişinin ilindeki 112 merkezinin doğrudan numarası (kural paketi dispatchCenters). */
+  directNumber: string | null;
+}
+export interface EventTimelineItem {
+  at: string;
+  from: EventState | null;
+  to: EventState;
+  /** İşlemi yapan: operatör kimliği, yoksa SYSTEM / USER / FAMILY. */
+  actor: string;
+  note: string | null;
+}
+/** 112'nin aranma nedeni. */
+export const DISPATCH_REASONS = ['UNREACHABLE', 'EMERGENCY_CONFIRMED', 'CONTACT_REQUESTED'] as const;
+export type DispatchReason = (typeof DISPATCH_REASONS)[number];
+/** Kapanışta aileye bırakılan özet (katalog kodları). */
+export const FAMILY_SUMMARY_CODES = ['F-SUM-OK', 'F-SUM-112', 'F-SUM-FALSE', 'F-SUM-UNREACHABLE'] as const;
+export type FamilySummaryCode = (typeof FAMILY_SUMMARY_CODES)[number];
 
 export interface ChainView {
   procedureVersion: number;

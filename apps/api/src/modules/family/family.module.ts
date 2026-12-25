@@ -1,4 +1,4 @@
-import { Controller, Get, Inject, Module, Param, Query, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Header, HttpCode, Inject, Module, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 
 import type { Actor } from '../profile/contacts';
 import { ProfileGuard } from '../profile/profile.controller';
@@ -20,6 +20,21 @@ export class FamilyEventsController {
   @Get(':eventId')
   get(@Param('id') id: string, @Param('eventId') eventId: string, @Req() req: { actor?: Actor }) {
     return this.family.event(req.actor!, id, eventId);
+  }
+
+  /** T-105 "Yoldayım": operatörün olay kartındaki zaman çizelgesine düşer. */
+  @Post(':eventId/on-my-way')
+  @HttpCode(204)
+  async onMyWay(@Param('id') id: string, @Param('eventId') eventId: string, @Req() req: { actor?: Actor }) {
+    await this.family.onMyWay(req.actor!, id, eventId);
+  }
+
+  /** T-105 kişinin numarası (yalnız üye; denetlenir). */
+  @Post(':eventId/call-link')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  callLink(@Param('id') id: string, @Param('eventId') eventId: string, @Req() req: { actor?: Actor }) {
+    return this.family.callLink(req.actor!, id, eventId);
   }
 }
 

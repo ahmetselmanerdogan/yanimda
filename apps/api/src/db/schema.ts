@@ -456,6 +456,8 @@ export const event = eventSchema.table('event', {
   cancelledByDeviceId:
     text('cancelled_by_device_id') /** 0037 (T-092, S6.4): P2 değer kombinasyonu aynı öncelikte kuyruğun başına. */,
   headOfQueue: boolean('head_of_queue').notNull().default(false),
+  /** 0042 (T-105): kapanışta aileye bırakılan özet { code, note }. */
+  familySummary: jsonb('family_summary'),
 });
 
 export const transition = eventSchema.table('transition', {
@@ -531,6 +533,12 @@ export const chainStep = chainSchema.table(
     scriptReadAt: timestamptz('script_read_at'),
     /** 0031 (T-087): P1 sesli cihaz adımında otomatik cevap süresi (sn). */
     autoAnswerSec: integer('auto_answer_sec'),
+    /** 0042 (T-105): dört soru, yakının kişinin yanında olması, operatörün geri açtığı adım. */
+    triage: jsonb('triage'),
+    withPerson: boolean('with_person'),
+    reopenedAt: timestamptz('reopened_at'),
+    /** 0042: 112 betiğinin operatöre gösterdiği yer (yalnız 112 adımında; '' = yer yoktu). Kişisel veri. */
+    spokenPlace: text('spoken_place'),
   },
   (t) => [primaryKey({ columns: [t.runId, t.n] })],
 );
@@ -707,6 +715,9 @@ export const dispatch = eventSchema.table('dispatch', {
   checks: integer('checks').notNull().default(0),
   lastCheckAt: timestamptz('last_check_at'),
   updatedAt: timestamptz('updated_at').notNull().defaultNow(),
+  /** 0042 (T-105): aranma nedeni ve 112'ye söylenen yer. */
+  reason: text('reason'),
+  spokenPlace: text('spoken_place'),
 });
 
 export const dispatchUpdate = eventSchema.table('dispatch_update', {

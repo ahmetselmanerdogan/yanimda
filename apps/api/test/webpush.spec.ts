@@ -1,4 +1,5 @@
 import type { SupervisorAlert } from '@yanimda/contracts';
+import { t } from '@yanimda/messages';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { type PushSender, WebPushService } from '../src/modules/webpush/webpush.service';
@@ -75,6 +76,18 @@ describe('web push', () => {
     expect(await tag({ code: 'O-P1-UNCLAIMED', at: at(0) })).toBe(first);
     const quiet = await tag({ code: 'O-ASSIGN-MISSED', at: at(0) });
     expect(await tag({ code: 'O-ASSIGN-MISSED', at: at(20) })).toBe(quiet);
+  });
+
+  it('T-105: "ekip varmadı" uyarıları acil; başlık durumu ve olay türünü söyler', async () => {
+    await push.register('sup-1', ['SUPERVISOR'], { endpoint: 'https://push.example/s1', keys });
+    for (const code of ['O-DISPATCH-REMIND', 'O-DISPATCH-ESCALATE']) {
+      await push.onAlert({ ...alert, code, eventType: 'FALL' });
+      const p = JSON.parse(sent.at(-1)!.payload) as { title: string; body: string; urgent: boolean };
+      expect(p).toMatchObject({ title: '112 süreci: Varış gecikti (Düşme)', urgent: true });
+      expect(p.body).toBe(t(code, 'tr', { type: 'Düşme' }));
+    }
+    await push.onAlert({ ...alert, code: 'O-DISPATCH-OPEN' });
+    expect(JSON.parse(sent.at(-1)!.payload)).toMatchObject({ title: t('O-UI-SUP-TITLE'), urgent: false });
   });
 
   it('410 dönen abonelik silinir; geçersiz endpoint 400; bırakma', async () => {

@@ -460,7 +460,7 @@ describe('olay anında kişi kartı (E-03, E-06)', () => {
       allergies: 'Penisilin',
       doorNote: DOOR,
     });
-    expect(s.text).toContain('Alerjiler: Penisilin');
+    expect(s.text).toContain('Alerjileri: Penisilin.');
   });
 
   it('profil yoksa (simülatör kimliği) kart null, şablon "bilinmiyor"', async () => {

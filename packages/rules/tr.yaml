@@ -1,6 +1,6 @@
 # 03-teknik-mimari.md "Kural paketi" — Türkiye varsayılanları (v1.0)
 country: TR
-version: 10
+version: 11
 # D-06 öğrenme modu (T-070): kişi oluşturulunca 30 gün; günlük iş son 14 güne bakar, en az 7 gün veri ister.
 learning: { days: 30, historyDays: 14, minDays: 7, inactivityPercentile: 95 }
 # D-07 yanlış alarm (T-071): 30 günde 3. yanlış alarmda aileye eşik önerisi + konsolda eşik görüşmesi (CALLBACK P4).
@@ -8,6 +8,13 @@ falseAlarm: { windowDays: 30, reviewAfter: 3 }
 # T-052 resmi hatlar (operatör masadaki sabit hattan arar; CPaaS bu numaraları aramaz). Servisin ana ve yedek numarası
 # hesaba bağlıdır: CPAAS_INBOUND_NUMBER / CPAAS_BACKUP_NUMBER (.env.example).
 numbers: { emergency: '112', social: '183', health: '182' }
+# T-105: 112 il bazlıdır; masa hattından aranan 112, merkezin ilindeki merkeze düşer.
+#  center.city: çağrı merkezinin ili (canlıya çıkmadan doldurulur; boşken "il dışı" uyarısı verilmez)
+#  serviceProvinces: merkezin ili dışında, 112 ile aktarma protokolü olan iller (uyarı verilmez)
+#  dispatchCenters: il → o ildeki 112 merkezinin doğrudan numarası (ör. { Konya: '+90332…' }); operatör kartında görünür
+center: { city: null }
+serviceProvinces: []
+dispatchCenters: {}
 # docs/07 S5.2 / S5.4 (T-087): kuyruğa düşüşten 112 son sınırı (sn). Kişiye ulaşılmadıysa operatör 112'yi arar; sistem
 # 112'yi asla kendisi aramaz ve P1 olayı kendisi kapatmaz (S5.8).
 call112DeadlineSec: { SOS: 180, FALL: 300, INACTIVITY: 1200 }
@@ -21,6 +28,9 @@ call112DeadlineSec: { SOS: 180, FALL: 300, INACTIVITY: 1200 }
 #  yalnız-ses metni (geriye uyum)
 #  maxOpenPerOperator: bir operatörde bundan çok açık P1/P2 → amire O-OPERATOR-OVERLOAD (üstlenme reddedilmez)
 #  awayFromHomeM: kişi evden bu kadar uzaktaysa komşu ve anahtar sahibi adımları atlanır (S5.5)
+#   (T-105: yalnız konum 10 dk'dan yeni ve 100 m'den isabetliyse; yoksa adımlar atlanmaz)
+#  p1OfflineSkipMin (T-105): P1'de sesli cihaz ancak bu kadar dk'dır görülmediyse "çevrimdışı" diye atlanır; daha
+#  yakında görülen cihaz aranır
 #  operatorPrompt (T-089, S7.1): operatörün "Soru gönder" komutu; olay türünün cihaz sorusu yoksa (SOS) bu metin ve süre
 #  deviceFallbackCallSec (T-103): SOS bu sürede sunucu onayı almazsa cihaz merkezi arar (config `emergency.afterSec`)
 ladder:
@@ -29,6 +39,7 @@ ladder:
   unclaimedVoiceContact: { enabled: true, afterSec: 180, phrase: V-NO-OPERATOR }
   maxOpenPerOperator: 2
   awayFromHomeM: 200
+  p1OfflineSkipMin: 45
   operatorPrompt: { windowSec: 60, tts: W-OP-PROMPT }
   deviceFallbackCallSec: 20
 # docs/07 S3.3–S3.7 (T-088) sinyal birleştirme. İki farklı cihaz corroborateSec içinde düşme bildirirse olay
@@ -231,7 +242,8 @@ rules:
     priority: 3
     autoVoiceScreening: *screening
     chain: [CALL_PHONE, CALL_CONTACT:1]
-    operatorScript: O-SCRIPT-COVERAGE
+    # T-105: elder kişiye (saat, telefon), contact yakına ve komşuya okunur; anahtar sahibi ve 112 kendi metnini korur.
+    operatorScript: { elder: O-SCRIPT-COVERAGE, contact: O-SCRIPT-COVERAGE-CONTACT }
   # T-087 (S4.7, S5.4) YERİNDE KONTROL: kapsama YOK iken takılı cihaz birden sustu (2 sa) / tüm cihazlar sessiz (6 sa),
   # yanınızdayız araması cevapsız + 24 sa hareket yok. Telefon → yakınlar → anahtar sahibi ziyareti; cihaz sorusu ve
   # sesli ön eleme yok. 112 adımı yok: ziyaret 30 dk içinde mümkün değilse operatör kararıyla (Ctrl+1, gerekçeli).
@@ -239,7 +251,7 @@ rules:
     priority: 2
     chain: [CALL_PHONE, CALL_CONTACT:1, CALL_CONTACT:2, CALL_KEY_HOLDER]
     stepTimeoutSec: { CALL_PHONE: 20, CALL_CONTACT: 25, CALL_KEY_HOLDER: 25 }
-    operatorScript: O-SCRIPT-WELFARE
+    operatorScript: { elder: O-SCRIPT-COVERAGE, contact: O-SCRIPT-WELFARE-CONTACT }
   # T-092 (S6.4, S5.4) değer olayları — yalnız vitals.enabled açıkken açılır. Öncelik kuraldan gelir (düşük nabız +
   # hareketsizlik P2, kuyruğun başına; diğerleri P3). Cihaz sorusu ve sesli ön eleme yok; merdiven cihaz → telefon →
   # 1. yakın. Ulaşılamaz ve 10 dk hareket yoksa P2 hareketsizlik merdivenine geçer (vitals.unreachableMin).
@@ -258,13 +270,13 @@ rules:
       operatorSampleRate: 0.2
     chain: [CALL_WATCH, CALL_PHONE, CALL_CONTACT:1]
     stepTimeoutSec: { CALL_WATCH: 20, CALL_PHONE: 20, CALL_CONTACT: 25 }
-    operatorScript: O-SCRIPT-VITALS
+    operatorScript: { elder: O-SCRIPT-VITALS, contact: O-SCRIPT-VITALS-CONTACT }
   - type: SPO2_LOW
     priority: 3
     autoVoiceScreening: *vitalScreening
     chain: [CALL_WATCH, CALL_PHONE, CALL_CONTACT:1]
     stepTimeoutSec: { CALL_WATCH: 20, CALL_PHONE: 20, CALL_CONTACT: 25 }
-    operatorScript: O-SCRIPT-VITALS
+    operatorScript: { elder: O-SCRIPT-VITALS, contact: O-SCRIPT-VITALS-CONTACT }
   - type: CALLBACK
     priority: 4
     chain: [CALL_PHONE]

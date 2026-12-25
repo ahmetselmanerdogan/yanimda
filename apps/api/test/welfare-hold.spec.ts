@@ -85,7 +85,10 @@ describe('kural paketi (S4.7, S5.4)', () => {
   it('YERİNDE KONTROL eşikleri ve merdiveni: P2, telefon → yakınlar → anahtar sahibi; 112 adımı yok', () => {
     expect(coverageNoneOf(pack)).toMatchObject({ welfareDroppedH: 2, welfareSilentH: 6, welfareNoMovementH: 24 });
     const r = ruleFor(pack, 'WELFARE_CHECK')!;
-    expect(r).toMatchObject({ priority: 2, operatorScript: 'O-SCRIPT-WELFARE' });
+    expect(r).toMatchObject({
+      priority: 2,
+      operatorScript: { elder: 'O-SCRIPT-COVERAGE', contact: 'O-SCRIPT-WELFARE-CONTACT' },
+    });
     expect(r.chain).toEqual(['CALL_PHONE', 'CALL_CONTACT:1', 'CALL_CONTACT:2', 'CALL_KEY_HOLDER']);
     expect(r.devicePrompt).toBeUndefined();
     expect(r.autoVoiceScreening).toBeUndefined();

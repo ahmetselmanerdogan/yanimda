@@ -1,5 +1,13 @@
-import type { ChainStep, ChainView, StepAssessment, StepResult, StepTarget } from '@yanimda/contracts';
-import { and, asc, eq } from 'drizzle-orm';
+import type {
+  ChainStep,
+  ChainView,
+  DispatchReason,
+  StepAssessment,
+  StepResult,
+  StepTarget,
+  StepTriage,
+} from '@yanimda/contracts';
+import { and, asc, desc, eq, isNotNull } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import type { Db, Tx } from '../../db/client';
@@ -29,6 +37,9 @@ function toStep(r: StepRow): ChainStep {
     operatorId: r.operatorId ?? undefined,
     completedAt: iso(r.completedAt),
     scriptReadAt: iso(r.scriptReadAt),
+    ...(r.withPerson !== null ? { withPerson: r.withPerson } : {}),
+    ...(r.reopenedAt ? { reopenedAt: r.reopenedAt.toISOString() } : {}),
+    ...(r.triage ? { triage: r.triage as StepTriage } : {}),
   };
 }
 
@@ -106,8 +117,48 @@ export class ChainRepository {
         operatorId: s.operatorId ?? null,
         completedAt: s.completedAt ? new Date(s.completedAt) : null,
         scriptReadAt: s.scriptReadAt ? new Date(s.scriptReadAt) : null,
+        withPerson: s.withPerson ?? null,
+        reopenedAt: s.reopenedAt ? new Date(s.reopenedAt) : null,
+        triage: s.triage ?? null,
       })
       .where(and(eq(chainStep.runId, runId), eq(chainStep.n, s.n)));
+  }
+
+  /** Operatörün 112 kısayolunda seçtiği son gerekçe kodu; kısayol kullanılmadıysa ya da serbest metinse undefined. */
+  async escalateReason(tx: Tx, eventId: string): Promise<DispatchReason | undefined> {
+    const [a] = await tx
+      .select({ data: auditLog.data })
+      .from(auditLog)
+      .where(
+        and(
+          eq(auditLog.entityType, 'event'),
+          eq(auditLog.entityId, eventId),
+          eq(auditLog.action, 'chain.escalate_112'),
+        ),
+      )
+      .orderBy(desc(auditLog.id))
+      .limit(1);
+    return (a?.data as { reason?: DispatchReason } | undefined)?.reason;
+  }
+
+  /** 112 betiğinin gösterdiği yer. Yer yoksa boş metin: "gösterildi ama yer yoktu", hiç gösterilmediyse NULL. */
+  async saveSpokenPlace(tx: Tx, runId: string, n: number, place: string | null): Promise<void> {
+    await tx
+      .update(chainStep)
+      .set({ spokenPlace: place ?? '' })
+      .where(and(eq(chainStep.runId, runId), eq(chainStep.n, n)));
+  }
+
+  /** Betiğin en son gösterdiği yer (null: yer yoktu); betik hiç açılmadıysa undefined. Kişisel veri: log'a yazılmaz. */
+  async shownPlace(tx: Tx, eventId: string): Promise<string | null | undefined> {
+    const [r] = await tx
+      .select({ place: chainStep.spokenPlace })
+      .from(chainStep)
+      .innerJoin(chainRun, eq(chainRun.id, chainStep.runId))
+      .where(and(eq(chainRun.eventId, eventId), isNotNull(chainStep.spokenPlace)))
+      .orderBy(desc(chainStep.n))
+      .limit(1);
+    return r && (r.place || null);
   }
 
   /** Adım sonucu denetim kaydı (append-only audit.log). Not metni yazılmaz (PII olabilir). operatorId yoksa SYSTEM. */

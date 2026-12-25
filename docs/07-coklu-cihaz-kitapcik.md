@@ -205,7 +205,7 @@ Aileye 60 dk yerine 90 dk'da gidilmesinin nedeni: normal 60–90 dk'lık şarjda
 
 Karar: SOS'ta kuyruğa düşüşten 180 sn, düşmede 300 sn içinde kişiye ulaşılamadıysa operatör 112'yi aramak zorundadır. Sistem cihazları çaldırır, aileye haber verir ve çevrimdışı adımları atlar; 112'yi kendisi aramaz ve bir P1 olayı kendisi kapatmaz.
 
-**S5.1 — "Ulaşılamadı" tam olarak ne demek?** Her arama denemesi şu sonuçlardan biriyle biter: ulaşıldı, cevap yok (süre doldu), meşgul, ağ hatası veya **çevrimdışı — atlandı**. Bir cihazı aramadan önce son 15 dk içinde görülüp görülmediğine bakılır; ölü cihazı aramak her adımda 15–30 sn kaybettirir. Otomatik cevapla bağlanıp 20 sn sessiz kalan arama "cevap yok" değil, olası acil durum sayılır. Yüzük ve kulaklık aranmaz; yalnız titreşimle soru gösterilebilir.
+**S5.1 — "Ulaşılamadı" tam olarak ne demek?** Her arama denemesi şu sonuçlardan biriyle biter: ulaşıldı, cevap yok (süre doldu), meşgul, ağ hatası veya **çevrimdışı — atlandı**. Bir cihazı aramadan önce son 15 dk içinde görülüp görülmediğine bakılır; ölü cihazı aramak her adımda 15–30 sn kaybettirir. P1'de süzgeç gevşektir (T-105): cihaz ancak 45 dk'dır görülmediyse atlanır (kural paketi `ladder.p1OfflineSkipMin`); uyku kipindeki saat bildirim göndermese de çalabilir. Yanlış atlanan adımı operatör gerekçeyle geri açabilir. Otomatik cevapla bağlanıp 20 sn sessiz kalan arama "cevap yok" değil, olası acil durum sayılır. Yüzük ve kulaklık aranmaz; yalnız titreşimle soru gösterilebilir.
 
 **S5.2 — SOS ve düşmede (P1) merdiven nasıl?** Süreler olayın kuyruğa düştüğü andan.
 
@@ -226,7 +226,7 @@ Kişiye yönelik denemeler en fazla \~75 sn sürer; ardından yakınlar ve anaht
 | **112 son sınırı** | SOS 180 sn, düşme 300 sn | Ekranda geri sayım; kişiye ulaşılmadıysa operatör 112'yi arar |
 | 112 sonrası | — | Ekip yoldayıken yakınlara bir tur daha |
 
-"Aile yolda" demek 112'yi durdurmaz; aile kişiye bizzat ulaştıysa durur. 112'ye anahtar sahibinin varma süresi ve kapı notu okunur; kapıyı kırma kararı 112'nindir. Mevcut kural sürer: 112 aranmadan "ulaşılamadı" kapanış amire uyarı üretir.
+"Aile yolda" demek 112'yi durdurmaz; aile kişiye bizzat ulaştıysa durur. Yakının, komşunun ya da anahtar sahibinin "iyidir" demesi de ancak kişinin yanındaysa teyittir; uzaktan söylenirse zincir sürer (T-105). "İyi" teyidinden sonra durum kötüleşirse operatör yine doğrudan 112'ye geçebilir (gerekçe zorunlu). 112'ye anahtar sahibinin varma süresi ve kapı notu okunur; kapıyı kırma kararı 112'nindir. Mevcut kural sürer: 112 aranmadan "ulaşılamadı" kapanış amire uyarı üretir.
 
 **S5.3 — Operatör olayı hiç üstlenmezse?** 90 sn'de amir çağrılır. 180 sn'de hâlâ üstlenilmemişse (öneri, kararı sizde) sistem 1. yakını sesli mesajla arar: "Acil durum; lütfen 112'yi arayın." Üstlenilmemiş bir P1 hizmet hatasıdır ve sessizlik bu mesajdan kötüdür. _Uygulama (T-104):_ ilk sahip kararı kapalıydı, kurul açtı (`ladder.unclaimedVoiceContact.enabled: true`). Amir uyarısı üstlenilene kadar 60 sn'de bir yinelenir, nöbetçi telefonu aranır; 180 sn'de aileye `F-NO-OPERATOR` gider (kişiye bu arada ulaşıldıysa gitmez).
 
@@ -240,9 +240,9 @@ Kişiye yönelik denemeler en fazla \~75 sn sürer; ardından yakınlar ve anaht
 | Anormal değer (P2/P3) | Cihaz → telefon → 1. yakın | Kişiye ulaşılıp belirti anlatırsa. Ulaşılamaz ve 10 dk hareket yoksa P2 hareketsizlik merdivenine geçer |
 | Yanınızdayız araması (P4) | 30 dk ve 2 sa sonra yeniden → aileye F-WELLNESS-MISSED | Hayır; 24 sa hiçbir cihaz hareketi de yoksa YERİNDE KONTROL (P2) |
 
-**S5.5 — Kişi evden uzaktaysa?** Evden 200 m'den uzaktaysa komşu ve anahtar sahibi adımları atlanır; 112'ye canlı GPS konumu ve son konum komutunun sonucu okunur.
+**S5.5 — Kişi evden uzaktaysa?** Evden 200 m'den uzaktaysa komşu ve anahtar sahibi adımları atlanır; 112'ye canlı GPS konumu ve son konum komutunun sonucu okunur. "Evden uzakta" demek için konum en çok 10 dk'lık ve en çok 100 m isabetli olmalı, uzaklık isabet payı düşüldükten sonra da 200 m'yi geçmelidir (T-105). Değilse durum "bilinmiyor"dur: adımlar atlanmaz. 112'ye okunan yerin sırası ayrı karardır: evden uzaktaysa önce konum, sonra "Kayıtlı ev adresi" okunur; konum isabetli ve uzak ama 10 dk'dan eskiyse de sıra aynıdır, yalnız "bilinen son konumu" denir ve kaç dakika önce olduğu söylenir (cihaz sustu diye ekip boş eve gitmesin). Konum kabaysa ya da eve yakınsa önce ev adresi, ardından bilinen son konum okunur. Adres konumdan tahmin edilmez. 112 kaydına, betiğin operatöre gösterdiği yer yazılır.
 
-**S5.6 — Anahtar sahibi nasıl tanımlanır?** Ayrı bir rol değil, yakın kaydına eklenen özelliktir: anahtarı var mı, eve varma süresi (dk), ulaşılabilir saatleri. Çünkü kızı genellikle hem 1. yakın hem anahtar sahibidir. Anahtar sahiplerinin KVKK rızasını kimin alacağı sizin kararınızdır.
+**S5.6 — Anahtar sahibi nasıl tanımlanır?** Ayrı bir rol değil, yakın kaydına eklenen özelliktir: anahtarı var mı, eve varma süresi (dk), ulaşılabilir saatleri. Saat süzgeci yalnız P2 ve altındadır; P1'de ve 112 arandıktan sonra saate bakılmaz (T-105). Saat dışı diye atlanan adımın gerekçesi "anahtar sahibi yok"tan ayrı yazılır. Çünkü kızı genellikle hem 1. yakın hem anahtar sahibidir. Anahtar sahiplerinin KVKK rızasını kimin alacağı sizin kararınızdır.
 
 **S5.7 — Apple 112'yi zaten aradıysa?** Operatör 112'yi yeniden aramaz; "Apple 112'yi aradı mı?" sorusuyla başlayıp kişiyi veya yakını doğrular, gerekirse 112'yle teyit eder.
 

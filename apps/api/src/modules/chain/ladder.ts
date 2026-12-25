@@ -18,6 +18,7 @@ export const SKIP = {
   away: 'O-SKIP-AWAY',
   impaired: 'O-SKIP-IMPAIRED',
   noKeyHolder: 'O-SKIP-NO-KEY-HOLDER',
+  outOfHours: 'O-SKIP-OUT-OF-HOURS',
   noSecondVoice: 'O-SKIP-NO-VOICE-2',
 } as const;
 
@@ -54,10 +55,25 @@ export interface LadderContext {
   devices: DeviceSummary[];
   /** S5.9: işitme/konuşma güçlüğü — otomatik cevap ulaşılamadı sayılır, yakınlara daha erken geçilir. */
   impaired: boolean;
-  /** S5.5: kişi evden awayFromHomeM'den uzakta (konum ve ev konumu biliniyorsa). */
+  /** S5.5: kişi evden awayFromHomeM'den uzakta (yalnız taze ve isabetli konumla: location.ts, state = AWAY). */
   awayFromHome: boolean;
-  /** S5.6: şu an ulaşılabilir anahtar sahibi kayıtlı mı. */
-  hasKeyHolder: boolean;
+  /** S5.6: aranabilir anahtar sahibi var mı; kayıtlı ama ulaşılabilir saat dışında mı; hiç yok mu. */
+  keyHolder: 'AVAILABLE' | 'OUT_OF_HOURS' | 'NONE';
+  /**
+   * T-105: P1'de sesli cihaz ancak bu kadar dk'dır görülmediyse çevrimdışı sayılır (daha yakında görülen aranır);
+   * P1 değilse null: kapsamanın çevrimiçi kuralı.
+   */
+  p1OfflineSkipMin?: number | null;
+}
+
+/** Cihaz aranmaya değer mi: çevrimiçi ya da P1'de son p1OfflineSkipMin dk içinde görülmüş. */
+export function reachableDevice(
+  d: Pick<DeviceSummary, 'online' | 'lastSeenAt'>,
+  ctx: Pick<LadderContext, 'now' | 'p1OfflineSkipMin'>,
+): boolean {
+  if (d.online) return true;
+  if (!ctx.p1OfflineSkipMin || !d.lastSeenAt) return false;
+  return ctx.now.getTime() - Date.parse(d.lastSeenAt) <= ctx.p1OfflineSkipMin * 60_000;
 }
 
 export interface AutoSkip {
@@ -83,17 +99,19 @@ const devicesFor = (target: StepTarget, devices: DeviceSummary[]) =>
 
 /**
  * Sıradaki adım sistemce atlanmalı mı:
- *  - komşu / anahtar sahibi: kişi evden uzaktaysa (S5.5); anahtar sahibi kayıtlı ve ulaşılabilir değilse
+ *  - komşu / anahtar sahibi: kişi evden uzaktaysa (S5.5); anahtar sahibi kayıtlı değilse, P2 ve altında saat dışındaysa
  *  - sesli cihaz: işitme/konuşma güçlüğünde ilk cihaz denemesinden sonrakiler (S5.9); hedefin bilinen cihazları var
- *    ama hiçbiri çevrimiçi değilse (kapsamayla aynı kural: A sınıfı 15 dk, B 30 dk, köprülü cihazda köprü de)
- *    "çevrimdışı — atlandı" (S5.1). Hiç cihaz bilinmiyorsa (yalnız rehber numarası) atlanmaz: operatör numarayı arar.
- * Aranmaya başlanmış adım atlanmaz.
+ *    ama hiçbiri çevrimiçi değilse (kapsamayla aynı kural: A sınıfı 15 dk, B 30 dk, köprülü cihazda köprü de; P1'de
+ *    ancak p1OfflineSkipMin'den uzun süredir görülmediyse) "çevrimdışı — atlandı" (S5.1). Hiç cihaz bilinmiyorsa
+ *    (yalnız rehber numarası) atlanmaz: operatör numarayı arar.
+ * Aranmaya başlanmış ya da operatörün geri açtığı adım atlanmaz.
  */
 export function autoSkip(step: ChainStep, done: ChainStep[], ctx: LadderContext): AutoSkip | null {
-  if (step.calledAt || step.result) return null;
+  if (step.calledAt || step.result || step.reopenedAt) return null;
   if ((step.target === 'NEIGHBOR' || step.target === 'KEY_HOLDER') && ctx.awayFromHome)
     return { result: 'SKIPPED', reason: SKIP.away };
-  if (step.target === 'KEY_HOLDER' && !ctx.hasKeyHolder) return { result: 'SKIPPED', reason: SKIP.noKeyHolder };
+  if (step.target === 'KEY_HOLDER' && ctx.keyHolder !== 'AVAILABLE')
+    return { result: 'SKIPPED', reason: ctx.keyHolder === 'NONE' ? SKIP.noKeyHolder : SKIP.outOfHours };
   if (!isDeviceStep(step)) return null;
   if (ctx.impaired && done.some((s) => isDeviceStep(s) && s.result && s.result !== 'OFFLINE_SKIPPED'))
     return { result: 'SKIPPED', reason: SKIP.impaired };
@@ -103,11 +121,13 @@ export function autoSkip(step: ChainStep, done: ChainStep[], ctx: LadderContext)
     // "çevrimdışı — atlandı" (1. adım çevrimiçi olanı aradı).
     const wearables = voiceWearables(ctx.devices);
     if (wearables.length <= i) return { result: 'SKIPPED', reason: SKIP.noSecondVoice };
-    if (wearables.filter((d) => d.online).length <= i) return { result: 'OFFLINE_SKIPPED', reason: SKIP.offline };
+    if (wearables.filter((d) => reachableDevice(d, ctx)).length <= i)
+      return { result: 'OFFLINE_SKIPPED', reason: SKIP.offline };
     return null;
   }
   const own = devicesFor(step.target, ctx.devices);
-  if (own.length && !own.some((d) => d.online)) return { result: 'OFFLINE_SKIPPED', reason: SKIP.offline };
+  if (own.length && !own.some((d) => reachableDevice(d, ctx)))
+    return { result: 'OFFLINE_SKIPPED', reason: SKIP.offline };
   return null;
 }
 
@@ -117,12 +137,21 @@ export function autoSkip(step: ChainStep, done: ChainStep[], ctx: LadderContext)
  * şarjdaki cihaz en sona. Yoksa undefined (rehber sırası: saat, telefon).
  */
 export function bestVoiceTarget(ctx: LadderContext, preferDeviceId?: string | null): VoiceTarget | undefined {
-  const online = ctx.devices.filter((d) => d.online && voiceTargetOf(d));
-  const preferred = online.find((d) => d.id === preferDeviceId);
-  if (preferred) return voiceTargetOf(preferred)!;
-  online.sort((a, b) => Number(a.charging) - Number(b.charging) || a.voiceOrder! - b.voiceOrder!);
-  return online[0] ? voiceTargetOf(online[0])! : undefined;
+  const d = bestVoiceDevice(ctx, preferDeviceId);
+  return d ? voiceTargetOf(d)! : undefined;
 }
+
+/** Aranabilir sesli cihazların en iyisi: çevrimiçi olan önce (P1'de yakında görülmüş cihaz yedek). */
+function bestVoiceDevice(ctx: DeviceContext, preferDeviceId?: string | null): DeviceSummary | undefined {
+  const all = ctx.devices.filter((d) => voiceTargetOf(d) && reachableDevice(d, ctx));
+  const preferred = all.find((d) => d.online && d.id === preferDeviceId);
+  if (preferred) return preferred;
+  return all.sort(
+    (a, b) =>
+      Number(b.online) - Number(a.online) || Number(a.charging) - Number(b.charging) || a.voiceOrder! - b.voiceOrder!,
+  )[0];
+}
+type DeviceContext = Pick<LadderContext, 'devices' | 'now' | 'p1OfflineSkipMin'>;
 
 /**
  * S5.2 adımın arayacağı cihaz (kendi numarası varsa ondan aranır; yoksa rehberdeki rol numarası):
@@ -133,25 +162,23 @@ export function bestVoiceTarget(ctx: LadderContext, preferDeviceId?: string | nu
  */
 export function deviceForStep(
   step: Pick<ChainStep, 'target' | 'contactIndex'>,
-  ctx: Pick<LadderContext, 'devices'>,
+  ctx: DeviceContext,
   preferDeviceId?: string | null,
 ): DeviceSummary | undefined {
   if (step.target === 'WATCH') {
-    const online = voiceWearables(ctx.devices).filter((d) => d.online);
+    // Çevrimiçi olanlar önce; P1'de son p1OfflineSkipMin dk içinde görülen cihaz onların arkasında yine denenir.
+    const all = voiceWearables(ctx.devices).filter((d) => reachableDevice(d, ctx));
+    const usable = [...all.filter((d) => d.online), ...all.filter((d) => !d.online)];
     const i = wearableIndex(step);
-    const preferred = online.find((d) => d.id === preferDeviceId);
-    const order = preferred ? [preferred, ...online.filter((d) => d !== preferred)] : online;
+    const preferred = usable.find((d) => d.online && d.id === preferDeviceId);
+    const order = preferred ? [preferred, ...usable.filter((d) => d !== preferred)] : usable;
     return order[i];
   }
   if (step.target === 'ELDER_PHONE') {
     const phones = ctx.devices.filter((d) => voiceTargetOf(d) === 'ELDER_PHONE');
     return phones.find((d) => d.online) ?? phones[0];
   }
-  if (step.target !== 'VOICE_DEVICE') return undefined;
-  const online = ctx.devices.filter((d) => d.online && voiceTargetOf(d));
-  const preferred = online.find((d) => d.id === preferDeviceId);
-  if (preferred) return preferred;
-  return [...online].sort((a, b) => Number(a.charging) - Number(b.charging) || a.voiceOrder! - b.voiceOrder!)[0];
+  return step.target === 'VOICE_DEVICE' ? bestVoiceDevice(ctx, preferDeviceId) : undefined;
 }
 
 /**

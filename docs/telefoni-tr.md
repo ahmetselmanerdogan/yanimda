@@ -73,13 +73,21 @@ Konsolda 112 adımı:
 
 1. Uyarı: "112'yi masadaki sabit hattan arayın; yazılım telefonu veya cep telefonu kullanmayın."
 2. Masa hattı tanımlıysa geri arama numarası gösterilir (`CPAAS_AGENT_NUMBER`, ulusal biçim) — 112 sorarsa okunur.
-3. Operatör 112 betiğini (O-SCRIPT-112: olay, kişi, yaş, adres, hastalıklar, ilaçlar, alerjiler, kapı notu) okur;
-   "Okundu" işaretlenir.
+3. Operatör 112 betiğini satır satır okur; "Okundu" işaretlenir. Sıra (T-105, O-112-*): kim arıyor ve hangi il, yer,
+   kişi ve yaş, ne oldu, bilinç ve solunum, hastalıklar, ilaçlar, alerjiler, kapı notu. Bilinmeyen bilginin satırı
+   yoktur. Kişi evde değilse (konum eskimiş olsa da) önce son konumu, sonra kayıtlı ev adresi okunur. 112 kaydına
+   betikte gösterilen yer yazılır.
 4. "Sabit hattan aradım" (A) adımı arandı olarak işaretler (CPaaS araması açılmaz).
 5. Sonuç **elle** girilir (1 ulaşıldı, 2 cevap yok, 3 meşgul, 4 yanlış numara); 112'nin söyledikleri nota yazılır.
    Ulaşıldı → olay "112 yönlendirildi".
 
-Doğrudan 112'ye aktarma (Ctrl+1, gerekçe zorunlu) aynı adıma götürür.
+Doğrudan 112'ye aktarma (Ctrl+1) aynı adıma götürür. Gerekçe isteğe bağlıdır; "kişi iyi" teyidinden sonra kullanılırsa
+zorunludur (T-105).
+
+112 kişinin numarasını sorarsa ya da arama sistemi çalışmıyorsa operatör adımda numarayı gösterebilir (gerekçeli;
+`contact.number_revealed` denetim kaydı, numara yazılmaz; 60 sn sonra gizlenir). Merkezin ili, hizmet verilen iller ve
+112 merkezlerinin doğrudan numaraları kural paketindedir (`packages/rules/tr.yaml`: `center.city`, `serviceProvinces`,
+`dispatchCenters`); **canlıya çıkmadan önce doldurulmalıdır**, boşken il dışı uyarısı çıkmaz.
 
 Masa hattı gereksinimleri (operasyon): her masada sabit hat (analog/IP), arayan numara gösterimi açık; numara 112
 çağrı merkezine kurum numarası olarak bildirilmiş; hat yedeği (ikinci hat ya da GSM yedeği) prosedürde.
