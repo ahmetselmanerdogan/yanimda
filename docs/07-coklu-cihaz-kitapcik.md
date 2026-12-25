@@ -34,7 +34,7 @@ Karar: "birincil cihaz" yoktur. Her cihaz bir kategori, bir sınıf (A/B/C), bir
 
 Bir yetenek ancak şu an geçerliyse sayılır: modelde var, izin verilmiş, cihaz takılı (vücut yetenekleri için), bağlı, şarjda değil ve pil %5'in üzerinde.
 
-**S1.5 — Aynı saat neden iki farklı sınıfta olabilir?** Galaxy Watch bizim uygulamamızla çalışırken alarm sınıfıdır (A); yalnız Samsung Health üzerinden okunursa sadece eğilim verisidir (C). Yetenek cihaz türüne değil, model × entegrasyon yoluna aittir. Galaxy Watch'ta sert düşme algılama varsayılan kapalıdır; aile açtığını onaylayana kadar düşme yeteneği sayılmaz.
+**S1.5 — Aynı saat neden iki farklı sınıfta olabilir?** Galaxy Watch bizim uygulamamızla çalışırken alarm sınıfıdır (A); yalnız Samsung Health üzerinden okunursa sadece eğilim verisidir (C). Yetenek cihaz türüne değil, model × entegrasyon yoluna aittir. Galaxy Watch'ta sert düşme algılama varsayılan kapalıdır; aile açtığını onaylayana kadar düşme yeteneği sayılmaz (`POST /protected-persons/{id}/devices/{deviceId}/fall-confirm`; kapsama o ana kadar en çok TEMEL). Onaysız saatten gelen düşme sinyali yine de olay açar; hiçbir alarm bu yüzden reddedilmez.
 
 **S1.6 — Cihazlar sunucuya nasıl ulaşır?**
 
@@ -49,6 +49,8 @@ Bir yetenek ancak şu an geçerliyse sayılır: modelde var, izin verilmiş, cih
 Köprü ilişkisi (örneğin yüzük → telefon) artık kayıtlı tutulur. Köprülü bir cihaz, köprüsü çevrimiçiyse çevrimiçi sayılır. Bu yüzden telefonun pili ve şarjı artık tüm BLE cihazların korumasını belirler ve kendi uyarıları vardır.
 
 **S1.7 — Kişi başına üst sınır nedir?** En çok 6 etkin cihaz: en çok 3 alarm sınıfı giyilebilir, tam 1 yaşlı telefonu (sesli arama yolu tek ve net kalsın; ev sabit hattı yakın numarası olarak girilir), en çok 2 bulut kaynağı. Üç alarm cihazı gerçek bir senaryodur: gündüz saati, hücresel kolye, gece radyo kolye. Sınır aşılırsa aileye F-DEVICE-LIMIT gösterilir.
+
+Aile koduyla eşleşen yeni telefon ya da saat, sınır doluysa aynı kategorideki eskisinin yerine geçer: telefon her zaman, saat sınır doluysa en uzun süredir görülmeyenle değişir. Tüm aileye F-DEVICE-REPLACED gider; hesap sahibi 24 saat içinde eski cihazı geri alabilir (`POST /protected-persons/{id}/devices/{deviceId}/restore`). Eşlikçi telefon üzerinden kayıt kimsenin yerine geçmez, sınır doluysa reddedilir.
 
 **S1.8 — Sesli arama sırası nasıl belirlenir?** Varsayılan sıra hesaplanır: şu an takılı olan, en son görülen, iki yönlü ses > ev ünitesi hoparlörü > telefon. Aile veya operatör bu sırayı elle değiştirebilir. İşitme veya konuşma güçlüğü olan kişide otomatik cevap "ulaşılamadı" sayılır ve yakınlara daha erken geçilir.
 
@@ -100,7 +102,7 @@ Kulaklıklar yalnız B sınıfıdır (bağlıyken nabız) ve pil ömrü \~6 saat
 - Sinyal başına ret ve denetim: bilinmeyen cihaz, okunamayan olay, model profili dışındaki sinyal (ör. radyo kolyeden konum, C sınıfından düşme).
 - SOS uçtan uca ≤15 sn: 20 SOS (ortak gecikmesi 1–10 sn) %95 zamanında kuyrukta; 10 düşme kolyeden iptalle kapanıyor.
 - Sınıf kapısı: C sınıfı hiçbir olay açmıyor, kapsamayı değiştirmiyor; B sınıfı SOS / düşme açmıyor (`oem-class.spec.ts`).
-- Canlılık: ortak, A sınıfı cihaz için en geç 15 dk'da bir canlılık (HEARTBEAT veya takılı kanıtı) göndermeli; yoksa cihaz kapsamada çevrimdışı sayılır.
+- Canlılık: ortak, A sınıfı cihaz için en geç 10 dk'da bir canlılık (HEARTBEAT veya takılı kanıtı) göndermeli; 15 dk sinyal gelmezse cihaz kapsamada çevrimdışı sayılır.
 
 Gerçek donanım ister ve elle yapılır: 20 senaryolu düşme duyarlılığı, 7 günlük giyme testi, pil ömrü ve takılı algılama doğruluğu, ses / ev ünitesi sesi, %99,9 erişilebilirlik ve 7/24 irtibat, KVKK aktarım dayanağı (bağlantı kaydında `consent` olarak tutulur), güncelleme bildirimi. Bağlantı amir / yönetici tarafından `POST /v1/vendor-links` ile kurulur, `DELETE /v1/devices/{id}` ile kaldırılır.
 
@@ -124,7 +126,7 @@ Karar: "saat koruması / telefon koruması" yerine kişi başına bir **kapsama 
 
 Gece takılı bir kolye veya saat seviyeyi TAM tutar; bugünkü kod bunu ifade edemiyor. TEMEL ile YALNIZ TELEFON ayrı tutulur: takılı bir SOS düğmesi çekmecedeki telefondan çok daha iyidir ve bekleme süreleri farklıdır. Aile uygulaması için eski durum alanı bir sürüm boyunca türetilerek verilir.
 
-**S3.2 — Kapsama ne zaman yeniden hesaplanır?** Her cihaz durumu değişikliğinde ve dakikada bir taramada. A sınıfı cihaz son 15 dk içinde görülmediyse çevrimdışı, B sınıfı 30 dk. Konum yaşı kapsamayı etkilemez (kural paketi v10'dan beri değerlendirilmez; konsol konum yaşını ayrıca gösterir). Kapsama geçmişi tutulur; "uyanık zamanın yüzde kaçı korundu" buradan çıkar.
+**S3.2 — Kapsama ne zaman yeniden hesaplanır?** Her cihaz durumu değişikliğinde ve dakikada bir taramada. A sınıfı cihaz son 15 dk içinde görülmediyse çevrimdışı, B sınıfı 30 dk. Görülme anı sunucunun sinyali aldığı andır: geç gelen eski sinyal cihazı canlı saydırır, cihaz saatinin hatası etkilemez. Cihaz canlılığı 5 dk'da bir üretir, en çok 5 dk bekletir (`coverage.heartbeat`); kural paketi bu toplamın 15 dk'dan en az 5 dk kısa olmasını zorunlu tutar. Sessiz iPhone en geç 9. dakikada, sessiz Android telefon 15. dakikadan sonra uyandırma bildirimi alır. Kapsama satırı ilk cihaz kaydıyla açılır; hiç sinyal göndermeyen cihaz da YOK olarak görünür. Konum yaşı kapsamayı etkilemez (kural paketi v10'dan beri değerlendirilmez; konsol konum yaşını ayrıca gösterir). Kapsama geçmişi tutulur; "uyanık zamanın yüzde kaçı korundu" buradan çıkar.
 
 **S3.3 — Aynı düşmeyi kolye ve saat birlikte bildirirse?** Kişi başına tek açık olay kuralı zaten tekilleştirir; ikinci sinyal olaya kaynak olarak eklenir. Farklı vücut konumundaki iki cihaz 90 sn içinde düşme bildirirse olay **doğrulanmış** sayılır: kişiye soru süresi 60 sn yerine 30 sn olur (daha kısa değil), operatör "2 cihaz" ibaresini görür ve ilk sesli arama doğrulayan cihaza yapılır. Pencere geniş tutuldu çünkü kolye ve saat algoritmaları aynı düşmeyi farklı anlarda bildirir; geniş pencere yalnız yardımı hızlandırır.
 
@@ -356,7 +358,8 @@ Karar: olay motoru yine cihaz ve ülke bilmez. Yenilikler cihaz kataloğu, adapt
 **S8.3 — Hangi API uçları eklenecek?** (OpenAPI'ye işlenir)
 
 - `GET /protected-persons/{id}/devices`, `GET /protected-persons/{id}/coverage`
-- `PATCH /devices/{id}` (vücut konumu, sesli arama sırası, takma ad), `DELETE /devices/{id}` (kayıp/çalıntı: kapsama anında yeniden hesaplanır)
+- `PATCH /devices/{id}` (vücut konumu, sesli arama sırası, takma ad), `DELETE /devices/{id}` (kayıp/çalıntı: kapsama anında yeniden hesaplanır; ailede yalnız hesap sahibi, tüm üyelere F-DEVICE-REMOVED; açık P1/P2 olay varken 409)
+- `PATCH /devices/{id}/location-sharing` (yaşlının kendi telefonundan kararı; aile konumu ancak hem profil ayarı hem yaşlı izin veriyorsa görür. Acil durumda operatör her zaman görür)
 - `POST /devices/{id}/commands` (çaldır, soru, konum, test), `POST /devices/{id}/charging-intent`
 - `GET|PUT /protected-persons/{id}/charging-plan`
 - `GET /device-models`, `POST /vendor-links/{vendor}/oauth/callback`, `POST /webhooks/vendors/{vendor}` (imza doğrulamalı)
@@ -365,7 +368,7 @@ Karar: olay motoru yine cihaz ve ülke bilmez. Yenilikler cihaz kataloğu, adapt
 **S8.4 — Kural paketine (tr.yaml) neler girer?**
 
 ```yaml
-coverage: { onlineMin: { A: 15, B: 30 } }
+coverage: { onlineMin: { A: 15, B: 30 }, heartbeat: { everySec: 300, maxHoldSec: 300 } }
 battery: { planPct: 30, familyPct: 15, criticalPct: 10, deadPct: 5, planHour: "18:00" }
 charging: { defaultWindow: "19:00-21:00", chargeDonePct: 80, chargeDoneMin: 20,
             putOnMin: [15, 30], familyGapMin: 90, familyGapOffPlanMin: 60, maxGapMin: 120, intentMin: 90 }

@@ -14,7 +14,7 @@ Kaynak: `apps/api/src` içinde `process.env.*` ve `env.*` erişimleri; açıklam
 | `DATABASE_URL` (parola içerir) | Postgres/TimescaleDB | `src/db/client.ts` | Zorunlu | 90 gün veya Vault dinamik kimlik (saatlik) | Tüm veriler (sağlık alanları şifreli) |
 | `REDIS_URL` (parola/TLS) | İdempotency, BullMQ, WS yayını | `src/core.module.ts` | Zorunlu | 90 gün | Zamanlayıcı/kuyruk manipülasyonu |
 | `FIELD_ENC_KEYS` | Tıbbi özet, kapı notu, OEM üretici hesap kimliği AES-256-GCM | `src/common/field-cipher.ts` | Zorunlu (yoksa açılmaz) | Yılda bir yeni `kid` (§4.1; yeniden şifreleme işi var) | Sağlık verisi çözülebilir (DB'ye de erişim gerekir) |
-| `DEVICE_TOKEN_SECRETS` (`kid:sır,…`; her sır ≥ 32 kr.) / eski tek `DEVICE_TOKEN_SECRET` | Cihaz token'ı HS256, başlıkta `kid` | `src/modules/device/device-token.ts` | Biri zorunlu (yoksa açılmaz) | Planlı: 12 ay örtüşmeli `kid` rotasyonu (§4.2); sızıntıda anında | Her cihaz adına sahte sinyal/SOS |
+| `DEVICE_TOKEN_SECRETS` (`kid:sır,…`; her sır ≥ 32 kr.) / eski tek `DEVICE_TOKEN_SECRET` | Cihaz token'ı HS256, başlıkta `kid` | `src/modules/device/device-token.ts` | Biri zorunlu (yoksa açılmaz; T-103: `NODE_ENV` yalnız `development` / `test` ise geçici rastgele sır, boş ya da başka değerde de açılmaz) | Planlı: 12 ay örtüşmeli `kid` rotasyonu (§4.2); sızıntıda anında | Her cihaz adına sahte sinyal/SOS |
 | `ADMIN_TOKEN` | Yalnız geliştirme/test betikleri, CI | `src/modules/rules/admin-token.guard.ts` | **Yasak**: doluysa API açılmaz; `x-admin-token` yok sayılır (T-081 G-4) | — (üretimde yok) | MFA'sız yönetici: tüm profiller, kural yükleme |
 | `TWILIO_AUTH_TOKEN` | Twilio REST + webhook imzası | `src/modules/telephony/twilio.ts` | CPaaS açıksa | 180 gün (Twilio ikincil token ile kesintisiz) | Sahte webhook, arama/SMS (maliyet) |
 | `TWILIO_ACCOUNT_SID` | Hesap kimliği | aynı | CPaaS açıksa | — (kimlik) | Tek başına düşük |
@@ -114,6 +114,11 @@ en az 32 karakter; `kid` `[A-Za-z0-9_-]{1,32}`, tekil. Biçim bozuksa API açıl
 
 Token 1 yıl geçerli; istemci bitişe 30 gün kala yeniler (`POST /v1/devices/{id}/token`); yenileme her zaman o anki
 imzalayanla imzalar. Eski anahtar, onunla imzalanmış son token'ın süresi dolana kadar (en çok 12 ay) listede kalır.
+
+T-103: süresi en çok 90 gün önce dolmuş, imzası geçerli ve cihazı kaldırılmamış token yalnız iki işe yarar: alarm
+sinyali (SOS, düşme …) kabul edilir — yaşlının yardım çağrısı süre yüzünden düşmez — ve token yenilenir. Yanıtta
+`X-Device-Token: refresh-required` vardır; alarm dışı sinyal `TOKEN_EXPIRED` ile reddedilir. Listeden çıkarılan
+(sızan) anahtarın token'ı bu istisnaya girmez. Bu payı da korumak için eski anahtar 12 ay + 90 gün tutulabilir.
 
 Planlı rotasyon — ilk geçiş (tek `DEVICE_TOKEN_SECRET` → `k2027a`):
 
