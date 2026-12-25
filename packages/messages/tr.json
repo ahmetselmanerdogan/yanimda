@@ -1369,6 +1369,18 @@
     "channel": "console",
     "text": "Sahipsiz"
   },
+  "O-UI-ROW-EMERGENCY": {
+    "channel": "console",
+    "text": "Acil teyitli"
+  },
+  "O-UI-EMERGENCY-WAITS": {
+    "channel": "console",
+    "text": "ACİL TEYİTLİ: 112 henüz aranmadı"
+  },
+  "O-UI-EMERGENCY-BACK": {
+    "channel": "console",
+    "text": "Acil teyitli olay kuyruğa döndü: {type}. Hemen üstlenin."
+  },
   "O-UI-DELAYED": {
     "channel": "console",
     "text": "{min} dk önce basıldı"
@@ -1750,6 +1762,22 @@
   "O-UI-ALERT-ASSIGN-NONE": {
     "channel": "console",
     "text": "Müsait operatör yok"
+  },
+  "O-UI-ALERT-PERSON": {
+    "channel": "console",
+    "text": "Kişi: {name}"
+  },
+  "O-UI-ALERT-PERSON-HIDDEN": {
+    "channel": "console",
+    "text": "Kişinin adı ve aranacak numaralar olay açılınca görünür."
+  },
+  "O-UI-ALERT-MANUAL": {
+    "channel": "console",
+    "text": "Olay aç ve ara"
+  },
+  "O-UI-ALERT-MANUAL-REASON": {
+    "channel": "console",
+    "text": "Alarm geldi ama olay açılamadı; amir uyarısından açıldı"
   },
   "O-UI-ALERT-CODE": {
     "channel": "console",
@@ -2447,6 +2475,18 @@
     "channel": "console",
     "text": "Arayan: anahtar sahibi"
   },
+  "O-UI-CALLER-AMBIGUOUS": {
+    "channel": "console",
+    "text": "Numara {n} kişide kayıtlı. Kimin aradığını sorun."
+  },
+  "O-UI-CALLER-CALLBACK": {
+    "channel": "console",
+    "text": "Cevapsız aramayı geri arıyorsunuz. Kiminle konuştuğunuzu sorun."
+  },
+  "O-UI-CALLER-PICK": {
+    "channel": "console",
+    "text": "Kişiyi seç"
+  },
   "O-UI-INBOUND-NO-EVENT": {
     "channel": "console",
     "text": "açık olayı yok"
@@ -2499,6 +2539,14 @@
     "channel": "console",
     "text": "Olay aç"
   },
+  "O-UI-CANDIDATES": {
+    "channel": "console",
+    "text": "Numara bu kişilerde kayıtlı. Arayan hangisi?"
+  },
+  "O-UI-CANDIDATES-REASON": {
+    "channel": "console",
+    "text": "Gelen arama; kişiyi arayan söyledi"
+  },
   "O-UI-MY-STATUS": {
     "channel": "console",
     "text": "Durumum"
@@ -2531,7 +2579,19 @@
   },
   "O-UI-HANDOVER-ORPHAN-WARN": {
     "channel": "console",
-    "text": "Teyitli olay kuyruğa dönmez: biri devralana kadar kimse ilgilenmez. 112 aranmadıysa önce 112'yi arayın."
+    "text": "Bu olay kuyruğa dönmez: biri devralana kadar kimse ilgilenmez."
+  },
+  "O-UI-HANDOVER-EMERGENCY": {
+    "channel": "console",
+    "text": "Acil teyitli olay kuyruğun en başına döner. 112 aranmadıysa önce 112'yi arayın."
+  },
+  "O-UI-HANDOVER-TARGET": {
+    "channel": "console",
+    "text": "{name} · {n} açık olay"
+  },
+  "O-UI-LOGOUT-EMERGENCY": {
+    "channel": "console",
+    "text": "acil teyitli, kuyruğun başına dönecek"
   },
   "O-UI-HANDOVER-NOTE": {
     "channel": "console",
@@ -2555,11 +2615,15 @@
   },
   "O-UI-LOGOUT-ORPHAN-ACK": {
     "channel": "console",
-    "text": "Teyitli olayın sahipsiz kalacağını biliyorum."
+    "text": "Olayın sahipsiz kalacağını biliyorum."
   },
   "O-UI-CLOSE-REASON": {
     "channel": "console",
     "text": "Gerekçe (zorunlu): kişinin kendisiyle görüşülmedi"
+  },
+  "O-UI-CLOSE-REASON-HINT": {
+    "channel": "console",
+    "text": "Kişinin kendisiyle ya da yanındaki yakınıyla görüşülmedi. İyi olduğunu nereden bildiğinizi yazın; gerekçe amire gider."
   },
   "O-UI-SUM": {
     "channel": "console",
