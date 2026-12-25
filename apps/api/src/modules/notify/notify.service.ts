@@ -159,7 +159,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       const [first] = await this.familyContacts(req.protectedPersonId);
       if (first) add('VOICE', 'CONTACT', first); // T-087: yalnız 1. yakına sesli mesaj
     } else {
-      const targets = await this.familyTargets(req.protectedPersonId);
+      const targets = await this.familyTargets(req.protectedPersonId, req.memberRole);
       const contacts = await this.familyContacts(req.protectedPersonId);
       const fallbackAt = d.smsFallbackSec != null ? new Date(now.getTime() + d.smsFallbackSec * 1000) : null;
       for (const id of targets) add('PUSH', 'PUSH_TARGET', id, fallbackAt ? { fallbackAt } : {});
@@ -435,13 +435,13 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
 
   // ---- alıcılar ----
 
-  private async familyTargets(personId: string): Promise<string[]> {
+  private async familyTargets(personId: string, role?: NotifyRequest['memberRole']): Promise<string[]> {
     if (!UUID.test(personId)) return [];
     const rows = await this.db
       .selectDistinct({ id: pushTarget.id })
       .from(pushTarget)
       .innerJoin(familyMember, eq(familyMember.subject, pushTarget.subject))
-      .where(eq(familyMember.protectedPersonId, personId));
+      .where(and(eq(familyMember.protectedPersonId, personId), role ? eq(familyMember.role, role) : undefined));
     return rows.map((r) => r.id);
   }
 

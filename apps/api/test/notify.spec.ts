@@ -125,6 +125,31 @@ describe('kural tablosu (geçiş → aile bildirim kodu)', () => {
     expect(deliveryFor('F-EVT-112')).toMatchObject({ urgency: 'URGENT', parallelSmsVoice: true });
     expect(deliveryFor('F-BAT-10')).toMatchObject({ urgency: 'INFO', smsFallbackSec: 10 });
     expect(deliveryFor('F-EVT-OK')).toMatchObject({ urgency: 'INFO', smsFallbackSec: null });
+    // T-103: 24 saatlik geri alma — yüksek öncelikli push, sesli arama yok; SMS yedeği yalnız sahibinkinde.
+    expect(deliveryFor('F-DEVICE-REPLACED')).toEqual({
+      urgency: 'URGENT',
+      parallelSmsVoice: false,
+      smsFallbackSec: 10,
+    });
+    expect(deliveryFor('F-DEVICE-REPLACED-MEMBER')).toMatchObject({ urgency: 'URGENT', smsFallbackSec: null });
+  });
+
+  it('memberRole: yalnız o roldeki üyelerin uygulamasına (T-103)', async () => {
+    await h.pg.exec(`
+      INSERT INTO profile.family_member (id, protected_person_id, subject, role)
+        VALUES ('0190b000-0000-7000-8000-0000000000f2', '${PERSON}', 'fam-2', 'MEMBER');
+      INSERT INTO notify.push_target (id, subject, platform, token)
+        VALUES ('0190b000-0000-7000-8000-0000000000b2', 'fam-2', 'FCM', '${'fcm-member-'.padEnd(40, 'y')}');`);
+    await notify.plan({ ...req('F-DEVICE-REPLACED'), memberRole: 'OWNER' });
+    await notify.plan({ ...req('F-DEVICE-REPLACED-MEMBER'), memberRole: 'MEMBER' });
+    await notify.plan(req('F-BAT-10'));
+    await notify.settled();
+    const by = (code: string) =>
+      rows().then((r) => r.filter((x) => x.code === code && x.channel === 'PUSH').map((x) => x.recipient_id.slice(-2)));
+    expect(await by('F-DEVICE-REPLACED')).toEqual(['b1']);
+    expect(await by('F-DEVICE-REPLACED-MEMBER')).toEqual(['b2']);
+    expect(await by('F-BAT-10')).toEqual(['b1', 'b2']);
+    expect(fcm.sent.find((m) => m.data.code === 'F-DEVICE-REPLACED')!.priority).toBe('high');
   });
 });
 

@@ -50,7 +50,7 @@ Köprü ilişkisi (örneğin yüzük → telefon) artık kayıtlı tutulur. Köp
 
 **S1.7 — Kişi başına üst sınır nedir?** En çok 6 etkin cihaz: en çok 3 alarm sınıfı giyilebilir, tam 1 yaşlı telefonu (sesli arama yolu tek ve net kalsın; ev sabit hattı yakın numarası olarak girilir), en çok 2 bulut kaynağı. Üç alarm cihazı gerçek bir senaryodur: gündüz saati, hücresel kolye, gece radyo kolye. Sınır aşılırsa aileye F-DEVICE-LIMIT gösterilir.
 
-Aile koduyla eşleşen yeni telefon ya da saat, sınır doluysa aynı kategorideki eskisinin yerine geçer: telefon her zaman, saat sınır doluysa en uzun süredir görülmeyenle değişir. Tüm aileye F-DEVICE-REPLACED gider; hesap sahibi 24 saat içinde eski cihazı geri alabilir (`POST /protected-persons/{id}/devices/{deviceId}/restore`). Eşlikçi telefon üzerinden kayıt kimsenin yerine geçmez, sınır doluysa reddedilir.
+Aile koduyla eşleşen yeni telefon ya da saat, sınır doluysa aynı kategorideki eskisinin yerine geçer: telefon her zaman, saat sınır doluysa en uzun süredir görülmeyenle değişir. Açık P1 / P2 olay varken yerine geçme reddedilir (alarm veren telefonun bağlantısı kesilmesin); aynı kod olay kapanınca çalışır. Hesap sahibine F-DEVICE-REPLACED, diğer üyelere F-DEVICE-REPLACED-MEMBER gider; yalnız hesap sahibi 24 saat içinde eski cihazı geri alabilir (`POST /protected-persons/{id}/devices/{deviceId}/restore`). Eşlikçi telefon üzerinden kayıt kimsenin yerine geçmez, sınır doluysa reddedilir.
 
 **S1.8 — Sesli arama sırası nasıl belirlenir?** Varsayılan sıra hesaplanır: şu an takılı olan, en son görülen, iki yönlü ses > ev ünitesi hoparlörü > telefon. Aile veya operatör bu sırayı elle değiştirebilir. İşitme veya konuşma güçlüğü olan kişide otomatik cevap "ulaşılamadı" sayılır ve yakınlara daha erken geçilir.
 

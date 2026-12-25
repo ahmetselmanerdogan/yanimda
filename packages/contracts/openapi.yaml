@@ -1557,8 +1557,9 @@ paths:
         Eşleştirme koduyla gelen yeni cihaz sınır doluyken aynı kategorideki eskisinin yerine geçer (`POST /devices/enroll`,
         F-DEVICE-REPLACED). Bu uç 24 saat içinde eskisini geri açar — elindeki token ve push kaydı yeniden geçerli — ve
         yerine geçen etkin cihazı emekli eder. Gövde yok. Yalnız OWNER (MEMBER 403 `F-MEMBER-OWNER-ONLY`; operasyon,
-        yönetici, cihaz 403). Süresi geçmiş ya da ailenin kaldırdığı cihaz 409 `F-ERR-DEVICE-RESTORE-EXPIRED`; açık P1 / P2
-        olay varken 409 `F-ERR-DEVICE-OPEN-EVENT`; sınır doluysa 409 `F-DEVICE-LIMIT`. Zaten etkin cihaz: 200, değişiklik
+        yönetici, cihaz 403). Süresi geçmiş ya da ailenin kaldırdığı cihaz 409 `F-ERR-DEVICE-RESTORE-EXPIRED`; emekli
+        edilecek yeni cihaz açık bir P1 / P2 olayın kaynağıysa 409 `F-ERR-DEVICE-OPEN-EVENT` (başka cihazın olayı
+        engellemez); sınır doluysa 409 `F-DEVICE-LIMIT`. Zaten etkin cihaz: 200, değişiklik
         yok. Uygun cihazlar `GET /protected-persons/{id}/devices?includeRemoved=true` → `restorableUntil`.
       operationId: restoreReplacedDevice
       security: [{ userToken: [] }]
@@ -2260,14 +2261,15 @@ paths:
       description: |
         T-085 (S1.7): kişi başına en çok 6 etkin cihaz, 3 A sınıfı giyilebilir ve 1 yaşlı telefonu. T-103: sınır doluysa
         yeni cihaz aynı kategorideki eskisinin yerine geçer (telefon telefonun; 4. saat en uzun süredir görülmeyenin):
-        eskisi emekli olur, aileye F-DEVICE-REPLACED, 24 saat içinde `POST
-        /protected-persons/{id}/devices/{deviceId}/restore`. Aynı kategoriden yer açılamıyorsa ya da ailenin kaldırdığı bir
+        eskisi emekli olur, hesap sahibine F-DEVICE-REPLACED (24 saat içinde `POST
+        /protected-persons/{id}/devices/{deviceId}/restore`), diğer üyelere F-DEVICE-REPLACED-MEMBER. Kişinin açık P1 / P2
+        olayı varken yerine geçme 409 `F-ERR-DEVICE-OPEN-EVENT` (kod tüketilmez; olay kapanınca yeniden denenir). Aynı kategoriden yer açılamıyorsa ya da ailenin kaldırdığı bir
         cihaz geri dönüyorsa 409, `code` F-DEVICE-LIMIT (davet kodu tüketilmez) ve aileye F-DEVICE-LIMIT bildirimi.
         deviceId istemcide üretilir (UUID, küçük harf) ve sinyallerde aynen kullanılır. Yanıt yolda kaybolursa aynı
         cihaz aynı kodla kodun süresi içinde yeniden dener ve 200 ile yeni token alır. Yanlış/süresi dolmuş/başka
         cihazın kullandığı kod 400; kayıtlı deviceId 409; aynı IP'den 15 dk'da 10, tüm IP'lerden 100 hatalı kod 429.
-        İstemci iki 409'u `code` ile ayırır: F-DEVICE-LIMIT → yaşlıya P-PAIR-LIMIT (yeni deviceId ile denemez);
-        kodsuz 409 → yeni deviceId ile bir kez daha.
+        İstemci 409'ları `code` ile ayırır: F-DEVICE-LIMIT → yaşlıya P-PAIR-LIMIT, F-ERR-DEVICE-OPEN-EVENT → `detail`
+        metni (ikisinde de yeni deviceId ile denemez); P-ERR-DEVICE-EXISTS veya kodsuz 409 → yeni deviceId ile bir kez daha.
       operationId: enrollDevice
       security: [] # davet kodu kimlik doğrular
       requestBody:

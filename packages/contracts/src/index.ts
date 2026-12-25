@@ -453,6 +453,8 @@ export const TOPICS = {
 export interface NotifyRequest {
   code: string;
   audience: 'ELDER' | 'FAMILY';
+  /** T-103: yalnız bu roldeki aile üyelerine (push); verilmezse hepsine. Yalnız sahibin yapabileceği eylem için. */
+  memberRole?: 'OWNER' | 'MEMBER';
   protectedPersonId: string;
   /** Tüketici tekrarı ayıklasın: aynı kaynak + kod bir kez gönderilir. */
   dedupeKey: string;

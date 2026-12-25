@@ -3540,6 +3540,10 @@
     "text": "{name} için yeni cihaz bağlandı, eskisi kaldırıldı. Siz yapmadıysanız 24 saat içinde geri alın.",
     "action": "Geri al"
   },
+  "F-DEVICE-REPLACED-MEMBER": {
+    "channel": "family",
+    "text": "{name} için yeni cihaz bağlandı, eskisi kaldırıldı. Hesap sahibi 24 saat içinde geri alabilir."
+  },
   "F-DEVICE-REMOVED": {
     "channel": "family",
     "text": "{actor}, {name} için bir cihazı kaldırdı."

@@ -40,14 +40,17 @@ const routeCols = {
   sandbox: device.pushSandbox,
 };
 
-/** Cihazın push yolu (token, sağlayıcı, telefon mu). Kayıtlı değilse (simülatör kimliği) undefined. */
+/**
+ * Cihazın push yolu (token, sağlayıcı, telefon mu). Kayıtlı değilse (simülatör kimliği) veya kaldırılmışsa undefined:
+ * devralınan telefonun token'ı geri alma için saklanır ama ona hiçbir komut ya da bildirim gitmez.
+ */
 export async function pushRoute(db: Db, deviceId: string): Promise<Route | undefined> {
   if (!UUID.test(deviceId)) return undefined;
   const [r] = await db
     .select(routeCols)
     .from(device)
     .leftJoin(deviceModel, sql`${deviceModel.id} = coalesce(${device.modelId}, ${device.kind})`)
-    .where(eq(device.id, deviceId));
+    .where(and(eq(device.id, deviceId), isNull(device.revokedAt), isNull(device.retiredAt)));
   return r;
 }
 

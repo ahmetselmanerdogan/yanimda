@@ -41,7 +41,7 @@ import {
 } from '../event/rules.loader';
 import { REDIS } from '../signal/idempotency.store';
 import { normalizePhone } from '../telephony/numbers';
-import { bridgedOf, notifyFamily, retireDevices } from './device-lifecycle';
+import { bridgedOf, hasOpenUrgentEvent, notifyFamily, retireDevices } from './device-lifecycle';
 import { assertDeviceLimits, classOf, DeviceLimitError, devicesToReplace, notifyDeviceLimit } from './device-limits';
 import {
   DEVICE_TOKEN_REFRESH_BEFORE_SEC,
@@ -317,6 +317,10 @@ export class EnrollmentService {
       let replaced: string[] = [];
       if (removedByFamily) await assertDeviceLimits(tx, inv.protectedPersonId, cls, req.deviceId);
       else replaced = await devicesToReplace(tx, inv.protectedPersonId, cls, req.deviceId);
+      // S-C-088: açık P1 / P2 olayda eski cihaz emekli edilmez (yanlış telefona girilen kod, alarm veren telefonun
+      // token'ını düşürmesin). Kod tüketilmez: olay kapanınca aynı kodla yeniden denenir.
+      if (replaced.length && (await hasOpenUrgentEvent(tx, inv.protectedPersonId)))
+        throw fail(ConflictException, 'F-ERR-DEVICE-OPEN-EVENT');
 
       await tx.update(invite).set({ usedAt: now, usedByDeviceId: req.deviceId }).where(eq(invite.id, inv.id));
       const fields = {
@@ -369,11 +373,16 @@ export class EnrollmentService {
         data: { by: newId },
       })),
     );
-    if (this.outbox)
+    // Geri alma yalnız hesap sahibine açık: "Geri al" eylemi ona gider, diğer üyelere eylemsiz metin.
+    const notices = [
+      { code: 'F-DEVICE-REPLACED', memberRole: 'OWNER' },
+      { code: 'F-DEVICE-REPLACED-MEMBER', memberRole: 'MEMBER' },
+    ] as const;
+    for (const n of this.outbox ? notices : [])
       await notifyFamily(
-        this.outbox,
+        this.outbox!,
         tx,
-        { code: 'F-DEVICE-REPLACED', protectedPersonId: personId, dedupeKey: `device-replaced:${ids[0]}:${newId}` },
+        { ...n, protectedPersonId: personId, dedupeKey: `device-replaced:${ids[0]}:${newId}:${n.code}` },
         now,
       );
     return retired;

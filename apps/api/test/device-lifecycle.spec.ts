@@ -1,4 +1,5 @@
 import type { Signal } from '@yanimda/contracts';
+import { catalogs } from '@yanimda/messages';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { BridgedDeviceService } from '../src/modules/device/bridged.service';
@@ -13,7 +14,9 @@ import {
   LocationSharingController,
 } from '../src/modules/device/device-lifecycle.controller';
 import { DeviceLifecycleService } from '../src/modules/device/device-lifecycle.service';
+import { DevicePush } from '../src/modules/device/device-push';
 import { type DevicePrincipal, EnrollmentService } from '../src/modules/device/enrollment.service';
+import { PushWakeService } from '../src/modules/device/push-wake.service';
 import { ProtectionService } from '../src/modules/event/protection.service';
 import { loadRulePack, staticRules } from '../src/modules/event/rules.loader';
 import { createHarness, type Harness, sig } from './support/harness';
@@ -112,11 +115,11 @@ const facts = async () => {
   );
   return Object.keys(r!.devices).sort();
 };
-const openEvent = (priority: number, isTest = false) =>
+const openEvent = (priority: number, isTest = false, source: string[] = []) =>
   h.pg.query(
-    `INSERT INTO event.event (id, protected_person_id, type, state, priority, is_test, created_at)
-     VALUES (gen_random_uuid(), $1, 'SOS', 'OPERATOR_CHECK', $2, $3, now())`,
-    [PERSON, priority, isTest],
+    `INSERT INTO event.event (id, protected_person_id, type, state, priority, is_test, created_at, source_device_ids)
+     VALUES (gen_random_uuid(), $1, 'SOS', 'OPERATOR_CHECK', $2, $3, now(), $4)`,
+    [PERSON, priority, isTest, source],
   );
 
 describe('cihaz-13: yeni telefon eskisinin yerine geçer', () => {
@@ -130,7 +133,16 @@ describe('cihaz-13: yeni telefon eskisinin yerine geçer', () => {
     expect(await active()).toEqual([NEW, D(3)]);
     expect(await facts()).toEqual([NEW, D(3)]);
     expect(await code(enrollment.authenticate(`Bearer ${old.body.token}`))).toBe('401:P-ERR-TOKEN-INVALID');
-    expect(await notices()).toEqual([{ code: 'F-DEVICE-REPLACED', vars: null }]);
+    // Geri alma yalnız hesap sahibinde: eylemli metin ona, diğer üyelere eylemsiz metin.
+    expect(
+      await h.rows(`SELECT envelope->'payload'->>'code' AS code, envelope->'payload'->>'memberRole' AS role
+                    FROM event.outbox WHERE envelope->'payload'->>'code' LIKE 'F-DEVICE-REPLACED%' ORDER BY id`),
+    ).toEqual([
+      { code: 'F-DEVICE-REPLACED', role: 'OWNER' },
+      { code: 'F-DEVICE-REPLACED-MEMBER', role: 'MEMBER' },
+    ]);
+    expect(catalogs.tr['F-DEVICE-REPLACED']!.action).toBe('Geri al');
+    expect(catalogs.tr['F-DEVICE-REPLACED-MEMBER']!.action).toBeUndefined();
     const audit = await h.rows<{ entity_id: string; data: unknown }>(
       `SELECT entity_id, data FROM audit.log WHERE action = 'device.replaced' AND actor_id = $1 ORDER BY entity_id`,
       [NEW],
@@ -178,6 +190,57 @@ describe('cihaz-13: yeni telefon eskisinin yerine geçer', () => {
     expect(old.restorableUntil).toBeNull();
     await devices.remove(NEW, req(OWNER));
     expect(await code(owner.restore(PERSON, NEW, req(OWNER)))).toBe('409:F-ERR-DEVICE-RESTORE-EXPIRED');
+  });
+
+  it('S-C-088: açık P1 / P2 olayda devralma 409; eski telefonun token ve push kaydı durur, kod olay kapanınca geçer', async () => {
+    const old = await pair(OLD);
+    await openEvent(1, false, [OLD]);
+    const inv = await enrollment.createInvite(PERSON);
+    const enroll = () => enrollment.enroll({ inviteCode: inv.code, deviceId: NEW, kind: 'ANDROID_PHONE' }, '1.1.1.1');
+    expect(await code(enroll())).toBe('409:F-ERR-DEVICE-OPEN-EVENT');
+    expect(await active()).toEqual([OLD]);
+    expect(await facts()).toEqual([OLD]);
+    expect((await enrollment.authenticate(`Bearer ${old.body.token}`)).deviceId).toBe(OLD);
+    expect(await notices()).toEqual([]);
+    await pair(D(3), 'WEAROS_WATCH'); // kimsenin yerine geçmeyen kayıt olay sürerken de olur
+    await h.pg.exec(`UPDATE event.event SET state = 'CLOSED'`);
+    expect(await code(enroll())).toBe('ok');
+    expect(await active()).toEqual([NEW, D(3)]);
+  });
+
+  it('yanlış devralma olay açıkken de geri alınır; yalnız yeni cihaz olayın kaynağıysa 409', async () => {
+    await pair(OLD);
+    await pair(NEW);
+    await openEvent(1, false, [NEW]);
+    expect(await code(owner.restore(PERSON, OLD, req(OWNER)))).toBe('409:F-ERR-DEVICE-OPEN-EVENT');
+    await h.pg.exec(`UPDATE event.event SET source_device_ids = ARRAY['${D(3)}']`);
+    expect(await code(owner.restore(PERSON, OLD, req(OWNER)))).toBe('ok');
+    expect(await active()).toEqual([OLD]);
+  });
+
+  it("devralınan telefona hiçbir push gitmez; geri alma süresi dolunca push token'ı silinir", async () => {
+    await pair(OLD);
+    const phone: DevicePrincipal = { deviceId: OLD, protectedPersonId: PERSON, kind: 'ANDROID_PHONE' };
+    await enrollment.setPushToken(phone, { provider: 'FCM', token: 'push-old' });
+    const sent: string[] = [];
+    const push = new DevicePush(h.db, null, undefined, {
+      send: async (m) => {
+        sent.push(m.token);
+        return { status: 'ok' as const, id: 'x' };
+      },
+    });
+    const ring = () => push.deliver({ deviceId: OLD, priority: 'high', data: { type: 'RING' }, ttlSec: 60 });
+    expect(await ring()).toBe('sent');
+    await pair(NEW);
+    expect(await ring()).toBe('no-token');
+    expect(sent).toEqual(['push-old']);
+    const wake = new PushWakeService(h.db, push);
+    const token = async () =>
+      (await h.rows<{ t: string | null }>('SELECT push_token AS t FROM device.device WHERE id = $1', [OLD]))[0]!.t;
+    expect(await wake.clearRetiredTokens(new Date(Date.now() + 23 * HOUR))).toBe(0);
+    expect(await token()).toBe('push-old');
+    expect(await wake.clearRetiredTokens(new Date(Date.now() + 25 * HOUR))).toBe(1);
+    expect(await token()).toBeNull();
   });
 
   it('art arda iki devralma: ilki geri alınınca zincirin sonundaki etkin telefon emekli olur', async () => {

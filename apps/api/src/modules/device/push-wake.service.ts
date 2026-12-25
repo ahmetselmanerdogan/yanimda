@@ -14,6 +14,7 @@ import { DB, type Db } from '../../db/client';
 import { device } from '../../db/schema';
 import { FCM } from '../notify/fcm-client';
 import { REDIS } from '../signal/idempotency.store';
+import { RESTORE_WINDOW_MS } from './device-lifecycle';
 import { PUSH, type PushPort } from './push.port';
 
 /**
@@ -80,7 +81,18 @@ export class PushWakeService implements OnApplicationBootstrap, OnModuleDestroy 
         // Redis yoksa yine gönder: çift uyandırma zararsız, hiç uyandırmamak değil
       }
     }
+    await this.clearRetiredTokens(new Date());
     await this.wakeStale(new Date());
+  }
+
+  /** T-103: devralınan cihazın push token'ı yalnız geri alma süresince (24 sa) saklanır; dolunca silinir. */
+  async clearRetiredTokens(now = new Date()): Promise<number> {
+    const rows = await this.db
+      .update(device)
+      .set({ pushToken: null, pushUpdatedAt: now })
+      .where(and(isNotNull(device.pushToken), lt(device.revokedAt, new Date(now.getTime() - RESTORE_WINDOW_MS))))
+      .returning({ id: device.id });
+    return rows.length;
   }
 
   /** Sessiz telefonları uyandırır; gönderilen sayısı. */

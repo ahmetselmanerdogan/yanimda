@@ -13,7 +13,8 @@ export const RESTORE_WINDOW_MS = 24 * 3600_000;
 /**
  * Cihazları emekli eder (çağıranın transaction'ında): token 401, sınırlara sayılmaz, geçmiş silinmez; üretici bağlantısı
  * kapanır. `replacedBy` verilirse devralma: geri alınabilsin diye push token'ı ve `enrolledAt` korunur (geri açılınca
- * cihazın elindeki token yeniden geçerli; kaldırılmışken hiçbir yola push gitmez, `revoked_at` süzülür).
+ * cihazın elindeki token yeniden geçerli). Kaldırılmışken push gitmez (device-push `revoked_at` süzer); süre dolunca
+ * token silinir (PushWakeService.clearRetiredTokens).
  * Zaten kaldırılmış cihazlara dokunmaz; gerçekten emekli edilenleri döner.
  */
 export async function retireDevices(tx: Tx, ids: string[], now: Date, replacedBy: string | null): Promise<string[]> {
@@ -43,11 +44,21 @@ export async function bridgedOf(tx: Pick<Tx, 'select'>, phoneIds: string[]): Pro
   return rows.map((r) => r.id);
 }
 
-/** S-C-088: kişinin açık P1 / P2 olayı var mı (deneme olayı sayılmaz) — varken cihaz kaldırılmaz. */
-export async function hasOpenUrgentEvent(q: Pick<Db, 'execute'>, protectedPersonId: string): Promise<boolean> {
+/**
+ * S-C-088: kişinin açık P1 / P2 olayı var mı (deneme olayı sayılmaz) — varken cihaz kaldırılmaz ve devralınmaz.
+ * `from` verilirse yalnız bu cihazlardan birinin bildirdiği (kaynağı olduğu) olay sayılır.
+ */
+export async function hasOpenUrgentEvent(
+  q: Pick<Db, 'execute'>,
+  protectedPersonId: string,
+  from?: string[],
+): Promise<boolean> {
+  const source = from
+    ? sql`AND EXISTS (SELECT 1 FROM unnest(source_device_ids) d WHERE d = ANY(${sql.param(from)}::text[]))`
+    : sql``;
   const r = (await q.execute(sql`
     SELECT 1 FROM event.event
-    WHERE protected_person_id = ${protectedPersonId} AND state <> 'CLOSED' AND priority <= 2 AND NOT is_test
+    WHERE protected_person_id = ${protectedPersonId} AND state <> 'CLOSED' AND priority <= 2 AND NOT is_test ${source}
     LIMIT 1`)) as unknown as { rows: unknown[] };
   return r.rows.length > 0;
 }

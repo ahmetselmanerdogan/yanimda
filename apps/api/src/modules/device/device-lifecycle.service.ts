@@ -105,9 +105,11 @@ export class DeviceLifecycleService {
       if (!row.revokedAt) return false; // yeniden deneme: zaten etkin
       if (!row.replacedBy || now.getTime() - row.revokedAt.getTime() > RESTORE_WINDOW_MS)
         throw fail(ConflictException, 'F-ERR-DEVICE-RESTORE-EXPIRED');
-      if (await hasOpenUrgentEvent(tx, personId)) throw fail(ConflictException, 'F-ERR-DEVICE-OPEN-EVENT');
       const current = await this.activeSuccessor(tx, row.replacedBy);
       const out = current ? [current, ...(await bridgedOf(tx, [current]))] : [];
+      // Yanlış devralma olay sürerken de geri alınabilsin; yalnız emekli edilecek cihaz açık olayın kaynağıysa beklenir.
+      if (out.length && (await hasOpenUrgentEvent(tx, personId, out)))
+        throw fail(ConflictException, 'F-ERR-DEVICE-OPEN-EVENT');
       await retireDevices(tx, out, now, null);
       // Devralma eski telefonun BLE cihazlarını da kapatmıştı: telefonla birlikte geri açılır.
       const back = await tx
