@@ -11,8 +11,9 @@ import type { EventState, EventType } from '@yanimda/contracts';
  *  - Kişi saatten iptal etti (CANCELLED_BY_USER → CLOSED), FALL/SOS → F-EVT-OK
  *  - Operatör kapattı (docs/07 S5.10): alarm (SOS, FALL ya da yardım istenen her tür) iyi → F-EVT-RESOLVED, yanlış alarm →
  *    F-EVT-FALSE; alarm, hareketsizlik ya da yerinde kontrol ulaşılamadı → F-EVT-UNREACHABLE, 112'siz acil →
- *    F-EVT-EMERGENCY. 112 süreci açıldıysa yinelenmez (F-EVT-112 ve F-112-* zaten anlatır). Sistemin kapattığı olayda
- *    (yeni alarm eskisinin yerine geçti) sonuç gitmez: "durum iyi" yeni alarmı gölgelemesin.
+ *    F-EVT-EMERGENCY. Hareketsizliğin iyi sonucu yalnız aileye F-EVT-INACTIVITY gittiyse (T-113). 112 süreci
+ *    açıldıysa yinelenmez (F-EVT-112 ve F-112-* zaten anlatır). Sistemin kapattığı olayda (yeni alarm eskisinin yerine
+ *    geçti) sonuç gitmez: "durum iyi" yeni alarmı gölgelemesin.
  *  - Takip araması iyi kapandı (FOLLOW_UP, OK) → F-FOLLOWUP
  *  - T-092 (S6.8): değer olayı (HEART_ANOMALY / SPO2_LOW) "iyi" olmayan sonuçla kapandı (EMERGENCY, UNREACHABLE) →
  *    F-VITAL-RESULT. "İyi" sonuç aileye gitmez (değer kuralları bayrakla kapalıyken bu olaylar hiç açılmaz).
@@ -26,6 +27,8 @@ export interface EventFacts {
   confirmedOutcome: string | null;
   /** Sesli ön elemede yardım istedi ("düştüm", "yardım" ya da 2 tuşu). */
   helpAsked?: boolean;
+  /** Aileye bu olay için "hareketsiz, yanıt vermedi" (F-EVT-INACTIVITY) gitti: iyi sonucu da öğrenir. */
+  inactivityTold?: boolean;
 }
 export interface TransitionFacts {
   from?: EventState;
@@ -45,7 +48,10 @@ const TEST_GOOD = new Set(['TEST', 'OK']);
 /** T-092 değer olayları ve "iyi" olmayan sonuçları (S6.8). */
 const VITAL_TYPES = new Set<EventType>(['HEART_ANOMALY', 'SPO2_LOW']);
 const NOT_GOOD = new Set(['EMERGENCY', 'UNREACHABLE']);
-/** Ailenin sonucunu beklediği olaylar: alarmın her sonucu; hareketsizlik ve yerinde kontrolün yalnız kötü sonucu. */
+/**
+ * Ailenin sonucunu beklediği olaylar: alarmın her sonucu; hareketsizlik ve yerinde kontrolün kötü sonucu (haberi
+ * verilmiş hareketsizliğin iyi sonucu da, bkz. `inactivityTold`).
+ */
 const ALARM_TYPES = new Set<EventType>(['SOS', 'FALL']);
 const CHECK_TYPES = new Set<EventType>(['INACTIVITY', 'WELFARE_CHECK']);
 const RESULT_CODE: Record<string, string> = {
@@ -81,7 +87,11 @@ export function familyNoticeFor(ev: EventFacts, t: TransitionFacts): string | nu
 function resultCode(ev: EventFacts, t: TransitionFacts): string | null {
   if (t.to !== 'CLOSED' || t.actorKind !== 'OPERATOR' || (t.from && DISPATCHED.has(t.from))) return null;
   const outcome = ev.confirmedOutcome ?? '';
-  const told = ALARM_TYPES.has(ev.type) || ev.helpAsked || (CHECK_TYPES.has(ev.type) && NOT_GOOD.has(outcome));
+  const told =
+    ALARM_TYPES.has(ev.type) ||
+    ev.helpAsked ||
+    ev.inactivityTold ||
+    (CHECK_TYPES.has(ev.type) && NOT_GOOD.has(outcome));
   return told ? (RESULT_CODE[outcome] ?? null) : null;
 }
 

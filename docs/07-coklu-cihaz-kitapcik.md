@@ -240,7 +240,7 @@ Kişiye yönelik denemeler en fazla \~75 sn sürer; ardından yakınlar ve anaht
 | Yerinde kontrol (P2) | Telefon → yakınlar → anahtar sahibi ziyareti | Ziyaret 30 dk içinde mümkün değilse operatör kararıyla |
 | Anormal değer (P2/P3) | Cihaz → telefon → 1. yakın | Kişiye ulaşılıp belirti anlatırsa. Ulaşılamaz ve 10 dk hareket yoksa P2 hareketsizlik merdivenine geçer |
 | Sesli ön elemede yardım istendi (her tür) | Olay P1 olur, kuyruğun başına geçer (T-102); türün kendi merdiveni + 112 adımı | SOS gibi: kuyruğa düşüşten 3 dk sonra |
-| Yanınızdayız araması (P4) | İlk denemeden 30 dk ve 2 sa sonra yeniden, yalnız planın penceresi içinde → aileye F-WELLNESS-MISSED. Hiç aranamadan pencere dolarsa F-WELLNESS-NOT-CALLED | Hayır; 24 sa hiçbir cihaz hareketi de yoksa YERİNDE KONTROL (P2) |
+| Yanınızdayız araması (P4) | İlk denemeden 30 dk ve 2 sa sonra yeniden, yalnız planın penceresi içinde → aileye F-WELLNESS-MISSED. Hiç aranamadan pencere dolarsa F-WELLNESS-NOT-CALLED | Hayır; 24 sa hiçbir cihaz hareketi de yoksa YERİNDE KONTROL (P2). Kişi hiç aranamadıysa (pencere doldu) yalnız eşli etkin cihazı varsa açılır, tarama turunda (60 sn) en çok 5; kalanlar sonraki turda |
 
 Yanınızdayız aramasında pencere (`windowMin`, varsayılan 120 dk) uzamaz: aile sonucu en geç pencere sonunda öğrenir. Arama saati pencerenin ilk yarısına yayıldığı için 2 sa sonraki deneme ancak pencere 4 saatten uzunsa her zaman sığar; sığmayan deneme yapılmaz, aileye hemen haber gider.
 
@@ -260,6 +260,7 @@ Yanınızdayız aramasında pencere (`windowMin`, varsayılan 120 dk) uzamaz: ai
 | --- | --- | --- | --- |
 | İyi | SOS, düşme, yardım istenen her tür | F-EVT-RESOLVED | Uygulama; alarmı SMS ya da aramayla öğrenene SMS |
 | Yanlış alarm | aynı | F-EVT-FALSE | aynı |
+| İyi ya da yanlış alarm | hareketsizlik, yalnız aileye F-EVT-INACTIVITY gittiyse | F-EVT-RESOLVED / F-EVT-FALSE | aynı |
 | Ulaşılamadı, 112 yok | aynı + hareketsizlik, yerinde kontrol | F-EVT-UNREACHABLE: "hemen arayın ya da yanına gidin; ulaşamazsanız 112'yi arayın" | Acil: uygulama, bütün yakınlara SMS, 1. yakına arama |
 | Acil, 112 yok | aynı + hareketsizlik, yerinde kontrol | F-EVT-EMERGENCY | Acil |
 | 112 arandı | hepsi | Yeni bildirim yok | F-EVT-112 ve 112 süreci bildirimleri anlatır |

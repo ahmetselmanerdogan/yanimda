@@ -95,7 +95,7 @@ const req = (code: string, audience: 'ELDER' | 'FAMILY' = 'FAMILY', key = `k:${c
 describe('kural tablosu (geçiş → aile bildirim kodu)', () => {
   const ev = (
     type: EventType,
-    extra: Partial<{ isTest: boolean; confirmedOutcome: string; helpAsked: boolean }> = {},
+    extra: Partial<{ isTest: boolean; confirmedOutcome: string; helpAsked: boolean; inactivityTold: boolean }> = {},
   ) => ({
     id: 'e',
     type,
@@ -144,6 +144,16 @@ describe('kural tablosu (geçiş → aile bildirim kodu)', () => {
     ['WELFARE_CHECK', C('CONFIRMED_EMERGENCY'), { confirmedOutcome: 'EMERGENCY' }, 'F-EVT-EMERGENCY'],
     ['INACTIVITY', C('CONFIRMED_OK'), { confirmedOutcome: 'OK' }, null],
     ['WELFARE_CHECK', C('CONFIRMED_OK'), { confirmedOutcome: 'OK' }, null],
+    // T-113: aileye "hareketsiz, yanıt vermedi" gittiyse iyi sonuç da gider (gitmediyse yukarıdaki satır).
+    ['INACTIVITY', C('CONFIRMED_OK'), { inactivityTold: true, confirmedOutcome: 'OK' }, 'F-EVT-RESOLVED'],
+    ['INACTIVITY', C('CONFIRMED_OK'), { inactivityTold: true, confirmedOutcome: 'FALSE_ALARM' }, 'F-EVT-FALSE'],
+    ['INACTIVITY', C('DISPATCH'), { inactivityTold: true, confirmedOutcome: 'OK' }, null],
+    [
+      'INACTIVITY',
+      { ...C('CONFIRMED_OK'), actorKind: 'SYSTEM' },
+      { inactivityTold: true, confirmedOutcome: 'OK' },
+      null,
+    ],
     ['WATCH_OFF', C('CONTACT_CHAIN'), { confirmedOutcome: 'UNREACHABLE' }, null],
     ['HEART_ANOMALY', C('CONTACT_CHAIN'), { confirmedOutcome: 'UNREACHABLE' }, 'F-VITAL-RESULT'],
     // 112 süreci açıldı: F-EVT-112 ve F-112-* anlatır, yinelenmez.
@@ -946,7 +956,11 @@ describe('T-106 E3: aileye ulaşılacak kanal yok', () => {
     expect((await audits()).map((a) => a.data.code)).toEqual(['F-NO-OPERATOR']);
   });
 
-  const t0 = new Date();
+  // Her testte yeniden: dosya yüklenirken alınan an yavaş koşuda 60 sn'den eski kalır, işaret erken konur.
+  let t0: Date;
+  beforeEach(() => {
+    t0 = new Date();
+  });
   const at = (sec: number) => new Date(t0.getTime() + sec * 1000);
   const idOf = async (channel: string) =>
     (await h.rows<{ id: string }>('SELECT id FROM notify.notification WHERE channel = $1 ORDER BY id', [channel]))[0]!
