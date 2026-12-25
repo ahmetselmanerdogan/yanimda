@@ -326,6 +326,29 @@ describe('T-102: işlenemeyen SOS / düşme ham olay olur', () => {
     expect(await alerts()).toEqual([]);
   });
 
+  it('T-113: işlenemeyen hareketsizlik DLQ’ya giderken amire kişiyle birlikte bildirilir; olayı varsa bildirilmez', async () => {
+    const events = brokenDecision();
+    const s = sig('INACTIVITY', { protectedPersonId: 'pp-still', value: 45 });
+    await h.signals.accept([s]);
+    await run(6);
+    expect(await dlqCount()).toBe(1);
+    expect(await events.all()).toEqual([]);
+    const told = await noEvent();
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ event_id: `signal:${s.idempotencyKey}`, protected_person_id: 'pp-still' });
+
+    // Olay önceki denemede açılmış (teslim sonrası hata): operatör zaten görüyor.
+    const known = sig('INACTIVITY', { protectedPersonId: 'pp-known', value: 45 });
+    await (events as unknown as Creating).create('INACTIVITY', {
+      protectedPersonId: 'pp-known',
+      sourceId: known.idempotencyKey,
+    });
+    await h.signals.accept([known]);
+    await run(6);
+    expect(await dlqCount()).toBe(2);
+    expect(await noEvent()).toHaveLength(1);
+  });
+
   it('ham olay da açılamazsa satır elde kalır; uyarı kişiyi taşır ve yinelenir, olay açılınca gerçek olayla ikinci uyarı düşer', async () => {
     const events = brokenDecision();
     const inner = events as unknown as Creating;

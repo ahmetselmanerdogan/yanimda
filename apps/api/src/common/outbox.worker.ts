@@ -97,6 +97,11 @@ function deadAlarmOf(row: Row): DeadAlarm | null {
   const s = signalOf(row);
   return s && (s.kind === 'SOS' || s.kind === 'FALL') && s.idempotencyKey && s.protectedPersonId ? (s as Signal) : null;
 }
+/** İşlenemeyen hareketsizlik: ham olay açılmaz (P1 değildir), DLQ'ya giderken amire bildirilir. */
+function deadInactivityOf(row: Row): DeadAlarm | null {
+  const s = signalOf(row);
+  return s?.kind === 'INACTIVITY' && s.idempotencyKey && s.protectedPersonId ? (s as Signal) : null;
+}
 /** Ham olay da açılamadıysa satır bu aralıkla yeniden denenir. */
 const RAW_RETRY_MS = 30_000;
 /** Ham olay açılamadıkça amir uyarısı bu aralıkla yinelenir. */
@@ -130,7 +135,8 @@ const FENCE_OWNER = 'partitioned';
  * - T-102: işlenemeyen SOS / düşme sessizce DLQ'ya gitmez. Olay motoru kapsama okumadan ham olay açar (`signal.dead`),
  *   aynı transaction'da DLQ satırı ve amir uyarısı (O-ALARM-DLQ) yazılır. Ham olay da açılamazsa satır olaysız DLQ'ya
  *   gitmez: elde tutulur, 30 sn arayla sınırsız denenir; amir kişi kimliğiyle uyarılır (O-ALARM-NO-EVENT, 5 dk'da
- *   bir). Elde tutulan satır kişinin sonraki satırlarını bekletmez (ikinci basışı işlensin).
+ *   bir). Elde tutulan satır kişinin sonraki satırlarını bekletmez (ikinci basışı işlensin). T-113: hareketsizlik DLQ'ya
+ *   gider ama sessizce değil: olayı yoksa aynı transaction'da amire O-ALARM-NO-EVENT yazılır (bir kez).
  * - last_error yalnız hata adı + kodu (safeErrorDetail): Drizzle mesajındaki sorgu parametreleri PII içerebilir.
  * - En az bir kez teslim: teslim ile işaretleme arasında süreç ölürse satır yeniden teslim edilir.
  * - Teslim transaction dışında: aboneler kendi transaction'larını açar, işçi bağlantı tutmaz (havuz 1 olsa da çalışır).
@@ -524,13 +530,15 @@ export class OutboxWorker {
               .set({ attempts, transientAttempts, lastError, nextAttemptAt: new Date(now.getTime() + RAW_RETRY_MS) })
               .where(eq(outbox.id, row.id));
             this.log.error(`Outbox #${row.id}: ${alarm.kind} için ham olay da açılamadı; satır elde, denenecek`);
-            await this.alertNoEvent(alarm, now).catch((err) =>
-              this.log.error(`Outbox #${row.id}: amir uyarısı yazılamadı: ${safeError(err)}`),
-            );
+            await this.db
+              .transaction((tx) => this.alertNoEvent(tx, alarm, now))
+              .catch((err) => this.log.error(`Outbox #${row.id}: amir uyarısı yazılamadı: ${safeError(err)}`));
             continue;
           }
           await this.db.transaction(async (tx) => {
             if (alarm && raised) await this.alertRaised(tx, alarm, raised, now);
+            const still = deadInactivityOf(row);
+            if (still && !(await this.eventOf(tx, still))) await this.alertNoEvent(tx, still, now);
             await tx.insert(outboxDlq).values({
               id: row.id,
               topic: row.topic,
@@ -574,22 +582,27 @@ export class OutboxWorker {
       this.log.error(`Ham olay açılamadı: ${safeError(e)}`);
     }
     try {
-      const [ev] = await this.db
-        .select({ id: event.id, type: event.type, state: event.state })
-        .from(event)
-        .where(
-          and(
-            arrayContains(event.sourceSignalIds, [s.idempotencyKey]),
-            eq(event.protectedPersonId, s.protectedPersonId), // H13: aynı anahtarı başka kişinin cihazı da üretebilir
-          ),
-        )
-        .orderBy(desc(event.createdAt))
-        .limit(1);
-      return ev ?? null;
+      return await this.eventOf(this.db, s);
     } catch (e) {
       this.log.error(`Ham olay okunamadı: ${safeError(e)}`);
       return null;
     }
+  }
+
+  /** Sinyalin bağlandığı olay (en yenisi). */
+  private async eventOf(q: Db | Tx, s: DeadAlarm): Promise<DeadEvent | null> {
+    const [ev] = await q
+      .select({ id: event.id, type: event.type, state: event.state })
+      .from(event)
+      .where(
+        and(
+          arrayContains(event.sourceSignalIds, [s.idempotencyKey]),
+          eq(event.protectedPersonId, s.protectedPersonId), // H13: aynı anahtarı başka kişinin cihazı da üretebilir
+        ),
+      )
+      .orderBy(desc(event.createdAt))
+      .limit(1);
+    return ev ?? null;
   }
 
   /** Amir uyarısı: işlenemeyen alarm olay oldu (sinyal başına bir). */
@@ -605,20 +618,17 @@ export class OutboxWorker {
     });
   }
 
-  /** Amir uyarısı: olay açılamadı. Kişi kimliği taşır (amir kişiyi bulup arar); açılana dek yinelenir. */
-  private async alertNoEvent(s: DeadAlarm, now: Date) {
-    const outboxBus = this.outboxBus;
-    if (!outboxBus) return;
-    await this.db.transaction((tx) =>
-      raiseSupervisorAlert(tx, outboxBus, {
-        code: 'O-ALARM-NO-EVENT',
-        eventId: `signal:${s.idempotencyKey}`,
-        eventType: s.kind as EventType,
-        protectedPersonId: s.protectedPersonId,
-        at: now.toISOString(),
-        dedupeKey: `alarm-no-event:${s.protectedPersonId}:${s.idempotencyKey}:${Math.floor(now.getTime() / RAW_ALERT_REPEAT_MS)}`,
-      }),
-    );
+  /** Amir uyarısı: olay açılamadı. Kişi kimliği taşır (amir kişiyi bulup arar); SOS / düşmede açılana dek yinelenir. */
+  private async alertNoEvent(tx: Tx, s: DeadAlarm, now: Date) {
+    if (!this.outboxBus) return;
+    await raiseSupervisorAlert(tx, this.outboxBus, {
+      code: 'O-ALARM-NO-EVENT',
+      eventId: `signal:${s.idempotencyKey}`,
+      eventType: s.kind as EventType,
+      protectedPersonId: s.protectedPersonId,
+      at: now.toISOString(),
+      dedupeKey: `alarm-no-event:${s.protectedPersonId}:${s.idempotencyKey}:${Math.floor(now.getTime() / RAW_ALERT_REPEAT_MS)}`,
+    });
   }
 
   /** Side: abone başına sıralı teslim; teslim edilen satır sayısı. Eş zamanlı çağrılar aynı turu paylaşır. */
