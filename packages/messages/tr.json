@@ -1273,6 +1273,11 @@
     "channel": "console",
     "text": "Atanan olayı süresinde açmadığınız için molaya alındınız. Hazır olduğunuzda durumunuzu Müsait yapın."
   },
+  "O-UI-NOT-RESPONDING": {
+    "channel": "console",
+    "text": "İki teklifi kaçırdınız; müsait sayılmıyorsunuz. Yeniden Müsait seçin.",
+    "action": "Müsait"
+  },
   "O-UI-NO-OPERATOR": {
     "channel": "console",
     "text": "Müsait operatör yok."
@@ -1343,6 +1348,10 @@
   "O-UI-NEW-ALARM": {
     "channel": "console",
     "text": "Açık olaya yeni alarm: {type}"
+  },
+  "O-UI-HELP-ASKED": {
+    "channel": "console",
+    "text": "Kişi otomatik aramada yardım istedi: {type}"
   },
   "O-UI-NO-SELECTION": {
     "channel": "console",
@@ -3157,6 +3166,10 @@
   "O-UI-SUP-DISCONNECTED": {
     "channel": "console",
     "text": "Bağlı değil"
+  },
+  "O-UI-SUP-NOT-RESPONDING": {
+    "channel": "console",
+    "text": "Yanıt vermiyor: iki teklif kaçırdı"
   },
   "O-UI-SUP-OP-STATS": {
     "channel": "console",
@@ -6692,7 +6705,7 @@
   },
   "O-ERR-LAST-OPERATOR": {
     "channel": "console",
-    "text": "Şu an tek müsait operatörsünüz. Molaya çıkmak için amire haber verin."
+    "text": "Yerinize bakacak operatör yok: diğerleri müsait değil ya da tekliflere yanıt vermiyor. Molaya çıkmak için amire haber verin."
   },
   "O-ERR-SEARCH-REASON": {
     "channel": "console",
