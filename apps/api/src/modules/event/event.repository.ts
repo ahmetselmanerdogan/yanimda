@@ -348,6 +348,16 @@ export class EventRepository {
     return r.length > 0;
   }
 
+  /** Olayın kabul edilmemiş teklifini geri çeker. */
+  async withdrawAssignment(tx: Tx, eventId: string, now: Date): Promise<boolean> {
+    const r = await tx
+      .update(assignment)
+      .set({ outcome: 'SUPERSEDED', decidedAt: now })
+      .where(and(eq(assignment.eventId, eventId), isNull(assignment.outcome)))
+      .returning({ id: assignment.id });
+    return r.length > 0;
+  }
+
   async insertAudit(
     tx: Tx,
     a: { actorKind: ActorKind; actorId?: string; action: string; entityId: string; data?: unknown },

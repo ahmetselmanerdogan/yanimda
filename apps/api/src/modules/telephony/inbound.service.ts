@@ -1,17 +1,30 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  type OnModuleDestroy,
+  type OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { TOPICS } from '@yanimda/contracts';
 import { t } from '@yanimda/messages';
-import { and, eq, type SQL, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, lte, type SQL, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
+import { fail } from '../../common/catalog-error';
+import type { FieldCipher } from '../../common/field-cipher';
 import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
+import { raiseSupervisorAlert } from '../../common/supervisor-alert';
 import { DB, type Db, type Tx } from '../../db/client';
 import { auditLog, type InboundAttempt, inboundCall, operator } from '../../db/schema';
+import { ChainService } from '../chain/chain.service';
+import { EventService } from '../event/event.service';
 import { loadRulePack, numbersOf, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { ONLINE_WINDOW_SEC, type OperatorStatus } from '../metrics/supervisor.service';
 import { type CpaasProvider, EMPTY_TWIML, xml } from './cpaas';
-import { formatTrNational, normalizePhone } from './numbers';
+import { formatTrNational, normalizePhone, trNumberKind } from './numbers';
 import type { RecordingStore } from './recording-store';
 import { CPAAS, liveCallSql, RECORDINGS, TELEPHONY_ENV, TelephonyService } from './telephony.service';
 import { clientIdentity } from './voice-token';
@@ -23,6 +36,23 @@ export const BY_CALL_SID: InboundKind[] = ['call', 'status'];
 
 export type InboundStatus = 'routing' | 'ringing' | 'queued' | 'connected' | 'completed' | 'abandoned';
 const ENDED: InboundStatus[] = ['completed', 'abandoned'];
+/** Arayanın rehberdeki yeri: kişinin kendisi / saati, yakını, komşusu, anahtarı olan yakını. */
+export type CallerRole = 'ELDER' | 'CONTACT' | 'NEIGHBOR' | 'KEY_HOLDER';
+interface CallerMatch {
+  personId: string | null;
+  eventId: string | null;
+  role: CallerRole | null;
+}
+/** Mola nedeni (yalnız denetim kaydında). */
+export const BREAK_REASONS = ['MEAL', 'TRAINING', 'TECH'] as const;
+export type BreakReason = (typeof BREAK_REASONS)[number];
+/** Bağlanamayan arayanın şifreli numarasının ömrü. */
+const CALLER_TTL_MS = 24 * 3600_000;
+/** Bu süreden uzun bekleyen arayana 112 önerilir, amir uyarılır. */
+const LONG_WAIT_SEC = 60;
+export const INBOUND_CIPHER = Symbol('INBOUND_CIPHER');
+/** caller_enc alanının AAD'si (field-reencrypt.ts ile aynı). */
+export const ctxCaller = (id: string) => `inbound-caller:${id}`;
 /** Masa hattı modunda (yazılım telefonu kapalı) çalan uç. */
 export const DESK = 'desk';
 
@@ -45,9 +75,17 @@ const say = (text: string) => `<Say language="tr-TR" voice="Polly.Filiz">${xml(t
 const response = (body: string) => `<?xml version="1.0" encoding="UTF-8"?><Response>${body}</Response>`;
 const int = (v: string | undefined, d: number) => (v !== undefined && v !== '' && Number.isFinite(+v) ? +v : d);
 /** Eşzamanlı gelen aramalar aynı operatörü seçmesin: seçim bu kilit altında (transaction sonuna kadar). */
-const ROUTING_LOCK = 0x59_4e_42; // "YNB"
+export const ROUTING_LOCK = 0x59_4e_42; // "YNB"
 
 type Row = typeof inboundCall.$inferSelect;
+
+/** Ham SQL (takma ad `b` = telephony.inbound_call): süren geri arama. Webhook gelmezse süreyle düşer. */
+export function liveCallbackSql(now: Date, s: { setupSec: number; maxSec: number }): SQL {
+  const ago = (sec: number) => new Date(now.getTime() - sec * 1000).toISOString();
+  return sql`(b.callback IS NOT NULL AND b.callback->>'endedAt' IS NULL
+    AND (b.callback->>'at')::timestamptz >=
+        CASE WHEN b.callback->>'answeredAt' IS NULL THEN ${ago(s.setupSec)}::timestamptz ELSE ${ago(s.maxSec)}::timestamptz END)`;
+}
 
 /**
  * T-051 kalan (E-05) gelen SOS aramaları. CPaaS numarasına (Twilio numarası ya da SIP trunk → Twilio BYOC) gelen
@@ -56,12 +94,19 @@ type Row = typeof inboundCall.$inferSelect;
  * operatörler sırayla, açık olayı olmayan ve en uzun boşta kalan önce (`INBOUND_RING_SEC`, varsayılan 20 sn). Kimse
  * yoksa arama kuyruğa alınır (`<Enqueue>`); bekleme döngüsü (`wait`) her turda V-INBOUND-WAIT okur ve müsait operatör
  * çıkınca kuyruktan bırakır (`<Leave/>` → `leave` → yeniden yönlendirme). Cevapsız operatör `INBOUND_RETRY_SEC`
- * (30 sn) sonra yeniden denenir. Arayan numara hiçbir yere yazılmaz; yalnız eşleşen kişi ve olay.
+ * (30 sn) sonra yeniden denenir.
+ *
+ * T-102: kişinin kendisi arıyorsa ve olayı yürüten yoksa arama OLAY AÇAR (SOS, P1, doğrudan kuyruk): hat düşse de
+ * olay kalır. Yakını, komşusu ya da anahtar sahibi arıyorsa arama kişinin açık olayına bağlanır, yoksa olay açılmaz.
+ * Açan operatör olayı üstlenir. Olay açma hatası aramayı durdurmaz; bekleme turlarında yeniden denenir. 60 sn'yi
+ * geçen beklemede arayana 112 önerilir ve amir uyarılır. Arayan numara log'a ve denetime yazılmaz; olaya bağlanamayan
+ * aramada geri arama için şifreli, en çok 24 saat tutulur (`caller_enc`) ve görüşme bağlanınca silinir.
  */
 @Injectable()
-export class InboundService {
+export class InboundService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Inbound');
   private readonly rules: RulesProvider;
+  private timer?: NodeJS.Timeout;
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -71,8 +116,34 @@ export class InboundService {
     @Optional() @Inject(RECORDINGS) private readonly store: RecordingStore | null = null,
     @Optional() @Inject(TELEPHONY_ENV) private readonly env: NodeJS.ProcessEnv = process.env,
     @Optional() @Inject(RULES) rules?: RulesProvider,
+    @Optional() @Inject(EventService) private readonly events: EventService | null = null,
+    @Optional() @Inject(ChainService) private readonly chain: ChainService | null = null,
+    @Optional() @Inject(INBOUND_CIPHER) private readonly cipher: FieldCipher | null = null,
   ) {
     this.rules = rules ?? staticRules(loadRulePack());
+  }
+
+  onModuleInit() {
+    const every = int(this.env.INBOUND_SWEEP_MS, 60_000);
+    if (every <= 0) return;
+    this.timer = setInterval(
+      () => void this.sweepCallers().catch((e) => this.log.warn(`Numara temizliği: ${safeError(e)}`)),
+      every,
+    );
+    this.timer.unref();
+  }
+  onModuleDestroy() {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  /** Süresi dolan şifreli numaraları siler. */
+  async sweepCallers(now = new Date()): Promise<number> {
+    const r = await this.db
+      .update(inboundCall)
+      .set({ callerEnc: null, callerExpiresAt: null })
+      .where(and(isNotNull(inboundCall.callerEnc), lte(inboundCall.callerExpiresAt, now)))
+      .returning({ id: inboundCall.id });
+    return r.length;
   }
 
   private get ringSec() {
@@ -114,6 +185,46 @@ export class InboundService {
     };
   }
 
+  /**
+   * Operatör molaya çıkar (T-102). Son müsait ve bağlı operatör çıkamaz: gelen aramalar ve alarmlar karşılıksız kalır.
+   * Yönlendirme kilidi altında: aynı anda molaya basan iki operatörden biri kalır. Elinde yürüyen acil olay olan da
+   * çıkamaz. Amir zorla değiştirebilir (kendi ucu); amirin kendi durumu ve zaten müsait olmayan operatör serbesttir.
+   */
+  async takeBreak(subject: string, reason: BreakReason | undefined, now = new Date()) {
+    const online = new Date(now.getTime() - ONLINE_WINDOW_SEC * 1000).toISOString();
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${ROUTING_LOCK})`);
+      const held = (await tx.execute(sql`
+        SELECT 1 FROM event.event WHERE operator_id = ${subject} AND NOT is_test AND priority <= 2
+          AND state IN ('OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_EMERGENCY') LIMIT 1`)) as unknown as {
+        rows: unknown[];
+      };
+      if (held.rows.length) throw fail(ConflictException, 'O-ERR-BREAK-OPEN-EVENT');
+      await tx.insert(operator).values({ subject }).onConflictDoNothing();
+      const [row] = await tx
+        .update(operator)
+        .set({ status: 'BREAK', statusAt: now, statusBy: subject })
+        .where(
+          sql`${operator.subject} = ${subject} AND (
+            ${operator.kind} <> 'OPERATOR' OR ${operator.status} <> 'AVAILABLE'
+            OR EXISTS (SELECT 1 FROM identity.operator o
+                       WHERE o.subject <> ${subject} AND o.kind = 'OPERATOR' AND o.status = 'AVAILABLE'
+                         AND o.last_seen_at > ${online}::timestamptz))`,
+        )
+        .returning();
+      if (!row) throw fail(ConflictException, 'O-ERR-LAST-OPERATOR');
+      await tx.insert(auditLog).values({
+        actorKind: 'OPERATOR',
+        actorId: subject,
+        action: 'operator.status',
+        entityType: 'operator',
+        entityId: subject,
+        data: { status: 'BREAK', ...(reason ? { reason } : {}) },
+      });
+      return { subject, status: 'BREAK' as const, statusAt: row.statusAt.toISOString(), statusBy: subject };
+    });
+  }
+
   // ---- webhook ----
 
   /** İmza denetimi denetleyicide. `call`/`status` CallSid ile, diğerleri `?call=<kimlik>` ile. Dönen metin TwiML. */
@@ -134,8 +245,8 @@ export class InboundService {
         return this.onAgent(r, p, now);
       case 'wait':
         if (ENDED.includes(r.status as InboundStatus)) return HANGUP;
-        if (await this.pick(this.db, r, now)) return response('<Leave/>');
-        return response(`${say(t('V-INBOUND-WAIT'))}<Pause length="${this.pauseSec}"/>`);
+        if (await this.pick(this.db, await this.ensureEvent(r), now)) return response('<Leave/>');
+        return this.onWait(r, now);
       case 'leave':
         if (p.QueueResult === 'hangup') {
           await this.end(r, 'abandoned', now);
@@ -163,18 +274,36 @@ export class InboundService {
     const provider = this.provider.name;
     const found = await this.bySid(p.CallSid);
     if (found) return response(await this.resume(found));
-    const m = await this.match(p.From);
+    const from = normalizePhone(p.From);
+    const m = await this.match(from);
     const id = uuidv7();
+    const callerEnc = m.eventId ? null : this.sealCaller(id, from, m);
     const [ins] = await this.db
       .insert(inboundCall)
-      .values({ id, provider, providerCallId: p.CallSid, protectedPersonId: m.personId, eventId: m.eventId })
+      .values({
+        id,
+        provider,
+        providerCallId: p.CallSid,
+        protectedPersonId: m.personId,
+        eventId: m.eventId,
+        callerRole: m.role,
+        callerEnc,
+        callerExpiresAt: callerEnc ? new Date(now.getTime() + CALLER_TTL_MS) : null,
+        createdAt: now,
+      })
       .onConflictDoNothing()
       .returning();
     if (!ins) {
       const again = await this.bySid(p.CallSid);
       return again ? response(await this.resume(again)) : HANGUP;
     }
-    await this.audit(ins, 'telephony.inbound.received', { matched: !!m.personId, event: !!m.eventId });
+    const r = await this.ensureEvent(ins);
+    await this.audit(r, 'telephony.inbound.received', {
+      matched: !!m.personId,
+      event: !!r.eventId,
+      callerRole: m.role,
+      raised: !!r.eventId && r.eventId !== m.eventId,
+    });
     return response(say(t('V-CALL-RECORDED')) + (await this.route(id, now)));
   }
 
@@ -190,24 +319,112 @@ export class InboundService {
   private async resume(r: Row): Promise<string> {
     if (r.status === 'ringing' && r.operatorId) return this.dialTwiml(r, r.operatorId);
     if (r.status === 'queued') return this.enqueueTwiml(r.id);
-    if (r.status === 'routing') return this.route(r.id, new Date());
+    if (r.status === 'routing') {
+      await this.ensureEvent(r); // ilk teslimde yarıda kalmış olabilir
+      return this.route(r.id, new Date());
+    }
     return '<Hangup/>';
   }
 
-  /** Arayan → rehberde saat (WATCH) ya da kişinin telefonu (ELDER) → açık olayı (varsa en yenisi). */
-  private async match(from: string | undefined): Promise<{ personId: string | null; eventId: string | null }> {
-    const e164 = normalizePhone(from);
-    if (!e164) return { personId: null, eventId: null };
+  /**
+   * T-102: kişinin kendisi arıyorsa ve olayını yürüten bir operatör yoksa SOS olayı açar (kuyruktaki / sorudaki olayı
+   * SOS'a yükseltir) ve aramayı bağlar. Kaynak kimliği aramadır: tekrar çağrı yeni olay açmaz. Hata aramayı durdurmaz.
+   */
+  private async ensureEvent(r: Row, force = false): Promise<Row> {
+    if (!this.events || r.callerRole !== 'ELDER' || !r.protectedPersonId) return r;
+    try {
+      if (r.eventId && !force && (await this.handled(r))) return r;
+      const { eventId } = await this.events.raiseInbound(r.protectedPersonId, `inbound:${r.id}`, 'gelen arama');
+      if (eventId === r.eventId && !r.callerEnc) return r;
+      const [u] = await this.db
+        .update(inboundCall)
+        .set({ eventId, callerEnc: null, callerExpiresAt: null })
+        .where(eq(inboundCall.id, r.id))
+        .returning();
+      return u ?? r;
+    } catch (e) {
+      this.log.error(`Gelen arama için olay açılamadı (inbound=${r.id}), sonraki turda yeniden: ${safeError(e)}`);
+      return r;
+    }
+  }
+
+  /** Bağlı olay bir operatörde yürüyor ya da bu arama olayı zaten açtı / yükseltti. */
+  private async handled(r: Row): Promise<boolean> {
     const res = (await this.db.execute(sql`
-      SELECT c.protected_person_id AS person, e.id AS event
-      FROM profile.contact c
-      LEFT JOIN event.event e ON e.protected_person_id = c.protected_person_id
-        AND e.state NOT IN ('CLOSED', 'CANCELLED_BY_USER')
-      WHERE c.phone_e164 = ${e164} AND c.role IN ('WATCH', 'ELDER')
-      ORDER BY (e.id IS NULL), e.created_at DESC
-      LIMIT 1`)) as unknown as { rows: { person: string; event: string | null }[] };
+      SELECT 1 FROM event.event WHERE id = ${r.eventId}
+        AND (state IN ('OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_EMERGENCY', 'DISPATCH')
+             OR source_signal_ids @> ARRAY[${`inbound:${r.id}`}]::text[])`)) as unknown as { rows: unknown[] };
+    return res.rows.length > 0;
+  }
+
+  /**
+   * Geri arama için arayan numara (şifreli). Yurt dışı numara yalnız rehberdeyse: tanınmayan yabancı numarayı geri
+   * aramak ücretli hat dolandırıcılığına (wangiri) kapı açar. Şifrelenemezse arama yine sürer.
+   */
+  private sealCaller(id: string, e164: string | null, m: CallerMatch): string | null {
+    if (!this.cipher || !e164 || !(m.personId || trNumberKind(e164))) return null;
+    try {
+      return this.cipher.encrypt(e164, ctxCaller(id));
+    } catch (e) {
+      this.log.error(`Arayan numara şifrelenemedi (inbound=${id}): ${safeError(e)}`);
+      return null;
+    }
+  }
+
+  /** Bekleme turu. Uzun beklemede arayan 112'ye yönlendirilir (sistem aramaz), amir arama başına bir kez uyarılır. */
+  private async onWait(r: Row, now: Date): Promise<string> {
+    const waited = (now.getTime() - (r.queuedAt ?? r.createdAt).getTime()) / 1000;
+    const pause = `<Pause length="${this.pauseSec}"/>`;
+    if (waited < LONG_WAIT_SEC) return response(say(t('V-INBOUND-WAIT')) + pause);
+    try {
+      const first = await this.db.transaction((tx) =>
+        raiseSupervisorAlert(
+          tx,
+          this.outbox,
+          {
+            code: 'O-INBOUND-WAITING',
+            eventId: r.eventId ?? `inbound:${r.id}`,
+            eventType: 'SOS',
+            at: now.toISOString(),
+            dedupeKey: `inbound-waiting:${r.id}`,
+          },
+          this.env.COUNTRY_CODE ?? 'TR',
+        ),
+      );
+      if (first) this.outbox.notifyCommitted();
+    } catch (e) {
+      this.log.error(`Bekleyen arama uyarısı yazılamadı (inbound=${r.id}): ${safeError(e)}`);
+    }
+    return response(say(t('V-INBOUND-112')) + pause);
+  }
+
+  /**
+   * Arayan → rehber ve etkin cihazın sesli numarası → kişi, rolü, açık olayı. Aynı numara birden çok kişide olabilir
+   * (eşinin yakını olan ama kendisi de korunan kişi). Sıra: kendi açık olayı; yakını olduğu kişinin açık P1/P2 olayı;
+   * kendisi; yakını olduğu kişinin diğer olayı. Yani sıradan bir olay (pil, geri arama) kişinin kendi yardım
+   * çağrısını yutmaz.
+   */
+  private async match(e164: string | null): Promise<CallerMatch> {
+    if (!e164) return { personId: null, eventId: null, role: null };
+    const res = (await this.db.execute(sql`
+      SELECT c.person, e.id AS event, c.role
+      FROM (
+        SELECT protected_person_id AS person,
+               CASE WHEN role IN ('WATCH', 'ELDER') THEN 'ELDER' WHEN has_key THEN 'KEY_HOLDER' ELSE role END AS role
+        FROM profile.contact WHERE phone_e164 = ${e164} AND role IN ('WATCH', 'ELDER', 'CONTACT', 'NEIGHBOR')
+        UNION ALL
+        SELECT protected_person_id::text, 'ELDER' FROM device.device
+        WHERE voice_number = ${e164} AND revoked_at IS NULL AND protected_person_id IS NOT NULL
+      ) c
+      LEFT JOIN event.event e ON e.protected_person_id = c.person AND e.state NOT IN ('CLOSED', 'CANCELLED_BY_USER')
+      ORDER BY CASE WHEN c.role = 'ELDER' AND e.id IS NOT NULL THEN 0
+                    WHEN c.role <> 'ELDER' AND e.priority <= 2 AND NOT e.is_test THEN 1
+                    WHEN c.role = 'ELDER' THEN 2
+                    WHEN e.id IS NOT NULL THEN 3 ELSE 4 END,
+               e.priority, e.created_at DESC, (c.role = 'KEY_HOLDER') DESC, c.person
+      LIMIT 1`)) as unknown as { rows: { person: string; event: string | null; role: CallerRole }[] };
     const r = res.rows[0];
-    return { personId: r?.person ?? null, eventId: r?.event ?? null };
+    return { personId: r?.person ?? null, eventId: r?.event ?? null, role: r?.role ?? null };
   }
 
   /**
@@ -253,7 +470,9 @@ export class InboundService {
       EXISTS (SELECT 1 FROM telephony.inbound_call i
               WHERE i.operator_id = ${op} AND i.status IN ('ringing', 'connected') AND i.id <> ${r.id})
       OR EXISTS (SELECT 1 FROM telephony.call c
-                 WHERE c.operator_id = ${op} AND ${liveCallSql(now, this.tel.staleness)}))`;
+                 WHERE c.operator_id = ${op} AND ${liveCallSql(now, this.tel.staleness)})
+      OR EXISTS (SELECT 1 FROM telephony.inbound_call b
+                 WHERE b.callback->>'by' = ${op} AND ${liveCallbackSql(now, this.tel.staleness)}))`;
     const rows = async <T>(s: SQL) => ((await q.execute(s)) as unknown as { rows: T[] }).rows;
 
     if (!this.tel.softphone) {
@@ -292,7 +511,7 @@ export class InboundService {
     return next?.subject ?? null;
   }
 
-  private dialTwiml(r: Pick<Row, 'id' | 'eventId'>, target: string): string {
+  private dialTwiml(r: Pick<Row, 'id' | 'eventId' | 'callerRole'>, target: string): string {
     const u = this.urls(r.id);
     const dial =
       `<Dial timeout="${this.ringSec}" action="${xml(u.dial)}" record="record-from-answer-dual"` +
@@ -304,7 +523,8 @@ export class InboundService {
     }
     const params =
       `<Parameter name="inboundId" value="${r.id}"/>` +
-      (r.eventId ? `<Parameter name="eventId" value="${r.eventId}"/>` : '');
+      (r.eventId ? `<Parameter name="eventId" value="${r.eventId}"/>` : '') +
+      (r.callerRole ? `<Parameter name="callerRole" value="${r.callerRole}"/>` : '');
     return `${dial}<Client ${cb}><Identity>${xml(clientIdentity(target))}</Identity>${params}</Client></Dial>`;
   }
 
@@ -344,11 +564,39 @@ export class InboundService {
     );
     await this.db
       .update(inboundCall)
-      .set({ status: 'connected', answeredAt: now, attempts, updatedAt: now })
+      .set({
+        status: 'connected',
+        answeredAt: now,
+        attempts,
+        updatedAt: now,
+        callerEnc: null, // görüşme bağlandı: geri arama gerekmez
+        callerExpiresAt: null,
+      })
       .where(eq(inboundCall.id, r.id));
     await this.audit(r, 'telephony.inbound.answered', { operatorId: r.operatorId, attempt: attempts.length });
+    if (r.eventId && r.operatorId && r.operatorId !== DESK) await this.takeEvent(r.eventId, r.operatorId, now);
     await this.publish(r, 'connected');
     return EMPTY_TWIML;
+  }
+
+  /**
+   * Telefonu açan operatör olayı da üstlenir. Başkasına teklif edilmiş ama kabul edilmemiş olay ona geçer; başka
+   * operatörün yürüttüğü olay elinden alınmaz. Kuyruktaki olayı `chain.claim` üstlenir (yalnız `assignAuto` değil):
+   * telefonu açmak kabuldür, 20 sn'lik teklif süresi işlemez ve ilk adım hemen hazırdır.
+   */
+  async takeEvent(eventId: string, operatorId: string, now = new Date()): Promise<boolean> {
+    if (!this.events) return false;
+    try {
+      await this.events.withdrawOffer(eventId, operatorId, now);
+      if (this.chain) await this.chain.claim(eventId, operatorId, now);
+      else await this.events.claim(eventId, operatorId);
+      return true;
+    } catch (e) {
+      // 409: başka operatör yürütüyor. Diğer hatada olay kuyrukta kalır; görüşme etkilenmez.
+      if ((e as { status?: number }).status !== 409)
+        this.log.error(`Olay arayanın operatörüne verilemedi (event=${eventId}): ${safeError(e)}`);
+      return false;
+    }
   }
 
   /** Numara düzeyi durum geri çağrısı: arayan kapattı → bağlıysa bitti, değilse vazgeçti. */
@@ -387,6 +635,7 @@ export class InboundService {
           attempts,
           durationSec: durationSec ?? cur.durationSec,
           ...(status === 'completed' && !cur.answeredAt ? { answeredAt: now } : {}),
+          ...(status === 'completed' || cur.eventId ? { callerEnc: null, callerExpiresAt: null } : {}),
           updatedAt: now,
         })
         .where(eq(inboundCall.id, r.id));
@@ -398,7 +647,21 @@ export class InboundService {
       );
       return true;
     });
-    if (ended) await this.publish(r, status);
+    if (!ended) return;
+    if (status === 'abandoned') await this.onAbandoned(r.id);
+    await this.publish(r, status);
+  }
+
+  /** Bağlanamadan kapandı: kişinin kendisiyse olay kesin açık kalır; olaya not düşer (operatör geri arar). */
+  private async onAbandoned(id: string) {
+    const cur = await this.row(id);
+    if (!cur || !this.events) return;
+    const r = await this.ensureEvent(cur, true);
+    if (!r.eventId) return; // eşleşmeyen arayan: cevapsız aramalar listesinde
+    const code = r.callerRole === 'ELDER' ? 'O-NOTE-INBOUND-LOST' : 'O-NOTE-CONTACT-LOST';
+    await this.events
+      .addNote(r.eventId, code)
+      .catch((e) => this.log.error(`Olay notu yazılamadı (event=${r.eventId}): ${safeError(e)}`));
   }
 
   /** Kayıt: indir → depo → sağlayıcıdan sil (depo yoksa sağlayıcıda bırakılır). */
@@ -449,7 +712,7 @@ export class InboundService {
           occurredAt: new Date().toISOString(),
           countryCode: this.env.COUNTRY_CODE ?? 'TR',
           subjectUserId: eventId,
-          payload: { eventId, inbound: { id: r.id, status } },
+          payload: { eventId, inbound: { id: r.id, status, callerRole: r.callerRole } },
         },
         tx,
       ),

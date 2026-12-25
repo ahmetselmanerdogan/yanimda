@@ -4987,6 +4987,18 @@
     "channel": "console",
     "text": "Görüşme sürmüyor"
   },
+  "O-ERR-CALL-IN-PROGRESS": {
+    "channel": "console",
+    "text": "Önce süren aramayı bitirin."
+  },
+  "O-ERR-CALLBACK-EXPIRED": {
+    "channel": "console",
+    "text": "Numaranın saklama süresi doldu. Bu arama geri aranamaz."
+  },
+  "O-ERR-CALLBACK-FAILED": {
+    "channel": "console",
+    "text": "Geri arama başlatılamadı. Yeniden deneyin."
+  },
   "O-ERR-CONFERENCE-FAILED": {
     "channel": "console",
     "text": "Konferans kurulamadı"
@@ -5018,6 +5030,30 @@
   "O-ERR-OPERATOR-NOT-FOUND": {
     "channel": "console",
     "text": "Operatör yok"
+  },
+  "O-ERR-LAST-OPERATOR": {
+    "channel": "console",
+    "text": "Şu an tek müsait operatörsünüz. Molaya çıkmak için amire haber verin."
+  },
+  "O-ERR-BREAK-OPEN-EVENT": {
+    "channel": "console",
+    "text": "Elinizde açık acil olay var. Molaya çıkmadan önce olayı kapatın ya da devredin."
+  },
+  "O-ERR-SEARCH-REASON": {
+    "channel": "console",
+    "text": "Süren aramanız yok. Kişiyi neden aradığınızı yazın (en az 5 karakter)."
+  },
+  "O-ERR-SEARCH-QUERY": {
+    "channel": "console",
+    "text": "Telefonun son 4 hanesini ya da adın ilk 3 harfini yazın."
+  },
+  "O-ERR-MANUAL-REASON": {
+    "channel": "console",
+    "text": "Olayı neden açtığınızı yazın (en az 5 karakter)."
+  },
+  "O-ERR-PERSON-NOT-FOUND": {
+    "channel": "console",
+    "text": "Kişi bulunamadı"
   },
   "O-ERR-RECORDING-NOT-FOUND": {
     "channel": "console",

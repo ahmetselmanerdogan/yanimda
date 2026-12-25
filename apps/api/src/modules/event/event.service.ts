@@ -632,6 +632,32 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     return this.raiseDirect('SOS', { protectedPersonId: personId, sourceId, note });
   }
 
+  /**
+   * Operatör, telefonda konuştuğu kişi için olayı elle açar (P1, doğrudan kuyruk). Kişinin açık olayı varsa ona eklenir.
+   * `note` operatörün gerekçesidir (olay geçişinde kalır; denetime yazılmaz).
+   */
+  raiseManual(personId: string, type: 'SOS' | 'FALL', sourceId: string, note: string): Promise<RaisedEvent> {
+    return this.raiseDirect(type, { protectedPersonId: personId, sourceId, note });
+  }
+
+  /**
+   * Kişiyle telefonda konuşan operatör olayı alabilsin: olay başka operatöre teklif edilmiş ve henüz kabul edilmemişse
+   * teklif geri çekilir, olay kuyruğa döner (amir uyarısı ve mola yok; teklif edilen operatörün kusuru değil). Kabul
+   * edilmiş olaya dokunulmaz.
+   */
+  async withdrawOffer(id: string, operatorId: string, now = new Date()): Promise<boolean> {
+    const r = await this.withEvent(id, async (u) => {
+      if (u.ev.state !== 'OPERATOR_ASSIGNED' || u.ev.operatorId === operatorId) return false;
+      if (!(await this.repo.withdrawAssignment(u.tx, id, now))) return false;
+      u.ev.operatorId = undefined;
+      u.ev.lockUntil = undefined;
+      u.dirty = true;
+      this.requeue(u, 'SYSTEM', undefined, 'kişi başka operatörle telefonda');
+      return true;
+    });
+    return r === true;
+  }
+
   private async raiseDirect(type: 'SOS' | 'FALL', s: EventSource): Promise<RaisedEvent> {
     const created = await this.create(type, { ...s, direct: true });
     const eventId = await this.repo.idBySource(s.sourceId);
