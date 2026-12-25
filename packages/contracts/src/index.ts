@@ -555,10 +555,10 @@ export interface DevicePromptView {
 
 export interface SupervisorAlert {
   code: string;
-  /** Olay kimliği; T-085 OEM ortak uyarısında (O-OEM-LATENCY) `partner:<kod>`. */
+  /** Olay kimliği; T-085 OEM ortak uyarısında (O-OEM-LATENCY) `partner:<kod>`, sistem uyarısında `system:<ad>`. */
   eventId: string;
-  /** Olay türü; ortak uyarısında PARTNER (konsol O-TYPE-PARTNER). */
-  eventType: EventType | 'PARTNER';
+  /** Olay türü; ortak uyarısında PARTNER (konsol O-TYPE-PARTNER), sistem uyarısında SYSTEM (T-103 O-ENROLL-LIMIT). */
+  eventType: EventType | 'PARTNER' | 'SYSTEM';
   operatorId?: string;
   at: string;
 }

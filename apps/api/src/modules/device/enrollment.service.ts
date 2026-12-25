@@ -13,10 +13,11 @@ import {
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { type SupervisorAlert, TOPICS } from '@yanimda/contracts';
 import { catalogs } from '@yanimda/messages';
 import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
-import { v4 as uuidv4 } from 'uuid';
+import { v4 as uuidv4, v7 as uuidv7 } from 'uuid';
 
 import { fail } from '../../common/catalog-error';
 import { MemoryWindow } from '../../common/memory-window';
@@ -56,13 +57,16 @@ export const INVITE_TTL_MS = 15 * 60_000;
 /** Aynı IP'den 15 dk içinde en fazla bu kadar hatalı kod (6 hane = 10⁶ olasılık; kaba kuvveti durdurur). */
 export const ENROLL_MAX_FAILURES = 10;
 /**
- * T-103 (S-C-076) IP'den bağımsız toplam: çok IP'den dağıtılmış denemeyi de durdurur. Kod 15 dk yaşar; 100 deneme / 15
- * dk, aynı anda 20 geçerli kod varken pencere başına ≈ %0,2 tutturma olasılığıdır. IP sınırı (10) önce dolduğu için
- * tek kaynak bu sınırı dolduramaz.
+ * T-103 (S-C-076) IP'den bağımsız toplam: çok IP'den dağıtılmış denemeyi de yavaşlatır. Dolunca kayıt tümüyle
+ * kapanmaz (bozulan telefonun değişimi de bu uçtan geçer): hatası olan IP pencere sonuna dek bekler, hatasız IP'lerden
+ * tüm sistemde ENROLL_SLOW_EVERY_SEC'te bir deneme alınır ve amire O-ENROLL-LIMIT gider. En çok 100 + 60 deneme / 15 dk:
+ * aynı anda 20 geçerli kod varken pencere başına ≈ %0,3 tutturma olasılığı.
  */
 export const ENROLL_MAX_FAILURES_TOTAL = 100;
+export const ENROLL_SLOW_EVERY_SEC = 15;
 const ENROLL_FAIL_WINDOW_SEC = 15 * 60;
 const FAIL_TOTAL = 'total'; // IP olamaz: anahtarlar çakışmaz
+const SLOW = 'enroll:slow';
 
 /** Kayıt olabilen türler. SIMULATOR kayıt olmaz (kayıtsız cihaz zaten simülatöre düşer, üretimde kapalı). */
 export const ENROLLABLE_KINDS = ['WEAROS_WATCH', 'ANDROID_PHONE', 'IOS_PHONE'] as const;
@@ -224,7 +228,7 @@ export class EnrollmentService {
 
   constructor(
     @Inject(DB) private readonly db: Db,
-    @Inject(REDIS) private readonly redis: Pick<Redis, 'incr' | 'expire' | 'get'>,
+    @Inject(REDIS) private readonly redis: Pick<Redis, 'multi' | 'expire' | 'get' | 'set' | 'ttl'>,
     @Inject(ProtectionService) private readonly protection: Pick<ProtectionService, 'settingsOf' | 'coverage'>,
     @Optional() @Inject(RULES) rules?: RulesProvider,
     @Optional() @Inject('DEVICE_TOKEN_SECRET') secret?: string | DeviceTokenKeyring,
@@ -278,7 +282,7 @@ export class EnrollmentService {
 
     if ('error' in result) {
       if (result.error === 'exists') throw fail(ConflictException, 'P-ERR-DEVICE-EXISTS');
-      await this.recordFailure(ip);
+      await this.recordFailure(ip, now);
       throw fail(BadRequestException, 'P-ERR-INVITE-INVALID');
     }
     this.log.log(`Cihaz kaydedildi: ${req.kind}${result.created ? '' : ' (yeniden deneme)'}`);
@@ -411,27 +415,70 @@ export class EnrollmentService {
     let own = this.failures.count(ip);
     let total = this.failures.count(FAIL_TOTAL);
     try {
-      own = Math.max(own, Number((await this.redis.get(`enroll:fail:${ip}`)) ?? 0));
-      total = Math.max(total, Number((await this.redis.get(`enroll:fail:${FAIL_TOTAL}`)) ?? 0));
+      own = Math.max(own, await this.failCount(ip, ENROLL_MAX_FAILURES));
+      total = Math.max(total, await this.failCount(FAIL_TOTAL, ENROLL_MAX_FAILURES_TOTAL));
     } catch (e) {
       this.log.warn(`Kayıt hız sınırı okunamadı: ${safeError(e)}`);
     }
-    if (own >= ENROLL_MAX_FAILURES || total >= ENROLL_MAX_FAILURES_TOTAL) {
-      if (own < ENROLL_MAX_FAILURES) this.log.warn('Eşleştirme kodu: genel yanlış deneme sınırı doldu'); // IP log'da yok
-      throw fail(HttpStatus.TOO_MANY_REQUESTS, 'P-ERR-TOO-MANY-ATTEMPTS');
+    const blocked =
+      own >= ENROLL_MAX_FAILURES || (total >= ENROLL_MAX_FAILURES_TOTAL && (own > 0 || !(await this.slowSlot())));
+    if (blocked) throw fail(HttpStatus.TOO_MANY_REQUESTS, 'P-ERR-TOO-MANY-ATTEMPTS');
+  }
+
+  /** Hata sayısı; sınıra dayanmış ama süresiz kalmış anahtara süre verilir (kalıcı kilit olmasın). */
+  private async failCount(id: string, limit: number): Promise<number> {
+    const k = `enroll:fail:${id}`;
+    const n = Number((await this.redis.get(k)) ?? 0);
+    if (n >= limit && (await this.redis.ttl(k)) === -1) await this.redis.expire(k, ENROLL_FAIL_WINDOW_SEC);
+    return n;
+  }
+
+  /** Genel sınır doluyken sıradaki tek deneme yeri boş mu (tüm kopyalar ortak; Redis yoksa süreç içi). */
+  private async slowSlot(): Promise<boolean> {
+    try {
+      return (await this.redis.set(SLOW, '1', 'EX', ENROLL_SLOW_EVERY_SEC, 'NX')) === 'OK';
+    } catch {
+      return this.failures.hit(SLOW, ENROLL_SLOW_EVERY_SEC).count === 1;
     }
   }
 
-  private async recordFailure(ip: string) {
-    for (const id of [ip, FAIL_TOTAL]) this.failures.hit(id, ENROLL_FAIL_WINDOW_SEC);
+  private async recordFailure(ip: string, now: Date) {
+    this.failures.hit(ip, ENROLL_FAIL_WINDOW_SEC);
+    let total = this.failures.hit(FAIL_TOTAL, ENROLL_FAIL_WINDOW_SEC).count;
     try {
-      for (const id of [ip, FAIL_TOTAL]) {
-        const k = `enroll:fail:${id}`;
-        if ((await this.redis.incr(k)) === 1) await this.redis.expire(k, ENROLL_FAIL_WINDOW_SEC);
-      }
+      // Süre ve sayım tek işlemde: arada kopan bağlantı ortak anahtarı süresiz bırakamaz.
+      const m = this.redis.multi();
+      for (const id of [ip, FAIL_TOTAL])
+        m.set(`enroll:fail:${id}`, '0', 'EX', ENROLL_FAIL_WINDOW_SEC, 'NX').incr(`enroll:fail:${id}`);
+      const r = await m.exec();
+      total = Number(r?.[3]?.[1] ?? total);
     } catch (e) {
       this.log.warn(`Kayıt hız sınırı yazılamadı: ${safeError(e)}`);
     }
+    if (total === ENROLL_MAX_FAILURES_TOTAL) await this.alertLimit(now); // pencere başına bir kez
+  }
+
+  /** Genel sınır doldu: amire uyarı (IP, kod ve kişi yok). Yazılamazsa kayıt yanıtı değişmez. */
+  private async alertLimit(now: Date) {
+    this.log.warn('Eşleştirme kodu: genel yanlış deneme sınırı doldu, yeni kayıt yavaşlatıldı');
+    const alert: SupervisorAlert & { dedupeKey: string } = {
+      code: 'O-ENROLL-LIMIT',
+      eventId: 'system:enroll',
+      eventType: 'SYSTEM',
+      at: now.toISOString(),
+      dedupeKey: `enroll-limit:${now.toISOString()}`,
+    };
+    await this.outbox
+      ?.publish(TOPICS.supervisorAlert, {
+        eventId: uuidv7(),
+        type: TOPICS.supervisorAlert,
+        version: 1,
+        occurredAt: alert.at,
+        countryCode: this.rules.current().country,
+        subjectUserId: alert.eventId,
+        payload: alert,
+      })
+      .catch((e: unknown) => this.log.warn(`O-ENROLL-LIMIT yazılamadı: ${safeError(e)}`));
   }
 
   /** Cihaz token'ı üretir (kayıt, yenileme ve telefonun saat kaydı — CompanionService). */

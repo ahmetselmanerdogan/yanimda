@@ -4417,6 +4417,14 @@
     "channel": "console",
     "text": "Ortak cihaz"
   },
+  "O-ENROLL-LIMIT": {
+    "channel": "console",
+    "text": "Cihaz eşleştirmede çok sayıda yanlış kod denendi. Yeni kayıtlar 15 dakika boyunca yavaşlatıldı; teknik ekibe haber verin."
+  },
+  "O-TYPE-SYSTEM": {
+    "channel": "console",
+    "text": "Sistem"
+  },
   "O-UI-GAP-NOT_WORN": {
     "channel": "console",
     "text": "Kolye günlerdir takılmadı (üretici bildirimi)"
@@ -5502,6 +5510,10 @@
   "P-ERR-TOKEN-INVALID": {
     "channel": "phone",
     "text": "Cihaz token geçersiz"
+  },
+  "P-ERR-TOKEN-EXPIRED": {
+    "channel": "phone",
+    "text": "Cihaz bağlantısının süresi doldu. Bağlantı yenileniyor."
   },
   "P-ERR-TOKEN-REQUIRED": {
     "channel": "phone",

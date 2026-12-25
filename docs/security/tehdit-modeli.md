@@ -96,7 +96,7 @@ flowchart LR
 
 | # | Sınır | Tehdit | Örnek senaryo | Önlem (repoda) | Kalan risk / iş |
 | --- | --- | --- | --- | --- | --- |
-| S1 | 1 | **Kimlik sahteciliği** | Ele geçirilmiş / tahmin edilen eşleştirme kodu ile sahte cihaz kaydı → sahte SOS | 6 haneli kod 15 dk, tek kullanım; IP başına 10 ve tüm sistemde 100 hata / 15 dk (T-103; Redis yoksa süreç belleğinde); `POST /devices/enroll` hız sınırı (IP, 20/10 dk); `TRUST_PROXY` ile gerçek IP | Dağıtık saldırgan genel sınırı doldurup yeni eşleştirmeyi 15 dk durdurabilir (kayıtlı cihazlar etkilenmez); G-1 sızma testinde doğrulanacak |
+| S1 | 1 | **Kimlik sahteciliği** | Ele geçirilmiş / tahmin edilen eşleştirme kodu ile sahte cihaz kaydı → sahte SOS | 6 haneli kod 15 dk, tek kullanım; IP başına 10 hata / 15 dk; tüm sistemde 100 hatadan sonra hatasız IP'lerden 15 sn'de bir deneme ve amire O-ENROLL-LIMIT (T-103; Redis yoksa süreç belleğinde); `POST /devices/enroll` hız sınırı (IP, 20/10 dk); `TRUST_PROXY` ile gerçek IP | Dağıtık saldırgan genel sınırı doldurup yeni eşleştirmeyi yavaşlatabilir, yerleri kapmayı sürdürürse geciktirebilir (kayıtlı cihazlar etkilenmez); G-1 sızma testinde doğrulanacak |
 | S2 | 1 | Kimlik sahteciliği | Bir cihazın token'ıyla başka kişinin sinyalini göndermek | `CompanionService.authorizeBatch` (kişi/cihaz + köprü denetimi, sinyal başına): yetkisiz sinyal yazılmaz, `rejected` içinde döner; partide yetkili sinyal yoksa 403 | — |
 | S3 | 3 | Kimlik sahteciliği | Operatör parolası oltalaması | MFA (TOTP) zorunlu, `bruteForceProtected`, parola ≥ 12 | WebAuthn (v2) |
 | S4 | 4 | Kimlik sahteciliği | Sahte CPaaS webhook'u ile arama sonucunu "cevaplandı" göstermek | Twilio imza doğrulaması; webhook hız sınırı | Zaman damgasız imza → tekrar oynatma (G-17) |

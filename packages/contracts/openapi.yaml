@@ -62,7 +62,10 @@ paths:
         (SIMULATOR_ENABLED, geliştirme) kabul edilir; geçersiz/iptal edilmiş token her zaman 401.
         T-103 (S-C-089): süresi en çok 90 gün önce dolmuş token'la (imza geçerli, cihaz etkin) yalnız alarm sinyalleri
         (SOS, FALL, INACTIVITY, CANCEL, OK, CALLBACK_REQUEST) yazılır ve yanıt `X-Device-Token: refresh-required` taşır;
-        aynı partideki rutin sinyal `TOKEN_EXPIRED`. Yalnız rutin sinyal taşıyan parti 401.
+        aynı partideki rutin sinyal `TOKEN_EXPIRED`. Yalnız rutin sinyal taşıyan parti 401 `P-ERR-TOKEN-EXPIRED` ve aynı
+        başlık: cihaz token'ını SİLMEZ, `POST /devices/{id}/token` ile yeniler ve partiyi aynen yeniden gönderir. 401
+        `P-ERR-TOKEN-INVALID` (kaldırılmış cihaz, geçersiz imza, 90 günü geçmiş) yeniden eşleştirme ister. Diğer cihaz
+        uçları da süresi dolmuş token'a aynı kodu ve başlığı döner.
         SIMULATOR_KNOWN_PERSONS_ONLY=true iken token'sız partide kayıtsız kişi (profile.protected_person'da yok)
         varsa parti 422 alır (varsayılan kapalı).
         T-092: telefon token'ı `POST /devices/bridged` ile bu telefona bağlanmış etkin BLE cihazların sinyallerini de
@@ -78,7 +81,7 @@ paths:
           headers:
             X-Device-Token:
               schema: { type: string, enum: [refresh-required] }
-              description: T-103 token'ın süresi dolmuş; alarm yazıldı, cihaz `POST /devices/{id}/token` ile yenilemeli
+              description: T-103 token'ın süresi dolmuş (401 `P-ERR-TOKEN-EXPIRED` yanıtında da); cihaz `POST /devices/{id}/token` ile yenilemeli
           content:
             application/json:
               schema:
@@ -2267,7 +2270,9 @@ paths:
         cihaz geri dönüyorsa 409, `code` F-DEVICE-LIMIT (davet kodu tüketilmez) ve aileye F-DEVICE-LIMIT bildirimi.
         deviceId istemcide üretilir (UUID, küçük harf) ve sinyallerde aynen kullanılır. Yanıt yolda kaybolursa aynı
         cihaz aynı kodla kodun süresi içinde yeniden dener ve 200 ile yeni token alır. Yanlış/süresi dolmuş/başka
-        cihazın kullandığı kod 400; kayıtlı deviceId 409; aynı IP'den 15 dk'da 10, tüm IP'lerden 100 hatalı kod 429.
+        cihazın kullandığı kod 400; kayıtlı deviceId 409; aynı IP'den 15 dk'da 10 hatalı kod 429. Tüm
+        IP'lerden 100 hatalı koddan sonra pencere sonuna kadar hatası olan IP 429 alır, diğerlerinden 15 sn'de bir deneme
+        kabul edilir (429 alan istemci 15–30 sn sonra yeniden dener); amire O-ENROLL-LIMIT uyarısı gider.
         İstemci 409'ları `code` ile ayırır: F-DEVICE-LIMIT → yaşlıya P-PAIR-LIMIT, F-ERR-DEVICE-OPEN-EVENT → `detail`
         metni (ikisinde de yeni deviceId ile denemez); P-ERR-DEVICE-EXISTS veya kodsuz 409 → yeni deviceId ile bir kez daha.
       operationId: enrollDevice

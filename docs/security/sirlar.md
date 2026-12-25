@@ -117,7 +117,8 @@ imzalayanla imzalar. Eski anahtar, onunla imzalanmış son token'ın süresi dol
 
 T-103: süresi en çok 90 gün önce dolmuş, imzası geçerli ve cihazı kaldırılmamış token yalnız iki işe yarar: alarm
 sinyali (SOS, düşme …) kabul edilir — yaşlının yardım çağrısı süre yüzünden düşmez — ve token yenilenir. Yanıtta
-`X-Device-Token: refresh-required` vardır; alarm dışı sinyal `TOKEN_EXPIRED` ile reddedilir. Listeden çıkarılan
+`X-Device-Token: refresh-required` vardır; karma partide alarm dışı sinyal `TOKEN_EXPIRED` ile, alarmsız istek 401
+`P-ERR-TOKEN-EXPIRED` ile reddedilir (kaldırılmış cihaz `P-ERR-TOKEN-INVALID` alır). Listeden çıkarılan
 (sızan) anahtarın token'ı bu istisnaya girmez. Bu payı da korumak için eski anahtar 12 ay + 90 gün tutulabilir.
 
 Planlı rotasyon — ilk geçiş (tek `DEVICE_TOKEN_SECRET` → `k2027a`):
