@@ -155,7 +155,11 @@ describe('yaşam döngüsü (saf)', () => {
     expect(dueReminder('s', { ...y, renewNoticeAt: plus(336) }, plus(350))).toBeNull();
     expect(dueReminder('s', { ...y, renewNoticeAt: plus(336) }, plus(359))?.dedupeKey).toMatch(/:7$/);
     expect(dueReminder('s', { ...y, plan: 'STANDARD' }, plus(359))).toBeNull();
-    expect(dueReminder('s', { ...y, cancelAt: plus(365) }, plus(359))).toBeNull();
+    // İptal edilmiş dönem yenilenmez; yalnız korumanın bitişi 7 gün önce hatırlatılır.
+    const c = { ...y, cancelAt: plus(365) };
+    expect(dueReminder('s', c, plus(350))).toBeNull();
+    expect(dueReminder('s', c, plus(359))?.kind).toBe('CANCEL');
+    expect(dueReminder('s', { ...c, renewNoticeAt: plus(359) }, plus(360))).toBeNull();
   });
 
   it('olay tablosu', () => {
@@ -994,6 +998,20 @@ describe('deneme, bekleme, askı', () => {
     expect((await outboxCodes()).slice(2).sort()).toEqual(['F-SUB-SUSPENDED', 'F-SUB-TRIAL-ENDED']);
   });
 
+  it('uygulamadan eklenen kişide de deneme sonu yazılır ve ön bildirimler gider', async () => {
+    const me: Actor = { kind: 'FAMILY', id: 'fam-app' };
+    const consents = { kvkkNoticeVersion: 'taslak-2026-11', explicitConsent: true };
+    const p = await profile.add(me, { displayName: 'Fatma', consents }, T0);
+    expect((await billing.status(me, p.id, T0)).trialEndsAt).toBe(plus(30).toISOString());
+    for (const d of [22, 23, 24, 29]) await billing.sweep(plus(d));
+    expect(await outboxCodes()).toEqual(['F-SUB-TRIAL-7D', 'F-SUB-TRIAL-1D']);
+    // Eski, deneme sonu boş satır da aynı sayılır.
+    await h.pg.query(`DELETE FROM event.outbox`);
+    await h.pg.query(`UPDATE profile.subscription SET trial_ends_at = NULL, trial_end_notice_at = NULL`);
+    await billing.sweep(plus(24));
+    expect(await outboxCodes()).toEqual(['F-SUB-TRIAL-7D']);
+  });
+
   it('olay olmazsa 30. gün PAST_DUE', async () => {
     const r = await billing.signup(signupBody(), 'i', T0);
     expect(await billing.sweep(plus(29))).toBe(0);
@@ -1041,6 +1059,7 @@ describe('tek tık iptal', () => {
 
     const end = new Date(new Date(v.until!).getTime() + 1000);
     expect(await billing.sweep(end)).toBe(1);
+    expect((await outboxCodes()).at(-1)).toBe('F-CANCEL-ENDED');
     expect((await billing.view(r.subscriptionId, end)).status).toBe('CANCELED');
     for (const kind of ['ANDROID_PHONE', 'WEAROS_WATCH']) {
       const c = await deviceConfig(r.protectedPersonId, kind, end);
@@ -1056,6 +1075,32 @@ describe('tek tık iptal', () => {
     expect(await billing.webhook(late)).toMatchObject({ outcome: 'terminal' });
     expect((await billing.view(r.subscriptionId)).status).toBe('CANCELED');
     await expect(billing.cancel(owner(), r.protectedPersonId)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('iptal edilmiş koruma bitmeden 7 gün önce ve bittiği gün aile haber alır; son haftada iptalde hatırlatma yok', async () => {
+    const r = await signupAndVerify();
+    await pay(r);
+    const until = plus(300, T0);
+    await h.pg.query(`UPDATE profile.subscription SET renews_at = $1`, [until]);
+    await billing.cancel(owner(), r.protectedPersonId);
+    const sent = async () => (await outboxCodes()).slice(2);
+    await billing.sweep(plus(-8, until));
+    expect(await sent()).toEqual([]);
+    for (const d of [-7, -6, -1]) await billing.sweep(plus(d, until));
+    expect(await sent()).toEqual(['F-CANCEL-MEMBERS']);
+    for (const d of [0, 1]) await billing.sweep(plus(d, until));
+    expect(await sent()).toEqual(['F-CANCEL-MEMBERS', 'F-CANCEL-ENDED']);
+
+    await billing.restart(owner(), r.protectedPersonId);
+    await h.pg.query(
+      `UPDATE profile.subscription SET status = 'ACTIVE', suspended_at = NULL, renews_at = $1
+                      WHERE status <> 'CANCELED'`,
+      [plus(5, new Date())],
+    );
+    await h.pg.query(`DELETE FROM event.outbox`);
+    await billing.cancel(owner(), r.protectedPersonId);
+    for (const x of [1, 2, 3]) await billing.sweep(plus(x, new Date()));
+    expect(await outboxCodes()).toEqual(['F-CANCEL-CONFIRM', 'F-CANCEL-MEMBERS']);
   });
 
   it('iptal geri alınır; iptal yoksa ve sağlayıcı desteklemiyorsa 409; sağlayıcıya ulaşılamazsa 502 ve durum değişmez', async () => {

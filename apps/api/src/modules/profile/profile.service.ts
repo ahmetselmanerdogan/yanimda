@@ -9,7 +9,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { t } from '@yanimda/messages';
-import { and, asc, count, desc, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, isNotNull, or, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { fail } from '../../common/catalog-error';
@@ -27,7 +27,7 @@ import {
 } from '../../db/schema';
 import { assertLaunchOpen, launchBlockers } from '../billing/launch-gate';
 import { kvkkNoticeVersionOf, legalTexts } from '../billing/legal-texts';
-import { type EffectiveStatus, GRACE_DAYS } from '../billing/lifecycle';
+import { type EffectiveStatus, GRACE_DAYS, TRIAL_DAYS } from '../billing/lifecycle';
 import { currentSubscription, effectiveNow, iso } from '../billing/subscription-protection';
 import { EnrollmentService } from '../device/enrollment.service';
 import { EventService } from '../event/event.service';
@@ -241,8 +241,11 @@ export class ProfileService {
           status: trial ? 'TRIAL' : 'PAST_DUE',
           startedAt: now,
           trialUsed: true,
+          trialSubject: actor.id!,
           // Denemesiz kişi: ödeme için 7 gün, koruma hemen başlar.
-          ...(trial ? {} : { pastDueSince: now, graceUntil: new Date(now.getTime() + GRACE_DAYS * 86_400_000) }),
+          ...(trial
+            ? { trialEndsAt: new Date(now.getTime() + TRIAL_DAYS * 86_400_000) }
+            : { pastDueSince: now, graceUntil: new Date(now.getTime() + GRACE_DAYS * 86_400_000) }),
           ...(opts.consent ? { kvkkNoticeVersion: opts.consent.kvkkNoticeVersion, explicitConsentAt: now } : {}),
         });
       if (consumer && opts.consent) await this.recordKvkk(tx, id, actor.id!, opts.consent, now);
@@ -255,17 +258,31 @@ export class ProfileService {
   }
 
   /**
-   * Hesap sahibi başına bir deneme ve en çok `MAX_PERSONS_PER_OWNER` kişi. Aynı hesabın eşzamanlı eklemeleri sıraya
-   * girer (iki deneme açılmasın).
+   * Hesap başına bir deneme (kişiyi devretmiş ya da silinmiş olsa da hak geri gelmez) ve en çok
+   * `MAX_PERSONS_PER_OWNER` kişi. Aynı hesabın eşzamanlı eklemeleri sıraya girer (iki deneme açılmasın).
    */
   private async trialAvailable(tx: Tx, subject: string): Promise<boolean> {
+    await this.assertPersonLimit(tx, subject);
+    const [used] = await tx
+      .select({ id: subscription.id })
+      .from(subscription)
+      .leftJoin(
+        familyMember,
+        and(eq(familyMember.protectedPersonId, subscription.protectedPersonId), eq(familyMember.role, 'OWNER')),
+      )
+      .where(
+        and(
+          eq(subscription.trialUsed, true),
+          or(eq(subscription.trialSubject, subject), eq(familyMember.subject, subject)),
+        ),
+      )
+      .limit(1);
+    return !used;
+  }
+
+  /** Sahibin etkin kişi sayısı sınırda ise 409 (kişi ekleme ve iptal edilmiş kişiyi yeniden başlatma). */
+  async assertPersonLimit(tx: Tx, subject: string): Promise<void> {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`owner:${subject}`}))`);
-    const owned = await tx
-      .select({ status: protectedPerson.status, trialUsed: subscription.trialUsed })
-      .from(familyMember)
-      .innerJoin(protectedPerson, eq(protectedPerson.id, familyMember.protectedPersonId))
-      .leftJoin(subscription, eq(subscription.protectedPersonId, protectedPerson.id))
-      .where(and(eq(familyMember.subject, subject), eq(familyMember.role, 'OWNER')));
     const [{ n }] = await tx
       .select({ n: count(sql`DISTINCT ${protectedPerson.id}`) })
       .from(familyMember)
@@ -279,7 +296,6 @@ export class ProfileService {
       );
     const max = maxPersonsPerOwner();
     if (Number(n) >= max) throw fail(ConflictException, 'F-ERR-PERSON-LIMIT', { max });
-    return !owned.some((o) => o.trialUsed);
   }
 
   /** Hesabın başka kişide yazdığı ad (uygulamadan ikinci kişi eklerken). */

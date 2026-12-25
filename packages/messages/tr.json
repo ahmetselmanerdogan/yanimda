@@ -467,6 +467,10 @@
     "channel": "family",
     "text": "{name} için koruma {date} günü sona erecek."
   },
+  "F-CANCEL-ENDED": {
+    "channel": "family",
+    "text": "{name} için koruma bugün sona erdi. Yeniden açmak için aboneliği hesabınızdan başlatın."
+  },
   "F-CANCEL-UNDONE": {
     "channel": "family",
     "text": "İptal geri alındı. Abonelik ve koruma sürüyor."

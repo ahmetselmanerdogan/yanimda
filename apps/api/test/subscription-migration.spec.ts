@@ -27,6 +27,36 @@ const SUB = {
   kayit: '01960000-0000-7000-8000-0000000000c1',
 };
 
+describe('0045 deneme sonu ve deneme hakkı', () => {
+  it('deneme sonu boş TRIAL started_at + 30 gün olur; hakkı kullanan hesap sahibinden yazılır', async () => {
+    const [{ n }] = await h.rows<{ n: number }>(
+      "SELECT count(*)::int AS n FROM public.schema_migrations WHERE name >= '0045'",
+    );
+    await down(h.exec, n);
+    const person = '01960000-0000-7000-8000-00000000000d';
+    const started = new Date('2026-11-01T09:00:00Z');
+    await h.pg.query(`INSERT INTO profile.protected_person (id, display_name, status) VALUES ($1, 'x', 'TRIAL')`, [
+      person,
+    ]);
+    await h.pg.query(
+      `INSERT INTO profile.family_member (id, protected_person_id, subject, role) VALUES (gen_random_uuid(), $1, 'fam-d', 'OWNER')`,
+      [person],
+    );
+    await h.pg.query(
+      `INSERT INTO profile.subscription (id, protected_person_id, plan, status, started_at)
+       VALUES (gen_random_uuid(), $1, 'STANDARD', 'TRIAL', $2)`,
+      [person, started],
+    );
+    await migrate(h.exec);
+    expect(await h.rows('SELECT trial_used, trial_subject, trial_ends_at FROM profile.subscription')).toEqual([
+      { trial_used: true, trial_subject: 'fam-d', trial_ends_at: new Date('2026-12-01T09:00:00Z') },
+    ]);
+    await h.pg.query('DELETE FROM profile.subscription');
+    await h.pg.query('DELETE FROM profile.family_member');
+    await h.pg.query('DELETE FROM profile.protected_person');
+  });
+});
+
 describe('0021 eski abonelik düzeltmesi', () => {
   it('kurum kişisi abonelik dışı + ACTIVE; aile kişisi temiz deneme; kayıt aboneliği aynen', async () => {
     // 0021 ve sonrasını geri al (yeni göçler eklendikçe sayı değişir).

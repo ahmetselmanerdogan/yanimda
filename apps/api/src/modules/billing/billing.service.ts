@@ -44,6 +44,7 @@ import type { ConsumerAccounts } from './consumer-accounts';
 import { assertLaunchOpen, launchBlockers, signupCountries } from './launch-gate';
 import { legalTexts } from './legal-texts';
 import {
+  CANCEL_NOTICE_DAYS,
   dueReminder,
   type EffectiveStatus,
   GRACE_DAYS,
@@ -205,7 +206,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     @Inject(DB) private readonly db: Db,
     @Inject(OutboxBus) private readonly outbox: OutboxBus,
     @Inject(REDIS) private readonly redis: Pick<Redis, 'set' | 'get' | 'del' | 'incr' | 'expire'>,
-    @Inject(BILLING_PROFILE) private readonly profile: Pick<ProfileService, 'create' | 'authorize'>,
+    @Inject(BILLING_PROFILE)
+    private readonly profile: Pick<ProfileService, 'create' | 'authorize' | 'assertPersonLimit'>,
     @Inject(CONSUMER_ACCOUNTS) private readonly accounts: ConsumerAccounts,
     @Inject(PAYMENT_PROVIDERS) private readonly providers: ProviderRegistry,
     @Inject(BILLING_CONFIG) private readonly cfg: BillingConfig,
@@ -310,8 +312,6 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
           .set({
             plan: plan.code,
             countryCode: country,
-            trialEndsAt: new Date(now.getTime() + TRIAL_DAYS * DAY),
-            trialUsed: true,
             kvkkNoticeVersion: this.cfg.kvkkNoticeVersion,
             explicitConsentAt: now,
             updatedAt: now,
@@ -761,7 +761,12 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         locked,
         {
           patch: wait
-            ? { cancelAt: at, refundMinor: end ? refundMinor(locked, now) : null }
+            ? {
+                cancelAt: at,
+                refundMinor: end ? refundMinor(locked, now) : null,
+                // Son haftada iptalde bu bildirim zaten tarihi söyler; hatırlatma ayrıca gitmez.
+                ...(at.getTime() - now.getTime() <= CANCEL_NOTICE_DAYS * DAY ? { renewNoticeAt: now } : {}),
+              }
             : { status: 'CANCELED', canceledAt: now, cancelAt: null },
           outcome: 'applied',
         },
@@ -800,7 +805,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         tx,
         locked,
         {
-          patch: { cancelAt: null, refundMinor: null },
+          // Yenileme yeniden geçerli: tahsilat ön bildirimi de yeniden gidebilir.
+          patch: { cancelAt: null, refundMinor: null, renewNoticeAt: null },
           notify: { code: 'F-CANCEL-UNDONE', dedupeKey: `subscription:${sub.id}:cancel-undone:${now.getTime()}` },
           outcome: 'applied',
         },
@@ -832,6 +838,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         .from(subscription)
         .where(and(eq(subscription.protectedPersonId, personId), ne(subscription.status, 'CANCELED')));
       if (running) throw fail(ConflictException, 'F-ERR-SUB-ACTIVE');
+      if (actor.kind === 'FAMILY') await this.profile.assertPersonLimit(tx, actor.id!);
       const [closed] = await tx
         .select()
         .from(accountTermination)
@@ -857,6 +864,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         kvkkNoticeVersion: old.kvkkNoticeVersion,
         explicitConsentAt: old.explicitConsentAt,
         trialUsed: true,
+        trialSubject: old.trialSubject,
         pastDueSince: now,
         graceUntil: open ? now : new Date(now.getTime() + GRACE_DAYS * DAY),
         suspendedAt: open ? now : null,
@@ -1001,7 +1009,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
    * tarihi geldi → CANCELED; ön bildirimler; haber gelmeyen yenileme; bekleyen sağlayıcı iptalleri. Durum değişen
    * abonelik sayısını döner. Kişinin süren (test olmayan) olayı varken durum değişmez: acil durumun ortasında ödeme
    * mesajı gitmez, koruma kapanmaz; olay kapanınca sonraki taramada işlenir. Canlı kapısı kapalıyken deneme ve bekleme
-   * süreleri ilerlemez (`holdDeadlines`).
+   * süreleri ilerlemez (`holdDeadlines`). Hesabı kapatma isteği bekleyen kişiye bakılmaz: aboneliği kapatma işi bitirir,
+   * vefatta aileye bildirim gitmesin.
    */
   async sweep(now = new Date()): Promise<number> {
     if (!this.launchOpen()) await this.holdDeadlines(now);
@@ -1015,6 +1024,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         AND NOT EXISTS (
           SELECT 1 FROM event.event e
           WHERE e.protected_person_id = s.protected_person_id::text AND e.state <> 'CLOSED' AND NOT e.is_test)
+        AND NOT EXISTS (
+          SELECT 1 FROM profile.account_termination x WHERE x.protected_person_id = s.protected_person_id)
       LIMIT 500`)) as unknown as Rows<{ id: string }>;
     let n = 0;
     for (const { id } of due.rows) {
@@ -1071,16 +1082,27 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     if (r.rows.length) this.log.warn(`Canlı kapısı kapalı: ${r.rows.length} aboneliğin süresi ileri alındı`);
   }
 
-  /** Deneme sonu (7 / 1 gün) ve yıllık yenileme (30 / 7 gün) ön bildirimleri; kişinin saatinde 09–20 arası. */
+  /**
+   * Deneme sonu (7 / 1 gün), yıllık yenileme (30 / 7 gün) ve iptal edilmiş korumanın bitişi (7 gün) ön bildirimleri;
+   * kişinin saatinde 09–20 arası.
+   */
   private async remind(now: Date): Promise<number> {
     const due = (await this.db.execute(sql`
-      SELECT s.id FROM profile.subscription s
-      WHERE s.cancel_at IS NULL
-        AND ((s.status = 'TRIAL' AND s.trial_ends_at > ${now} AND s.trial_ends_at <= ${new Date(now.getTime() + 7 * DAY)}
+      SELECT s.id FROM (
+        SELECT *, COALESCE(trial_ends_at, started_at + interval '${sql.raw(String(TRIAL_DAYS))} days') AS trial_end
+        FROM profile.subscription WHERE status IN ('TRIAL', 'ACTIVE')) s
+      WHERE NOT EXISTS (
+          SELECT 1 FROM profile.account_termination x WHERE x.protected_person_id = s.protected_person_id)
+        AND ((s.cancel_at > ${now} AND s.cancel_at <= ${new Date(now.getTime() + CANCEL_NOTICE_DAYS * DAY)}
+              AND (s.renew_notice_at IS NULL
+                OR s.renew_notice_at < s.cancel_at - interval '${sql.raw(String(CANCEL_NOTICE_DAYS))} days'))
+          OR (s.cancel_at IS NULL AND s.status = 'TRIAL' AND s.trial_end > ${now}
+              AND s.trial_end <= ${new Date(now.getTime() + 7 * DAY)}
               AND (s.trial_end_notice_at IS NULL
-                OR (s.trial_end_notice_at < s.trial_ends_at - interval '1 day'
-                  AND s.trial_ends_at - interval '1 day' <= ${now})))
-          OR (s.status = 'ACTIVE' AND s.plan LIKE '%YEARLY'
+                OR s.trial_end_notice_at < s.trial_end - interval '7 days'
+                OR (s.trial_end_notice_at < s.trial_end - interval '1 day'
+                  AND s.trial_end - interval '1 day' <= ${now})))
+          OR (s.cancel_at IS NULL AND s.status = 'ACTIVE' AND s.plan LIKE '%YEARLY'
               AND s.renews_at > ${now} AND s.renews_at <= ${new Date(now.getTime() + 30 * DAY)}
               AND (s.renew_notice_at IS NULL OR s.renew_notice_at < s.renews_at - interval '30 days'
                 OR (s.renew_notice_at < s.renews_at - interval '7 days' AND s.renews_at - interval '7 days' <= ${now}))))
@@ -1094,11 +1116,18 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         const tz = await this.timezoneOf(tx, sub.protectedPersonId);
         if (!daytime(now, tz) || (await hasOpenEvent(tx, sub.protectedPersonId))) return 0;
         await tx.update(subscription).set(m.patch).where(eq(subscription.id, id));
-        const code = { TRIAL_7D: 'F-SUB-TRIAL-7D', TRIAL_1D: 'F-SUB-TRIAL-1D', RENEW: 'F-SUB-RENEW-SOON' }[m.kind];
-        const vars =
+        const code = {
+          TRIAL_7D: 'F-SUB-TRIAL-7D',
+          TRIAL_1D: 'F-SUB-TRIAL-1D',
+          RENEW: 'F-SUB-RENEW-SOON',
+          CANCEL: 'F-CANCEL-MEMBERS',
+        }[m.kind];
+        const vars: Record<string, string> | undefined =
           m.kind === 'RENEW'
             ? { date: dateText(sub.renewsAt!, tz), amount: amountText(sub.plan, sub.countryCode) }
-            : undefined;
+            : m.kind === 'CANCEL'
+              ? { date: dateText(sub.cancelAt!, tz) }
+              : undefined;
         await this.notice(tx, sub, { code, dedupeKey: m.dedupeKey, ...(vars ? { vars } : {}) }, now);
         return 1;
       });

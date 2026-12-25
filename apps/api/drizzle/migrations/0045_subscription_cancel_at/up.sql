@@ -4,6 +4,8 @@ ALTER TABLE profile.subscription
   -- Koruma bu ana kadar sürer; gelince (ve süren olay yoksa) CANCELED.
   ADD COLUMN cancel_at timestamptz,
   ADD COLUMN trial_used boolean NOT NULL DEFAULT false,
+  -- Deneme hakkını kullanan hesap (OIDC `sub`): sahiplik devri ya da hesap silme yeni deneme hakkı vermez.
+  ADD COLUMN trial_subject text,
   -- Deneme sonu ön bildirimi bu ana kadar verildi (olayla biten denemede ileri tarih: ön bildirim gitmez).
   ADD COLUMN trial_end_notice_at timestamptz,
   ADD COLUMN renew_notice_at timestamptz,
@@ -13,7 +15,14 @@ ALTER TABLE profile.subscription
   ADD COLUMN refund_minor integer CHECK (refund_minor >= 0);
 
 -- Bu migration'dan önceki her abonelik denemeyle açıldı.
-UPDATE profile.subscription SET trial_used = true;
+UPDATE profile.subscription s SET trial_used = true,
+  trial_subject = (SELECT m.subject FROM profile.family_member m
+                   WHERE m.protected_person_id = s.protected_person_id AND m.role = 'OWNER'
+                   ORDER BY m.created_at LIMIT 1);
+-- Uygulamadan eklenen kişilerde deneme sonu boş kalıyordu: ön bildirim gitmiyordu.
+UPDATE profile.subscription SET trial_ends_at = started_at + interval '30 days'
+  WHERE status = 'TRIAL' AND trial_ends_at IS NULL;
+CREATE INDEX subscription_trial_subject_idx ON profile.subscription (trial_subject);
 
 CREATE INDEX subscription_cancel_at_idx ON profile.subscription (cancel_at)
   WHERE cancel_at IS NOT NULL AND status <> 'CANCELED';

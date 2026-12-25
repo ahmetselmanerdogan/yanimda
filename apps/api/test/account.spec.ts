@@ -326,6 +326,29 @@ describe('kişi görünümü ve sınırlar', () => {
   });
 });
 
+describe('deneme hakkı ve yeniden başlatma sınırı', () => {
+  it('kişiyi devretmek ya da silinmesi yeni deneme vermez', async () => {
+    const p = await add();
+    await member(p.id, 'fam-bob');
+    const target = (await profile.members(ALICE, p.id)).items.find((m) => m.role === 'MEMBER')!;
+    await profile.transferOwner(ALICE, p.id, { memberId: target.id });
+    expect((await add(ALICE, {}, new Date())).subscription.effectiveStatus).toBe('PAYMENT_PENDING');
+    // Kişi verisi silinince aile bağı da gider; hak yine geri gelmez.
+    await h.pg.query(`DELETE FROM profile.family_member`);
+    expect((await add(ALICE, {}, new Date())).subscription.effectiveStatus).toBe('PAYMENT_PENDING');
+  });
+
+  it('iptal edilmiş kişi, sınır doluyken yeniden başlatılamaz', async () => {
+    const p = await add(ALICE, {}, new Date());
+    await billing.cancel(ALICE, p.id);
+    process.env.MAX_PERSONS_PER_OWNER = '1';
+    const other = await add(ALICE, {}, new Date());
+    expect(await code(billing.restart(ALICE, p.id))).toBe('409 F-ERR-PERSON-LIMIT');
+    await billing.cancel(ALICE, other.id);
+    expect(await code(billing.restart(ALICE, p.id))).toBe('ok');
+  });
+});
+
 describe('kurulum hatırlatması', () => {
   it('sıra: 1, 3, 7. gün, sonra haftada bir', () => {
     expect([0.5, 1, 2.9, 3, 7, 13.9, 14, 21].map((d) => setupSlot(T0, plus(d)))).toEqual([0, 1, 1, 2, 3, 3, 4, 5]);

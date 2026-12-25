@@ -11,7 +11,7 @@
  *    (SUSPENDED, türetilmiş): koruma kapalı, F-SUB-SUSPENDED (bir kez).
  *  - Ödeme alındı (checkout / yenileme) → ACTIVE; bekleme ve askı temizlenir.
  *  - İptal: ödenmiş dönemde cancel_at = yenileme tarihi (CANCELING, koruma o ana kadar sürer, geri alınabilir); tarih
- *    gelince CANCELED. Denemede ve ödeme beklerken hemen CANCELED (süren acil olay varsa olay kapanınca).
+ *    gelince CANCELED ve F-CANCEL-ENDED (bitişten 7 gün önce de F-CANCEL-MEMBERS yinelenir). Denemede ve ödeme beklerken hemen CANCELED (süren acil olay varsa olay kapanınca).
  *  - Süren (test olmayan) olay varken koruma hiçbir yoldan kapanmaz.
  * Sağlayıcı olayları sıra dışı ve gecikmeli gelebilir: son işlenen olaydan eski bir olay durumu değiştirmez (yalnız
  * sağlayıcı referanslarını bağlar); bekleme süresi bildirimin bize ulaştığı andan sayılır.
@@ -21,6 +21,8 @@ export const GRACE_DAYS = 7;
 /** Olayla biten denemede olay kapanışı ile deneme sonu arası (saat). */
 export const TRIAL_END_AFTER_EVENT_H = 24;
 export const TRIAL_END_AFTER_EMERGENCY_H = 72;
+/** İptal edilmiş korumanın bitişinden bu kadar önce hatırlatılır (gün). */
+export const CANCEL_NOTICE_DAYS = 7;
 /** Yenileme tarihi bu kadar geçmiş ve sağlayıcıdan haber yoksa sorulur. */
 export const RECONCILE_AFTER_DAYS = 3;
 const HOUR = 3_600_000;
@@ -246,7 +248,12 @@ export function onSweep(subscriptionId: string, f: SubscriptionFacts, now: Date)
   if (f.status === 'CANCELED') return null;
   if (f.cancelAt)
     return f.cancelAt <= now
-      ? { patch: { status: 'CANCELED', canceledAt: now, cancelAt: null }, outcome: 'applied' }
+      ? {
+          patch: { status: 'CANCELED', canceledAt: now, cancelAt: null },
+          // İptal aylar önce onaylanmış olabilir: korumanın kapandığı gün aile ayrıca haber alır.
+          notify: { code: 'F-CANCEL-ENDED', dedupeKey: `subscription:${subscriptionId}:canceled` },
+          outcome: 'applied',
+        }
       : null;
   if (f.status === 'TRIAL') {
     const end = trialEndOf(f);
@@ -267,17 +274,27 @@ export function onSweep(subscriptionId: string, f: SubscriptionFacts, now: Date)
   return null;
 }
 
-/** Deneme sonundan 7 ve 1 gün önce, yıllık yenilemeden 30 ve 7 gün önce ön bildirim. */
+/**
+ * Deneme sonundan 7 ve 1 gün önce, yıllık yenilemeden 30 ve 7 gün önce, iptal edilmiş korumanın bitişinden 7 gün önce ön
+ * bildirim. Son ikisi aynı işareti (`renewNoticeAt`) kullanır: iptal edilen dönem yenilenmez.
+ */
 export function dueReminder(
   subscriptionId: string,
   f: SubscriptionFacts,
   now: Date,
-): { patch: Patch; kind: 'TRIAL_7D' | 'TRIAL_1D' | 'RENEW'; dedupeKey: string } | null {
-  if (f.cancelAt) return null;
+): { patch: Patch; kind: 'TRIAL_7D' | 'TRIAL_1D' | 'RENEW' | 'CANCEL'; dedupeKey: string } | null {
   const due = (end: Date, days: number, last: Date | null | undefined) => {
     const at = new Date(end.getTime() - days * DAY);
     return at <= now && now < end && !(last && last >= at);
   };
+  if (f.cancelAt)
+    return f.status !== 'CANCELED' && due(f.cancelAt, CANCEL_NOTICE_DAYS, f.renewNoticeAt)
+      ? {
+          patch: { renewNoticeAt: now },
+          kind: 'CANCEL',
+          dedupeKey: `subscription:${subscriptionId}:cancel-soon:${f.cancelAt.getTime()}`,
+        }
+      : null;
   if (f.status === 'TRIAL') {
     const end = trialEndOf(f);
     const key = `subscription:${subscriptionId}:trial-end:${end.getTime()}`;

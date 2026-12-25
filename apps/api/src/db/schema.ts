@@ -263,6 +263,7 @@ export const subscription = profileSchema.table('subscription', {
   // 0045 (T-107)
   cancelAt: timestamptz('cancel_at'),
   trialUsed: boolean('trial_used').notNull().default(false),
+  trialSubject: text('trial_subject'),
   trialEndNoticeAt: timestamptz('trial_end_notice_at'),
   renewNoticeAt: timestamptz('renew_notice_at'),
   reconciledAt: timestamptz('reconciled_at'),

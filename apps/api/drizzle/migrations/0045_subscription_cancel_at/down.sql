@@ -8,5 +8,6 @@ ALTER TABLE profile.subscription
   DROP COLUMN IF EXISTS reconciled_at,
   DROP COLUMN IF EXISTS renew_notice_at,
   DROP COLUMN IF EXISTS trial_end_notice_at,
+  DROP COLUMN IF EXISTS trial_subject,
   DROP COLUMN IF EXISTS trial_used,
   DROP COLUMN IF EXISTS cancel_at;
