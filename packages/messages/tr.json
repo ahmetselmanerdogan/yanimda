@@ -568,6 +568,15 @@
     "channel": "family",
     "text": "{name}: saatte düşme algılama çalışmıyor. Saati ve izinleri kontrol edin."
   },
+  "F-FALL-UNSUPPORTED": {
+    "channel": "family",
+    "text": "{name}: bu saat düşmeyi algılayamıyor. Yardım istemek için saatteki yardım düğmesi kullanılmalı."
+  },
+  "F-FALL-CONFIRM": {
+    "channel": "family",
+    "text": "{name}: saatte düşme algılama kapalı olabilir. Saatin ayarlarından açın, sonra uygulamada onaylayın.",
+    "action": "Açtım"
+  },
   "F-WATCH-LOCK": {
     "channel": "family",
     "text": "{name}: saatte ekran kilidi var. Saat yeniden açılınca kilit açılmadan koruma başlamaz."
@@ -3632,6 +3641,10 @@
     "channel": "family",
     "text": "Telefon bağlı değil"
   },
+  "F-UI-COVERAGE-REASON-FALL_UNCONFIRMED": {
+    "channel": "family",
+    "text": "Saatte düşme algılama onaylanmadı"
+  },
   "F-UI-COVERAGE-REASON-NIGHT_WINDOW": {
     "channel": "family",
     "text": "Uyku saatleri"
@@ -3920,6 +3933,10 @@
   "O-UI-COVERAGE-REASON-PHONE_OFFLINE": {
     "channel": "console",
     "text": "Telefon bağlı değil"
+  },
+  "O-UI-COVERAGE-REASON-FALL_UNCONFIRMED": {
+    "channel": "console",
+    "text": "Saatte düşme algılama onaylanmadı"
   },
   "O-UI-COVERAGE-REASON-NIGHT_WINDOW": {
     "channel": "console",

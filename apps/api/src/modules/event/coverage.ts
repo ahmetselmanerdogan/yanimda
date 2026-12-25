@@ -61,11 +61,16 @@ export interface DeviceFact {
   fallState?: DeviceHealthFall;
   /** T-103: Galaxy Watch, aile düşme algılamayı saatte açtığını henüz onaylamadı. */
   fallUnverified?: boolean;
+  /** T-103: bu eşleşme için onay bildirimi (F-FALL-CONFIRM) gönderildi. */
+  fallAsked?: boolean;
 }
 
+type FallFact = Pick<DeviceFact, 'caps' | 'fallState' | 'fallUnverified'>;
+const fallRuns = (d: FallFact) => d.caps.fall && (d.fallState === undefined || d.fallState === 'registered');
 /** Cihaz şu an düşmeyi algılayabiliyor mu: katalog yeteneği, cihazın kendi bildirimi ve (Samsung) aile onayı. */
-export const detectsFall = (d: Pick<DeviceFact, 'caps' | 'fallState' | 'fallUnverified'>) =>
-  d.caps.fall && (d.fallState === undefined || d.fallState === 'registered') && !d.fallUnverified;
+export const detectsFall = (d: FallFact) => fallRuns(d) && !d.fallUnverified;
+/** Düşme yeteneğinin önündeki tek engel aile onayı mı. */
+export const awaitsFallConfirm = (d: FallFact) => fallRuns(d) && !!d.fallUnverified;
 
 export interface Facts {
   devices: Record<string, DeviceFact>;
@@ -294,6 +299,7 @@ export function computeCoverage(f: Facts, now: Date, ctx: CoverageCtx): Coverage
         : phoneUsable
           ? 'PHONE_ONLY'
           : 'NONE';
+  // Onaysız Galaxy Watch gece de TAM sayılmaz: gece takılı saatin asıl koruması düşme algılamadır, doğrulanmadıysa GECE.
   const level: CoverageLevel = ctx.night && rawLevel !== 'FULL' ? 'NIGHT' : rawLevel;
 
   const charging = alarm.filter((d) => d.charging);
@@ -306,6 +312,7 @@ export function computeCoverage(f: Facts, now: Date, ctx: CoverageCtx): Coverage
       reasons.push('NO_ALARM_DEVICE_WORN');
     if (alarm.some((d) => !d.charging && !online(d))) reasons.push('ALARM_DEVICE_OFFLINE');
     if (!phoneUsable) reasons.push('PHONE_OFFLINE');
+    if (!capabilities.fall && worn.some(awaitsFallConfirm)) reasons.push('FALL_UNCONFIRMED');
   }
   if (level === 'NIGHT') reasons.push('NIGHT_WINDOW');
   if (ctx.hold) reasons.push('ON_HOLD');

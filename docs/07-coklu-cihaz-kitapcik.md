@@ -124,6 +124,8 @@ Karar: "saat koruması / telefon koruması" yerine kişi başına bir **kapsama 
 | GECE | Uyku penceresi ve seviye TAM'ın altında | Gece |
 | YOK | Hiçbir SOS yolu yok | Korumasız |
 
+Takılı Galaxy Watch'ta düşme algılamanın açık olduğunu aile onaylayana kadar düşme karşılanmış sayılmaz: gündüz TEMEL, gece GECE, neden FALL_UNCONFIRMED; hesap sahibine cihaz başına bir kez F-FALL-CONFIRM gider (gece ertelenir). Saatten gelen düşme sinyali onaydan bağımsız işlenir.
+
 Gece takılı bir kolye veya saat seviyeyi TAM tutar; bugünkü kod bunu ifade edemiyor. TEMEL ile YALNIZ TELEFON ayrı tutulur: takılı bir SOS düğmesi çekmecedeki telefondan çok daha iyidir ve bekleme süreleri farklıdır. Aile uygulaması için eski durum alanı bir sürüm boyunca türetilerek verilir.
 
 **S3.2 — Kapsama ne zaman yeniden hesaplanır?** Her cihaz durumu değişikliğinde ve dakikada bir taramada. A sınıfı cihaz son 15 dk içinde görülmediyse çevrimdışı, B sınıfı 30 dk. Görülme anı sunucunun sinyali aldığı andır: geç gelen eski sinyal cihazı canlı saydırır, cihaz saatinin hatası etkilemez. Cihaz canlılığı 5 dk'da bir üretir, en çok 5 dk bekletir (`coverage.heartbeat`); kural paketi bu toplamın 15 dk'dan en az 5 dk kısa olmasını zorunlu tutar. Sessiz iPhone en geç 9. dakikada, sessiz Android telefon 15. dakikadan sonra uyandırma bildirimi alır. Kapsama satırı ilk cihaz kaydıyla açılır; hiç sinyal göndermeyen cihaz da YOK olarak görünür. Konum yaşı kapsamayı etkilemez (kural paketi v10'dan beri değerlendirilmez; konsol konum yaşını ayrıca gösterir). Kapsama geçmişi tutulur; "uyanık zamanın yüzde kaçı korundu" buradan çıkar.

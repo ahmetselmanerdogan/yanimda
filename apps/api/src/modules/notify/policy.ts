@@ -107,6 +107,7 @@ const DELIVERY: Record<string, Delivery> = {
   'F-COVERAGE-BACK': FEED, // T-086 kapsama geri geldi
   'F-BAT-PLAN': INFO, //    T-086 18:00 pil akşama yetmeyecek (%15 altı)
   'F-DEVICE-LIMIT': INFO, // T-085 kişi başına cihaz sınırı aşıldı
+  'F-FALL-CONFIRM': INFO, // T-103 Galaxy Watch düşme algılama onayı (hesap sahibine, cihaz başına bir)
   'F-DEVICE-REPLACED': HIGH, // T-103 yeni cihaz eskisinin yerine geçti; hesap sahibi 24 saat içinde geri alabilir
   'F-DEVICE-REPLACED-MEMBER': { ...HIGH, smsFallbackSec: null }, // aynı olay, diğer üyeler (SMS yedeği sahibinkinde)
   'F-VITAL-RESULT': INFO, // T-092 değer olayı "iyi" olmayan sonuçla kapandı

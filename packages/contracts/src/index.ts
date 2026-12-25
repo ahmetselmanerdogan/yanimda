@@ -177,12 +177,14 @@ export type CoverageLevel = 'FULL' | 'BASIC' | 'PHONE_ONLY' | 'NIGHT' | 'NONE';
  * T-085 OEM (S2.7, S4.9): PARTNER_LATENCY ortağın gecikmesi 1 sa boyunca p99 60 sn'yi aştı, o ortağın cihazları
  * "zayıf"; HOME_UNIT_POWER_LOSS ev ünitesinin elektriği kesildi (yedek pilde); LINE_LOSS kolyenin / ev ünitesinin
  * hattı düştü (cihaz ve ona bağlı radyo kolye çevrimdışı). Üçü de seviyeden bağımsız bilgi nedenidir.
+ * T-103: FALL_UNCONFIRMED takılı Galaxy Watch'ta düşme algılamanın açık olduğunu aile henüz onaylamadı (seviye TAM değil).
  */
 export type CoverageReason =
   | 'WATCH_CHARGING'
   | 'NO_ALARM_DEVICE_WORN'
   | 'ALARM_DEVICE_OFFLINE'
   | 'PHONE_OFFLINE'
+  | 'FALL_UNCONFIRMED'
   | 'NIGHT_WINDOW'
   | 'ON_HOLD'
   | 'PARTNER_LATENCY'

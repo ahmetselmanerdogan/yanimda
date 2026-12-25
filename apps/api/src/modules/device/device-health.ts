@@ -44,7 +44,16 @@ export function mergeHealth(prev: StoredHealth | null, next: DeviceHealth): Stor
   return storageLow ? { ...merged, storageLow } : merged;
 }
 
-const fallOff = (h: StoredHealth | null) => h?.fall !== undefined && h.fall !== 'registered';
+/** Düşme algılama çalışmıyorsa aileye gidecek metin: aile düzeltebilir (izin, kayıt) ya da saat desteklemiyor. */
+const fallCode = (h: StoredHealth | null) =>
+  h?.fall === undefined || h.fall === 'registered'
+    ? null
+    : h.fall === 'unsupported'
+      ? 'F-FALL-UNSUPPORTED'
+      : 'F-FALL-OFF';
+
+/** Düşme algılamanın gerektirdiği izinler (F-FALL-OFF metni bunları zaten söyler). */
+export const isFallPerm = (perm: string) => /BODY_SENSORS|ACTIVITY_RECOGNITION/i.test(perm);
 
 /**
  * Durum kötüye döndüğünde aileye gidecek kodlar — yalnız geçişte, durum başına bir kez (düzelip yeniden bozulursa
@@ -53,7 +62,8 @@ const fallOff = (h: StoredHealth | null) => h?.fall !== undefined && h.fall !== 
 export function healthAlerts(prev: StoredHealth | null, next: StoredHealth, category: DeviceCategory): string[] {
   const codes: string[] = [];
   if (category === 'WATCH') {
-    if (fallOff(next) && !fallOff(prev)) codes.push('F-FALL-OFF');
+    const fall = fallCode(next);
+    if (fall && fall !== fallCode(prev)) codes.push(fall);
     if (next.screenLock === true && prev?.screenLock !== true) codes.push('F-WATCH-LOCK');
     if (next.ttsTr === false && prev?.ttsTr !== false) codes.push('F-TTS-MISSING');
   }

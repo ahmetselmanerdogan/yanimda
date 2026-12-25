@@ -33,6 +33,7 @@ import {
   fallUnverified,
   healthAlerts,
   healthSummary,
+  isFallPerm,
   mergeHealth,
   newMissingPerms,
   parseHealth,
@@ -42,6 +43,7 @@ import { RESTORE_WINDOW_MS } from '../device/device-lifecycle';
 import { type ChargeMark, learnChargingWindow } from './charge-learning';
 import {
   applySignal,
+  awaitsFallConfirm,
   computeCoverage,
   type CoverageResult,
   DEFAULT_CAPS,
@@ -53,6 +55,7 @@ import {
   type Facts,
   hhmm,
   inRange,
+  isQuiet,
   isWearable,
   type LadderAction,
   type LadderState,
@@ -238,10 +241,10 @@ export class CoverageService {
     const alerts = healthAlerts(prev, merged, category);
     for (const code of alerts) await send(code, `device-health:${s.deviceId}:${day}:${code}`);
     // Kurulum durumundaki F-PERM ile aynı anahtar biçimi: aynı gün aynı eksik kümesi bir kez bildirilir. F-PERM
-    // "telefonunda" der; saat için F-PERM-WATCH. Aynı anda "düşme algılama çalışmıyor" gittiyse ikinci bildirim yok
-    // (o metin de izinleri söyler).
+    // "telefonunda" der; saat için F-PERM-WATCH. Aynı anda "düşme algılama çalışmıyor" gittiyse yalnız düşmenin
+    // izinleri için ikinci bildirim yok (o metin de izinleri söyler); konum gibi başka izin eksikse ayrıca gider.
     const missing = newMissingPerms(prev, merged);
-    if (missing.length && !alerts.includes('F-FALL-OFF'))
+    if (missing.length && !(alerts.includes('F-FALL-OFF') && missing.every(isFallPerm)))
       await send(
         category === 'WATCH' ? 'F-PERM-WATCH' : 'F-PERM',
         `setup-perm:${s.deviceId}:${at.toISOString().slice(0, 10)}:${missing.join(',')}`,
@@ -836,6 +839,11 @@ export class CoverageService {
     let facts = factsOf(row);
     if (mutate) facts = mutate(facts);
     const now = nowOf(facts);
+    const ask = this.fallConfirmDue(facts, now, ctx);
+    if (ask.length) {
+      const asked = ask.map((id) => [id, { ...facts.devices[id]!, fallAsked: true }] as const);
+      facts = { ...facts, devices: { ...facts.devices, ...Object.fromEntries(asked) } };
+    }
     const cov = this.compute(facts, now, ctx);
     const prev = ladderOf(fresh ? undefined : row);
     ladderMutate?.(prev);
@@ -891,6 +899,16 @@ export class CoverageService {
         .values({ protectedPersonId: personId, fromLevel: from, level: cov.level, reasons: cov.reasons, at: now });
     }
     const protection = await this.saveProtection(tx, personId, cov, facts, now);
+    for (const id of ask) {
+      const req: NotifyRequest = {
+        code: 'F-FALL-CONFIRM',
+        audience: 'FAMILY',
+        memberRole: 'OWNER', // onay yalnız hesap sahibinde
+        protectedPersonId: personId,
+        dedupeKey: `fall-confirm:${id}:${now.toISOString()}`,
+      };
+      await this.outbox.publish(TOPICS.notifyRequested, this.envelope(TOPICS.notifyRequested, personId, now, req), tx);
+    }
     const all = [...step.actions, ...(plan?.actions ?? [])];
     for (const a of all) {
       if (a.kind !== 'notify') continue;
@@ -913,6 +931,17 @@ export class CoverageService {
       events: all.filter((a): a is CoverageUpdate['events'][number] => a.kind !== 'notify'),
       hold: onHold(ctx.sleep, now),
     };
+  }
+
+  /**
+   * T-103 (E4): düşme algılaması yalnız aile onayını bekleyen ve henüz sorulmamış cihazlar. Kayıtta ya da (önceden
+   * kayıtlı saatte) ilk sinyalde bir kez sorulur; gece penceresinde ve hastane / seyahat modunda ertelenir. "Soruldu"
+   * izi kapsama satırında durur: satır kilitliyken cihaz tablosuna yazılmaz (kilit sırası cihaz → kapsama).
+   */
+  private fallConfirmDue(f: Facts, now: Date, ctx: { sleep: PersonWindow; plan: PlanWindow }): string[] {
+    const due = Object.values(f.devices).filter((d) => awaitsFallConfirm(d) && !d.fallAsked && UUID.test(d.id));
+    if (!due.length || onHold(ctx.sleep, now) || isQuiet(now, this.ladderCtx('', now, ctx).quiet)) return [];
+    return due.map((d) => d.id);
   }
 
   /** Eski koruma durumu (protection_state + user.protection.changed) kapsamadan türetilir. */
@@ -1206,6 +1235,7 @@ function rowFact(r: DeviceRow, fact?: DeviceFact): DeviceFact {
     ...(fact?.viaHomeUnit || r.connection_path === 'HOME_UNIT' ? { viaHomeUnit: true } : {}),
     ...(fall ? { fallState: fall } : {}),
     ...(fallUnverified(r.kind, r.model, r.fall_confirmed_at) ? { fallUnverified: true } : {}),
+    ...(fact?.fallAsked ? { fallAsked: true } : {}),
   };
 }
 

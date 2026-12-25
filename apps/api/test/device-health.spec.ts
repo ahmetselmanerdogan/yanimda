@@ -68,7 +68,11 @@ describe('sağlık bildirimi (saf)', () => {
     expect(healthAlerts(null, bad, 'WATCH')).toEqual(all);
     expect(healthAlerts(ok, bad, 'WATCH')).toEqual(all);
     expect(healthAlerts(bad, bad, 'WATCH')).toEqual([]);
-    expect(healthAlerts({ ...bad, fall: 'unsupported' }, bad, 'WATCH')).toEqual([]); // hâlâ çalışmıyor
+    expect(healthAlerts({ ...bad, fall: 'no-permission' }, bad, 'WATCH')).toEqual([]); // hâlâ çalışmıyor
+    // Saat desteklemiyorsa "izinleri kontrol edin" denmez; düzelebilir duruma geçerse F-FALL-OFF gider.
+    expect(healthAlerts(ok, { ...ok, fall: 'unsupported' }, 'WATCH')).toEqual(['F-FALL-UNSUPPORTED']);
+    expect(healthAlerts({ ...ok, fall: 'unsupported' }, { ...ok, fall: 'unsupported' }, 'WATCH')).toEqual([]);
+    expect(healthAlerts({ ...ok, fall: 'unsupported' }, { ...ok, fall: 'failed' }, 'WATCH')).toEqual(['F-FALL-OFF']);
     expect(healthAlerts(null, ok, 'WATCH')).toEqual([]);
     expect(healthAlerts(null, { missingPerms: [] }, 'WATCH')).toEqual([]);
     expect(healthAlerts(null, bad, 'PHONE' as DeviceCategory)).toEqual(['F-STORAGE-LOW']);
@@ -127,9 +131,26 @@ describe('kapsama: düşme yeteneği ve canlılık (saf)', () => {
   it('Galaxy Watch: registered olsa da onaya kadar düşme sayılmaz', () => {
     const s = hb(T0, { fall: 'registered', missingPerms: [] }, { source: { ...src, fallUnverified: true } });
     const f = applySignal(emptyFacts(), s, T0);
-    expect(computeCoverage(f, T0, ctx).level).toBe('BASIC');
+    expect(computeCoverage(f, T0, ctx)).toMatchObject({
+      level: 'BASIC',
+      reasons: ['PHONE_OFFLINE', 'FALL_UNCONFIRMED'], // telefon kaydı yok
+    });
+    // Karar: gece de TAM sayılmaz, nedeni görünür.
+    expect(computeCoverage(f, T0, { ...ctx, night: true })).toMatchObject({
+      level: 'NIGHT',
+      rawLevel: 'BASIC',
+      reasons: ['PHONE_OFFLINE', 'FALL_UNCONFIRMED', 'NIGHT_WINDOW'],
+    });
+    // Asıl engel saatin kendisiyse (izin yok) onay nedeni gösterilmez.
+    const broken = applySignal(
+      f,
+      hb(min(1), { fall: 'no-permission', missingPerms: [] }, { source: { ...src, fallUnverified: true } }),
+      min(1),
+    );
+    expect(computeCoverage(broken, min(1), ctx).reasons).toEqual(['PHONE_OFFLINE']);
     const g = applySignal(f, hb(min(1), { fall: 'registered', missingPerms: [] }), min(1));
-    expect(computeCoverage(g, min(1), ctx).level).toBe('FULL');
+    expect(computeCoverage(g, min(1), ctx)).toMatchObject({ level: 'FULL', reasons: [] });
+    expect(computeCoverage(g, min(1), { ...ctx, night: true }).level).toBe('FULL'); // onaylı saat gece de TAM
   });
 
   it('cihaz saati 40 dk geride: görülme alım anından, cihaz çevrimiçi', () => {
@@ -189,6 +210,15 @@ describe('uçtan uca', () => {
       }) as Signal,
     );
   };
+  const samsung = (at: Date, health: unknown) =>
+    sig('HEARTBEAT', {
+      deviceId: WATCH,
+      protectedPersonId: PERSON,
+      occurredAt: at.toISOString(),
+      device: { batteryPct: 80, connectivity: 'LTE', onWrist: true },
+      payload: { health },
+      source: { adapter: 'WEAROS_WATCH', role: 'WATCH', fallUnverified: true },
+    }) as Signal;
   const codes = async (prefix = '') =>
     (
       await h.rows<{ code: string }>(
@@ -250,6 +280,40 @@ describe('uçtan uca', () => {
     expect((await protection.coverage.view(PERSON, min(16))).level).toBe('FULL');
     await beat(WATCH, min(21), { fall: 'registered', missingPerms: ['android.permission.POST_NOTIFICATIONS'] });
     expect((await codes()).slice(4)).toEqual(['F-PERM-WATCH']);
+  });
+
+  it('düşme bildirimiyle birlikte konum izni de eksikse ayrıca F-PERM-WATCH gider', async () => {
+    await enroll(WATCH, 'WEAROS_WATCH', 'Google Pixel Watch 3');
+    const bad = {
+      fall: 'failed',
+      missingPerms: ['android.permission.ACCESS_BACKGROUND_LOCATION', 'android.permission.BODY_SENSORS'],
+    };
+    await beat(WATCH, min(1), bad);
+    await beat(WATCH, min(6), bad);
+    expect(await codes()).toEqual(['F-FALL-OFF', 'F-PERM-WATCH']);
+  });
+
+  it('E4: onay isteği hesap sahibine kayıtta bir kez; eski kayıtta ilk sinyalde, gece ertelenir', async () => {
+    const asks = () =>
+      h.rows<{ at: string; role: string }>(
+        `SELECT envelope->>'occurredAt' AS at, envelope->'payload'->>'memberRole' AS role FROM event.outbox
+         WHERE envelope->'payload'->>'code' = 'F-FALL-CONFIRM' ORDER BY id`,
+      );
+    await enroll(WATCH, 'WEAROS_WATCH', 'SM-L305F');
+    const ok = { fall: 'registered', missingPerms: [] };
+    await protection.applySignal(samsung(min(1), ok));
+    await protection.applySignal(samsung(min(6), ok));
+    expect(await asks()).toEqual([{ at: T0.toISOString(), role: 'OWNER' }]);
+
+    // Dağıtımdan önce kayıtlı saat: sorulmamış; gece gelen sinyal bekletir, sabah ilk sinyalde sorulur.
+    await h.pg.exec(`UPDATE event.coverage_state SET devices = devices #- '{${WATCH},fallAsked}'`);
+    const night = min(12 * 60); // 00:00 İstanbul
+    await protection.applySignal(samsung(night, ok));
+    expect(await asks()).toHaveLength(1);
+    const morning = min(24 * 60);
+    await protection.applySignal(samsung(morning, ok));
+    await protection.applySignal(samsung(min(24 * 60 + 5), ok));
+    expect((await asks()).map((a) => a.at)).toEqual([T0.toISOString(), morning.toISOString()]);
   });
 
   it('telefon: eksik izin F-PERM ve kurulum durumunda; bildirmeyen cihazda health null', async () => {

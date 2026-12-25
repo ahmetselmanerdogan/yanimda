@@ -1582,8 +1582,8 @@ paths:
       summary: Galaxy Watch düşme algılama onayı — "saatte açtım" (yalnız hesap sahibi). T-103
       description: |
         Galaxy Watch'ta düşme algılama varsayılan kapalıdır ve Wear OS kaydı (`health.fall=registered`) Samsung'un kendi
-        ayarını göstermez: onaya kadar `fallConfirmed=false` ve kapsamada düşme yeteneği sayılmaz (seviye BASIC). Onay
-        sonrası kapsama hemen yeniden hesaplanır. Saatten gelen düşme sinyali onaydan bağımsız her zaman işlenir. Gövde
+        ayarını göstermez: onaya kadar `fallConfirmed=false` ve kapsamada düşme yeteneği sayılmaz (seviye BASIC, gece NIGHT;
+        neden FALL_UNCONFIRMED). Hesap sahibine cihaz başına bir kez F-FALL-CONFIRM gider. Onay sonrası kapsama hemen yeniden hesaplanır. Saatten gelen düşme sinyali onaydan bağımsız her zaman işlenir. Gövde
         yok; yeniden çağrı değişiklik yapmaz. Yeniden eşleştirme onayı siler.
       operationId: confirmDeviceFall
       security: [{ userToken: [] }]
@@ -3744,12 +3744,15 @@ components:
         T-085 OEM (S2.7, S4.9) bilgi nedenleri (seviyeden bağımsız): PARTNER_LATENCY ortağın gecikmesi bozuk, cihazları
         "zayıf"; HOME_UNIT_POWER_LOSS ev ünitesinin elektriği kesildi (yedek pilde); LINE_LOSS kolyenin / ev ünitesinin
         hattı düştü (cihaz ve ev ünitesine bağlı radyo kolye çevrimdışı). C sınıfı cihaz hiçbir nedeni değiştirmez.
+        T-103: FALL_UNCONFIRMED takılı Galaxy Watch'ta düşme algılamanın açık olduğu onaylanmadı (`fallConfirmed=false`);
+        seviye bu yüzden TEMEL (gece GECE). Hesap sahibi `…/devices/{deviceId}/fall-confirm` ile onaylar.
       enum:
         [
           WATCH_CHARGING,
           NO_ALARM_DEVICE_WORN,
           ALARM_DEVICE_OFFLINE,
           PHONE_OFFLINE,
+          FALL_UNCONFIRMED,
           NIGHT_WINDOW,
           ON_HOLD,
           PARTNER_LATENCY,
