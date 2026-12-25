@@ -16,11 +16,13 @@ import type { Observable } from 'rxjs';
 
 import { REDIS } from '../modules/signal/idempotency.store';
 import { fail } from './catalog-error';
+import { MemoryWindow } from './memory-window';
 import { safeError } from './safe-error';
 
 /**
  * T-081 (ASVS 11.1.4, 8.1.4, 2.2.1) hız sınırı: Redis sabit pencere (tüm API kopyaları ortak). Sınır aşılınca 429 +
- * `Retry-After`. Redis yoksa AÇIK kalır: hız sınırı acil akışını asla durdurmaz (olay kaybı sıfır). Alarm içeren
+ * `Retry-After`. Redis yoksa AÇIK kalır (kod girilen uçlar hariç: MEMORY_FALLBACK): hız sınırı acil akışını asla
+ * durdurmaz (olay kaybı sıfır). Alarm içeren
  * sinyal partileri (SOS, düşme, hareketsizlik, iptal, iyiyim, geri arama) hiç sayılmaz.
  */
 export interface RateLimitOptions {
@@ -33,7 +35,20 @@ export interface RateLimitOptions {
   exempt?: (req: unknown) => boolean;
 }
 
-const ALARM_KINDS = new Set(['SOS', 'FALL', 'INACTIVITY', 'CANCEL', 'OK', 'CALLBACK_REQUEST']);
+export const ALARM_KINDS: ReadonlySet<string> = new Set([
+  'SOS',
+  'FALL',
+  'INACTIVITY',
+  'CANCEL',
+  'OK',
+  'CALLBACK_REQUEST',
+]);
+
+/**
+ * T-103 (S-C-077): kısa kod girilen uçlar Redis yokken de sınırlı kalır (süreç içi sayaç). Diğer uçlar — sinyal yolu
+ * dahil — açık kalır.
+ */
+const MEMORY_FALLBACK: ReadonlySet<string> = new Set(['enroll', 'member-accept']);
 
 export function alarmBatch(body: unknown): boolean {
   return Array.isArray(body) && body.some((s) => ALARM_KINDS.has((s as { kind?: string })?.kind ?? ''));
@@ -42,6 +57,7 @@ export function alarmBatch(body: unknown): boolean {
 export class RateLimiter {
   private readonly log = new Logger('RateLimit');
   private lastWarn = 0;
+  private readonly memory = new MemoryWindow();
   constructor(private readonly redis: Pick<Redis, 'multi'>) {}
 
   async hit(name: string, id: string, limit: number, windowSec: number) {
@@ -54,6 +70,10 @@ export class RateLimiter {
     } catch (e) {
       if (Date.now() - this.lastWarn > 30_000) this.log.warn(`Hız sınırı devre dışı (Redis): ${safeError(e)}`);
       this.lastWarn = Date.now();
+      if (MEMORY_FALLBACK.has(name)) {
+        const m = this.memory.hit(key, windowSec);
+        return { allowed: m.count <= limit, retryAfterSec: m.ttlSec };
+      }
       return { allowed: true, retryAfterSec: 0 };
     }
   }

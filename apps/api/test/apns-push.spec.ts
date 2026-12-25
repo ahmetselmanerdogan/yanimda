@@ -14,7 +14,8 @@ import {
 } from '../src/modules/device/apns/apns-client';
 import { DevicePush } from '../src/modules/device/device-push';
 import { RecordingPush } from '../src/modules/device/push.port';
-import { PushWakeService } from '../src/modules/device/push-wake.service';
+import { DEFAULT_WAKE_MS, PushWakeService } from '../src/modules/device/push-wake.service';
+import { DEFAULT_PHONE_WAKE, loadRulePack, phoneWakeOf, staticRules } from '../src/modules/event/rules.loader';
 import { createHarness, type Harness } from './support/harness';
 
 /**
@@ -218,7 +219,12 @@ describe("DevicePush (cihaz token'ına göre yönlendirme)", () => {
     expect(tr.calls[0]).toMatchObject({
       headers: { 'apns-push-type': 'alert', 'apns-priority': '10', 'apns-collapse-id': 'ev1' },
       body: {
-        aps: { alert: { body: 'Bir süredir hareket etmediniz. İyi misiniz?' }, category: 'yanimda.inactivity' },
+        aps: {
+          alert: { body: 'Bir süredir hareket etmediniz. İyi misiniz?' },
+          category: 'yanimda.inactivity',
+          sound: 'default',
+          'interruption-level': 'time-sensitive', // T-103: Odak modu soruyu ertelemesin
+        },
         type: 'PROMPT',
       },
     });
@@ -272,7 +278,11 @@ describe("DevicePush (cihaz token'ına göre yönlendirme)", () => {
       silent: 'false',
     });
     expect(tr.calls[1]!.body).toMatchObject({
-      aps: { alert: { body: 'Yanımda sizi arıyor. Lütfen telefona bakın.' }, sound: 'default' },
+      aps: {
+        alert: { body: 'Yanımda sizi arıyor. Lütfen telefona bakın.' },
+        sound: 'yanimda-ring.caf',
+        'interruption-level': 'time-sensitive',
+      },
       type: 'RING',
       eventId: 'ev3',
     });
@@ -330,9 +340,9 @@ describe("DevicePush (cihaz token'ına göre yönlendirme)", () => {
 });
 
 describe('PushWakeService', () => {
-  it("yalnız sessiz kalmış (10 dk+), kaldırılmamış, APNs token'lı iPhone uyandırılır", async () => {
+  it("yalnız sessiz kalmış (7 dk+), kaldırılmamış, APNs token'lı iPhone uyandırılır", async () => {
     const push = new RecordingPush();
-    const n = await new PushWakeService(h.db, push).wakeStale(T0, 15 * 60_000);
+    const n = await new PushWakeService(h.db, push).wakeStale(T0);
     expect(n).toBe(1);
     expect(push.sent).toEqual([{ deviceId: IOS, priority: 'normal', data: { type: 'WAKE' }, ttlSec: 900 }]);
   });
@@ -342,5 +352,67 @@ describe('PushWakeService', () => {
     const push = new RecordingPush();
     await new PushWakeService(h.db, push).wakeStale(T0);
     expect(push.sent.map((m) => m.deviceId).sort()).toEqual([IOS, IOS_FRESH]);
+  });
+
+  it('E5: 2 dk tarama ile uyandırma son sinyalden en geç 9 dk sonra; yanıtsız telefon 15 dk beklenir, yanıt veren beklemez', async () => {
+    const only = async (seen: Date) => {
+      await h.pg.exec(`UPDATE device.device SET revoked_at = now() WHERE id <> '${IOS}'`);
+      await h.pg.query('UPDATE device.device SET last_seen_at = $1 WHERE id = $2', [seen, IOS]);
+    };
+    const at = (min: number) => new Date(T0.getTime() + min * 60_000);
+    for (const redis of [h.redis as never, undefined]) {
+      await h.redis.flushall();
+      const push = new RecordingPush();
+      const svc = new PushWakeService(h.db, push, redis);
+      await only(T0);
+      const sentAt: number[] = [];
+      for (let m = 1; m <= 40; m += 2) if (await svc.wakeStale(at(m))) sentAt.push(m); // en kötü tarama fazı
+      expect(sentAt[0]).toBeLessThanOrEqual(9);
+      expect(sentAt.slice(1).map((m, i) => m - sentAt[i]!)).toEqual([16, 16].slice(0, sentAt.length - 1)); // 15 dk + tarama
+      await only(at(41)); // uyandı, sinyal gönderdi, yeniden sessizleşti
+      expect(await svc.wakeStale(at(47))).toBe(0);
+      expect(await svc.wakeStale(at(49))).toBe(1);
+    }
+    expect(DEFAULT_WAKE_MS + phoneWakeOf(loadRulePack()).iosStaleMin * 60_000).toBeLessThanOrEqual(9 * 60_000);
+  });
+
+  it('süreler kural paketinden: yanıt veren iPhone minGapMin dolmadan yeniden uyandırılmaz', async () => {
+    const pack = loadRulePack();
+    expect(phoneWakeOf(pack)).toEqual(DEFAULT_PHONE_WAKE); // tr.yaml = varsayılan
+    const slow = {
+      ...pack,
+      coverage: { ...pack.coverage!, phoneWake: { iosStaleMin: 7, androidStaleMin: 15, retryMin: 30, minGapMin: 20 } },
+    };
+    const at = (min: number) => new Date(T0.getTime() + min * 60_000);
+    const seen = (d: Date) => h.pg.query('UPDATE device.device SET last_seen_at = $1 WHERE id = $2', [d, IOS]);
+    await h.pg.exec(`UPDATE device.device SET revoked_at = now() WHERE id <> '${IOS}'`);
+    await h.redis.flushall();
+    const push = new RecordingPush();
+    const svc = new PushWakeService(h.db, push, h.redis as never, undefined, staticRules(slow));
+    await seen(at(-8));
+    expect(await svc.wakeStale(T0)).toBe(1);
+    expect(push.sent[0]!.ttlSec).toBe(1800);
+    await seen(at(1)); // yanıt verdi, sonra sustu
+    expect(await svc.wakeStale(at(19))).toBe(0);
+    expect(await svc.wakeStale(at(21))).toBe(1);
+    expect(await svc.wakeStale(at(50))).toBe(0); // yanıtsız: retryMin
+    expect(await svc.wakeStale(at(52))).toBe(1);
+  });
+
+  it('cihaz-10: 15 dk sessiz Android telefon FCM yüksek öncelikle uyandırılır; FCM yoksa sessizce atlanır', async () => {
+    await h.pg.exec(`UPDATE device.device SET revoked_at = now()`);
+    const A = '00000000-0000-0000-0000-0000000000d9';
+    await h.pg.query(
+      `INSERT INTO device.device (id, protected_person_id, kind, push_provider, push_token, last_seen_at)
+       SELECT $1, id, 'ANDROID_PHONE', 'FCM', 'fcm-1', $2 FROM profile.protected_person LIMIT 1`,
+      [A, new Date(T0.getTime() - 14 * 60_000)],
+    );
+    const push = new RecordingPush();
+    const svc = new PushWakeService(h.db, push, undefined, {});
+    expect(await svc.wakeStale(T0)).toBe(0); // 14 dk
+    const later = new Date(T0.getTime() + 2 * 60_000);
+    expect(await new PushWakeService(h.db, push, undefined, null).wakeStale(later)).toBe(0);
+    expect(await svc.wakeStale(later)).toBe(1);
+    expect(push.sent).toEqual([{ deviceId: A, priority: 'high', data: { type: 'WAKE' }, ttlSec: 900 }]);
   });
 });

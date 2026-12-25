@@ -119,6 +119,18 @@ describe('Hız sınırı', () => {
     const rl = new RateLimiter(broken as never);
     expect((await rl.hit('test', 'a', 1, 60)).allowed).toBe(true);
     expect((await rl.hit('test', 'a', 1, 60)).allowed).toBe(true);
+    expect((await rl.hit('signals', 'a', 1, 60)).allowed).toBe(true);
+    expect((await rl.hit('signals', 'a', 1, 60)).allowed).toBe(true);
+  });
+
+  it('T-103 (S-C-077): Redis yokken kod girilen uçlar (eşleştirme, üye kabulü) süreç içinde sınırlı kalır', async () => {
+    const broken = { multi: () => ({ exec: () => Promise.reject(new Error('ECONNREFUSED')) }) };
+    const rl = new RateLimiter(broken as never);
+    for (const name of ['enroll', 'member-accept']) {
+      expect((await rl.hit(name, 'a', 1, 60)).allowed).toBe(true);
+      expect(await rl.hit(name, 'a', 1, 60)).toEqual({ allowed: false, retryAfterSec: 60 });
+      expect((await rl.hit(name, 'b', 1, 60)).allowed).toBe(true);
+    }
   });
 
   it('alarm içeren sinyal partisi muaf (SOS, FALL, INACTIVITY, CANCEL, OK, CALLBACK_REQUEST)', () => {

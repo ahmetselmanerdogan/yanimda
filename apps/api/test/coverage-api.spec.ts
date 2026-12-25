@@ -136,6 +136,8 @@ describe('GET devices / coverage', () => {
         voiceOrderManual: false,
         voiceNumberLast2: null,
         bridged: true,
+        health: null, // T-103: eski saat hiç bildirmedi
+        fallConfirmed: true,
       },
       expect.objectContaining({
         id: PHONE,
@@ -282,13 +284,15 @@ describe('Kaldırılmış saati aile yeniden ekler (POST /devices/{id}/restore)'
     expect(all[1]).toMatchObject({ kind: 'WEAROS_WATCH', online: false, voiceOrder: null });
     expect(await status(persons.devices(PERSON, req(ALICE), 'evet'))).toBe(400);
 
-    const s = await devices.restore(WATCH, req(CAROL));
+    // T-103 (aile-14): üye kaldıramaz da geri ekleyemez de; hesap sahibi yapar.
+    expect(await problemCode(devices.restore(WATCH, req(CAROL)))).toBe('403:F-MEMBER-OWNER-ONLY');
+    const s = await devices.restore(WATCH, req(ALICE));
     expect(s).toMatchObject({ id: WATCH, removedAt: null });
     const audits = await h.rows<{ actor_id: string }>(
       "SELECT actor_id FROM audit.log WHERE action = 'device.restored' AND entity_id = $1",
       [WATCH],
     );
-    expect(audits).toEqual([{ actor_id: 'fam-carol' }]);
+    expect(audits).toEqual([{ actor_id: 'fam-alice' }]);
     expect(await status(enrollment.authenticate(`Bearer ${old}`))).toBe(401); // eski token geçersiz kalır
     await new Promise((r) => setTimeout(r, 1100)); // token iat (sn) yeniden eklemeden sonra
     const again = await companion().enrollCompanion(phone, { deviceId: WATCH });
@@ -333,29 +337,27 @@ describe('Cihaz sınırları (S1.7) → 409 F-DEVICE-LIMIT + aileye bildirim', (
       "SELECT count(*)::int AS n FROM event.outbox WHERE topic = 'notify.requested' AND envelope->'payload'->>'code' = 'F-DEVICE-LIMIT'",
     );
 
-  it('ikinci yaşlı telefonu reddedilir', async () => {
-    const { code } = await enrollment.createInvite(PERSON);
-    expect(await problemCode(enrollment.enroll({ inviteCode: code, deviceId: ID(1), kind: 'IOS_PHONE' }))).toBe(
-      '409:F-DEVICE-LIMIT',
-    );
-    expect((await limitNotices())[0]!.n).toBe(1);
-    // Kod tüketilmedi: telefon kaldırılınca aynı kodla eklenebilir.
+  it('ailenin kaldırdığı telefon, yenisi etkinken kodla geri dönemez (409; kod tüketilmez)', async () => {
+    const pair = async (deviceId: string, code: string) =>
+      problemCode(enrollment.enroll({ inviteCode: code, deviceId, kind: 'ANDROID_PHONE' }));
     await devices.remove(PHONE, req(ALICE));
-    expect((await enrollment.enroll({ inviteCode: code, deviceId: ID(1), kind: 'IOS_PHONE' })).created).toBe(true);
+    expect(await pair(ID(1), (await enrollment.createInvite(PERSON)).code)).toBe('ok');
+    const { code } = await enrollment.createInvite(PERSON);
+    expect(await pair(PHONE, code)).toBe('409:F-DEVICE-LIMIT');
+    expect((await limitNotices())[0]!.n).toBe(1);
+    // Kod tüketilmedi: yeni telefon kaldırılınca aynı kodla eklenebilir.
+    await devices.remove(ID(1), req(ALICE));
+    expect(await pair(PHONE, code)).toBe('ok');
   });
 
-  it('en çok 3 A sınıfı giyilebilir; telefonun saat kaydı da sınıra takılır', async () => {
+  it('en çok 3 A sınıfı giyilebilir: telefonun saat kaydı sınıra takılır (devralma yalnız aile koduyla)', async () => {
     await h.pg.exec(`INSERT INTO device.device (id, protected_person_id, kind) VALUES
       ('${ID(2)}', '${PERSON}', 'WEAROS_WATCH'), ('${ID(3)}', '${PERSON}', 'WEAROS_WATCH')`);
     expect(DEVICE_LIMITS.alarmWearables).toBe(3);
-    const { code } = await enrollment.createInvite(PERSON);
-    expect(await problemCode(enrollment.enroll({ inviteCode: code, deviceId: ID(4), kind: 'WEAROS_WATCH' }))).toBe(
-      '409:F-DEVICE-LIMIT',
-    );
     const companion = new CompanionService(h.db, h.redis as never, h.outbox, enrollment);
     const phone = { deviceId: PHONE, protectedPersonId: PERSON, kind: 'ANDROID_PHONE' };
     expect(await problemCode(companion.enrollCompanion(phone, { deviceId: ID(5) }))).toBe('409:F-DEVICE-LIMIT');
-    expect((await limitNotices())[0]!.n).toBe(2);
+    expect((await limitNotices())[0]!.n).toBe(1);
     // Aynı saatin yeniden kaydı (mevcut cihaz) sınıra takılmaz.
     expect((await companion.enrollCompanion(phone, { deviceId: WATCH })).created).toBe(false);
   });
@@ -365,15 +367,20 @@ describe('Cihaz sınırları (S1.7) → 409 F-DEVICE-LIMIT + aileye bildirim', (
       INSERT INTO device.device (id, protected_person_id, kind, category, tier) VALUES
         ('${ID(6)}', '${PERSON}', 'SIMULATOR', 'RING', 'C'),
         ('${ID(7)}', '${PERSON}', 'SIMULATOR', 'EARBUD', 'B'),
-        ('${ID(8)}', '${PERSON}', 'SIMULATOR', 'EARRING', 'C');
+        ('${ID(8)}', '${PERSON}', 'SIMULATOR', 'EARRING', 'C'),
+        ('${ID(12)}', '${PERSON}', 'SIMULATOR', 'EARRING', 'C');
       INSERT INTO device.device (id, protected_person_id, kind, revoked_at) VALUES
         ('${ID(9)}', '${PERSON}', 'WEAROS_WATCH', now());`);
     const { code } = await enrollment.createInvite(PERSON);
-    expect((await enrollment.enroll({ inviteCode: code, deviceId: ID(10), kind: 'WEAROS_WATCH' })).created).toBe(true);
-    const next = await enrollment.createInvite(PERSON);
-    expect(
-      await problemCode(enrollment.enroll({ inviteCode: next.code, deviceId: ID(11), kind: 'WEAROS_WATCH' })),
-    ).toBe('409:F-DEVICE-LIMIT');
+    // Aynı kategoride emekli edilecek saat yokken yer açılamaz.
+    await devices.remove(WATCH, req(ALICE));
+    await h.pg.exec(`INSERT INTO device.device (id, protected_person_id, kind, category, tier) VALUES
+      ('${ID(10)}', '${PERSON}', 'SIMULATOR', 'RING', 'C')`);
+    expect(await problemCode(enrollment.enroll({ inviteCode: code, deviceId: ID(11), kind: 'WEAROS_WATCH' }))).toBe(
+      '409:F-DEVICE-LIMIT',
+    );
+    await h.pg.query('UPDATE device.device SET revoked_at = now() WHERE id = $1', [ID(10)]);
+    expect((await enrollment.enroll({ inviteCode: code, deviceId: ID(11), kind: 'WEAROS_WATCH' })).created).toBe(true);
   });
 });
 

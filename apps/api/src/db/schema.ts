@@ -147,6 +147,14 @@ export const device = deviceSchema.table('device', {
       'voice_number',
     ) /** 0037 (T-092): BLE köprülü cihazın adres özeti (HMAC; ham MAC tutulmaz). Köprü telefon bridgeDeviceId. */,
   bridgeAddressHash: text('bridge_address_hash'),
+  /** 0041 (T-103): son HEARTBEAT payload.health ve sinyalin zamanı; hiç bildirmemiş cihazda null. */
+  health: jsonb('health'),
+  healthAt: timestamptz('health_at'),
+  /** 0041 (docs/07 S2): aile Galaxy Watch'ta düşme algılamayı açtığını onayladı (hesap kimliği; ad yok). */
+  fallConfirmedAt: timestamptz('fall_confirmed_at'),
+  fallConfirmedBy: text('fall_confirmed_by'),
+  /** 0041: eşleştirme koduyla gelen yeni cihaz bunu emekli etti (24 saat içinde geri alınabilir). */
+  replacedBy: uuid('replaced_by'),
 });
 
 /** T-085 (0030) cihaz modeli kataloğu: yetenekler, pil ömrü. Kimlik bugün cihaz türüyle aynı. */
@@ -185,8 +193,10 @@ export const protectedPerson = profileSchema.table('protected_person', {
   geocodedAt: timestamptz('geocoded_at'),
   doorAccessNoteEnc: text('door_access_note_enc'),
   dailySummaryEnabled: boolean('daily_summary_enabled').notNull().default(true),
-  /** T-061: aile uygulaması son konumu görebilir mi. */
-  locationSharing: boolean('location_sharing').notNull().default(true),
+  /** T-061: aile uygulaması son konumu görebilir mi (0041: varsayılan kapalı). */
+  locationSharing: boolean('location_sharing').notNull().default(false),
+  /** 0041 (T-103): yaşlı telefonundan aileye konumu kapattı; ailenin ayarını ezer, olay anındaki konumu etkilemez. */
+  elderLocationOptout: boolean('elder_location_optout').notNull().default(false),
   /** 0031 (T-087, S5.9): işitme/konuşma güçlüğü — otomatik cevap "ulaşılamadı" sayılır. */
   hearingSpeechImpaired: boolean('hearing_speech_impaired').notNull().default(false),
   /** 0031 (S4.10): "hastanede / seyahatte" modu (HOSPITAL | TRAVEL) ve bitişi; ikisi birlikte dolu/boş. */

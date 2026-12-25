@@ -3,6 +3,27 @@
     "channel": "watch",
     "text": "Yardım çağrılıyor. Operatörümüz birazdan arayacak."
   },
+  "W-SOS-SENT": {
+    "channel": "watch",
+    "text": "Yardım isteğiniz ulaştı. Sizi arayacağız."
+  },
+  "W-SOS-NOLINK": {
+    "channel": "watch",
+    "text": "Bağlantı yok. Telefonunuzdan 112'yi arayın."
+  },
+  "W-SOS-CALLING": {
+    "channel": "watch",
+    "text": "Merkez aranıyor.",
+    "action": "Vazgeç"
+  },
+  "W-PROMPT-HELP": {
+    "channel": "watch",
+    "text": "Yardım çağır"
+  },
+  "W-LOCKED": {
+    "channel": "watch",
+    "text": "Korumayı başlatmak için kilidi açın."
+  },
   "W-FALL-1": {
     "channel": "watch",
     "text": "Düşme algılandı. İyi misiniz? İyiyseniz dokunun.",
@@ -187,6 +208,20 @@
     "text": "Hazırsınız. Yanımda sizi koruyor.",
     "action": "Başla"
   },
+  "P-LOC-FAMILY": {
+    "channel": "phone",
+    "text": "Konumunuzu aileniz görebiliyor.",
+    "action": "Kapat"
+  },
+  "P-LOC-FAMILY-OFF": {
+    "channel": "phone",
+    "text": "Konumunuzu aileniz göremiyor."
+  },
+  "P-LOC-ELDER-OFF": {
+    "channel": "phone",
+    "text": "Konumunuzu ailenizden gizlediniz.",
+    "action": "Aç"
+  },
   "P-SOS-HOLD": {
     "channel": "phone",
     "text": "Yardım için 3 saniye basılı tutun.",
@@ -203,6 +238,23 @@
   "P-SOS-QUEUED": {
     "channel": "phone",
     "text": "İnternet yok. Yardım isteğiniz saklandı, bağlanınca hemen gönderilecek."
+  },
+  "P-SOS-FAILED": {
+    "channel": "phone",
+    "text": "Yardım isteğiniz ulaşmadı. Merkezi ya da 112'yi arayın."
+  },
+  "P-SOS-CALLING": {
+    "channel": "phone",
+    "text": "Yardım isteğiniz ulaşmadı. Merkez {sec} saniye içinde aranacak.",
+    "action": "Vazgeç"
+  },
+  "P-CALL-CENTER": {
+    "channel": "phone",
+    "text": "Merkezi ara"
+  },
+  "P-CALL-112": {
+    "channel": "phone",
+    "text": "112'yi ara"
   },
   "P-INACT-1": {
     "channel": "phone",
@@ -251,6 +303,30 @@
     "text": "Merhaba. Yanımda, yardım gerektiğinde sizi operatörümüze bağlar. Birlikte kuralım.",
     "action": "Başla"
   },
+  "P-CONSENT-TITLE": {
+    "channel": "phone",
+    "text": "Bilgilendirme ve onay"
+  },
+  "P-CONSENT-BODY": {
+    "channel": "phone",
+    "text": "[YER TUTUCU] Aydınlatma metni hukuk onayı bekliyor."
+  },
+  "P-CONSENT-LOCATION": {
+    "channel": "phone",
+    "text": "Konum bilgimin acil durumda kullanılmasını kabul ediyorum."
+  },
+  "P-CONSENT-HEALTH": {
+    "channel": "phone",
+    "text": "Sağlık bilgimin acil durumda kullanılmasını kabul ediyorum."
+  },
+  "P-CONSENT-ACCEPT": {
+    "channel": "phone",
+    "text": "Kabul ediyorum"
+  },
+  "P-CONSENT-READ": {
+    "channel": "phone",
+    "text": "Sesli oku"
+  },
   "P-PERM-LOC-BG": {
     "channel": "phone",
     "text": "Son adım: açılan ekranda \"Her zaman izin ver\" seçeneğine dokunun.",
@@ -260,6 +336,26 @@
     "channel": "phone",
     "text": "Yanımda'nın her zaman çalışabilmesi için pil kısıtlamasını kaldırın.",
     "action": "Kaldır"
+  },
+  "P-PERM-OEM-XIAOMI": {
+    "channel": "phone",
+    "text": "Bu telefon uygulamayı arka planda kapatabilir. Ayarlar'da Yanımda için pil kısıtlamasını kaldırın ve otomatik başlatmaya izin verin.",
+    "action": "Ayarları aç"
+  },
+  "P-PERM-OEM-HUAWEI": {
+    "channel": "phone",
+    "text": "Bu telefon uygulamayı arka planda kapatabilir. Ayarlar'da Yanımda için pil kısıtlamasını kaldırın ve otomatik başlatmaya izin verin.",
+    "action": "Ayarları aç"
+  },
+  "P-PERM-OEM-OPPO": {
+    "channel": "phone",
+    "text": "Bu telefon uygulamayı arka planda kapatabilir. Ayarlar'da Yanımda için pil kısıtlamasını kaldırın ve otomatik başlatmaya izin verin.",
+    "action": "Ayarları aç"
+  },
+  "P-PERM-OEM-SAMSUNG": {
+    "channel": "phone",
+    "text": "Bu telefon uygulamayı arka planda kapatabilir. Ayarlar'da Yanımda için pil kısıtlamasını kaldırın ve otomatik başlatmaya izin verin.",
+    "action": "Ayarları aç"
   },
   "P-PERM-CALLS": {
     "channel": "phone",
@@ -472,6 +568,35 @@
   "F-PERM": {
     "channel": "family",
     "text": "{name} telefonunda bir izin eksik. Koruma tam çalışmayabilir; uygulamadan bakabilirsiniz."
+  },
+  "F-PERM-WATCH": {
+    "channel": "family",
+    "text": "{name}: saatte bir izin eksik. Koruma tam çalışmayabilir; uygulamadan bakabilirsiniz."
+  },
+  "F-FALL-OFF": {
+    "channel": "family",
+    "text": "{name}: saatte düşme algılama çalışmıyor. Saati ve izinleri kontrol edin."
+  },
+  "F-FALL-UNSUPPORTED": {
+    "channel": "family",
+    "text": "{name}: bu saat düşmeyi algılayamıyor. Yardım istemek için saatteki yardım düğmesi kullanılmalı."
+  },
+  "F-FALL-CONFIRM": {
+    "channel": "family",
+    "text": "{name}: saatte düşme algılama kapalı olabilir. Saatin ayarlarından açın, sonra uygulamada onaylayın.",
+    "action": "Açtım"
+  },
+  "F-WATCH-LOCK": {
+    "channel": "family",
+    "text": "{name}: saatte ekran kilidi var. Saat yeniden açılınca kilit açılmadan koruma başlamaz."
+  },
+  "F-TTS-MISSING": {
+    "channel": "family",
+    "text": "{name}: saatte Türkçe ses yok. Sesli uyarılar ton ve titreşimle verilir."
+  },
+  "F-STORAGE-LOW": {
+    "channel": "family",
+    "text": "{name}: cihazın boş alanı azaldı. Yer açın; yardım isteği saklanamayabilir."
   },
   "O-NEW-SOS": {
     "channel": "console",
@@ -3460,6 +3585,27 @@
     "channel": "family",
     "text": "Cihaz eklenemedi: kişi başına en çok 6 cihaz, 3 alarm cihazı ve 1 telefon olabilir. Önce eski cihazı kaldırın."
   },
+  "F-DEVICE-REPLACED": {
+    "channel": "family",
+    "text": "{name} için yeni cihaz bağlandı, eskisi kaldırıldı. Siz yapmadıysanız 24 saat içinde geri alın.",
+    "action": "Geri al"
+  },
+  "F-DEVICE-REPLACED-MEMBER": {
+    "channel": "family",
+    "text": "{name} için yeni cihaz bağlandı, eskisi kaldırıldı. Hesap sahibi 24 saat içinde geri alabilir."
+  },
+  "F-DEVICE-REMOVED": {
+    "channel": "family",
+    "text": "{actor}, {name} için bir cihazı kaldırdı."
+  },
+  "F-ACTOR-CENTER": {
+    "channel": "family",
+    "text": "Yanımda merkezi"
+  },
+  "F-LOC-OFF": {
+    "channel": "family",
+    "text": "{name} konum paylaşımını kapattı."
+  },
   "F-BAT-PLAN": {
     "channel": "family",
     "text": "{name}'ın saat pili akşama yetmeyebilir (%{pct}). Şarj etmesini hatırlatabilir misiniz?"
@@ -3535,6 +3681,10 @@
   "F-UI-COVERAGE-REASON-PHONE_OFFLINE": {
     "channel": "family",
     "text": "Telefon bağlı değil"
+  },
+  "F-UI-COVERAGE-REASON-FALL_UNCONFIRMED": {
+    "channel": "family",
+    "text": "Saatte düşme algılama onaylanmadı"
   },
   "F-UI-COVERAGE-REASON-NIGHT_WINDOW": {
     "channel": "family",
@@ -3824,6 +3974,10 @@
   "O-UI-COVERAGE-REASON-PHONE_OFFLINE": {
     "channel": "console",
     "text": "Telefon bağlı değil"
+  },
+  "O-UI-COVERAGE-REASON-FALL_UNCONFIRMED": {
+    "channel": "console",
+    "text": "Saatte düşme algılama onaylanmadı"
   },
   "O-UI-COVERAGE-REASON-NIGHT_WINDOW": {
     "channel": "console",
@@ -4320,6 +4474,10 @@
   "O-TYPE-PARTNER": {
     "channel": "console",
     "text": "Ortak cihaz"
+  },
+  "O-ENROLL-LIMIT": {
+    "channel": "console",
+    "text": "Cihaz eşleştirmede çok sayıda yanlış kod denendi. Yeni kayıtlar 15 dakika boyunca yavaşlatıldı; teknik ekibe haber verin."
   },
   "O-TYPE-SYSTEM": {
     "channel": "console",
@@ -5079,6 +5237,10 @@
     "channel": "console",
     "text": "Operatör sorusu mesaj kataloğunda (watch) yok: {code}"
   },
+  "O-ERR-RULES-HEARTBEAT": {
+    "channel": "console",
+    "text": "Cihaz canlılık süresi (sıklık + bekletme {sum} sn) çevrimdışı eşiğine sığmıyor; en çok {max} sn olabilir"
+  },
   "O-ERR-WORK-ORDER-NOT-FOUND": {
     "channel": "console",
     "text": "İş emri yok"
@@ -5158,6 +5320,14 @@
   "F-ERR-DEVICE-RESTORE-WATCH-ONLY": {
     "channel": "family",
     "text": "Yalnız saat yeniden eklenebilir. Diğer cihazları yeniden kurun."
+  },
+  "F-ERR-DEVICE-RESTORE-EXPIRED": {
+    "channel": "family",
+    "text": "Bu cihaz artık geri alınamaz. Yeni eşleştirme koduyla yeniden bağlayın."
+  },
+  "F-ERR-DEVICE-OPEN-EVENT": {
+    "channel": "family",
+    "text": "Açık bir acil durum varken cihaz kaldırılamaz. Durum kapanınca yeniden deneyin."
   },
   "F-ERR-EVENT-NOT-FOUND": {
     "channel": "family",
@@ -5410,6 +5580,10 @@
   "P-ERR-TOKEN-INVALID": {
     "channel": "phone",
     "text": "Cihaz token geçersiz"
+  },
+  "P-ERR-TOKEN-EXPIRED": {
+    "channel": "phone",
+    "text": "Cihaz bağlantısının süresi doldu. Bağlantı yenileniyor."
   },
   "P-ERR-TOKEN-REQUIRED": {
     "channel": "phone",

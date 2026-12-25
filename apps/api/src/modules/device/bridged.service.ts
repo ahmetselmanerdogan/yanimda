@@ -21,6 +21,7 @@ import { DB, type Db } from '../../db/client';
 import { auditLog, device } from '../../db/schema';
 import { ProtectionService } from '../event/protection.service';
 import { BRIDGED_MODELS, BRIDGED_PROFILES, isBridgedModel } from './adapters/ble-bridged.adapter';
+import { hasOpenUrgentEvent } from './device-lifecycle';
 import { assertDeviceLimits, classOf, DeviceLimitError, notifyDeviceLimit } from './device-limits';
 import { deviceTokenSecret } from './device-token';
 import type { DevicePrincipal } from './enrollment.service';
@@ -177,6 +178,9 @@ export class BridgedDeviceService {
       .where(and(eq(device.id, id), eq(device.bridgeDeviceId, p.deviceId), inArray(device.kind, BRIDGED_MODELS)));
     if (!r) throw fail(NotFoundException, 'F-ERR-DEVICE-NOT-FOUND');
     if (r.revokedAt) return;
+    // S-C-088: açık acil olay varken cihaz kaldırılmaz (kolye o an sinyal taşıyor olabilir).
+    if (await hasOpenUrgentEvent(this.db, p.protectedPersonId))
+      throw fail(ConflictException, 'F-ERR-DEVICE-OPEN-EVENT');
     await this.revoke([id], p.protectedPersonId, { kind: 'USER', id: p.deviceId }, now);
   }
 

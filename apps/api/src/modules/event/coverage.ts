@@ -4,6 +4,7 @@ import type {
   CoverageLevel,
   CoverageReason,
   DeviceCategory,
+  DeviceHealthFall,
   DeviceTier,
   ProtectionState,
   Signal,
@@ -11,6 +12,7 @@ import type {
   WelfareReason,
 } from '@yanimda/contracts';
 
+import { parseHealth } from '../device/device-health';
 import type { ChargingParams, CoverageNoneParams, CoverageParams } from './rules.loader';
 
 /**
@@ -37,7 +39,10 @@ export interface DeviceFact {
   tier: DeviceTier;
   caps: CoverageCapabilities;
   batteryLifeH: number | null;
+  /** Son sinyalin sunucuya ulaştığı an (canlılık): cihaz saati geri kalmışsa da çalışan cihaz çevrimiçi sayılır. */
   seenAt: string | null;
+  /** Durumu (takılı, şarj, pil) belirleyen en yeni sinyalin olay anı; eski olgularda yok (seenAt geçerli). */
+  stateAt?: string | null;
   onBody: boolean | null;
   charging: boolean;
   chargingSince: string | null;
@@ -52,7 +57,20 @@ export interface DeviceFact {
   powerLoss?: boolean;
   /** T-085 OEM: ev ünitesi üzerinden bağlı (radyo kolye); ev ünitesinin hattı düşerse bu cihaz da düşer. */
   viaHomeUnit?: boolean;
+  /** T-103: cihazın bildirdiği düşme algılama kaydı; hiç bildirmediyse yok (katalog yeteneği geçerli). */
+  fallState?: DeviceHealthFall;
+  /** T-103: Galaxy Watch, aile düşme algılamayı saatte açtığını henüz onaylamadı. */
+  fallUnverified?: boolean;
+  /** T-103: bu eşleşme için onay bildirimi (F-FALL-CONFIRM) gönderildi. */
+  fallAsked?: boolean;
 }
+
+type FallFact = Pick<DeviceFact, 'caps' | 'fallState' | 'fallUnverified'>;
+const fallRuns = (d: FallFact) => d.caps.fall && (d.fallState === undefined || d.fallState === 'registered');
+/** Cihaz şu an düşmeyi algılayabiliyor mu: katalog yeteneği, cihazın kendi bildirimi ve (Samsung) aile onayı. */
+export const detectsFall = (d: FallFact) => fallRuns(d) && !d.fallUnverified;
+/** Düşme yeteneğinin önündeki tek engel aile onayı mı. */
+export const awaitsFallConfirm = (d: FallFact) => fallRuns(d) && !!d.fallUnverified;
 
 export interface Facts {
   devices: Record<string, DeviceFact>;
@@ -113,12 +131,17 @@ export function profileOf(
 
 const later = (a: string | null, b: string) => (a && a > b ? a : b);
 
+/** Durumu belirleyen son olay anı (0041 öncesi olgularda yalnız seenAt vardı ve olay anıydı). */
+export const stateAtOf = (d: Pick<DeviceFact, 'seenAt' | 'stateAt'>) => d.stateAt ?? d.seenAt;
+
 /**
- * Sinyali olgulara uygular (girişi değiştirmez). Tampondan geç gelen eski sinyal cihazın durumunu (takılı, şarj, pil)
- * değiştirmez; yalnız köprünün görüldüğünü işaretleyebilir.
+ * Sinyali olgulara uygular (girişi değiştirmez). İki ayrı saat: `at` olay anı (occurredAt) durumun sırasını, `seen`
+ * alım anı (receivedAt; yoksa olay anı) canlılığı belirler. Tampondan geç gelen eski sinyal cihazın durumunu (takılı,
+ * şarj, pil) değiştirmez; yalnız cihazın (ve köprünün) görüldüğünü işaretler.
  */
-export function applySignal(f: Facts, s: Signal, at: Date): Facts {
+export function applySignal(f: Facts, s: Signal, at: Date, seen: Date = at): Facts {
   const iso = at.toISOString();
+  const seenIso = seen.toISOString();
   const prof = profileOf(s.source);
   const prev = f.devices[s.deviceId];
   const d: DeviceFact = prev
@@ -136,10 +159,19 @@ export function applySignal(f: Facts, s: Signal, at: Date): Facts {
       };
   const out: Facts = { devices: { ...f.devices, [s.deviceId]: d }, bridgeSeenAt: f.bridgeSeenAt };
   const viaPhone = s.device?.connectivity === 'BLE' && d.category !== 'PHONE';
-  if (viaPhone) out.bridgeSeenAt = later(f.bridgeSeenAt, iso); // köprülü sinyal: telefon da canlı
-  if (d.seenAt && iso < d.seenAt) return out;
+  if (viaPhone) out.bridgeSeenAt = later(f.bridgeSeenAt, seenIso); // köprülü sinyal: telefon da canlı
+  if (s.source?.fallUnverified) d.fallUnverified = true;
+  else delete d.fallUnverified;
+  const last = stateAtOf(d);
+  d.seenAt = later(d.seenAt, seenIso);
+  if (last && iso < last) {
+    d.stateAt = last;
+    return out;
+  }
 
-  d.seenAt = iso;
+  d.stateAt = iso;
+  const fall = s.kind === 'HEARTBEAT' ? parseHealth(s.payload?.health)?.fall : undefined;
+  if (fall) d.fallState = fall;
   if (s.device?.connectivity) d.bridged = viaPhone;
   const battery =
     s.device?.batteryPct ?? (s.kind === 'BATTERY' && typeof s.value === 'number' ? Math.round(s.value) : undefined);
@@ -255,7 +287,7 @@ export function computeCoverage(f: Facts, now: Date, ctx: CoverageCtx): Coverage
   const wornSos = worn.some((d) => d.caps.sos);
   const capabilities: CoverageCapabilities = {
     sos: wornSos || phoneUsable,
-    fall: worn.some((d) => d.caps.fall),
+    fall: worn.some(detectsFall),
     voice: worn.some((d) => d.caps.voice) || phoneVoice || homeVoice,
     location: devices.some((d) => online(d) && d.caps.location),
   };
@@ -267,6 +299,7 @@ export function computeCoverage(f: Facts, now: Date, ctx: CoverageCtx): Coverage
         : phoneUsable
           ? 'PHONE_ONLY'
           : 'NONE';
+  // Onaysız Galaxy Watch gece de TAM sayılmaz: gece takılı saatin asıl koruması düşme algılamadır, doğrulanmadıysa GECE.
   const level: CoverageLevel = ctx.night && rawLevel !== 'FULL' ? 'NIGHT' : rawLevel;
 
   const charging = alarm.filter((d) => d.charging);
@@ -279,6 +312,7 @@ export function computeCoverage(f: Facts, now: Date, ctx: CoverageCtx): Coverage
       reasons.push('NO_ALARM_DEVICE_WORN');
     if (alarm.some((d) => !d.charging && !online(d))) reasons.push('ALARM_DEVICE_OFFLINE');
     if (!phoneUsable) reasons.push('PHONE_OFFLINE');
+    if (!capabilities.fall && worn.some(awaitsFallConfirm)) reasons.push('FALL_UNCONFIRMED');
   }
   if (level === 'NIGHT') reasons.push('NIGHT_WINDOW');
   if (ctx.hold) reasons.push('ON_HOLD');
@@ -516,7 +550,7 @@ export function stepLadders(
   } else {
     if (!s.gapSince) {
       const deadSeen = cov.dead
-        .map((id) => f.devices[id]?.seenAt)
+        .map((id) => f.devices[id] && stateAtOf(f.devices[id]))
         .filter((x): x is string => !!x)
         .sort()[0];
       s.gapSince = cause === 'BATTERY_DEAD' && deadSeen ? new Date(deadSeen) : now;

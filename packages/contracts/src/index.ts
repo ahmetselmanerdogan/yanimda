@@ -68,6 +68,31 @@ export interface SignalSource {
   batteryLifeH?: number | null;
   /** T-085 OEM: kayıttaki bağlantı yolu (ev ünitesi üzerinden gelen kolye, hattı düşen ev ünitesiyle birlikte düşer). */
   connectionPath?: ConnectionPath;
+  /** T-103: düşme algılama aile onayı bekliyor (Galaxy Watch); kapsamada düşme yeteneği sayılmaz. */
+  fallUnverified?: boolean;
+}
+
+/** T-103: saatin düşme algılama kaydının sonucu (HEARTBEAT `payload.health.fall`). */
+export type DeviceHealthFall = 'registered' | 'unsupported' | 'no-permission' | 'failed';
+/**
+ * T-103 cihaz sağlığı: HEARTBEAT `payload.health` (isteğe bağlı). Saat hepsini, telefon `missingPerms` ve `freeMb`
+ * gönderir; alan hiç gelmemişse sunucu davranışı değişmez.
+ */
+export interface DeviceHealth {
+  fall?: DeviceHealthFall;
+  missingPerms: string[];
+  screenLock?: boolean;
+  ttsTr?: boolean;
+  freeMb?: number;
+}
+/** Cihaz kartındaki sağlık özeti; bildirilmeyen alan null. */
+export interface DeviceHealthSummary {
+  fall: DeviceHealthFall | null;
+  missingPerms: string[];
+  screenLock: boolean | null;
+  ttsTr: boolean | null;
+  freeMb: number | null;
+  at: string | null;
 }
 
 /** Cihazın sunucuya ulaştığı yol (S1.6; device.device.connection_path). */
@@ -152,12 +177,14 @@ export type CoverageLevel = 'FULL' | 'BASIC' | 'PHONE_ONLY' | 'NIGHT' | 'NONE';
  * T-085 OEM (S2.7, S4.9): PARTNER_LATENCY ortağın gecikmesi 1 sa boyunca p99 60 sn'yi aştı, o ortağın cihazları
  * "zayıf"; HOME_UNIT_POWER_LOSS ev ünitesinin elektriği kesildi (yedek pilde); LINE_LOSS kolyenin / ev ünitesinin
  * hattı düştü (cihaz ve ona bağlı radyo kolye çevrimdışı). Üçü de seviyeden bağımsız bilgi nedenidir.
+ * T-103: FALL_UNCONFIRMED takılı Galaxy Watch'ta düşme algılamanın açık olduğunu aile henüz onaylamadı (seviye TAM değil).
  */
 export type CoverageReason =
   | 'WATCH_CHARGING'
   | 'NO_ALARM_DEVICE_WORN'
   | 'ALARM_DEVICE_OFFLINE'
   | 'PHONE_OFFLINE'
+  | 'FALL_UNCONFIRMED'
   | 'NIGHT_WINDOW'
   | 'ON_HOLD'
   | 'PARTNER_LATENCY'
@@ -197,6 +224,12 @@ export interface DeviceSummary {
    * etkindir. Kaldırılmış WEAROS_WATCH aile tarafından yeniden eklenebilir (POST /devices/{id}/restore).
    */
   removedAt?: string | null;
+  /** T-103: son bildirilen cihaz sağlığı; hiç bildirmemiş (eski) cihazda null. */
+  health?: DeviceHealthSummary | null;
+  /** T-103: düşme algılama aile onayı aldı ya da onay gerekmiyor. false: Galaxy Watch, onay bekliyor. */
+  fallConfirmed?: boolean;
+  /** T-103: yeni cihazla değiştirilmiş cihazın geri alınabileceği son an (yoksa null; yalnız kaldırılmış cihazda). */
+  restorableUntil?: string | null;
 }
 
 /** GET /protected-persons/{id}/coverage */
@@ -422,6 +455,8 @@ export const TOPICS = {
 export interface NotifyRequest {
   code: string;
   audience: 'ELDER' | 'FAMILY';
+  /** T-103: yalnız bu roldeki aile üyelerine (push); verilmezse hepsine. Yalnız sahibin yapabileceği eylem için. */
+  memberRole?: 'OWNER' | 'MEMBER';
   protectedPersonId: string;
   /** Tüketici tekrarı ayıklasın: aynı kaynak + kod bir kez gönderilir. */
   dedupeKey: string;
@@ -522,9 +557,12 @@ export interface DevicePromptView {
 
 export interface SupervisorAlert {
   code: string;
-  /** Olay kimliği; T-085 OEM ortak uyarısında (O-OEM-LATENCY) `partner:<kod>`; olaysız uyarıda (O-NO-OPERATOR) null. */
+  /**
+   * Olay kimliği; T-085 OEM ortak uyarısında (O-OEM-LATENCY) `partner:<kod>`, T-103 sistem uyarısında
+   * `system:<ad>`; olaysız uyarıda (O-NO-OPERATOR) null.
+   */
   eventId: string | null;
-  /** Olay türü; ortak uyarısında PARTNER, olaysız uyarıda SYSTEM (konsol O-TYPE-*). */
+  /** Olay türü; ortak uyarısında PARTNER, olaysız / sistem uyarısında SYSTEM (konsol O-TYPE-*). */
   eventType: EventType | 'PARTNER' | 'SYSTEM';
   operatorId?: string;
   at: string;

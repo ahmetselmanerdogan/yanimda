@@ -13,6 +13,7 @@ import { signal } from '../src/db/schema';
 import { ChainService } from '../src/modules/chain/chain.service';
 import { loadProcedures } from '../src/modules/chain/procedures';
 import type { EventService } from '../src/modules/event/event.service';
+import { ProtectionController } from '../src/modules/event/protection.controller';
 import { ProtectionService } from '../src/modules/event/protection.service';
 import { FAMILY_WS_PATH, FamilyGateway, type FamilyMessage } from '../src/modules/family/family.gateway';
 import { FamilyService } from '../src/modules/family/family.service';
@@ -141,6 +142,8 @@ describe('koruma durumu ve konum (C-08)', () => {
       payload: { location: { lat: 41.01, lng: 28.97, accuracyM: 20 } },
       idempotencyKey: `loc:${p}`,
     });
+    expect(await protection.locationOf(p)).toBeNull(); // 0041 (T-103): yeni kişide paylaşım varsayılan kapalı
+    await profile.update(ALICE, p, { locationSharing: true });
     expect((await protection.locationOf(p))!).toMatchObject({ lat: 41.01, lng: 28.97 });
     // Bulgu 14: daha yeni ama konumu null sinyal son bilinen konumu gizlemez.
     await h.db.insert(signal).values({
@@ -156,6 +159,19 @@ describe('koruma durumu ve konum (C-08)', () => {
     await profile.update(ALICE, p, { locationSharing: false });
     expect(await protection.locationOf(p)).toBeNull();
     expect((await profile.get(ALICE, p)).locationSharing).toBe(false);
+    // T-103: aile ekranı konumun neden gizli olduğunu görür.
+    await h.pg.query(
+      `INSERT INTO event.protection_state (protected_person_id, state, since) VALUES ($1, 'PROTECTED_WATCH', now())
+       ON CONFLICT DO NOTHING`,
+      [p],
+    );
+    const ctl = new ProtectionController(protection);
+    const seen = () => ctl.status(p, { user: { sub: 'fam-alice', realm: 'consumers', roles: ['FAMILY'] } } as never);
+    expect(await seen()).toMatchObject({ location: null, locationHiddenBy: 'FAMILY' });
+    await profile.update(ALICE, p, { locationSharing: true });
+    expect(await seen()).toMatchObject({ location: { lat: 41.01 }, locationHiddenBy: null });
+    await h.pg.query('UPDATE profile.protected_person SET elder_location_optout = true WHERE id = $1', [p]);
+    expect(await seen()).toMatchObject({ location: null, locationHiddenBy: 'ELDER' });
   });
 });
 

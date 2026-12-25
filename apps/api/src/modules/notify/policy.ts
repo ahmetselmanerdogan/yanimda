@@ -74,6 +74,8 @@ const VOICE_FIRST_CONTACT: Delivery = {
 /** T-087 (docs/07 S4.7): kapsama YOK (uyanık) 20. dk yaşlının numarasına otomatik sesli arama. */
 const VOICE_ELDER: Delivery = { urgency: 'URGENT', parallelSmsVoice: false, smsFallbackSec: null, elderVoice: true };
 const INFO: Delivery = { urgency: 'INFO', parallelSmsVoice: false, smsFallbackSec: 10 };
+/** Zamana bağlı ama acil olmayan (T-103): yüksek öncelikli push, teslim edilmezse ilk yakına SMS; sesli arama yok. */
+const HIGH: Delivery = { urgency: 'URGENT', parallelSmsVoice: false, smsFallbackSec: 10 };
 /** Akış bilgisi: yalnız push (aile o olaydan haberdar değildi; SMS gürültü olur). */
 const FEED: Delivery = { urgency: 'INFO', parallelSmsVoice: false, smsFallbackSec: null };
 
@@ -105,6 +107,9 @@ const DELIVERY: Record<string, Delivery> = {
   'F-COVERAGE-BACK': FEED, // T-086 kapsama geri geldi
   'F-BAT-PLAN': INFO, //    T-086 18:00 pil akşama yetmeyecek (%15 altı)
   'F-DEVICE-LIMIT': INFO, // T-085 kişi başına cihaz sınırı aşıldı
+  'F-FALL-CONFIRM': INFO, // T-103 Galaxy Watch düşme algılama onayı (hesap sahibine, cihaz başına bir)
+  'F-DEVICE-REPLACED': HIGH, // T-103 yeni cihaz eskisinin yerine geçti; hesap sahibi 24 saat içinde geri alabilir
+  'F-DEVICE-REPLACED-MEMBER': { ...HIGH, smsFallbackSec: null }, // aynı olay, diğer üyeler (SMS yedeği sahibinkinde)
   'F-VITAL-RESULT': INFO, // T-092 değer olayı "iyi" olmayan sonuçla kapandı
   'F-VITAL-TREND': FEED, //  T-092 dinlenme nabzı tabandan uzak (P4 eğilim; yalnız push, SMS yok)
   'F-PENDANT-BATTERY': INFO, // T-085 OEM (S4.9) kolye pili iş emri açıldı (ekip değiştirecek)

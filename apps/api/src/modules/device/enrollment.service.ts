@@ -13,23 +13,37 @@ import {
   UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { type SupervisorAlert, TOPICS } from '@yanimda/contracts';
 import { catalogs } from '@yanimda/messages';
 import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
-import { v4 as uuidv4 } from 'uuid';
+import { v4 as uuidv4, v7 as uuidv7 } from 'uuid';
 
 import { fail } from '../../common/catalog-error';
+import { MemoryWindow } from '../../common/memory-window';
 import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
-import { DB, type Db } from '../../db/client';
-import { contact, device, invite, protectedPerson, signal, vendorLink } from '../../db/schema';
+import { DB, type Db, type Tx } from '../../db/client';
+import { auditLog, contact, device, invite, protectedPerson, signal } from '../../db/schema';
 import { subscriptionProtection } from '../billing/subscription-protection';
 import { inactivityThreshold } from '../event/decide';
 import { ProtectionService } from '../event/protection.service';
-import { chargingOf, loadRulePack, ruleFor, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
+import {
+  chargingOf,
+  heartbeatOf,
+  type HeartbeatParams,
+  ladderOf,
+  loadRulePack,
+  numbersOf,
+  ruleFor,
+  RULES,
+  type RulesProvider,
+  staticRules,
+} from '../event/rules.loader';
 import { REDIS } from '../signal/idempotency.store';
 import { normalizePhone } from '../telephony/numbers';
-import { assertDeviceLimits, classOf, DeviceLimitError, notifyDeviceLimit } from './device-limits';
+import { bridgedOf, hasOpenUrgentEvent, notifyFamily, retireDevices } from './device-lifecycle';
+import { assertDeviceLimits, classOf, DeviceLimitError, devicesToReplace, notifyDeviceLimit } from './device-limits';
 import {
   DEVICE_TOKEN_REFRESH_BEFORE_SEC,
   type DeviceTokenKeyring,
@@ -42,7 +56,17 @@ import { simulatorKnownPersonsOnly } from './simulator-mode';
 export const INVITE_TTL_MS = 15 * 60_000;
 /** Aynı IP'den 15 dk içinde en fazla bu kadar hatalı kod (6 hane = 10⁶ olasılık; kaba kuvveti durdurur). */
 export const ENROLL_MAX_FAILURES = 10;
+/**
+ * T-103 (S-C-076) IP'den bağımsız toplam: çok IP'den dağıtılmış denemeyi de yavaşlatır. Dolunca kayıt tümüyle
+ * kapanmaz (bozulan telefonun değişimi de bu uçtan geçer): hatası olan IP pencere sonuna dek bekler, hatasız IP'lerden
+ * tüm sistemde ENROLL_SLOW_EVERY_SEC'te bir deneme alınır ve amire O-ENROLL-LIMIT gider. En çok 100 + 60 deneme / 15 dk:
+ * aynı anda 20 geçerli kod varken pencere başına ≈ %0,3 tutturma olasılığı.
+ */
+export const ENROLL_MAX_FAILURES_TOTAL = 100;
+export const ENROLL_SLOW_EVERY_SEC = 15;
 const ENROLL_FAIL_WINDOW_SEC = 15 * 60;
+const FAIL_TOTAL = 'total'; // IP olamaz: anahtarlar çakışmaz
+const SLOW = 'enroll:slow';
 
 /** Kayıt olabilen türler. SIMULATOR kayıt olmaz (kayıtsız cihaz zaten simülatöre düşer, üretimde kapalı). */
 export const ENROLLABLE_KINDS = ['WEAROS_WATCH', 'ANDROID_PHONE', 'IOS_PHONE'] as const;
@@ -56,6 +80,8 @@ export interface DevicePrincipal {
   deviceId: string;
   protectedPersonId: string;
   kind: string;
+  /** T-103: token'ın süresi dolmuş, ek süre içinde — yalnız alarm sinyali ve token yenileme. */
+  tokenExpired?: true;
 }
 
 export interface EnrollRequest {
@@ -102,24 +128,47 @@ export interface DeviceConfig {
   /**
    * Operatörün arayan numaraları (T-054: telefon bu numaradan gelen aramayı hoparlöre alır, rehbere "Yanımda"
    * olarak ekler) ve ana ekranda gösterilen ad (P-HOME-OK `{operator}`). Ortam: OPERATOR_CALLER_IDS (virgüllü) ∪
-   * TWILIO_FROM_NUMBER ∪ CPAAS_AGENT_NUMBER (E.164, tekil), OPERATOR_DISPLAY_NAME.
+   * TWILIO_FROM_NUMBER ∪ CPAAS_AGENT_NUMBER ∪ merkez numaraları (E.164, tekil), OPERATOR_DISPLAY_NAME.
    */
   operator: { name: string | null; callerIds: string[] };
   /** Telefon ana ekranı aile kısayolu: ilk sıradaki yakın (B-04). Yalnız telefonlara. */
   familyContact: { displayName: string | null; phone: string } | null;
+  /**
+   * T-103 sesli yedek yol: SOS `afterSec` içinde sunucu onayı almazsa cihaz merkezi arar (serviceNumber, açılmazsa
+   * backupNumber; tanımsızsa null). publicNumber (112) yalnız kişinin kendisi çevirsin diye gösterilir.
+   */
+  emergency: {
+    serviceNumber: string | null;
+    backupNumber: string | null;
+    publicNumber: string;
+    afterSec: number;
+  };
+  /** T-103 canlılık: HEARTBEAT sıklığı ve en çok bekletme süresi (sn). */
+  heartbeat: HeartbeatParams;
+  /** T-103: abonelik koruması kapalıyken pasif veri toplanmaz; SOS, düşme ve HEARTBEAT her zaman gönderilir. */
+  collect: { location: boolean; health: boolean; passive: boolean };
+  /** T-103: aile son konumu şu an görebiliyor mu (aile ayarı ve yaşlının kendi kararı). */
+  /** elderOptedOut: yaşlı kendisi kapattı ("Aç" eylemi anlamlı); değilse aile ayarı kapalıdır, telefondan açılamaz. */
+  locationSharing: { familyCanSee: boolean; elderOptedOut: boolean };
+  flags: { hearingImpaired: boolean };
 }
 
 /**
  * Operatör arayan numaraları ve adı (ortamdan; .env.example). Telefon, operatör aramasını arayan numarasından tanır:
- * CPaaS giden aramada TWILIO_FROM_NUMBER'ı gösterir, masa hattı CPAAS_AGENT_NUMBER'dır. Liste OPERATOR_CALLER_IDS
- * (virgüllü) ∪ TWILIO_FROM_NUMBER ∪ CPAAS_AGENT_NUMBER, E.164'e çevrilmiş ve tekil; geçersizler atılır.
+ * CPaaS giden aramada TWILIO_FROM_NUMBER'ı gösterir, masa hattı CPAAS_AGENT_NUMBER'dır; merkez kişiyi ana veya yedek
+ * numarasından (CPAAS_INBOUND_NUMBER / CPAAS_BACKUP_NUMBER) geri arayabilir. Hepsi OPERATOR_CALLER_IDS (virgüllü) ile
+ * birleşir: E.164'e çevrilmiş ve tekil; geçersizler atılır.
  */
 export function operatorInfo(env: NodeJS.ProcessEnv = process.env): DeviceConfig['operator'] {
   const callerIds = [
     ...new Set(
-      [...listedCallerIds(env), normalizePhone(env.TWILIO_FROM_NUMBER), normalizePhone(env.CPAAS_AGENT_NUMBER)].filter(
-        (n): n is string => !!n,
-      ),
+      [
+        ...listedCallerIds(env),
+        normalizePhone(env.TWILIO_FROM_NUMBER),
+        normalizePhone(env.CPAAS_AGENT_NUMBER),
+        normalizePhone(env.CPAAS_INBOUND_NUMBER),
+        normalizePhone(env.CPAAS_BACKUP_NUMBER),
+      ].filter((n): n is string => !!n),
     ),
   ];
   return { name: env.OPERATOR_DISPLAY_NAME?.trim() || null, callerIds };
@@ -146,6 +195,19 @@ export function operatorCallerIdWarning(env: NodeJS.ProcessEnv = process.env): s
   return `OPERATOR_CALLER_IDS ${listed.size} numara içeriyor; giden arama numaralarından ${missing} tanesi listede yok (telefon yapılandırmasına eklenir)`;
 }
 
+/** Yeniden eşleşen / geri eklenen cihaz: iptal izleri ve önceki kurulumun bildirdikleri silinir. */
+export const FRESH_PAIRING = {
+  revokedAt: null,
+  replacedBy: null,
+  pushProvider: null,
+  pushToken: null,
+  pushSandbox: null,
+  health: null,
+  healthAt: null,
+  fallConfirmedAt: null,
+  fallConfirmedBy: null,
+} as const;
+
 const hashCode = (code: string) => createHash('sha256').update(`yanimda-invite:${code}`).digest('hex');
 const str = (v: unknown, max: number) => (typeof v === 'string' && v.length > 0 && v.length <= max ? v : undefined);
 
@@ -163,11 +225,12 @@ export class EnrollmentService {
   private readonly log = new Logger('Enrollment');
   private readonly rules: RulesProvider;
   private readonly secret: string | DeviceTokenKeyring;
+  private readonly failures = new MemoryWindow();
 
   constructor(
     @Inject(DB) private readonly db: Db,
-    @Inject(REDIS) private readonly redis: Pick<Redis, 'incr' | 'expire' | 'get'>,
-    @Inject(ProtectionService) private readonly protection: Pick<ProtectionService, 'settingsOf'>,
+    @Inject(REDIS) private readonly redis: Pick<Redis, 'multi' | 'expire' | 'get' | 'set' | 'ttl'>,
+    @Inject(ProtectionService) private readonly protection: Pick<ProtectionService, 'settingsOf' | 'coverage'>,
     @Optional() @Inject(RULES) rules?: RulesProvider,
     @Optional() @Inject('DEVICE_TOKEN_SECRET') secret?: string | DeviceTokenKeyring,
     /** T-085: sınır aşımında aileye F-DEVICE-LIMIT. */
@@ -220,7 +283,7 @@ export class EnrollmentService {
 
     if ('error' in result) {
       if (result.error === 'exists') throw fail(ConflictException, 'P-ERR-DEVICE-EXISTS');
-      await this.recordFailure(ip);
+      await this.recordFailure(ip, now);
       throw fail(BadRequestException, 'P-ERR-INVITE-INVALID');
     }
     this.log.log(`Cihaz kaydedildi: ${req.kind}${result.created ? '' : ' (yeniden deneme)'}`);
@@ -241,7 +304,7 @@ export class EnrollmentService {
         .for('update');
       if (!inv) return { error: 'code' as const };
       const [existing] = await tx
-        .select({ personId: device.protectedPersonId, revokedAt: device.revokedAt })
+        .select({ personId: device.protectedPersonId, revokedAt: device.revokedAt, replacedBy: device.replacedBy })
         .from(device)
         .where(eq(device.id, req.deviceId));
 
@@ -253,7 +316,16 @@ export class EnrollmentService {
       }
       if (existing && !existing.revokedAt) return { error: 'exists' as const };
       const cls = await classOf(tx, req.kind);
-      await assertDeviceLimits(tx, inv.protectedPersonId, cls, req.deviceId);
+      // cihaz-13 (T-103): aile koduyla gelen yeni cihaz, sınır doluysa aynı kategorideki eskisinin yerine geçer (bozulan
+      // telefonunu değiştiren aile kilitlenmez). Ailenin kaldırdığı cihaz bu yolla başkasını düşüremez.
+      const removedByFamily = !!existing && !existing.replacedBy;
+      let replaced: string[] = [];
+      if (removedByFamily) await assertDeviceLimits(tx, inv.protectedPersonId, cls, req.deviceId);
+      else replaced = await devicesToReplace(tx, inv.protectedPersonId, cls, req.deviceId);
+      // S-C-088: açık P1 / P2 olayda eski cihaz emekli edilmez (yanlış telefona girilen kod, alarm veren telefonun
+      // token'ını düşürmesin). Kod tüketilmez: olay kapanınca aynı kodla yeniden denenir.
+      if (replaced.length && (await hasOpenUrgentEvent(tx, inv.protectedPersonId)))
+        throw fail(ConflictException, 'F-ERR-DEVICE-OPEN-EVENT');
 
       await tx.update(invite).set({ usedAt: now, usedByDeviceId: req.deviceId }).where(eq(invite.id, inv.id));
       const fields = {
@@ -273,13 +345,52 @@ export class EnrollmentService {
         // iptalden önce verilmiş token'lar geçersiz kalır (authenticate: iat >= enrolledAt).
         await tx
           .update(device)
-          .set({ ...fields, revokedAt: null, pushProvider: null, pushToken: null, pushSandbox: null })
+          .set({ ...fields, ...FRESH_PAIRING })
           .where(eq(device.id, req.deviceId));
       } else {
         await tx.insert(device).values({ id: req.deviceId, ...fields });
       }
+      // T-103 (cihaz-1): kapsama satırı ilk sinyali beklemez — eşleştirilip hiç açılmayan cihaz da "kapsama yok"
+      // hatırlatmasını, aile bildirimini ve operatör olayını başlatır.
+      const retired = replaced.length
+        ? await this.takeOver(tx, inv.protectedPersonId, req.deviceId, replaced, now)
+        : [];
+      await this.protection.coverage.syncDevices(
+        tx,
+        inv.protectedPersonId,
+        { add: req.deviceId, remove: retired },
+        now,
+      );
       return { created: true, personId: inv.protectedPersonId };
     });
+  }
+
+  /** Devralma: eski cihaz(lar) ve onlara bağlı BLE cihazlar emekli; denetim ve aileye F-DEVICE-REPLACED (24 sa geri al). */
+  private async takeOver(tx: Tx, personId: string, newId: string, ids: string[], now: Date): Promise<string[]> {
+    const retired = await retireDevices(tx, [...ids, ...(await bridgedOf(tx, ids))], now, newId);
+    await tx.insert(auditLog).values(
+      retired.map((id) => ({
+        actorKind: 'USER',
+        actorId: newId,
+        action: 'device.replaced',
+        entityType: 'device',
+        entityId: id,
+        data: { by: newId },
+      })),
+    );
+    // Geri alma yalnız hesap sahibine açık: "Geri al" eylemi ona gider, diğer üyelere eylemsiz metin.
+    const notices = [
+      { code: 'F-DEVICE-REPLACED', memberRole: 'OWNER' },
+      { code: 'F-DEVICE-REPLACED-MEMBER', memberRole: 'MEMBER' },
+    ] as const;
+    for (const n of this.outbox ? notices : [])
+      await notifyFamily(
+        this.outbox!,
+        tx,
+        { ...n, protectedPersonId: personId, dedupeKey: `device-replaced:${ids[0]}:${newId}:${n.code}` },
+        now,
+      );
+    return retired;
   }
 
   private parse(body: unknown): EnrollRequest & { kind: EnrollableKind } {
@@ -301,22 +412,74 @@ export class EnrollmentService {
   }
 
   private async checkRate(ip: string) {
-    let n = 0;
+    // Redis yoksa kayıt kapanmaz ama sınırsız da kalmaz: bu sürecin kendi sayacı geçerli (T-103, S-C-077).
+    let own = this.failures.count(ip);
+    let total = this.failures.count(FAIL_TOTAL);
     try {
-      n = Number((await this.redis.get(`enroll:fail:${ip}`)) ?? 0);
+      own = Math.max(own, await this.failCount(ip, ENROLL_MAX_FAILURES));
+      total = Math.max(total, await this.failCount(FAIL_TOTAL, ENROLL_MAX_FAILURES_TOTAL));
     } catch (e) {
-      this.log.warn(`Kayıt hız sınırı okunamadı: ${safeError(e)}`); // Redis yoksa kayıt kapanmasın
+      this.log.warn(`Kayıt hız sınırı okunamadı: ${safeError(e)}`);
     }
-    if (n >= ENROLL_MAX_FAILURES) throw fail(HttpStatus.TOO_MANY_REQUESTS, 'P-ERR-TOO-MANY-ATTEMPTS');
+    const blocked =
+      own >= ENROLL_MAX_FAILURES || (total >= ENROLL_MAX_FAILURES_TOTAL && (own > 0 || !(await this.slowSlot())));
+    if (blocked) throw fail(HttpStatus.TOO_MANY_REQUESTS, 'P-ERR-TOO-MANY-ATTEMPTS');
   }
 
-  private async recordFailure(ip: string) {
+  /** Hata sayısı; sınıra dayanmış ama süresiz kalmış anahtara süre verilir (kalıcı kilit olmasın). */
+  private async failCount(id: string, limit: number): Promise<number> {
+    const k = `enroll:fail:${id}`;
+    const n = Number((await this.redis.get(k)) ?? 0);
+    if (n >= limit && (await this.redis.ttl(k)) === -1) await this.redis.expire(k, ENROLL_FAIL_WINDOW_SEC);
+    return n;
+  }
+
+  /** Genel sınır doluyken sıradaki tek deneme yeri boş mu (tüm kopyalar ortak; Redis yoksa süreç içi). */
+  private async slowSlot(): Promise<boolean> {
     try {
-      const k = `enroll:fail:${ip}`;
-      if ((await this.redis.incr(k)) === 1) await this.redis.expire(k, ENROLL_FAIL_WINDOW_SEC);
+      return (await this.redis.set(SLOW, '1', 'EX', ENROLL_SLOW_EVERY_SEC, 'NX')) === 'OK';
+    } catch {
+      return this.failures.hit(SLOW, ENROLL_SLOW_EVERY_SEC).count === 1;
+    }
+  }
+
+  private async recordFailure(ip: string, now: Date) {
+    this.failures.hit(ip, ENROLL_FAIL_WINDOW_SEC);
+    let total = this.failures.hit(FAIL_TOTAL, ENROLL_FAIL_WINDOW_SEC).count;
+    try {
+      // Süre ve sayım tek işlemde: arada kopan bağlantı ortak anahtarı süresiz bırakamaz.
+      const m = this.redis.multi();
+      for (const id of [ip, FAIL_TOTAL])
+        m.set(`enroll:fail:${id}`, '0', 'EX', ENROLL_FAIL_WINDOW_SEC, 'NX').incr(`enroll:fail:${id}`);
+      const r = await m.exec();
+      total = Number(r?.[3]?.[1] ?? total);
     } catch (e) {
       this.log.warn(`Kayıt hız sınırı yazılamadı: ${safeError(e)}`);
     }
+    if (total === ENROLL_MAX_FAILURES_TOTAL) await this.alertLimit(now); // pencere başına bir kez
+  }
+
+  /** Genel sınır doldu: amire uyarı (IP, kod ve kişi yok). Yazılamazsa kayıt yanıtı değişmez. */
+  private async alertLimit(now: Date) {
+    this.log.warn('Eşleştirme kodu: genel yanlış deneme sınırı doldu, yeni kayıt yavaşlatıldı');
+    const alert: SupervisorAlert & { dedupeKey: string } = {
+      code: 'O-ENROLL-LIMIT',
+      eventId: 'system:enroll',
+      eventType: 'SYSTEM',
+      at: now.toISOString(),
+      dedupeKey: `enroll-limit:${now.toISOString()}`,
+    };
+    await this.outbox
+      ?.publish(TOPICS.supervisorAlert, {
+        eventId: uuidv7(),
+        type: TOPICS.supervisorAlert,
+        version: 1,
+        occurredAt: alert.at,
+        countryCode: this.rules.current().country,
+        subjectUserId: alert.eventId,
+        payload: alert,
+      })
+      .catch((e: unknown) => this.log.warn(`O-ENROLL-LIMIT yazılamadı: ${safeError(e)}`));
   }
 
   /** Cihaz token'ı üretir (kayıt, yenileme ve telefonun saat kaydı — CompanionService). */
@@ -337,10 +500,13 @@ export class EnrollmentService {
 
   // MARK: Doğrulama, yenileme, iptal
 
-  /** Authorization başlığının değeri ("Bearer …"). Geçersiz/iptal/süresi dolmuş → 401. */
-  async authenticate(authorization: string, now = new Date()): Promise<DevicePrincipal> {
+  /**
+   * Authorization başlığının değeri ("Bearer …"). Geçersiz/iptal/süresi dolmuş → 401. `graceSec` verilirse süresi en
+   * çok o kadar önce dolmuş token da geçer ve sonuç `tokenExpired` taşır; iptal ve yeniden eşleşme yine 401.
+   */
+  async authenticate(authorization: string, now = new Date(), graceSec = 0): Promise<DevicePrincipal> {
     const m = /^Bearer\s+(\S+)$/i.exec(authorization);
-    const claims = m ? verifyDeviceToken(m[1]!, this.secret, now) : null;
+    const claims = m ? verifyDeviceToken(m[1]!, this.secret, now, graceSec) : null;
     if (!claims) throw fail(UnauthorizedException, 'P-ERR-TOKEN-INVALID');
     const [row] = await this.db
       .select({
@@ -355,7 +521,12 @@ export class EnrollmentService {
     // Yeniden eşleşmeden önce verilmiş token (iptal edilmiş eşleşmeden kalma) geçersiz.
     if (row.enrolledAt && claims.iat < Math.floor(row.enrolledAt.getTime() / 1000))
       throw fail(UnauthorizedException, 'P-ERR-TOKEN-INVALID');
-    return { deviceId: claims.sub, protectedPersonId: claims.pp, kind: row.kind };
+    return {
+      deviceId: claims.sub,
+      protectedPersonId: claims.pp,
+      kind: row.kind,
+      ...(claims.exp <= Math.floor(now.getTime() / 1000) ? { tokenExpired: true as const } : {}),
+    };
   }
 
   /**
@@ -406,17 +577,7 @@ export class EnrollmentService {
    */
   async revoke(deviceId: string, now = new Date()): Promise<{ protectedPersonId: string }> {
     if (!UUID.test(deviceId)) throw fail(NotFoundException, 'F-ERR-DEVICE-NOT-FOUND');
-    const rows = await this.db
-      .update(device)
-      .set({ revokedAt: now, retiredAt: now, pushToken: null })
-      .where(and(eq(device.id, deviceId), isNull(device.revokedAt)))
-      .returning({ id: device.id, personId: device.protectedPersonId });
-    // T-085 OEM (S9.4): ortak cihazının üretici bağlantısı ve bulut belirteci de anında geçersiz.
-    await this.db
-      .update(vendorLink)
-      .set({ status: 'REVOKED', revokedAt: now, tokenEnc: null })
-      .where(and(eq(vendorLink.deviceId, deviceId), eq(vendorLink.status, 'ACTIVE')));
-    if (rows[0]) return { protectedPersonId: rows[0].personId };
+    await this.db.transaction((tx) => retireDevices(tx, [deviceId], now, null));
     const [exists] = await this.db
       .select({ id: device.id, personId: device.protectedPersonId })
       .from(device)
@@ -462,6 +623,24 @@ export class EnrollmentService {
     return c ? { displayName: c.displayName ?? null, phone: c.phone } : null;
   }
 
+  private async personFlags(
+    protectedPersonId: string,
+  ): Promise<{ familyCanSee: boolean; elderOptedOut: boolean; hearingImpaired: boolean }> {
+    const [r] = await this.db
+      .select({
+        sharing: protectedPerson.locationSharing,
+        optout: protectedPerson.elderLocationOptout,
+        hearing: protectedPerson.hearingSpeechImpaired,
+      })
+      .from(protectedPerson)
+      .where(eq(protectedPerson.id, protectedPersonId));
+    return {
+      familyCanSee: !!r && r.sharing && !r.optout,
+      elderOptedOut: r?.optout ?? false,
+      hearingImpaired: r?.hearing ?? false,
+    };
+  }
+
   private async lastTestAt(deviceId: string): Promise<string | null> {
     const [r] = await this.db
       .select({ at: sql<Date | string | null>`max(${signal.time})` })
@@ -478,8 +657,12 @@ export class EnrollmentService {
     const prefix = PHONE_KINDS.includes(p.kind) ? 'P-' : 'W-';
     const settings = await this.protection.settingsOf(p.protectedPersonId);
     const sub = await subscriptionProtection(this.db, p.protectedPersonId, now);
+    const person = await this.personFlags(p.protectedPersonId);
     const messages: DeviceConfig['messages'] = {};
+    const hideDev = process.env.NODE_ENV === 'production';
     for (const [code, m] of Object.entries(catalogs.tr ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+      // Yalnız geliştirme ekranlarının metni (katalogda `dev: true`) üretimde cihaza gitmez.
+      if (hideDev && (m as { dev?: boolean }).dev === true) continue;
       if (code.startsWith(prefix)) messages[code] = m.action ? { text: m.text, action: m.action } : { text: m.text };
     }
     const body: DeviceConfig = {
@@ -501,6 +684,16 @@ export class EnrollmentService {
       operator: operatorInfo(),
       familyContact: PHONE_KINDS.includes(p.kind) ? await this.firstContact(p.protectedPersonId) : null,
       subscription: { ...sub, messageCode: subscriptionMessage(sub.status, prefix) },
+      emergency: {
+        serviceNumber: normalizePhone(process.env.CPAAS_INBOUND_NUMBER),
+        backupNumber: normalizePhone(process.env.CPAAS_BACKUP_NUMBER),
+        publicNumber: numbersOf(pack).emergency,
+        afterSec: ladderOf(pack).deviceFallbackCallSec,
+      },
+      heartbeat: heartbeatOf(pack),
+      collect: { location: sub.protectionActive, health: sub.protectionActive, passive: sub.protectionActive },
+      locationSharing: { familyCanSee: person.familyCanSee, elderOptedOut: person.elderOptedOut },
+      flags: { hearingImpaired: person.hearingImpaired },
     };
     const etag = `"${createHash('sha256').update(JSON.stringify(body)).digest('base64url').slice(0, 22)}"`;
     return { etag, body };

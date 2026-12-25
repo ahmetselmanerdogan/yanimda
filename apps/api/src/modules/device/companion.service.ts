@@ -14,14 +14,17 @@ import { v7 as uuidv7 } from 'uuid';
 
 import { fail } from '../../common/catalog-error';
 import { OutboxBus } from '../../common/outbox';
+import { ALARM_KINDS } from '../../common/rate-limit';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db } from '../../db/client';
-import { device } from '../../db/schema';
+import { auditLog, device } from '../../db/schema';
+import { ProtectionService } from '../event/protection.service';
 import { loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { REDIS } from '../signal/idempotency.store';
 import type { SignalRejectReason } from '../signal/signal-reject';
 import { BRIDGED_MODELS } from './adapters/ble-bridged.adapter';
-import { assertDeviceLimits, classOf, DeviceLimitError, notifyDeviceLimit } from './device-limits';
+import { setupRequirementOf, type StoredHealth } from './device-health';
+import { assertDeviceLimits, classOf, DeviceLimitError, lockPerson, notifyDeviceLimit } from './device-limits';
 import { type DevicePrincipal, EnrollmentService, type TokenResponse } from './enrollment.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -74,6 +77,8 @@ export class CompanionService {
     @Inject(OutboxBus) private readonly outbox: Pick<OutboxBus, 'publish'>,
     @Inject(EnrollmentService) private readonly enrollment: Pick<EnrollmentService, 'issueToken'>,
     @Optional() @Inject(RULES) rules?: RulesProvider,
+    /** T-103: saat kaydında kapsama satırı hemen güncellenir. */
+    @Optional() @Inject(ProtectionService) private readonly protection?: Pick<ProtectionService, 'coverage'>,
   ) {
     this.rules = rules ?? staticRules(loadRulePack());
   }
@@ -103,6 +108,7 @@ export class CompanionService {
 
     const created = await this.db
       .transaction(async (tx) => {
+        await lockPerson(tx, p.protectedPersonId); // kilit sırası: kişi → cihaz → kapsama
         const [row] = await tx
           .select({ personId: device.protectedPersonId, kind: device.kind, revokedAt: device.revokedAt })
           .from(device)
@@ -114,6 +120,7 @@ export class CompanionService {
         if (!row) {
           await assertDeviceLimits(tx, p.protectedPersonId, cls, id);
           await tx.insert(device).values({ id, ...fields, enrolledAt: now });
+          await this.protection?.coverage.syncDevices(tx, p.protectedPersonId, { add: id }, now);
           return true;
         }
         if (row.personId !== p.protectedPersonId || row.kind !== 'WEAROS_WATCH')
@@ -158,8 +165,10 @@ export class CompanionService {
     const denied = new Map<number, SignalRejectReason>();
     if (!p || !Array.isArray(batch)) return denied;
     const bridged = new Map<number, string>();
-    (batch as ({ deviceId?: unknown; protectedPersonId?: unknown } | null)[]).forEach((s, i) => {
+    (batch as ({ deviceId?: unknown; protectedPersonId?: unknown; kind?: unknown } | null)[]).forEach((s, i) => {
       if (s?.protectedPersonId !== p.protectedPersonId) denied.set(i, 'PERSON_MISMATCH');
+      // T-103 (S-C-089): süresi dolmuş token yalnız alarm taşır (telefonun köprülediği saatin alarmı dahil).
+      else if (p.tokenExpired && !ALARM_KINDS.has(String(s.kind))) denied.set(i, 'TOKEN_EXPIRED');
       else if (s.deviceId === p.deviceId) return;
       else if (
         !PHONE_KINDS.includes(p.kind) ||
@@ -189,6 +198,28 @@ export class CompanionService {
     const active = new Set(rows.map((r) => r.id));
     for (const [i, id] of bridged) if (!active.has(id)) denied.set(i, 'DEVICE_NOT_BRIDGED');
     return denied;
+  }
+
+  /**
+   * T-103 (S-C-089): süresi dolmuş token'la alınan alarm partisi denetime yazılır (yalnız türler; konum, kişi yok).
+   * Sinyal bu noktada yazılmıştır: denetim hatası yanıtı düşürmez.
+   */
+  async auditExpiredToken(p: DevicePrincipal, batch: unknown): Promise<void> {
+    const kinds = (Array.isArray(batch) ? batch : [])
+      .map((s) => String((s as { kind?: unknown } | null)?.kind))
+      .filter((k) => ALARM_KINDS.has(k));
+    try {
+      await this.db.insert(auditLog).values({
+        actorKind: 'USER',
+        actorId: p.deviceId,
+        action: 'signal.expired_token',
+        entityType: 'device',
+        entityId: p.deviceId,
+        data: { kinds: [...new Set(kinds)].sort() },
+      });
+    } catch (e) {
+      this.log.warn(`Süresi dolmuş token denetimi yazılamadı: ${safeError(e)}`);
+    }
   }
 
   // MARK: Kurulum durumu
@@ -239,20 +270,38 @@ export class CompanionService {
     await this.outbox.publish(TOPICS.notifyRequested, env);
   }
 
-  /** Aile ekranı: kişinin etkin cihazlarının son kurulum durumu (bildirmemiş cihaz listede yok). */
+  /**
+   * Aile ekranı: kişinin etkin cihazlarının son kurulum durumu (bildirmemiş cihaz listede yok). T-103: kurulumdan sonra
+   * geri alınan izinler canlılık sinyaliyle gelir (`health.missingPerms`) ve eksiklere eklenir.
+   */
   async setupStates(protectedPersonId: string): Promise<SetupStateView[]> {
     const rows = await this.db
-      .select({ id: device.id })
+      .select({ id: device.id, kind: device.kind, health: device.health, healthAt: device.healthAt })
       .from(device)
       .where(and(eq(device.protectedPersonId, protectedPersonId), isNull(device.revokedAt)));
     const out: SetupStateView[] = [];
     for (const r of rows) {
+      let view: SetupStateView | null = null;
       try {
         const v = await this.redis.get(setupKey(r.id));
-        if (v) out.push(JSON.parse(v) as SetupStateView);
+        if (v) view = JSON.parse(v) as SetupStateView;
       } catch (e) {
         this.log.warn(`Kurulum durumu okunamadı: ${safeError(e)}`);
       }
+      const reported = ((r.health as StoredHealth | null)?.missingPerms ?? [])
+        .map(setupRequirementOf)
+        .filter((m): m is string => m !== null);
+      if (view) out.push({ ...view, missing: [...new Set([...view.missing, ...reported])].sort() });
+      else if (reported.length)
+        out.push({
+          deviceId: r.id,
+          kind: r.kind,
+          step: 'DONE',
+          completed: true,
+          missing: [...new Set(reported)].sort(),
+          watchPaired: null,
+          updatedAt: r.healthAt!.toISOString(),
+        });
     }
     return out.sort((a, b) => a.deviceId.localeCompare(b.deviceId));
   }

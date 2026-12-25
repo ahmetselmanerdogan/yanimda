@@ -22,6 +22,7 @@ call112DeadlineSec: { SOS: 180, FALL: 300, INACTIVITY: 1200 }
 #  maxOpenPerOperator: bir operatörde bundan çok açık P1/P2 → amire O-OPERATOR-OVERLOAD (üstlenme reddedilmez)
 #  awayFromHomeM: kişi evden bu kadar uzaktaysa komşu ve anahtar sahibi adımları atlanır (S5.5)
 #  operatorPrompt (T-089, S7.1): operatörün "Soru gönder" komutu; olay türünün cihaz sorusu yoksa (SOS) bu metin ve süre
+#  deviceFallbackCallSec (T-103): SOS bu sürede sunucu onayı almazsa cihaz merkezi arar (config `emergency.afterSec`)
 ladder:
   autoAnswerSec: 10
   unclaimedSupervisorSec: 90
@@ -29,6 +30,7 @@ ladder:
   maxOpenPerOperator: 2
   awayFromHomeM: 200
   operatorPrompt: { windowSec: 60, tts: W-OP-PROMPT }
+  deviceFallbackCallSec: 20
 # docs/07 S3.3–S3.7 (T-088) sinyal birleştirme. İki farklı cihaz corroborateSec içinde düşme bildirirse olay
 # doğrulanmış: soru süresi corroboratedPromptSec; doğrulanmış düşme başka cihazdan iptal edilirse aynı gün takip
 # araması (crossCancelFollowUp, followUpMin sonra). Açık P1/P2'de konum: gpsFreshSec'ten yeni GPS önce.
@@ -40,7 +42,15 @@ fusion:
   gpsFreshSec: 120
 # T-085/T-086 (docs/07 S3.2, S4, S8.4): kapsama, pil ve şarj eşikleri. Kodda sabit pil eşiği kalmaz.
 # coverage.onlineMin: A sınıfı cihaz bu kadar dk görülmezse çevrimdışı, B sınıfı daha uzun (S3.2).
-coverage: { onlineMin: { A: 15, B: 30 } }
+# coverage.heartbeat (T-103): cihazın canlılık sıklığı ve en çok bekletme süresi (config `heartbeat`). everySec + maxHoldSec,
+# onlineMin.A'dan en az 5 dk kısa olmalı; değilse paket yüklenmez (A sınıfı cihaz en geç 10 dk'da bir sinyal gönderir).
+# coverage.phoneWake (T-103): sessiz telefona uyandırma bildirimi (dk). iPhone 7 dk'da uyandırılır ki 15 dk'lık eşikten
+# önce yanıt verebilsin; yanıtsız telefon retryMin, yanıt veren minGapMin bekler. Apple sık arka plan bildirimini kısar:
+# gerçek cihazda ölçülünce iosStaleMin / minGapMin buradan ayarlanır.
+coverage:
+  onlineMin: { A: 15, B: 30 }
+  heartbeat: { everySec: 300, maxHoldSec: 300 }
+  phoneWake: { iosStaleMin: 7, androidStaleMin: 15, retryMin: 15, minGapMin: 7 }
 # battery: warnPct (W-BAT-20) ve criticalPct (W-BAT-10 + F-BAT-10) sinyal anında; planPct/familyPct 18:00
 # planlı şarj kontrolünde (S4.6); deadPct ve altı "pil bitti" (yetenek sayılmaz).
 battery: { warnPct: 20, planPct: 30, familyPct: 15, criticalPct: 10, deadPct: 5, planHour: '18:00' }
@@ -95,7 +105,7 @@ pendant:
 chronicGap: { gaps: 5, days: 7, toleranceMaxMin: 240, protectedPct: 80 }
 # T-092 (docs/07 S6, S8.4) değer kuralları — BAYRAKLA KAPALI. Yazılı mevzuat görüşü (S6 giriş, S9, S10.2) alınmadan
 # `enabled: true` yapılmaz; ortam değişkeni VITALS_ENABLED (true/false) varsa paketin yerine geçer. Kapalıyken
-# davranış bugünküyle aynıdır: HEART_RATE / STEPS / SPO2 / SKIN_TEMP_DEVIATION yalnız kaydedilir, health şemasına
+# HEART_RATE / STEPS yalnız kaydedilir, SPO2 / SKIN_TEMP_DEVIATION ölçümü saklanmaz (T-103), health şemasına
 # örnek yazılmaz, olay ve bildirim yok. Anormal değer teşhis değil, "kişiyi arayalım" tetikleyicisidir.
 #  learnDays / minValidDays / baselineDays / validDaySamples: kişisel taban çizgisi (S6.3) — ilk örnekten sonra 14 gün
 #   öğrenme (bu sürede değer olayı yok), en az 7 geçerli gün; dilim (uyku / uyanık-dinlenme / uyanık-hareketli)

@@ -6,6 +6,8 @@ import { BridgedDeviceService } from './bridged.service';
 import { CompanionController } from './companion.controller';
 import { CompanionService } from './companion.service';
 import { CoverageAccess, CoverageAccessGuard, CoverageController, DeviceManageController } from './coverage.controller';
+import { DeviceLifecycleController, LocationSharingController } from './device-lifecycle.controller';
+import { DeviceLifecycleService } from './device-lifecycle.service';
 import { DeviceTokenGuard, SignalAuthGuard } from './device-token.guard';
 import { EnrollmentController } from './enrollment.controller';
 import { EnrollmentService } from './enrollment.service';
@@ -23,11 +25,14 @@ import { EnrollmentService } from './enrollment.service';
     BridgedDeviceController,
     CoverageController,
     DeviceManageController,
+    DeviceLifecycleController,
+    LocationSharingController,
   ],
   providers: [
     EnrollmentService,
     CompanionService,
     BridgedDeviceService,
+    DeviceLifecycleService,
     DeviceTokenGuard,
     SignalAuthGuard,
     CoverageAccessGuard,

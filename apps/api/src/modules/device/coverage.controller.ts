@@ -29,6 +29,7 @@ import { v7 as uuidv7 } from 'uuid';
 
 import { fail } from '../../common/catalog-error';
 import { OpenApiBody } from '../../common/openapi-body';
+import { OutboxBus } from '../../common/outbox';
 import { DB, type Db } from '../../db/client';
 import { auditLog, device, devicePrompt } from '../../db/schema';
 import { isBodyLocation } from '../event/coverage.service';
@@ -40,8 +41,9 @@ import { adminTokenEnabled, AdminTokenGuard } from '../rules/admin-token.guard';
 import { BridgedDeviceService } from './bridged.service';
 import { DeviceService } from './device.service';
 import type { PromptRequest } from './device.types';
-import { assertDeviceLimits, classOf } from './device-limits';
-import { EnrollmentService } from './enrollment.service';
+import { DeviceLifecycleService, type LifecycleActor } from './device-lifecycle.service';
+import { assertDeviceLimits, classOf, lockPerson } from './device-limits';
+import { EnrollmentService, FRESH_PAIRING } from './enrollment.service';
 import { delivered, type PushOutcome } from './push.port';
 
 /**
@@ -56,7 +58,7 @@ export type CoverageActor =
   | { kind: 'FAMILY'; sub: string }
   | { kind: 'ADMIN'; sub?: string };
 
-interface ActorRequest extends UserRequest {
+export interface ActorRequest extends UserRequest {
   coverageActor?: CoverageActor;
 }
 const actorOf = (req: ActorRequest) => req.coverageActor!;
@@ -99,7 +101,7 @@ export class CoverageAccessGuard implements CanActivate {
   }
 }
 
-type PersonOp = 'read' | 'plan';
+type PersonOp = 'read' | 'plan' | 'owner';
 type DeviceOp = 'patch' | 'delete' | 'intent' | 'command' | 'restore';
 
 /** Yetki kuralları (erişimi olmayan kişi / cihaz 404, rolü yetmeyen 403). */
@@ -107,10 +109,12 @@ type DeviceOp = 'patch' | 'delete' | 'intent' | 'command' | 'restore';
 export class CoverageAccess {
   constructor(
     @Inject(DB) private readonly db: Db,
-    @Inject(ProtectionService) private readonly protection: Pick<ProtectionService, 'canFamilySee'>,
+    @Inject(ProtectionService) private readonly protection: Pick<ProtectionService, 'familyRoleOf'>,
   ) {}
 
   async person(a: CoverageActor, personId: string, op: PersonOp): Promise<void> {
+    // T-103: geri alma ve düşme onayı ailenin kararıdır (operasyon / yönetici / cihaz adına yapılamaz).
+    if (op === 'owner' && a.kind !== 'FAMILY') throw fail(ForbiddenException, 'A-ERR-FORBIDDEN');
     switch (a.kind) {
       case 'ADMIN':
         return;
@@ -122,8 +126,7 @@ export class CoverageAccess {
         if (op === 'plan') throw fail(ForbiddenException, 'O-ERR-PLAN-FAMILY-ONLY');
         return;
       case 'FAMILY':
-        if (!(await this.protection.canFamilySee(a.sub, personId)))
-          throw fail(NotFoundException, 'F-ERR-PERSON-NOT-FOUND');
+        await this.family(a.sub, personId, op === 'owner', 'F-ERR-PERSON-NOT-FOUND');
     }
   }
 
@@ -157,13 +160,22 @@ export class CoverageAccess {
         if (op !== 'intent') throw fail(ForbiddenException, 'A-ERR-FORBIDDEN');
         break;
       case 'FAMILY':
-        if (!(await this.protection.canFamilySee(a.sub, d.personId)))
-          throw fail(NotFoundException, 'F-ERR-DEVICE-NOT-FOUND');
+        // T-103 (aile-14): cihazı kaldırmak ve kaldırılanı geri eklemek korumayı değiştirir: yalnız hesap sahibi.
+        await this.family(a.sub, d.personId, op === 'delete' || op === 'restore', 'F-ERR-DEVICE-NOT-FOUND');
         if (op === 'command') throw fail(ForbiddenException, 'F-ERR-COMMAND-OPERATOR-ONLY');
     }
     return d.personId;
   }
+
+  /** Kişiyi görmeyen 404; `owner` istenirken üye 403. */
+  private async family(sub: string, personId: string, owner: boolean, notFound: string): Promise<void> {
+    const role = await this.protection.familyRoleOf(sub, personId);
+    if (!role) throw fail(NotFoundException, notFound);
+    if (owner && role !== 'OWNER') throw fail(ForbiddenException, 'F-MEMBER-OWNER-ONLY');
+  }
 }
+
+export const lifecycleActor = (a: CoverageActor): LifecycleActor => ({ kind: actorKindOf(a), id: subOf(a) });
 
 /** T-085 (S8.3) kapsama, cihaz listesi; T-086 şarj penceresi. */
 @Controller('protected-persons')
@@ -237,16 +249,19 @@ export class CoverageController {
 export class DeviceManageController {
   private readonly log = new Logger('Devices');
   private readonly devices: DeviceService;
+  private readonly lifecycle: DeviceLifecycleService;
   private readonly rules: RulesProvider;
   constructor(
     @Inject(DB) private readonly db: Db,
-    @Inject(EnrollmentService) private readonly enrollment: EnrollmentService,
+    @Inject(EnrollmentService) _enrollment: EnrollmentService,
     @Inject(ProtectionService) private readonly protection: ProtectionService,
     @Inject(CoverageAccess) private readonly access: CoverageAccess,
     @Optional() @Inject(DeviceService) devices?: DeviceService,
     @Optional() @Inject(RULES) rules?: RulesProvider,
-    @Optional() @Inject(BridgedDeviceService) private readonly bridged?: Pick<BridgedDeviceService, 'revokeBridgedOf'>,
+    @Optional() @Inject(BridgedDeviceService) bridged?: Pick<BridgedDeviceService, 'revokeBridgedOf'>,
+    @Optional() @Inject(DeviceLifecycleService) lifecycle?: DeviceLifecycleService,
   ) {
+    this.lifecycle = lifecycle ?? new DeviceLifecycleService(db, new OutboxBus(db), protection, bridged);
     this.devices = devices ?? new DeviceService(db);
     this.rules = rules ?? staticRules(loadRulePack());
   }
@@ -283,32 +298,17 @@ export class DeviceManageController {
 
   /**
    * DELETE /v1/devices/{id} — kayıp / çalıntı / değişim: token anında iptal (401), cihaz emekli, kapsama hemen
-   * yeniden hesaplanır. Aile, amir veya yönetici.
+   * yeniden hesaplanır. Hesap sahibi (OWNER), amir veya yönetici. Açık P1 / P2 olay varken 409 (S-C-088).
    */
   @Delete(':id')
   @HttpCode(204)
   async remove(@Param('id') id: string, @Req() req: ActorRequest) {
-    await this.access.device(actorOf(req), id, 'delete');
-    const { protectedPersonId } = await this.enrollment.revoke(id);
-    await this.db.insert(auditLog).values({
-      actorKind: actorKindOf(actorOf(req)),
-      actorId: subOf(actorOf(req)),
-      action: 'device.revoked',
-      entityType: 'device',
-      entityId: id,
-      data: null,
-    });
-    await this.protection.coverage.removeDevice(protectedPersonId, id.toLowerCase());
-    // T-092 (S4.8): kaldırılan telefona bağlı BLE cihazlar da kaldırılır (köprü yoksa koruma yok).
-    await this.bridged?.revokeBridgedOf(id.toLowerCase(), {
-      kind: actorKindOf(actorOf(req)),
-      id: subOf(actorOf(req)),
-    });
-    this.log.log('Cihaz kaldırıldı; kapsama yeniden hesaplandı');
+    const personId = await this.access.device(actorOf(req), id, 'delete');
+    await this.lifecycle.remove(id.toLowerCase(), personId, lifecycleActor(actorOf(req)));
   }
 
   /**
-   * POST /v1/devices/{id}/restore — aile, kaldırılmış saati yeniden ekler (yalnız WEAROS_WATCH; kişiyi görmeyen
+   * POST /v1/devices/{id}/restore — hesap sahibi, kaldırılmış saati yeniden ekler (yalnız WEAROS_WATCH; kişiyi görmeyen
    * 404, operasyon / yönetici / cihaz 403). enrolledAt yenilenir: kaldırmadan önceki token'lar geçersiz kalır; saat
    * yeni token'ı telefonun bir sonraki `POST /devices/{telefon}/companions` çağrısında alır. Sınırlar (S1.7) geçerli.
    * Zaten etkin saat: değişiklik yok, 200.
@@ -321,6 +321,7 @@ export class DeviceManageController {
     const deviceId = id.toLowerCase();
     const now = new Date();
     const restored = await this.db.transaction(async (tx) => {
+      await lockPerson(tx, personId); // kilit sırası: kişi → cihaz → kapsama
       const [row] = await tx
         .select({ kind: device.kind, revokedAt: device.revokedAt })
         .from(device)
@@ -332,15 +333,9 @@ export class DeviceManageController {
       await assertDeviceLimits(tx, personId, await classOf(tx, row.kind), deviceId);
       await tx
         .update(device)
-        .set({
-          revokedAt: null,
-          retiredAt: null,
-          enrolledAt: now,
-          pushProvider: null,
-          pushToken: null,
-          pushSandbox: null,
-        })
+        .set({ ...FRESH_PAIRING, retiredAt: null, enrolledAt: now })
         .where(eq(device.id, deviceId));
+      await this.protection.coverage.syncDevices(tx, personId, { add: deviceId }, now);
       await tx.insert(auditLog).values({
         actorKind: actorKindOf(a),
         actorId: subOf(a),
