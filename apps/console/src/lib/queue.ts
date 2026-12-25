@@ -1,4 +1,5 @@
 import type { QueueItem } from './api';
+import { has, t } from './i18n';
 import { DEADLINE_STATES } from './ladder';
 
 /** Canlı kuyruk durumu (T-022 mesajlarından). Saf; test edilir. */
@@ -12,6 +13,15 @@ export interface QueueState {
   arrived?: QueueItem;
   /** Mevcut olaya gelen yeni alarmın türü (varsa). */
   alarm?: string;
+}
+
+/** Üst bardaki geliş metni. `alarm`: sunucunun gönderdiği alarm türü ya da öncelik yükselme nedeni. */
+export function arrivalText(i: QueueItem, alarm: string | undefined, me: string, now: number): string {
+  const type = t(`O-TYPE-${i.type}`);
+  if (alarm === 'HELP_ASKED') return t('O-UI-HELP-ASKED', { type });
+  if (emergencyWaits(i)) return t('O-UI-EMERGENCY-BACK', { type });
+  if (alarm) return t('O-UI-NEW-ALARM', { type: has(`O-TYPE-${alarm}`) ? t(`O-TYPE-${alarm}`) : type });
+  return t(isOrphan(i, me, now) ? 'O-UI-ORPHAN' : 'O-UI-NEW-EVENT', { type });
 }
 
 export type QueueAction =
@@ -38,6 +48,10 @@ export const order = (a: QueueItem, b: QueueItem) =>
   a.eventId.localeCompare(b.eventId);
 
 const isWaiting = (i: { state: string }) => i.state === 'OPERATOR_QUEUE';
+
+/** Acil teyidi verilmiş ama kimsenin yürütmediği (kuyrukta ya da teklifte) olay: 112 henüz aranmadı. */
+export const emergencyWaits = (i: QueueItem) =>
+  !!i.emergencyConfirmed && (isWaiting(i) || i.state === 'OPERATOR_ASSIGNED');
 
 /** T-108: 112 son sınırına kalan sn (negatif = geçti); sınır yok, 112 arandı ya da kişi iyi → undefined. */
 export function deadlineLeftSec(i: QueueItem, now: number): number | undefined {

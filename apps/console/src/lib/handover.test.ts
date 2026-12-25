@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { ApiError, type EventWithChain, type QueueItem } from './api';
-import { emergencyConfirmed } from './card';
-import { emergencyCandidates, handoverTargets } from './handover';
+import { ApiError } from './api';
+import { handoverTargets } from './handover';
 
 /** T-104: operatör de müsait operatörleri görür; uç yoksa amir panosundan, operatörde boş liste (bugünkü davranış). */
 const card = (subject: string, x: object = {}) => ({ subject, name: subject, status: 'AVAILABLE', online: true, ...x });
@@ -35,25 +34,5 @@ describe('devir hedefleri', () => {
   });
   it('pano da gelmezse boş; pencere kilitlenmez', async () => {
     expect(await handoverTargets({ availableOperators: missing, dashboard: missing }, 'me', true)).toEqual([]);
-  });
-});
-
-describe('kuyrukta acil teyidi', () => {
-  const item = (eventId: string, x: Partial<QueueItem> = {}) =>
-    ({ eventId, priority: 1, state: 'OPERATOR_QUEUE', headOfQueue: true, isTest: false, ...x }) as QueueItem;
-  it('yalnız öne alınmış, bekleyen P1 sorulur: öne alma tek başına teyit değildir', () => {
-    const offer = item('b', { state: 'OPERATOR_ASSIGNED' });
-    const rest = [
-      item('c', { headOfQueue: false }),
-      item('d', { state: 'CONTACT_CHAIN' }),
-      item('e', { priority: 2 }),
-      item('f', { state: 'CONFIRMED_EMERGENCY' }),
-    ];
-    expect(emergencyCandidates([item('a'), offer, ...rest])).toEqual(['a', 'b']);
-  });
-  it('teyit olayın geçişlerinden okunur', () => {
-    const d = (to: string) => ({ event: { transitions: [{ to }] } }) as unknown as EventWithChain;
-    expect(emergencyConfirmed(d('CONFIRMED_EMERGENCY').event)).toBe(true);
-    expect(emergencyConfirmed(d('OPERATOR_QUEUE').event)).toBe(false);
   });
 });

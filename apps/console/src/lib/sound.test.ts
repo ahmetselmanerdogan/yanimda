@@ -84,6 +84,19 @@ describe('alarm sesi', () => {
     expect(deadline.length).toBeGreaterThan(0);
     expect(c.tones.filter((f) => deadline.includes(f.value))).toEqual([]);
   });
+  it('P1 olan her olay SOS gibi çalar (yardım isteyen kişi, bırakılan acil teyit); düşmenin sesi kendinin', async () => {
+    const s = await import('./sound');
+    await s.unlockSound();
+    const c = FakeCtx.made[0]!;
+    const tones = (type: Parameters<typeof s.alertSound>[0], priority: number) => {
+      s.alertSound(type, priority);
+      return c.tones.splice(0).map((f) => f.value);
+    };
+    const sos = tones('SOS', 1);
+    for (const type of ['WATCH_OFF', 'INACTIVITY', 'COVERAGE_GAP'] as const) expect(tones(type, 1)).toEqual(sos);
+    expect(tones('FALL', 1)).not.toEqual(sos);
+    expect(tones('INACTIVITY', 2)).not.toEqual(sos);
+  });
   it('Web Audio yoksa çökmez: durum "none", çalma ve açma false', async () => {
     vi.stubGlobal('AudioContext', undefined);
     const s = await import('./sound');

@@ -207,7 +207,6 @@ export function SupervisorBoard({
                 loadAlerts();
               })
             }
-            personName={api.personName}
             onManual={(a, personId, type) =>
               void act(async () => {
                 const { eventId } = await api.manualEvent(personId, type, t('O-UI-ALERT-MANUAL-REASON'));
@@ -495,6 +494,11 @@ function OperatorTile({
         <strong>{o.name ?? o.subject}</strong>
         <span className="muted small">{t(o.online ? 'O-UI-SUP-CONNECTED' : 'O-UI-SUP-DISCONNECTED')}</span>
       </header>
+      {o.notResponding && (
+        <p className="warn small" data-testid="not-responding">
+          {t('O-UI-SUP-NOT-RESPONDING')}
+        </p>
+      )}
       <label className="small">
         {t('O-UI-SUP-STATUS')}{' '}
         <select value={o.status} disabled={busy} onChange={(e) => onStatus(e.target.value as OperatorStatus)}>

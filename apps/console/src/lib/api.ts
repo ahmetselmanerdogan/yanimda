@@ -38,6 +38,10 @@ export interface QueueItem {
   isTest: boolean;
   /** T-092: P2 değer kombinasyonu aynı öncelikte önce (sunucu sırasıyla aynı). */
   headOfQueue?: boolean;
+  /** T-102: acil teyidi verildi; olay kuyruğa dönse de true kalır. */
+  emergencyConfirmed?: boolean;
+  /** T-106: aileye acil bildirim ulaşmadı; değişince satır canlı yenilenir. */
+  familyUnreachableAt?: string | null;
   /** 0039 otomatik atama: `lockedBy` bu ana kadar kabul etmezse olay kuyruğa döner. */
   offerUntil?: string | null;
   /** T-108: 112 son sınırı (kuyruk satırında geri sayım); eski API'de yok. */
@@ -192,6 +196,8 @@ export interface EventWithChain {
   hold?: { reason: 'TRAVEL' | 'HOSPITAL'; until: string } | null;
   subscription?: { status: string | null; protectionActive: boolean } | null;
   timeline?: TimelineItem[];
+  /** T-102: kişiyle görüşüldü (kapanış denetiminin kuralı); false iken P1/P2 "iyi" kapanışı gerekçe ister. */
+  personReached?: boolean;
 }
 
 export type CloseOutcome = 'OK' | 'EMERGENCY' | 'FALSE_ALARM' | 'TEST' | 'UNREACHABLE';
@@ -265,6 +271,8 @@ export interface MyStatus {
   subject: string;
   status: OperatorStatus;
   statusAt: string | null;
+  /** İki teklifi kaçırdı: Müsait görünür ama müsait sayılmaz. Durum seçince ya da bir olayda işlem yapınca kalkar. */
+  notResponding?: boolean;
 }
 /** T-052: masa sabit hattı (ulusal gösterim) ve 112; yazılım telefonu ve gelen arama açık mı. */
 export interface TelephonyConfig {
@@ -278,6 +286,8 @@ export interface OperatorCard {
   subject: string;
   name: string | null;
   status: OperatorStatus;
+  /** Müsait ve bağlı ama iki teklifi kaçırdı: müsait sayılmaz. */
+  notResponding?: boolean;
   online: boolean;
   lastSeenAt: string | null;
   open: {
@@ -498,6 +508,7 @@ export interface SupervisorAlertView {
   operatorId: string | null;
   /** T-102: olayı açılamayan alarmda (O-ALARM-NO-EVENT) aranacak kişi. */
   protectedPersonId?: string | null;
+  personName?: string | null;
   at: string;
   ackedAt: string | null;
   ackedBy: string | null;
@@ -692,10 +703,6 @@ export function createApi(token: TokenSource, base: string = runtimeConfig().api
       req<{ items: PersonHit[] }>('POST', '/operator/persons/search', { ...(q !== null ? { q } : {}), inboundId }),
     /** Devredilebilecek müsait operatörler (operatör rolüne açık). */
     availableOperators: () => req<{ items: AvailableOperator[] }>('GET', '/operators/available'),
-    /** Kişinin yalnız adı; uç yönetici rolü ister, yalnız amirde 403. */
-    personName: async (personId: string) =>
-      (await req<{ displayName?: string | null }>('GET', `/protected-persons/${encodeURIComponent(personId)}`))
-        .displayName ?? null,
     manualEvent: (personId: string, type: 'SOS' | 'FALL', reason: string) =>
       req<{ eventId: string }>('POST', '/events/manual', { personId, type, reason }),
     missedCalls: () => req<{ items: MissedCall[] }>('GET', '/telephony/inbound/missed'),

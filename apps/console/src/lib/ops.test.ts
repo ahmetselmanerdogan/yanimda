@@ -34,6 +34,14 @@ describe('kalıcı bantlar', () => {
       { kind: 'waiting', code: 'O-UI-WAITING-P1', tone: 'danger', n: 2 },
     ]);
   });
+  it('iki teklif kaçıran operatör: müsait sayılmadığı ve çözümü yazar; Müsait seçince kalkar', () => {
+    const items = bannersOf({ status: ok, notResponding: true });
+    expect(items.map((b) => [b.kind, b.tone])).toEqual([['not-responding', 'danger']]);
+    const html = renderToStaticMarkup(createElement(Banners, { items, onAction: () => undefined }));
+    expect(html).toContain(t('O-UI-NOT-RESPONDING'));
+    expect(html).toContain(`>${action('O-UI-NOT-RESPONDING')}<`);
+    expect(kinds({ status: ok, notResponding: false })).toEqual([]);
+  });
   it('ses askıda ya da hoparlör testi bekliyorsa; bantta kapatma düğmesi yok, yalnız çözüm düğmesi', () => {
     const items = bannersOf({ status: { ...ok, operatorsAvailable: 0 }, sound: 'suspended', soundPending: true });
     const html = renderToStaticMarkup(createElement(Banners, { items, onAction: () => undefined }));

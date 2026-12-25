@@ -1,7 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
-
-import type { Api, QueueItem } from './api';
-import { emergencyConfirmed } from './card';
+import type { Api } from './api';
 
 export interface HandoverTarget {
   id: string;
@@ -35,37 +32,4 @@ export async function handoverTargets(
       () => [],
     );
   }
-}
-
-/**
- * Acil teyidi verilip bırakılmış olabilecek satırlar. Öne alınmış P1 olmak yetmez (otomatik aramada yardım isteyen
- * kişi de öne alınır); kuyruk satırında teyit alanı olmadığından olayın geçişlerine bakılır.
- */
-export const emergencyCandidates = (items: QueueItem[]): string[] =>
-  items
-    .filter(
-      (i) => i.priority === 1 && !!i.headOfQueue && (i.state === 'OPERATOR_QUEUE' || i.state === 'OPERATOR_ASSIGNED'),
-    )
-    .map((i) => i.eventId);
-
-/** Kuyruktaki acil teyitli olaylar; her aday olay bir kez sorulur (cevap gelmezse kuyruk değişince yeniden). */
-export function useEmergencyRows(api: Pick<Api, 'event'>, items: QueueItem[]): ReadonlySet<string> {
-  const [known, setKnown] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const asked = useRef(new Set<string>());
-  const ids = emergencyCandidates(items);
-  const key = ids.join(',');
-  useEffect(() => {
-    const now = new Set(key ? key.split(',') : []);
-    // Kuyruktan çıkan olay teyit edilip geri dönebilir: yeniden sorulur.
-    for (const id of asked.current) if (!now.has(id)) asked.current.delete(id);
-    for (const id of now) {
-      if (asked.current.has(id)) continue;
-      asked.current.add(id);
-      api.event(id).then(
-        (d) => setKnown((m) => new Map(m).set(id, emergencyConfirmed(d.event))),
-        () => asked.current.delete(id),
-      );
-    }
-  }, [api, key]);
-  return new Set(ids.filter((id) => known.get(id)));
 }

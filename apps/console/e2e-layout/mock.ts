@@ -115,10 +115,10 @@ export async function open(page: Page, path: string, routes: Record<string, Hand
   await page.goto(path);
   if (!path.startsWith('/yonetim')) await expect(page.locator('.conn')).toHaveText('Canlı');
   /** Olay eklendi ya da değişti (WS); yeniden bağlanınca gönderilen liste de günceldir. */
-  const push = (x: { eventId: string } & Record<string, unknown>) => {
+  const push = (x: { eventId: string } & Record<string, unknown>, alarm?: string) => {
     const i = items.findIndex((y) => (y as { eventId?: string }).eventId === x.eventId);
     items.splice(i < 0 ? items.length : i, 1, x);
-    send({ type: 'upsert', item: x });
+    send({ type: 'upsert', item: x, ...(alarm ? { alarm } : {}) });
   };
   return { calls, errors, push };
 }

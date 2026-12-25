@@ -130,7 +130,7 @@ export function EventCard(p: EventCardProps) {
         </span>
       </header>
 
-      <PersonBands detail={detail} />
+      <PersonBands item={item} detail={detail} />
       {(delayed || detail?.location || detail?.subscription) && (
         <div className="card-facts">
           {delayed && <strong className="row-delayed">{delayed}</strong>}

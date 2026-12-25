@@ -133,25 +133,16 @@ const familyUnreachable = (d: EventWithChain | null) => !!d?.event.familyUnreach
 const kinSaysOk = (s: StepView) => s.assessment === 'OK' && s.withPerson === true;
 
 /**
- * Kişiyle görüşüldü mü (sunucunun `reachedPerson` sorgusu): cihaz adımı ulaşıldı, yanındaki yakını "iyi" dedi, cihaz
- * sorusuna "İyiyim" cevabı var ya da kişi kendisi aradı. Gelen arama olay görünümünde yoktur: `calledIn` bu konsolda
- * cevaplanan aramadan gelir; başka konsolda cevaplandıysa gerekçe istenir, sunucu yine kabul eder.
+ * Kişiyle görüşüldü mü: sunucu söyler (kapanış denetimiyle aynı sorgu, kişinin kendi gelen araması dahil). Alan yoksa
+ * (eski API) adımlardan hesaplanır: cihaz adımı ulaşıldı, yanındaki yakını "iyi" dedi ya da soruya "İyiyim" cevabı var.
  */
-export const personReached = (d: CardFactsSource | null, calledIn = false): boolean =>
-  calledIn ||
-  !!d?.chain?.steps.some((s) => s.result === 'REACHED' && (isDeviceStep(s) || kinSaysOk(s))) ||
-  !!d?.ladder?.prompts?.some((p) => p.answer === 'OK');
-type CardFactsSource = Pick<EventWithChain, 'chain' | 'ladder'> & { event?: Pick<EventRecord, 'transitions'> };
-
-/**
- * Acil teyidi verildi (sunucunun `emergencyConfirmed` kuralı). Teyitli olay kuyruğa dönse de teyidi sürer: üstlenen
- * operatörde doğrudan CONFIRMED_EMERGENCY olur ve yalnız acil kapanır.
- */
-export const emergencyConfirmed = (ev: Pick<EventRecord, 'transitions'> | null | undefined): boolean =>
-  !!ev?.transitions?.some((x) => x.to === 'CONFIRMED_EMERGENCY');
-/** Teyitli ama kimsenin yürütmediği (kuyrukta ya da teklifte) olay: 112 henüz aranmadı. */
-export const emergencyWaits = (ev: Pick<EventRecord, 'transitions' | 'state'> | null | undefined): boolean =>
-  !!ev && (ev.state === 'OPERATOR_QUEUE' || ev.state === 'OPERATOR_ASSIGNED') && emergencyConfirmed(ev);
+export const personReached = (d: CardFactsSource | null): boolean =>
+  d?.personReached ??
+  (!!d?.chain?.steps.some((s) => s.result === 'REACHED' && (isDeviceStep(s) || kinSaysOk(s))) ||
+    !!d?.ladder?.prompts?.some((p) => p.answer === 'OK'));
+type CardFactsSource = Pick<EventWithChain, 'chain' | 'ladder' | 'personReached'> & {
+  event?: Pick<EventRecord, 'transitions'>;
+};
 
 /** Saat dışı diye sistemin atladığı adım: operatör gerekçeyle geri açabilir. */
 export const isOutOfHours = (s: { result?: string; reason?: string }) =>
@@ -209,15 +200,22 @@ export interface CloseFacts {
   /** Olay DISPATCH'ten geçti (112 arandı). */
   dispatched: boolean;
 }
-export const closeFacts = (d: CardFactsSource | null, calledIn = false): CloseFacts => {
+export const closeFacts = (d: CardFactsSource | null): CloseFacts => {
   const done = d?.chain?.steps.filter((s) => s.result === 'REACHED' && s.kind !== 'CALL_112') ?? [];
   return {
-    reached: personReached(d, calledIn),
+    reached: personReached(d),
     okConfirmed: done.some((s) => s.assessment === 'OK' && (isDeviceStep(s) || kinSaysOk(s))),
     kinReached: done.some(asksWithPerson),
     dispatched: !!d?.event?.transitions?.some((x) => x.to === 'DISPATCH'),
   };
 };
+
+/**
+ * "112 zincir dışında arandı" sorulan sonuçlar: sunucu işaretlenirse türü ne olursa olsun 112 sürecini açar; sorulmazsa
+ * aranmamış sayar. Süreç zaten başladıysa sorulmaz.
+ */
+export const asks112For = (ev: Pick<EventRecord, 'state' | 'isTest'>): CloseOutcome[] =>
+  ev.state === 'DISPATCH' ? [] : ev.isTest ? ['EMERGENCY'] : ['EMERGENCY', 'UNREACHABLE'];
 
 type SummaryFacts = CloseFacts & { notified112: boolean };
 const SUMMARY_FITS: Record<SummaryCode, (o: CloseOutcome, x: SummaryFacts) => boolean> = {

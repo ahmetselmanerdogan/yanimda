@@ -188,17 +188,18 @@ describe('kişi bantları, abonelik, bekletme, notlar', () => {
 
 describe('T-102 / T-106: kuyrukta acil teyidi ve aileye ulaşmayan bildirim', () => {
   const plain = (h: string) => h.replaceAll('&#x27;', "'");
-  const confirmed = [{ to: 'CONFIRMED_EMERGENCY' }, { to: 'OPERATOR_QUEUE' }] as never;
   it('kuyruğa dönen acil teyitli olay: "112 henüz aranmadı"; üstlenilince kalkar', () => {
+    const card = (x: Partial<QueueItem>) => render(null, { item: { ...item, emergencyConfirmed: true, ...x } });
+    const waits = t('O-UI-EMERGENCY-WAITS');
+    expect(card({ state: 'OPERATOR_QUEUE' })).toContain(waits);
+    expect(card({ state: 'OPERATOR_ASSIGNED' })).toContain(waits);
+    expect(card({ state: 'CONFIRMED_EMERGENCY' })).not.toContain(waits);
+    expect(card({ state: 'OPERATOR_QUEUE', emergencyConfirmed: false })).not.toContain(waits);
+  });
+  it('kişi otomatik aramada yardım istedi: not kartta', () => {
     const d = detail();
-    Object.assign(d.event, { state: 'OPERATOR_QUEUE', operatorId: undefined, transitions: confirmed });
-    expect(render(d)).toContain(t('O-UI-EMERGENCY-WAITS'));
-    Object.assign(d.event, { state: 'OPERATOR_ASSIGNED' });
-    expect(render(d)).toContain(t('O-UI-EMERGENCY-WAITS'));
-    Object.assign(d.event, { state: 'CONFIRMED_EMERGENCY' });
-    expect(render(d)).not.toContain(t('O-UI-EMERGENCY-WAITS'));
-    Object.assign(d.event, { state: 'OPERATOR_QUEUE', transitions: [{ to: 'OPERATOR_QUEUE' }] });
-    expect(render(d)).not.toContain(t('O-UI-EMERGENCY-WAITS'));
+    d.event.notes = [{ code: 'O-NOTE-HELP-ASKED', at: item.createdAt }];
+    expect(render(d)).toContain(t('O-NOTE-HELP-ASKED'));
   });
   it('familyUnreachableAt doluysa not; null olunca (geç teslim) ya da eski API’de yok', () => {
     const at = '2026-12-01T10:02:00Z';

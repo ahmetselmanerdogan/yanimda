@@ -1,7 +1,11 @@
 import { action, t } from '../lib/i18n';
 import type { Banner, BannerKind } from '../lib/ops';
 
-const ACTIONS: Partial<Record<BannerKind, true>> = { 'sound-off': true, 'sound-check': true };
+const ACTIONS: Partial<Record<BannerKind, true>> = {
+  'not-responding': true,
+  'sound-off': true,
+  'sound-check': true,
+};
 
 /** T-108 kalıcı bantlar: üst barın altında, kapatma düğmesi yok; neden düzelince kalkar. */
 export function Banners({ items, onAction }: { items: Banner[]; onAction?(k: BannerKind): void }) {

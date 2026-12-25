@@ -5,7 +5,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 import { type CloseOutcome, type EventWithChain, type StepView, SUMMARY_CODES, type SummaryCode } from './api';
-import { closeFacts, closeNeedsReason, personReached, suggestedSummary, summaryChoices } from './card';
+import { asks112For, closeFacts, closeNeedsReason, personReached, suggestedSummary, summaryChoices } from './card';
 import { isDeviceStep } from './ladder';
 
 /**
@@ -88,6 +88,14 @@ describe('aileye özet: sunucunun kabul ettiği ve etmediği her bileşim', () =
   });
 });
 
+describe('kapanışta "112 arandı mı" (sunucu her türde DISPATCH açar)', () => {
+  it('gerçek olayda acil ve ulaşılamadı; test olayında yalnız acil; 112 süreci başladıysa sorulmaz', () => {
+    expect(asks112For({ state: 'CONTACT_CHAIN', isTest: false })).toEqual(['EMERGENCY', 'UNREACHABLE']);
+    expect(asks112For({ state: 'OPERATOR_ASSIGNED', isTest: true })).toEqual(['EMERGENCY']);
+    expect(asks112For({ state: 'DISPATCH', isTest: false })).toEqual([]);
+  });
+});
+
 describe('kapanış gerekçesi: sunucunun "kişiyle görüşüldü" sorgusu', () => {
   const repo = readFileSync(join(API, 'event/event.repository.ts'), 'utf8').replace(/\s+/g, ' ');
   const service = readFileSync(join(API, 'event/event.service.ts'), 'utf8').replace(/\s+/g, ' ');
@@ -111,8 +119,11 @@ describe('kapanış gerekçesi: sunucunun "kişiyle görüşüldü" sorgusu', ()
     const answered = (answer: string) => ({ ...view([]), ladder: { prompts: [{ answer }] } }) as never;
     expect(personReached(answered('OK'))).toBe(true);
     expect(personReached(answered('HELP'))).toBe(false);
-    expect(personReached(view([]), true)).toBe(true);
-    expect(closeFacts(view([]), true)).toMatchObject({ reached: true, okConfirmed: false });
+    // Sunucunun söylediği esastır: gelen arama gibi görünümde olmayan bilgiyi de sayar. Yoksa adımlardan hesaplanır.
+    expect(closeFacts({ ...view([]), personReached: true })).toMatchObject({ reached: true, okConfirmed: false });
+    const watch = view([{ target: 'WATCH', result: 'REACHED' }]);
+    expect(personReached({ ...watch, personReached: false })).toBe(false);
+    expect(personReached(watch)).toBe(true);
   });
   it.each(
     OUTCOMES.flatMap((outcome) =>
