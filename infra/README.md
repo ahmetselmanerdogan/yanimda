@@ -110,7 +110,7 @@ cosign verify "$API_IMAGE" --certificate-identity-regexp 'https://github.com/ahm
   doğrular (boş/geçersiz `CONSOLE_OIDC_AUTHORITY`, tırnak/ters bölü/satır sonu → kap açılmaz) ve CSP kökenlerini aynı
   değerlerden türetir; güvenlik başlıkları (CSP, `frame-ancestors 'none'`, `X-Frame-Options`, `nosniff`,
   `Referrer-Policy`, `Permissions-Policy` — mikrofon yalnız aynı köken, softphone) imajdadır, compose ve Helm aynıdır.
-  Dış Caddy `caddy/Dockerfile` ile yerelde kurulur (konsolla aynı Caddy sürümü, `golang.org/x/net` yamalı).
+  Dış Caddy `caddy/Dockerfile` ile yerelde kurulur (konsolla aynı Caddy sürümü, `golang.org/x/net` ve `klauspost/compress` yamalı).
 - **Migration**: tek seferlik `migrate` servisi (`node dist/db/cli.js migrate`, API ile aynı imaj), `api`/`worker`
   ondan sonra açılır (`service_completed_successfully`); api/worker'da `DB_MIGRATE_ON_START=false`. Ayrıntı ve geri
   dönüş: aşağıda "Migration ve geri dönüş".

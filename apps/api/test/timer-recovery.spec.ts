@@ -18,6 +18,8 @@ const OP = 'op-1';
 const PERSON = '01960000-0000-7000-8000-0000000000e1';
 const MIN = 60_000;
 const HOUR = 60 * MIN;
+/** Saatin çıkarıldığı an gündüz olmalı: gece penceresinde (23.00 sonrası) OFF_BODY olay üretmez. */
+const DAY = '2026-11-08T11:00:00Z'; // 14:00 İstanbul
 let h: Harness;
 let timers: ProbeTimers;
 let events: EventService;
@@ -104,7 +106,7 @@ describe('bekleme işleri iki kez çalışırsa', () => {
 
   it('watch-off-operator: kişi "iyiyim" dedi, bekleme uzadı; eski iş olayı erken operatöre düşürmez', async () => {
     screener();
-    await deliver(sig('OFF_BODY'));
+    await deliver(sig('OFF_BODY', { occurredAt: DAY }));
     const [ev] = await events.all();
     const data = timers.data.get('watch-off-operator');
     await timers.fire(ev!.id, 'watch-off-operator');
@@ -237,7 +239,7 @@ describe('saat hatırlatması (watch-off-remind) işi kaybolursa', () => {
     (await h.rows("SELECT 1 FROM event.outbox WHERE envelope #>> '{payload,code}' = 'P-WATCH-OFF-2H'")).length;
 
   it('vakti geçince tarama bir kez hatırlatır; geç gelen iş ikinciyi göndermez, kapanan olaya hatırlatılmaz', async () => {
-    await deliver(sig('OFF_BODY'));
+    await deliver(sig('OFF_BODY', { occurredAt: DAY }));
     const [ev] = await events.all();
     await timers.cancel(ev!.id, 'watch-off-remind');
     const at = (min: number) => new Date(Date.now() + min * MIN);
@@ -249,7 +251,7 @@ describe('saat hatırlatması (watch-off-remind) işi kaybolursa', () => {
 
     await h.reset();
     events = h.events(timers);
-    await deliver(sig('OFF_BODY'));
+    await deliver(sig('OFF_BODY', { occurredAt: DAY }));
     await deliver(sig('ON_BODY'));
     expect(await events.recoverWatchReminders(at(123))).toBe(0);
     expect(await sent()).toBe(0);
@@ -260,7 +262,7 @@ describe('zamanlayıcı kurulumu commit’ten sonra', () => {
   it('düşme sorusu, saat bekleme, ön eleme, takip ve 112 takibi kurulurken transaction açık değildir', async () => {
     timers.probe = true;
     await deliver(sig('FALL', { protectedPersonId: 'pp-fall' }));
-    await deliver(sig('OFF_BODY', { protectedPersonId: 'pp-off' }));
+    await deliver(sig('OFF_BODY', { protectedPersonId: 'pp-off', occurredAt: DAY }));
     await learning();
     await deliver(sig('INACTIVITY', { protectedPersonId: PERSON, value: 45 }));
     const by = async (p: string) => (await events.all()).find((e) => e.protectedPersonId === p)!.id;
