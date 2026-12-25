@@ -514,17 +514,16 @@ describe('elinde acil olay varken durum değişikliği', () => {
     'S-B-033: %s olayı olan operatör molaya çıkamaz (409)',
     async (durum) => {
       const id = await durumda(durum);
-      expect(await sonuc(gelen.takeBreak('op-1', undefined))).toBe('409 O-ERR-BREAK-OPEN-EVENT');
+      expect(await sonuc(gelen.takeBreak('op-1', undefined))).toBe('409 O-ERR-OPEN-URGENT');
       expect([await durumu(), await sahip(id)]).toEqual(['AVAILABLE', 'op-1']);
     },
   );
 
-  // Ürün hatası: takeBreak yalnız üç duruma bakar; amir yolu (openUrgentCount) DISPATCH ve CONFIRMED_OK'u da sayar.
-  it.fails.each(['DISPATCH', 'CONFIRMED_OK'])(
+  it.each(['DISPATCH', 'CONFIRMED_OK'])(
     'S-B-033: ambulansı bekleyen / kapanmamış %s olayı olan operatör molaya çıkamaz',
     async (durum) => {
       await durumda(durum);
-      expect(await sonuc(gelen.takeBreak('op-1', undefined))).toBe('409 O-ERR-BREAK-OPEN-EVENT');
+      expect(await sonuc(gelen.takeBreak('op-1', undefined))).toBe('409 O-ERR-OPEN-URGENT');
     },
   );
 

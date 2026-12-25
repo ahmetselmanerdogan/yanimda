@@ -79,6 +79,7 @@ async function istek(method: string, yol: string, token?: string, govde?: unknow
   const r = await fetch(`${base}${yol}`, {
     method,
     headers: {
+      connection: 'close', // boşta kalan bağlantıyı sunucu kapatınca sonraki istek düşmesin
       ...(token ? { authorization: `Bearer ${token}` } : {}),
       ...(govde !== undefined ? { 'content-type': 'application/json' } : {}),
     },
