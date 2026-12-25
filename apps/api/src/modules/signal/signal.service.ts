@@ -43,6 +43,8 @@ function summary(rs: RejectedSignal[]): string {
 
 /** Cihaz saatinin sunucudan en çok bu kadar ileri olmasına izin verilir; fazlası alım anına çekilir. */
 export const CLOCK_AHEAD_MAX_MS = 60_000;
+/** Bu kadar sürüp düşen yazım da veritabanı yok sayılır: partinin kalanı tek tek zaman aşımı beklemesin. */
+export const SLOW_FAILURE_MS = 5_000;
 
 /**
  * D-01 Sinyal alımı (T-010): şema doğrulama → Redis idempotency → TEK transaction:
@@ -160,7 +162,7 @@ export class SignalService {
         }
         failed.push(raw);
         lastError = e;
-        if (isTransient(e)) outages++;
+        if (isTransient(e) || Date.now() - now.getTime() > SLOW_FAILURE_MS) outages++;
         if (opensEvent(s)) waiting.add(s.protectedPersonId);
         continue;
       }

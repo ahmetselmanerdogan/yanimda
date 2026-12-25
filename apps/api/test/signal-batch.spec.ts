@@ -128,6 +128,21 @@ describe('H10: bozuk sinyal partiyi durdurmaz', () => {
     expect(spy.mock.calls.map(([, x]) => x.kind)).toEqual(['HEARTBEAT', 'SOS']);
   });
 
+  it('yavaş düşen yazım (sorgu zaman aşımı) da kesinti sayılır: parti sinyal sayısı kadar beklemez', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const spy = failOn(() => {
+        vi.setSystemTime(Date.now() + 6_000);
+        return pg('57014');
+      });
+      const parti = [s('HEARTBEAT'), s('STEPS', { value: 5 }), s('SOS'), s('FALL')];
+      await expect(h.signals.accept(parti)).rejects.toMatchObject({ status: 503 });
+      expect(spy.mock.calls.map(([, x]) => x.kind)).toEqual(['HEARTBEAT', 'SOS']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('SOS yazılamadıysa aynı partideki iptali de yazılmaz (iptal önce işlenip SOS sonra açık kalmasın)', async () => {
     const parti = [s('SOS'), s('CANCEL'), s('HEARTBEAT')];
     const spy = failOn((x) => (x.kind === 'SOS' ? new Error('beklenmeyen') : undefined));
