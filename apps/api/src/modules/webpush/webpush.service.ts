@@ -67,9 +67,9 @@ const pathOf = (a: SupervisorAlert) =>
 
 /**
  * Aynı etiketli bildirim telefonda öncekini sessizce değiştirir (`renotify` her tarayıcıda yok). Acil uyarının her
- * yinelemesi ses çıkarmalı: etikete uyarı anı girer. Tekrar teslim aynı anı taşır, ikinci kez çalmaz.
+ * yinelemesi ses çıkarmalı: etikete uyarı anı girer. Olaysız uyarıda da an: başka kişininki öncekini silmesin. Tekrar teslim aynı anı taşır, ikinci kez çalmaz.
  */
-const tagOf = (a: SupervisorAlert) => [a.code, a.eventId ?? '', ...(URGENT.has(a.code) ? [a.at] : [])].join(':');
+const tagOf = (a: SupervisorAlert) => [a.code, a.eventId ?? a.at, ...(URGENT.has(a.code) ? [a.at] : [])].join(':');
 
 @Injectable()
 export class WebPushService implements OnModuleInit, OnModuleDestroy {

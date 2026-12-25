@@ -76,6 +76,9 @@ describe('web push', () => {
     expect(await tag({ code: 'O-P1-UNCLAIMED', at: at(0) })).toBe(first);
     const quiet = await tag({ code: 'O-ASSIGN-MISSED', at: at(0) });
     expect(await tag({ code: 'O-ASSIGN-MISSED', at: at(20) })).toBe(quiet);
+    // Olaysız uyarı: başka kişinin kaçan araması öncekini silmez.
+    const missed = await tag({ code: 'O-WELLNESS-MISSED', eventId: null, at: at(0) });
+    expect(await tag({ code: 'O-WELLNESS-MISSED', eventId: null, at: at(20) })).not.toBe(missed);
   });
 
   it('T-105: "ekip varmadı" uyarıları acil; başlık durumu ve olay türünü söyler', async () => {
