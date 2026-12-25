@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import {
   ApiError,
@@ -7,9 +7,11 @@ import {
   type CloseOutcome,
   type DispatchScript,
   errorText,
+  type EventLocation,
   type FamilySummary,
   type OperatorStatus,
   type PersonCard,
+  type PersonFlags,
   type QueueItem,
   SELF_STATUSES,
   type SelfStatus,
@@ -22,16 +24,16 @@ import { action, t } from '../lib/i18n';
 import { type LiveAlarm, liveAlarmLabel } from '../lib/queue';
 import { clock } from '../lib/sla';
 import type { DeviceState, PhoneSnapshot } from '../lib/softphone';
+import { LocationRow, MissingCard } from './CardFacts';
 
 /**
- * Üst bar: başlık, canlı bağlantı, kuyruk sayısı, yeni olayda yanıp sönme (E-08), operatörün kendi durumu
- * (Müsait / Molada; gelen SOS aramaları yalnız müsait operatöre çalar).
+ * Üst bar: canlı bağlantı, yeni olayda yanıp sönme (E-08), operatörün kendi durumu (Müsait / Molada; gelen SOS
+ * aramaları yalnız müsait operatöre çalar).
  */
 export function TopBar(p: {
   training?: boolean;
   operator: string;
   online: boolean;
-  count: number;
   flash: string | null;
   /** İnceleme bulgusu 8: kuyrukta bekleyen gelen SOS aramaları. */
   inbound?: { queued: number; oldestQueuedSec: number | null };
@@ -40,15 +42,16 @@ export function TopBar(p: {
   onAdmin?(): void;
   myStatus?: OperatorStatus | null;
   onMyStatus?(s: SelfStatus): void;
+  /** Hoparlör testi yapılmadı: Müsait yeşil görünmez (alarm duyulmayabilir). */
+  soundPending?: boolean;
 }) {
   return (
     <header className={`topbar${p.flash ? ' flash' : ''}`}>
-      <span className="brand">{t('O-UI-TITLE')}</span>
+      <span className="brand">{t('O-UI-BRAND')}</span>
       {p.training && <span className="badge-training">{t('O-UI-TRAINING')}</span>}
       <span className={`conn ${p.online ? 'on' : 'off'}`} role="status">
         {p.online ? t('O-UI-ONLINE') : t('O-UI-OFFLINE')}
       </span>
-      <span className="count">{t('O-UI-QUEUE', { n: p.count })}</span>
       <span className="flash-text" role="alert">
         {p.flash ?? ''}
       </span>
@@ -58,15 +61,13 @@ export function TopBar(p: {
         </span>
       )}
       <span className="spacer" />
-      <span className="muted small">{t('O-UI-SHORTCUTS')}</span>
       {p.onMyStatus && (
         <span className="my-status" role="group" aria-label={t('O-UI-MY-STATUS')} data-testid="my-status">
-          <span className="muted small">{t('O-UI-MY-STATUS')}</span>
           {SELF_STATUSES.map((s) => (
             <button
               key={s}
               type="button"
-              className={p.myStatus === s ? `on ${s.toLowerCase()}` : ''}
+              className={p.myStatus === s ? `on ${s.toLowerCase()}${p.soundPending ? ' untested' : ''}` : ''}
               aria-pressed={p.myStatus === s}
               onClick={() => p.onMyStatus!(s)}
             >
@@ -86,7 +87,7 @@ export function TopBar(p: {
           {t('O-UI-SUP-TITLE')}
         </button>
       )}
-      <span className="operator">{p.operator}</span>
+      {!p.training && <span className="operator">{p.operator}</span>}
       <button type="button" onClick={p.onLogout}>
         {t('O-UI-LOGOUT')}
       </button>
@@ -95,13 +96,10 @@ export function TopBar(p: {
 }
 
 /**
- * Kişi paneli (260 px). Tıbbi özet yalnız olay açıkken gelir (T-040 sağlık şeması bağlanınca); kişisel bilgi
- * kopyalanamaz (user-select: none + kopyalama denemesinde uyarı).
- */
-/**
  * Kişi paneli. Tıbbi özet, adres ve kapı notu yalnız olay operatörde iken sunucudan gelir (T-040; her açılış audit'e
- * yazılır). Kopyalama engelli (E-03). T-089 (S7.7): aynı adreste ikinci korunan kişi (yalnız ad; açık olayı varsa
- * bağlantı) — eş ilk ulaşılacak kişi olabilir.
+ * yazılır). Kopyalama engelli (E-03: user-select none + kopyalama denemesinde uyarı). T-089 (S7.7): aynı adreste ikinci
+ * korunan kişi (yalnız ad; açık olayı varsa bağlantı) — eş ilk ulaşılacak kişi olabilir. Masaüstünde konum, eksik
+ * kayıt ve cihazlar da buradadır; dar ekranda olay kartındadır.
  */
 export function PersonPanel({
   item,
@@ -110,6 +108,9 @@ export function PersonPanel({
   cardFailed,
   onRetryCard,
   onOpenEvent,
+  location,
+  flags,
+  children,
 }: {
   item: QueueItem | null;
   card?: PersonCard | null;
@@ -119,15 +120,19 @@ export function PersonPanel({
   onRetryCard?(): void;
   /** Aynı adresteki kişinin açık olayını seç. */
   onOpenEvent?(eventId: string): void;
+  location?: EventLocation | null;
+  flags?: PersonFlags;
+  /** Cihaz şeridi. */
+  children?: ReactNode;
 }) {
   const [warn, setWarn] = useState(false);
   const med = card?.medical;
-  const listRow = (code: string, xs: string[] | undefined) =>
-    xs && xs.length > 0 ? (
-      <>
+  const fact = (code: string, value: string | null | undefined, className?: string) =>
+    value ? (
+      <div className={className}>
         <dt>{t(code)}</dt>
-        <dd>{xs.join(', ')}</dd>
-      </>
+        <dd>{value}</dd>
+      </div>
     ) : null;
   return (
     <aside
@@ -146,24 +151,16 @@ export function PersonPanel({
           {item.person.age !== null && <span> · {t('O-UI-AGE-YEARS', { age: item.person.age })}</span>}
         </p>
       ) : (
-        <p className="muted">{t('O-UI-PERSON-UNKNOWN')}</p>
+        <p className="person-name muted">{t('O-UI-PERSON-UNKNOWN')}</p>
       )}
+      <MissingCard flags={flags} />
       {card && (card.address || card.doorAccessNote) && (
         <dl className="person-facts">
-          {card.address && (
-            <>
-              <dt>{t('O-UI-ADDRESS')}</dt>
-              <dd>{card.address}</dd>
-            </>
-          )}
-          {card.doorAccessNote && (
-            <>
-              <dt>{t('O-UI-DOOR-NOTE')}</dt>
-              <dd>{card.doorAccessNote}</dd>
-            </>
-          )}
+          {fact('O-UI-ADDRESS', card.address, 'address')}
+          {fact('O-UI-DOOR-NOTE', card.doorAccessNote)}
         </dl>
       )}
+      {location && <LocationRow location={location} />}
       {card?.sameAddress && card.sameAddress.length > 0 && (
         <div className="same-address" data-testid="same-address">
           {card.sameAddress.map((x) => (
@@ -181,46 +178,39 @@ export function PersonPanel({
           ))}
         </div>
       )}
-      <h3>{t('O-UI-MEDICAL')}</h3>
-      {!mine ? (
-        <p className="muted">{t('O-UI-MEDICAL-LOCKED')}</p>
-      ) : card === undefined && cardFailed ? (
-        <p className="error" role="alert">
-          {t('O-UI-MEDICAL-FAILED')}{' '}
-          <button type="button" onClick={() => onRetryCard?.()}>
-            {action('O-UI-MEDICAL-FAILED')}
-          </button>
-        </p>
-      ) : card === undefined ? (
-        <p className="muted" role="status">
-          {t('O-UI-MEDICAL-LOADING')}
-        </p>
-      ) : med ? (
-        <dl className="medical" data-testid="medical">
-          {listRow('O-UI-CONDITIONS', med.conditions)}
-          {listRow('O-UI-MEDICATIONS', med.medications)}
-          {listRow('O-UI-ALLERGIES', med.allergies)}
-          {med.bloodType && (
-            <>
-              <dt>{t('O-UI-BLOOD-TYPE')}</dt>
-              <dd>{med.bloodType}</dd>
-            </>
-          )}
-          {med.notes && (
-            <>
-              <dt>{t('O-UI-MEDICAL-NOTES')}</dt>
-              <dd>{med.notes}</dd>
-            </>
-          )}
-        </dl>
-      ) : (
-        <p className="muted">{t('O-UI-MEDICAL-NONE')}</p>
-      )}
+      <section className="medical-box">
+        <h3>{t('O-UI-MEDICAL')}</h3>
+        {!mine ? (
+          <p className="muted">{t('O-UI-MEDICAL-LOCKED')}</p>
+        ) : card === undefined && cardFailed ? (
+          <p className="error" role="alert">
+            {t('O-UI-MEDICAL-FAILED')}{' '}
+            <button type="button" onClick={() => onRetryCard?.()}>
+              {action('O-UI-MEDICAL-FAILED')}
+            </button>
+          </p>
+        ) : card === undefined ? (
+          <p className="muted" role="status">
+            {t('O-UI-MEDICAL-LOADING')}
+          </p>
+        ) : med ? (
+          <dl className="medical" data-testid="medical">
+            {fact('O-UI-ALLERGIES', med.allergies?.join(', '), 'allergies')}
+            {fact('O-UI-BLOOD-TYPE', med.bloodType, 'blood')}
+            {fact('O-UI-CONDITIONS', med.conditions?.join(', '))}
+            {fact('O-UI-MEDICATIONS', med.medications?.join(', '))}
+            {fact('O-UI-MEDICAL-NOTES', med.notes)}
+          </dl>
+        ) : (
+          <p className="muted">{t('O-UI-MEDICAL-NONE')}</p>
+        )}
+      </section>
       {warn && (
         <p className="warn" role="alert">
           {t('O-UI-COPY-BLOCKED')}
         </p>
       )}
+      {children}
     </aside>
   );
 }
@@ -240,7 +230,7 @@ export function ScriptPanel(p: {
   const lines = is112 ? p.dispatch?.lines : undefined;
   return (
     <section className="script no-copy" aria-labelledby="script-title">
-      <h3 id="script-title">{t('O-UI-SCRIPT')}</h3>
+      <h3 id="script-title">{t(is112 ? 'O-UI-SCRIPT' : 'O-UI-SCRIPT-ON-ANSWER')}</h3>
       {lines?.length ? (
         <ol className="script-lines" data-testid="script-lines">
           {lines.map((l) => (
@@ -534,6 +524,8 @@ export function PhoneBar(p: {
   onAccept?(): void;
   onReject?(): void;
   onOpenEvent?(eventId: string): void;
+  /** Olay düğmeleri (tablet ve masaüstü). */
+  children?: ReactNode;
 }) {
   const { call } = p;
   // Süre: görüşmenin "sürüyor"a geçtiği an (istemcide ilk görüldüğü an) başlar.
@@ -613,26 +605,29 @@ export function PhoneBar(p: {
           </button>
         </span>
       )}
-      <span className="spacer" />
       {!!p.missed && (
         <button type="button" className="missed" onClick={p.onMissed} data-testid="missed-calls">
           {t('O-UI-MISSED', { n: p.missed })}
         </button>
       )}
-      <button type="button" disabled={!talking || p.busy} onClick={() => p.onHold(!call?.held)}>
-        {t(call?.held ? 'O-UI-PHONE-RESUME' : 'O-UI-PHONE-HOLD')}
-      </button>
-      <button type="button" disabled={!talking || p.busy} onClick={p.onAddFamily}>
-        {t('O-UI-PHONE-ADD-FAMILY')}
-      </button>
-      <button
-        type="button"
-        className="danger"
-        disabled={(!active && !inboundTalking && !softOnly) || p.busy}
-        onClick={p.onHangup}
-      >
-        {t('O-UI-PHONE-HANGUP')}
-      </button>
+      {(active || inboundTalking || softOnly) && (
+        <span className="phone-controls">
+          {talking && (
+            <>
+              <button type="button" disabled={p.busy} onClick={() => p.onHold(!call.held)}>
+                {t(call.held ? 'O-UI-PHONE-RESUME' : 'O-UI-PHONE-HOLD')}
+              </button>
+              <button type="button" disabled={p.busy} onClick={p.onAddFamily}>
+                {t('O-UI-PHONE-ADD-FAMILY')}
+              </button>
+            </>
+          )}
+          <button type="button" className="hangup" disabled={p.busy} onClick={p.onHangup}>
+            {t('O-UI-PHONE-HANGUP')}
+          </button>
+        </span>
+      )}
+      <span className="phone-actions">{p.children}</span>
     </footer>
   );
 }

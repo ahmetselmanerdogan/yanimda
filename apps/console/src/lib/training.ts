@@ -207,7 +207,7 @@ export class TrainingSim {
       const d = this.mine(id);
       if (['OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_OK'].includes(d.ev.state))
         this.go(d, 'CONFIRMED_EMERGENCY');
-      this.toEmergency(d, 'escalate', reason);
+      this.toEmergency(d, 'escalate', reason && t(`O-UI-112-REASON-${reason}`));
       return this.changed(d);
     },
     // Eğitim kişileri kurgudur: tıbbi özet yok (operatör "kayıtlı değil" görmeyi de öğrenir).

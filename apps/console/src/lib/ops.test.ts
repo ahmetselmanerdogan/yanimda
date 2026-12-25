@@ -49,6 +49,10 @@ describe('kalıcı bantlar', () => {
     expect(html).toContain(action('O-UI-SOUND-OFF'));
     expect(html).toContain(action('O-UI-SOUND-PENDING'));
     expect(html.match(/<button/g)).toHaveLength(2);
+    // Sunucuda Müsait görünen operatöre "Müsait olamazsınız" denmez.
+    expect(bannersOf({ status: ok, soundPending: true, available: true }).map((b) => b.code)).toEqual([
+      'O-UI-SOUND-PENDING-AVAILABLE',
+    ]);
     expect(kinds({ status: ok, sound: 'running' })).toEqual([]);
   });
 });

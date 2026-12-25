@@ -12,6 +12,7 @@ import {
   knowsWithPerson,
   locationText,
   mapUrl,
+  missingTexts,
   NO_TRIAGE,
   partyText,
   personReached,
@@ -149,11 +150,11 @@ describe('adımdaki kişi ve notlar', () => {
 
 describe('konum', () => {
   const l = { state: 'AWAY' as const, distanceM: 1240, accuracyM: 15, ageMin: 4, lat: 41.01234, lon: 29.05678 };
-  it('evde / uzakta / belirsiz, doğruluk ve yaş', () => {
+  it('evde / uzakta / son bilinen, doğruluk ve yaş', () => {
     expect(locationText(l)).toBe('Evden 1,2 km uzakta · ±15 m · 4 dk önce');
     expect(locationText({ ...l, distanceM: 350, ageMin: 0 })).toBe('Evden 350 m uzakta · ±15 m · az önce');
     expect(locationText({ ...l, state: 'HOME', accuracyM: null, ageMin: 125 })).toBe('Evde · 2 sa önce');
-    expect(locationText({ ...l, state: 'UNKNOWN', ageMin: null })).toBe('Yeri belirsiz · ±15 m');
+    expect(locationText({ ...l, state: 'UNKNOWN', ageMin: null })).toBe('Son bilinen konum · ±15 m');
   });
   it('koordinat sayfada yok; yalnız "Haritada aç" tıklanınca adrese konur', () => {
     const html = renderToStaticMarkup(createElement(LocationRow, { location: l }));
@@ -171,16 +172,14 @@ describe('kişi bantları, abonelik, bekletme, notlar', () => {
     city: 'Bursa',
     directNumber: '0224 000 0112',
   };
-  it('ADRES YOK, YAKIN YOK, İL DIŞI + o ilin numarası', () => {
-    expect(flagTexts(flags)).toEqual([
-      'ADRES YOK',
-      'YAKIN YOK',
-      `İL DIŞI: Bursa · ${t('O-UI-FLAG-DIRECT', { number: '0224 000 0112' })}`,
-    ]);
-    expect(flagTexts({ ...flags, noAddress: false, noContacts: false, outOfProvince: false })).toEqual([]);
-    expect(
-      flagTexts({ ...flags, noAddress: false, noContacts: false, neighborOnly: true, outOfProvince: false }),
-    ).toEqual(['YAKIN YOK, KOMŞU VAR']);
+  it('İL DIŞI + o ilin numarası bant; kayıttaki eksikler ne yapılacağıyla ayrı kartta', () => {
+    expect(flagTexts(flags)).toEqual([`İL DIŞI: Bursa · ${t('O-UI-FLAG-DIRECT', { number: '0224 000 0112' })}`]);
+    expect(missingTexts(flags)).toEqual([t('O-UI-MISSING-ADDRESS'), t('O-UI-MISSING-CONTACTS')]);
+    const full = { ...flags, noAddress: false, noContacts: false, outOfProvince: false };
+    expect(flagTexts(full)).toEqual([]);
+    expect(missingTexts(full)).toEqual([]);
+    expect(missingTexts({ ...full, neighborOnly: true })).toEqual([t('O-UI-MISSING-KIN')]);
+    expect(missingTexts(undefined)).toEqual([]);
   });
   it('kartta: bantlar, "hastanede", koruma kapalı, sunucu notu (bilinmeyen kod atlanır)', () => {
     const d = detail({
@@ -193,7 +192,7 @@ describe('kişi bantları, abonelik, bekletme, notlar', () => {
       { code: 'O-NOTE-YOK', at: item.createdAt },
     ];
     const html = render(d);
-    expect(html).toContain('ADRES YOK');
+    expect(html).toContain(t('O-UI-MISSING-ADDRESS'));
     expect(html).toContain('Kişi hastanede (5 Aralık tarihine kadar)');
     expect(html).toContain(t('O-UI-SUB-UNPROTECTED'));
     expect(html.match(/data-testid="event-note"/g)).toHaveLength(1);
@@ -385,5 +384,86 @@ describe('T-113 yinelenen alarm', () => {
     expect(render(detail(), { item: { ...item, repeatCount: 2 } })).toContain('Yinelenen alarm: 2');
     expect(render(detail(), { item: { ...item, repeatCount: 0 } })).not.toContain('Yinelenen');
     expect(render(detail())).not.toContain('Yinelenen');
+  });
+});
+
+describe('sıradaki iş tek büyük düğmedir', () => {
+  const main = (html: string) => /class="main-action"><button[^>]*>([^<]*?) </.exec(html)?.[1];
+  const device = step(1, { target: 'WATCH', label: 'O-STEP-WATCH' });
+  it('aramadan önce "Ara", aradıktan sonra "Ulaşıldı"; sonuç düğmeleri her zaman var', () => {
+    const before = render(detail({}, [device]));
+    expect(main(before)).toBe(t('O-UI-CALL'));
+    const after = render(detail({}, [{ ...device, calledAt: item.createdAt }]));
+    expect(main(after)).toBe(t('O-RES-REACHED'));
+    expect(after).toContain(t('O-UI-CALL-AGAIN'));
+    for (const html of [before, after])
+      for (const r of ['REACHED', 'NO_ANSWER', 'BUSY', 'WRONG_NUMBER', 'SILENT', 'SKIPPED'])
+        expect(html.split(`>${t(`O-RES-${r}`)} <kbd>`), r).toHaveLength(2); // bir kez
+  });
+  it('kayıtlı kişisi olmayan yakın adımında "Atla"; eski API ve başkasının olayında eksik sayılmaz', () => {
+    const personFlags = { noAddress: false, noContacts: true, outOfProvince: false, city: null, directNumber: null };
+    const none = render(detail({ personFlags }));
+    expect(main(none)).toBe(t('O-RES-SKIPPED'));
+    expect(none).toContain(t('O-UI-STEP-MISSING'));
+    const party = { name: 'Zeynep', relation: null, hasKey: false, arrivalMin: null };
+    expect(main(render(detail({ personFlags }, [step(1, { party })])))).toBe(t('O-UI-CALL'));
+    expect(main(render(detail()))).toBe(t('O-UI-CALL'));
+    expect(render(detail({ personFlags }), { me: 'other' })).not.toContain(t('O-UI-STEP-MISSING'));
+  });
+  it('112 adımında "112\'ye aktar" yok, masa hattı uyarısı var', () => {
+    const s112 = step(1, { kind: 'CALL_112', target: 'EMERGENCY', label: 'O-STEP-112', script: 'O-SCRIPT-112' });
+    const html = render(detail({}, [s112]));
+    expect(html).not.toContain('Ctrl+1');
+    expect(html).toContain('masadaki sabit hattan');
+    expect(main(html)).toBe(t('O-CALL-112-DONE'));
+    expect(render(detail())).toContain('Ctrl+1');
+    // 112 arandıktan sonra sunucu ikinci aktarımı reddeder (O-ERR-NO-112-SHORTCUT).
+    const called = detail();
+    called.event.state = 'DISPATCH';
+    expect(render(called)).not.toContain('Ctrl+1');
+  });
+  it('değerlendirmede sonuç düğmeleri kalkar, dokunmatikte de geri dönülür', () => {
+    const html = render(detail(), { mode: 'assess' });
+    expect(html).not.toContain('main-action');
+    expect(html).toContain(`>${t('O-UI-CANCEL')} `);
+  });
+});
+
+describe('kart masaüstünde yalnız sıradaki işi gösterir', () => {
+  it('not, düğmeler, konum ve eksik kayıt kartın dışındadır', () => {
+    const d = detail({
+      personFlags: { noAddress: true, noContacts: false, outOfProvince: false, city: null, directNumber: null },
+      location: { state: 'HOME', distanceM: 10, accuracyM: 12, ageMin: 0, lat: 41, lon: 29 },
+    });
+    const desktop = render(d, { layout: 'desktop' });
+    for (const x of ['id="note"', 'event-actions', 'data-testid="location"', 'data-testid="missing"']) {
+      expect(desktop, x).not.toContain(x);
+      expect(render(d), x).toContain(x);
+    }
+  });
+});
+
+describe('112 sınırı', () => {
+  const at = (iso: string) => render(detail({ ladder: { call112DeadlineAt: iso } as EventWithChain['ladder'] }));
+  it('kalan süre ve çizgi; geçince ne yapılacağı yazar', () => {
+    const html = at('2026-12-01T10:07:00Z');
+    expect(html).toContain('<strong>2:00</strong>');
+    expect(html.match(/<i class=/g)).toHaveLength(61);
+    expect(html).not.toContain('deadline-passed-note');
+    const late = at('2026-12-01T10:04:30Z');
+    expect(late).toContain('<strong>−0:30</strong>');
+    expect(late).toContain('deadline-passed-note');
+    expect(render(detail())).not.toContain('class="ticks"');
+  });
+});
+
+describe('aileye ulaşmayan bildirim, yakını olmayan kişide', () => {
+  it('"yakınları arayın" denmez', () => {
+    const d = detail({
+      personFlags: { noAddress: false, noContacts: true, outOfProvince: false, city: null, directNumber: null },
+    });
+    d.event.familyUnreachableAt = item.createdAt;
+    expect(render(d)).toContain(t('O-NOTE-FAMILY-UNREACHABLE-ALONE'));
+    expect(render(d)).not.toContain(t('O-NOTE-FAMILY-UNREACHABLE'));
   });
 });

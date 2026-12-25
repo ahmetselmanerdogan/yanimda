@@ -1296,6 +1296,10 @@
     "channel": "console",
     "text": "Yanımda Operatör Konsolu"
   },
+  "O-UI-BRAND": {
+    "channel": "console",
+    "text": "Yanımda"
+  },
   "O-UI-RELOAD": {
     "channel": "console",
     "text": "Konsol yüklenemedi; yeni sürüm yayınlanmış olabilir. Sayfayı yenileyin.",
@@ -1340,6 +1344,10 @@
   "O-NOTE-FAMILY-UNREACHABLE": {
     "channel": "console",
     "text": "Aileye bildirim ulaşmadı. Yakınları telefonla arayın."
+  },
+  "O-NOTE-FAMILY-UNREACHABLE-ALONE": {
+    "channel": "console",
+    "text": "Aileye bildirim ulaşmadı."
   },
   "O-UI-QUEUE": {
     "channel": "console",
@@ -1442,6 +1450,11 @@
     "text": "Hoparlör testi yapılmadı. Test bitmeden Müsait olamazsınız.",
     "action": "Hoparlörü test et"
   },
+  "O-UI-SOUND-PENDING-AVAILABLE": {
+    "channel": "console",
+    "text": "Müsait görünüyorsunuz ama hoparlör testi yapılmadı. Alarmı duyabildiğinizi şimdi deneyin.",
+    "action": "Hoparlörü test et"
+  },
   "O-UI-SOUND-BREAK": {
     "channel": "console",
     "text": "Hoparlör testi yapılmadığı için molaya alındınız. Testi yapıp Müsait seçin."
@@ -1533,6 +1546,10 @@
     "channel": "console",
     "text": "Olay yaşı"
   },
+  "O-UI-ALARM-AT": {
+    "channel": "console",
+    "text": "Alarm saati {time}"
+  },
   "O-UI-CLAIM-SLA": {
     "channel": "console",
     "text": "Üstlenmeye kalan"
@@ -1549,6 +1566,22 @@
     "channel": "console",
     "text": "Arama adımları"
   },
+  "O-UI-NEXT-STEP": {
+    "channel": "console",
+    "text": "Sıradaki adım"
+  },
+  "O-UI-STEP-SKIPPED": {
+    "channel": "console",
+    "text": "Atlandı"
+  },
+  "O-UI-STEP-MISSING": {
+    "channel": "console",
+    "text": "Kayıtlı değil, atlayın"
+  },
+  "O-UI-STEP-MISSING-REASON": {
+    "channel": "console",
+    "text": "Kayıtlı kişi yok"
+  },
   "O-UI-CALL": {
     "channel": "console",
     "text": "Ara"
@@ -1556,6 +1589,10 @@
   "O-UI-CALLING": {
     "channel": "console",
     "text": "Aranıyor"
+  },
+  "O-UI-CALL-AGAIN": {
+    "channel": "console",
+    "text": "Bir daha ara"
   },
   "O-UI-NOTE": {
     "channel": "console",
@@ -1679,18 +1716,6 @@
     "channel": "console",
     "text": "Gizle"
   },
-  "O-UI-FLAG-NO-ADDRESS": {
-    "channel": "console",
-    "text": "ADRES YOK"
-  },
-  "O-UI-FLAG-NO-CONTACTS": {
-    "channel": "console",
-    "text": "YAKIN YOK"
-  },
-  "O-UI-FLAG-NEIGHBOR-ONLY": {
-    "channel": "console",
-    "text": "YAKIN YOK, KOMŞU VAR"
-  },
   "O-UI-FLAG-OUT-OF-PROVINCE": {
     "channel": "console",
     "text": "İL DIŞI: {city}"
@@ -1698,6 +1723,22 @@
   "O-UI-FLAG-DIRECT": {
     "channel": "console",
     "text": "O ilin 112 merkezi: {number}"
+  },
+  "O-UI-MISSING": {
+    "channel": "console",
+    "text": "Kayıtta eksik var"
+  },
+  "O-UI-MISSING-ADDRESS": {
+    "channel": "console",
+    "text": "Adres yok. Görüşmede sorun ve nota yazın."
+  },
+  "O-UI-MISSING-CONTACTS": {
+    "channel": "console",
+    "text": "Yakın yok. Yakın adımlarını atlayın."
+  },
+  "O-UI-MISSING-KIN": {
+    "channel": "console",
+    "text": "Yakın yok, komşu var. Yakın adımlarını atlayın."
   },
   "O-UI-HOLD-TRAVEL": {
     "channel": "console",
@@ -1758,6 +1799,10 @@
   "O-UI-SCRIPT": {
     "channel": "console",
     "text": "Konuşma metni"
+  },
+  "O-UI-SCRIPT-ON-ANSWER": {
+    "channel": "console",
+    "text": "Açılınca okuyun"
   },
   "O-UI-SCRIPT-READ": {
     "channel": "console",
@@ -2854,6 +2899,14 @@
     "channel": "console",
     "text": "112 son sınırı: {time}"
   },
+  "O-UI-112-LIMIT": {
+    "channel": "console",
+    "text": "112 son sınırı"
+  },
+  "O-UI-112-RAIL-END": {
+    "channel": "console",
+    "text": "112 aranır"
+  },
   "O-UI-112-DEADLINE-PASSED": {
     "channel": "console",
     "text": "112 son sınırı geçti. Kişiye ulaşılmadıysa 112'yi şimdi arayın."
@@ -2889,10 +2942,6 @@
   "O-UI-CONFLICT": {
     "channel": "console",
     "text": "Olay başka operatörde veya durumu değişti. Liste yenilendi."
-  },
-  "O-UI-SHORTCUTS": {
-    "channel": "console",
-    "text": "Enter üstlen · A ara · 1–5 sonuç · N not · C kapat · Ctrl+1 112"
   },
   "O-UI-TEST": {
     "channel": "console",
@@ -6257,7 +6306,7 @@
   },
   "O-UI-LOC-UNSURE": {
     "channel": "console",
-    "text": "Yeri belirsiz"
+    "text": "Son bilinen konum"
   },
   "O-UI-LOC-ACCURACY": {
     "channel": "console",

@@ -351,6 +351,7 @@ describe('T-087/T-088 merdiven', () => {
   });
   it('sonuç ve sistem gerekçesi etiketleri; sessiz sonuç yalnız cihaz adımında', () => {
     expect(t(resultCode('OFFLINE_SKIPPED'))).toBe('Çevrimdışı, atlandı');
+    expect(t(resultCode('SKIPPED'))).toBe('Atlandı'); // düğmede "Atla", biten adımda "Atlandı"
     expect(systemReason('O-SKIP-AWAY')).toBe('O-SKIP-AWAY');
     expect(systemReason('saat çevrimdışı')).toBeNull(); // operatörün serbest metni
     expect(systemReason('O-YOK-BOYLE')).toBeNull();

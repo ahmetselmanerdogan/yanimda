@@ -39,18 +39,20 @@ const ageMinText = (min: number) =>
       ? t('O-UI-LOC-AGE-MIN', { n: Math.floor(min) })
       : t('O-UI-LOC-AGE-HOUR', { n: Math.floor(min / 60) });
 
+/** "Evde" / "Evden 1,2 km uzakta"; eve göre yeri söylenemiyorsa null. */
+export const placeText = (l: EventLocation): string | null =>
+  l.state === 'HOME'
+    ? t('O-UI-LOC-HOME')
+    : l.state === 'AWAY' && l.distanceM !== null
+      ? l.distanceM >= 1000
+        ? t('O-UI-LOC-AWAY-KM', { km: (l.distanceM / 1000).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) })
+        : t('O-UI-LOC-AWAY', { m: Math.round(l.distanceM) })
+      : null;
+
 /** "Evden 1,2 km uzakta · ±15 m · 4 dk önce". Koordinat metinde yoktur. */
 export function locationText(l: EventLocation): string {
-  const place =
-    l.state === 'HOME'
-      ? t('O-UI-LOC-HOME')
-      : l.state === 'AWAY' && l.distanceM !== null
-        ? l.distanceM >= 1000
-          ? t('O-UI-LOC-AWAY-KM', { km: (l.distanceM / 1000).toLocaleString('tr-TR', { maximumFractionDigits: 1 }) })
-          : t('O-UI-LOC-AWAY', { m: Math.round(l.distanceM) })
-        : t('O-UI-LOC-UNSURE');
   return [
-    place,
+    placeText(l) ?? t('O-UI-LOC-UNSURE'),
     l.accuracyM !== null ? t('O-UI-LOC-ACCURACY', { m: Math.round(l.accuracyM) }) : '',
     l.ageMin !== null ? ageMinText(l.ageMin) : '',
   ]
@@ -62,20 +64,35 @@ export function locationText(l: EventLocation): string {
 export const mapUrl = (l: Pick<EventLocation, 'lat' | 'lon'>) =>
   `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${l.lat},${l.lon}`)}`;
 
-/** Kırmızı kişi bantları. */
+/** Kırmızı kişi bandı: 112 başka ilin merkezinden aranır. Kayıttaki eksikler ayrı kartta (`missingTexts`). */
 export function flagTexts(f: PersonFlags | null | undefined): string[] {
-  if (!f) return [];
-  const out: string[] = [];
-  if (f.noAddress) out.push(t('O-UI-FLAG-NO-ADDRESS'));
-  if (f.noContacts) out.push(t('O-UI-FLAG-NO-CONTACTS'));
-  if (f.neighborOnly) out.push(t('O-UI-FLAG-NEIGHBOR-ONLY'));
-  if (f.outOfProvince)
-    out.push(
-      t('O-UI-FLAG-OUT-OF-PROVINCE', { city: f.city }) +
-        (f.directNumber ? ` · ${t('O-UI-FLAG-DIRECT', { number: f.directNumber })}` : ''),
-    );
-  return out;
+  if (!f?.outOfProvince) return [];
+  return [
+    t('O-UI-FLAG-OUT-OF-PROVINCE', { city: f.city }) +
+      (f.directNumber ? ` · ${t('O-UI-FLAG-DIRECT', { number: f.directNumber })}` : ''),
+  ];
 }
+
+/** "Kayıtta eksik var" kartının satırları: ne eksik ve ne yapılacağı. */
+export function missingTexts(f: PersonFlags | null | undefined): string[] {
+  if (!f) return [];
+  return [
+    f.noAddress ? t('O-UI-MISSING-ADDRESS') : '',
+    f.noContacts ? t('O-UI-MISSING-CONTACTS') : f.neighborOnly ? t('O-UI-MISSING-KIN') : '',
+  ].filter(Boolean);
+}
+
+/**
+ * Aranacak kimsesi olmayan yakın / komşu adımı. Sunucu kimin aranacağını (`party`) yalnız olayı yürütene söyler ve bu
+ * adımı kendiliğinden atlamaz: tek basışla atlanır. Kişi bilgisini vermeyen eski API'de hiçbir adım eksik sayılmaz.
+ */
+export const isMissingParty = (s: StepView, d: Pick<EventWithChain, 'personFlags'> | null, mine: boolean) =>
+  mine &&
+  !!d?.personFlags &&
+  !s.party &&
+  !s.result &&
+  !s.calledAt &&
+  (s.target === 'CONTACT' || s.target === 'NEIGHBOR');
 
 /** "14 Kasım" */
 export const longDay = (iso: string) => new Date(iso).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' });
@@ -127,7 +144,10 @@ export const timelineRows = (items: TimelineItem[] | undefined, me: string): Tim
 /** Olayın sunucu notları (ör. kuyruğa düştükten sonra gelen "İyiyim"); katalogda olmayan kod atlanır. */
 export function eventNotes(d: EventWithChain | null): string[] {
   const codes = (d?.event.notes ?? []).map((n) => n.code).filter((c) => c !== FAMILY_UNREACHABLE && has(c));
-  return [...(familyUnreachable(d) ? [FAMILY_UNREACHABLE] : []), ...codes].map((c) => t(c));
+  // Aranacak yakını yoksa "yakınları arayın" denmez.
+  const alone = !!(d?.personFlags?.noContacts || d?.personFlags?.neighborOnly);
+  const family = alone ? 'O-NOTE-FAMILY-UNREACHABLE-ALONE' : FAMILY_UNREACHABLE;
+  return [...(familyUnreachable(d) ? [family] : []), ...codes].map((c) => t(c));
 }
 const FAMILY_UNREACHABLE = 'O-NOTE-FAMILY-UNREACHABLE';
 /** Aileye acil bildirim ulaşmadı; geç de olsa ulaşınca sunucu alanı boşaltır ve not kalkar. */

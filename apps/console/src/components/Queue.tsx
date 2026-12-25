@@ -37,7 +37,7 @@ export function revealOption(el: Pick<Element, 'scrollIntoView'> | null | undefi
 }
 
 /**
- * E-02 kuyruk (240 px): öncelik rengi, tip, kişi, yaş, kilit. Liste Tab ile odaklanır (tabIndex 0); seçili satır
+ * E-02 kuyruk: kişi, yaş, öncelik ve tip, kilit, 112 sınırı. Liste Tab ile odaklanır (tabIndex 0); seçili satır
  * aria-activedescendant ile duyurulur. Ok tuşları ve Enter konsolun genel klavye işleyicisindedir (E-10): odak
  * listede de olsa başka yerde de aynı seçimi taşır.
  */
@@ -113,26 +113,24 @@ function QueueRow({
       data-event-id={item.eventId}
       onClick={() => onSelect(item.eventId)}
     >
-      <span className={`prio p${item.priority}`}>{t('O-UI-PRIORITY', { n: item.priority })}</span>
-      <span className="queue-main">
-        <strong>{t(`O-TYPE-${item.type}`)}</strong>
+      <strong className="queue-name">{item.person?.displayName ?? t('O-UI-PERSON-UNKNOWN')}</strong>
+      <time dateTime={item.createdAt}>{clock(sla.ageSec)}</time>
+      <span className="queue-type">
+        <span className={`prio p${item.priority}`}>{t('O-UI-PRIORITY', { n: item.priority })}</span>
+        <span>{t(`O-TYPE-${item.type}`)}</span>
         {item.isTest && <span className="badge-test">{t('O-UI-TEST')}</span>}
-        {emergencyWaits(item) && <span className="row-emergency small">{t('O-UI-ROW-EMERGENCY')}</span>}
-        <span className="muted small">{item.person?.displayName ?? t('O-UI-PERSON-UNKNOWN')}</span>
-        {repeat && <span className="row-repeat small">{repeat}</span>}
-        {delayed && <span className="row-delayed small">{delayed}</span>}
       </span>
-      <span className="queue-side small">
-        <time dateTime={item.createdAt}>{clock(sla.ageSec)}</time>
-        {left112 !== undefined && (
-          <span className="row-112">
-            {passed ? t('O-UI-ROW-112-PASSED') : t('O-UI-ROW-112', { time: clock(left112) })}
-          </span>
-        )}
-        <span className={orphan ? 'row-orphan' : 'muted'}>
-          {isOffered(item, now) ? t('O-UI-STATE-OFFERED') : (lock ?? t(stateLabel(item, now)))}
+      <span className={orphan ? 'row-orphan' : item.lockedBy === me ? 'row-mine' : 'row-state'}>
+        {isOffered(item, now) ? t('O-UI-STATE-OFFERED') : (lock ?? t(stateLabel(item, now)))}
+      </span>
+      {left112 !== undefined && (
+        <span className="row-112">
+          {passed ? t('O-UI-ROW-112-PASSED') : t('O-UI-ROW-112', { time: clock(left112) })}
         </span>
-      </span>
+      )}
+      {emergencyWaits(item) && <span className="row-emergency">{t('O-UI-ROW-EMERGENCY')}</span>}
+      {repeat && <span className="row-repeat">{repeat}</span>}
+      {delayed && <span className="row-delayed">{delayed}</span>}
     </li>
   );
 }
