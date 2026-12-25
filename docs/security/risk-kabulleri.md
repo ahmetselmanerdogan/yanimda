@@ -11,7 +11,7 @@ Durum değerleri: `sahip onayı bekliyor` → `kabul edildi (ad, tarih)` / `redd
 | # | ASVS | Konu | Önerilen karar | Gözden geçirme | Durum |
 | --- | --- | --- | --- | --- | --- |
 | R-1 | 8.3.6 | Node.js'te bellekteki hassas veri silinemiyor | Kabul, telafi kontrolleriyle | 2027-05 | **sahip onayı bekliyor** |
-| R-2 | 3.3.2 | consumers realm oturum süreleri (14 gün boşta / 30 gün mutlak, çevrimdışı 14 gün boşta / 30 gün mutlak) | Koşullu kabul (yalnız mobil aile uygulaması) + 3 koşul (1. uygulandı) | 2027-02 | **sahip onayı bekliyor** |
+| R-2 | 3.3.2 | consumers realm oturum süreleri (14 gün boşta / 30 gün mutlak; mobil çevrimdışı 180 gün boşta, mutlak sınır yok — T-107) | Koşullu kabul (yalnız mobil aile uygulaması) + 3 koşul (1. uygulandı) | 2027-02 | **sahip onayı bekliyor** |
 | R-3 | 8.2.2 | Tarayıcıda token `sessionStorage`'da (konsol, aile web) | Geçici kabul, BFF'ye geçişe kadar | 2027-05 veya v2.0 | **sahip onayı bekliyor** |
 | R-4 | 3.5.1 | operations realm'inde yenileme token'ı rotasyonu kapalı | Kabul (sahip kararı: kapalı kalsın) | 2027-05 | **kabul edildi** (sahip kararı 2026-11-17; ad/imza: —) |
 
@@ -52,22 +52,25 @@ KMS'e taşınınca (`sirlar.md`, G-7) anahtar materyali süreçte tutulmaz.
 gerekçelendirilir.
 
 **Durum:** `infra/keycloak/realm-consumers.json`: `ssoSessionIdleTimeout` 14 gün, `ssoSessionMaxLifespan` 30 gün,
-`offlineSessionIdleTimeout` 14 gün, `offlineSessionMaxLifespan` 30 gün (`offlineSessionMaxLifespanEnabled: true`),
-`offline_access` isteğe bağlı kapsam (mobil aile uygulaması). Erişim token'ı 5 dk. `family-web` istemcisi ayrıca
-30 dk boşta / 12 sa mutlak. Aile web bu sürelerden etkilenmez: token `sessionStorage`'da, yenileme yok, 5 dk sonra
-yeniden giriş (`apps/family-web/src/lib/oidc.ts`). Yenileme token'ı rotasyonu **yalnız consumers realm'inde açık**:
+`offlineSessionIdleTimeout` 180 gün, mutlak sınır yok (`offlineSessionMaxLifespanEnabled: false`; T-107, önceki değer
+14 / 30 gün), `offline_access` isteğe bağlı kapsam (yalnız mobil aile uygulaması). Erişim token'ı 5 dk. `family-web`
+istemcisi 30 dk boşta / 12 sa mutlak ve `offline_access` isteyemez; aile web bu süre içinde sessizce yenilenir, token
+`sessionStorage`'da kalır (`apps/family-web/src/lib/oidc.ts`; R-3). Yenileme token'ı rotasyonu **yalnız consumers realm'inde açık**:
 `revokeRefreshToken: true`, `refreshTokenMaxReuse: 0` (ASVS 3.5.1 ✅; operations realm'i için R-4).
 `infra/keycloak/keycloak.test.mjs` bu sınırları denetler.
 
 **Gerekçe:** Aile uygulaması acil durumda açılır (bildirimden olay ayrıntısı, "yoldayım", 112 süreci). Kullanıcı
 çoğunlukla yaşlı yakınıdır; o anda parola sorulması müdahaleyi geciktirir. Push bildirimi oturumdan bağımsız gelir ama
-ayrıntı ekranı token ister.
+ayrıntı ekranı token ister. Uygulama haftalarca açılmadan durur: 14 / 30 günlük sınırda yakın, oturumunun düştüğünü
+ilk kez acil olayda öğreniyordu.
 
-**Tehdit:** Çalınan / kaybolan telefonda 30 güne kadar (boşta 14 gün) geçerli çevrimdışı token ile kişinin adresi, kapı notu, olay
-geçmişi görülür ve (OWNER ise) güvenlik ayarları değiştirilir.
+**Tehdit:** Çalınan / kaybolan telefonda, uygulama 180 günde bir açıldıkça süresiz geçerli çevrimdışı token ile kişinin
+adresi ve olay geçmişi görülür; (OWNER ise) güvenlik ayarları değiştirilir. Kapı notunu aile üyesi yalnız açık acil
+olayda görür; sahiplik devri son 10 dakikada giriş ister (T-107).
 
-**Önerilen karar:** Yalnız mobil aile uygulaması için koşullu kabul; boşta kalma 14 güne, mutlak süre 30 güne
-indirildi (uygulandı). Koşullar:
+**Önerilen karar:** Yalnız mobil aile uygulaması için koşullu kabul; çevrimdışı oturum 180 gün boşta, mutlak sınırsız
+(T-107'de uzatıldı; **yeni süre sahip onayı ister**). Süre uzadığı için 2. ve 3. koşul yayından önce tamamlanmalıdır.
+Koşullar:
 
 1. `revokeRefreshToken: true` (her yenilemede dönüşüm; çalınan eski token kullanılınca oturum düşer) — **uygulandı**.
 2. Uygulamada etkin oturumları görme / kapatma (ASVS 3.3.4) ve yeni cihazdan girişte e-posta bildirimi (Keycloak
@@ -77,7 +80,7 @@ indirildi (uygulandı). Koşullar:
 
 Alternatif (reddedilirse): `ssoSessionIdleTimeout` 7 gün, `ssoSessionMaxLifespan` 30 gün, `offline_access` kaldırılır.
 
-**Kalan risk:** Orta → koşullarla düşük. Sahip: — · Onay tarihi: —
+**Kalan risk:** Orta (2. ve 3. koşul açıkken) → koşullarla düşük. Sahip: — · Onay tarihi: —
 
 ---
 
@@ -90,7 +93,9 @@ IndexedDB) tutulmamalı.
 
 - Konsol (`apps/console/src/lib/auth.ts`): oidc-client-ts, `userStore: sessionStorage`, `automaticSilentRenew` ile
   yenileme token'ı da `sessionStorage`'da; operations realm oturumu 1 saat boşta / 12 saat mutlak, MFA zorunlu.
-- Aile web (`apps/family-web/src/lib/oidc.ts`): yalnız erişim token'ı (5 dk), yenileme yok.
+- Aile web (`apps/family-web/src/lib/oidc.ts`): erişim token'ı (5 dk) ve T-107'den beri yenileme token'ı (ödeme ve
+  hesap işlemi ortasında oturum düşmesin). Rotasyon açık; oturum 30 dk boşta / 12 saat mutlak. Sahiplik devri ayrıca
+  son 10 dakikada giriş ister.
 
 **Tehdit:** Başarılı bir XSS, `sessionStorage`'dan token'ı okuyup dışarı taşır. Konsolda bu, olay anında tıbbi
 özete erişen operatör yetkisidir (I3).
@@ -102,8 +107,8 @@ sekmeye özgü ve sekme kapanınca silinir (`localStorage` değil); erişim toke
 
 **Önerilen karar:** v2.0'a kadar geçici kabul. Kalıcı çözüm: BFF (sunucu tarafı oturum, `HttpOnly; Secure;
 SameSite=Strict` çerez, token tarayıcıya hiç gelmez) — konsol ve aile web için ayrı iş. Ara adım (önerilir): konsolda
-yenileme token'ı yerine Keycloak oturumuyla sessiz yenileme (`prompt=none`) ve `userStore` bellek içi; aile web zaten
-yenilemesiz. Koşul: CSP'de `unsafe-inline` / `unsafe-eval` eklenmez; eklenirse kabul düşer.
+yenileme token'ı yerine Keycloak oturumuyla sessiz yenileme (`prompt=none`) ve `userStore` bellek içi. Aile webde CSP
+kısmidir (Next.js satır içi betikleri; `infra/caddy/Caddyfile`), XSS'e karşı asıl korunma React kaçışlamasıdır. Koşul: CSP'de `unsafe-inline` / `unsafe-eval` eklenmez; eklenirse kabul düşer.
 
 **Kalan risk:** Orta (XSS önkoşulu, CSP ile azaltılmış). Sahip: — · Onay tarihi: —
 

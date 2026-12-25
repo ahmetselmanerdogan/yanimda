@@ -2,10 +2,13 @@
 //   ASVS 2.1.1/2.1.7 parola politikası + kara liste, 2.1.8 güç göstergesi, 3.3.2 oturum süreleri,
 //   3.5.1 yenileme token'ı döndürme, 5.1.5 yönlendirme izin listesi (geliştirme adresi yalnız varsayılan değer).
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import vm from 'node:vm';
 
 import { blacklist, expected, paths } from './generate.mjs';
@@ -31,19 +34,30 @@ test('iki realm: length(12) + kara liste dosyası bağlı, tema yanimda', () => 
   assert.ok(existsSync(join(here, 'themes', 'yanimda', 'login', 'theme.properties')));
 });
 
-test('consumers: oturum süreleri risk kabulündeki sınırlar içinde, yenileme token döndürme açık', () => {
+test('consumers: oturum süreleri risk kabulündeki sınırlar içinde (R-2), yenileme token döndürme açık', () => {
   const r = realms.consumers;
   assert.ok(r.ssoSessionIdleTimeout <= 14 * DAY);
   assert.ok(r.ssoSessionMaxLifespan <= 30 * DAY);
-  assert.ok(r.offlineSessionIdleTimeout <= 14 * DAY);
-  assert.equal(r.offlineSessionMaxLifespanEnabled, true);
-  assert.ok(r.offlineSessionMaxLifespan <= 30 * DAY);
+  // Mobil aile uygulaması (offline_access): 180 gün hiç açılmazsa düşer, mutlak sınır yok — acil bildirimde parola
+  // sorulmasın. Tarayıcı istemcisinin kısa sınırı aşağıda ayrıca denetlenir.
+  assert.equal(r.offlineSessionIdleTimeout, 180 * DAY);
+  assert.equal(r.offlineSessionMaxLifespanEnabled, false);
   assert.equal(r.revokeRefreshToken, true);
   assert.equal(r.refreshTokenMaxReuse, 0);
   assert.ok(r.accessTokenLifespan <= 300);
   const web = r.clients.find((c) => c.clientId === 'family-web');
   assert.ok(Number(web.attributes['client.session.idle.timeout']) <= 1800);
   assert.ok(Number(web.attributes['client.session.max.lifespan']) <= 12 * 3600);
+  // Aile web çevrimdışı oturum isteyemez: uzun süre yalnız mobil uygulamada.
+  assert.ok(!(web.optionalClientScopes ?? []).includes('offline_access'));
+  assert.ok(!web.defaultClientScopes.includes('offline_access'));
+});
+
+test('consumers: "Parolamı unuttum" açık, bağlantı ≤ 15 dk; operations kapalı', () => {
+  assert.equal(realms.consumers.resetPasswordAllowed, true);
+  assert.ok(realms.consumers.actionTokenGeneratedByUserLifespan <= 900);
+  assert.equal(realms.consumers.bruteForceProtected, true);
+  assert.equal(realms.operations.resetPasswordAllowed, false);
 });
 
 test('operations: oturum ≤ 1 sa boşta / 12 sa mutlak', () => {
@@ -124,6 +138,53 @@ test('sync-realms: yer tutucular çözülür, var olan istemci/rol atlanır, tü
   assert.deepEqual(body.clients.map((c) => c.clientId).sort(), realms.consumers.clients.map((c) => c.clientId).sort());
   assert.ok(body.clients.some((c) => c.clientId === 'family-web'));
   assert.doesNotMatch(JSON.stringify(body), /\$\{YANIMDA_/);
+});
+
+test('sync-realms ayarları: yalnız farklı olan ve yalnız consumers; ikinci çalıştırma istek göndermez', async () => {
+  const { REALM_SETTINGS, settingsPatch } = await import('./sync-realms.mjs');
+  const old = {
+    offlineSessionIdleTimeout: 14 * DAY,
+    offlineSessionMaxLifespanEnabled: true,
+    resetPasswordAllowed: false,
+    actionTokenGeneratedByUserLifespan: 900,
+    passwordPolicy: 'elle değiştirilmiş',
+  };
+  const patch = settingsPatch('consumers', old, {});
+  assert.deepEqual(patch, {
+    offlineSessionIdleTimeout: 180 * DAY,
+    offlineSessionMaxLifespanEnabled: false,
+    resetPasswordAllowed: true,
+  });
+  assert.deepEqual(settingsPatch('consumers', { ...old, ...patch }, {}), {});
+  assert.deepEqual(settingsPatch('operations', {}, {}), {});
+  for (const k of REALM_SETTINGS.consumers) assert.notEqual(realms.consumers[k], undefined, k);
+});
+
+test('sync-realms --settings-only: istemci içe aktarmaz; --dry-run yazmaz', async () => {
+  const calls = [];
+  const server = createServer((req, res) => {
+    calls.push(`${req.method} ${req.url}`);
+    res.setHeader('content-type', 'application/json');
+    if (req.url.includes('/token')) return res.end('{"access_token":"t"}');
+    if (req.method === 'GET') return res.end('{"resetPasswordAllowed":false}');
+    res.statusCode = 204;
+    res.end();
+  });
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const run = (...args) =>
+    promisify(execFile)(process.execPath, [join(here, 'sync-realms.mjs'), ...args], {
+      env: { ...process.env, KEYCLOAK_URL: `http://127.0.0.1:${server.address().port}` },
+    });
+  try {
+    const dry = await run('--settings-only', '--dry-run');
+    assert.match(dry.stdout, /değişecek: .*resetPasswordAllowed false → true/);
+    assert.ok(!calls.some((c) => c.startsWith('PUT')));
+    await run('--settings-only');
+    assert.deepEqual(calls.slice(-2), ['GET /admin/realms/consumers', 'PUT /admin/realms/consumers']);
+    assert.ok(!calls.some((c) => c.includes('partialImport')));
+  } finally {
+    server.close();
+  }
 });
 
 test('consumers hizmet hesapları: gizli istemci, sır ortamdan (prod compose/Helm zorunlu), yalnız service account', () => {

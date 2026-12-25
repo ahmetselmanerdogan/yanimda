@@ -82,10 +82,10 @@ Hedef akış Keycloak'ın yerleşik "Parolamı unuttum" akışıdır:
 - Kaba kuvvet koruması (`bruteForceProtected`, `failureFactor: 10`) parola denemelerine uygulanır; sıfırlama
   bağlantısı tek kullanımlık ve sürelidir.
 
-**Repo durumu (origin/main, 2026-11-13):** `realm-consumers.json`'da `resetPasswordAllowed` tanımlı değil
-(Keycloak varsayılanı `false`) → bağlantı görünmez; SMTP tanımlı (`smtpServer`). Yapılacak: `resetPasswordAllowed:
-true` ve eylem bağlantısı ömrü ≤ 15 dk (`actionTokenGeneratedByUserLifespan`). Keycloak dosyaları ayrı iş
-paketinde değiştirilir; bu yapılana kadar §3.2 destek süreci uygulanır.
+**Repo durumu (T-107):** `realm-consumers.json` `resetPasswordAllowed: true`, bağlantı ömrü 15 dk
+(`actionTokenGeneratedByUserLifespan: 900`), SMTP tanımlı (`smtpServer`). Var olan realm'e
+`node infra/keycloak/sync-realms.mjs --settings-only` ile uygulanır (`infra/README.md`). E-postaya erişimi olmayan
+kişi için §3.2.
 
 ### 3.2 E-postaya erişimi yok / destekten yardım isteniyor
 
@@ -113,6 +113,6 @@ anında geçersiz), yeni cihaz yeni eşleştirme koduyla kaydedilir (`profile.co
 
 | # | İş |
 | --- | --- |
-| K-1 | consumers `resetPasswordAllowed: true` + eylem bağlantısı ömrü (Keycloak iş paketi) |
+| K-1 | consumers self-servis sıfırlamayı canlı realm'e uygula (`sync-realms.mjs --settings-only`) ve e-postanın ulaştığını dene; repo tarafı T-107'de tamam |
 | K-2 | operations "Recovery Authentication Codes" kararı (sahip onayı) |
 | K-3 | Destek hattı için kimlik doğrulama soru listesi ve bilet şablonu (operasyon) |
