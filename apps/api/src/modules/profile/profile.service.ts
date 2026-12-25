@@ -638,7 +638,8 @@ export class ProfileService {
     const version = (body as Record<string, unknown> | null)?.kvkkVersion;
     if (version === undefined || version === null) return acceptMemberInvite(this.db, actor, body, now);
     if (version !== kvkkNoticeVersionOf()) throw fail(BadRequestException, 'F-ERR-KVKK-VERSION');
-    return acceptMemberInvite(this.db, actor, body, now, { text: legalTexts().kvkkNotice, channel: 'WEB' });
+    const channel = actor.client === 'family-app' ? 'FAMILY_APP' : 'WEB';
+    return acceptMemberInvite(this.db, actor, body, now, { text: legalTexts().kvkkNotice, channel });
   }
 
   /** POST …/owner/transfer — sahip (yeniden giriş yapmış) hesabı bir üyeye devreder. */

@@ -587,12 +587,18 @@ describe('üyeler', () => {
       kvkkVersion: VERSION,
     });
     expect(shown).toMatchObject({ role: 'MEMBER', consentPending: false });
+    const c3 = await profile.createMemberInvite(ALICE, p.id, {});
+    const app = { kind: 'FAMILY', id: 'fam-dora', client: 'family-app' } as const;
+    await profile.acceptMemberInvite(app, { code: c3.code, kvkkVersion: VERSION });
     const c2 = await profile.createMemberInvite(ALICE, p.id, {});
     const old = await profile.acceptMemberInvite({ kind: 'FAMILY', id: 'fam-carol' }, { code: c2.code });
     expect(old).toMatchObject({ role: 'MEMBER', consentPending: true }); // uygulama metni sonradan gösterir
-    expect((await profile.members(ALICE, p.id)).items.map((m) => m.displayName)).toEqual([null, 'Bora', null]);
-    expect(await h.rows(`SELECT subject_id FROM profile.consent WHERE subject_kind = 'MEMBER'`)).toEqual([
-      { subject_id: 'fam-bob' },
+    expect((await profile.members(ALICE, p.id)).items.map((m) => m.displayName)).toEqual([null, 'Bora', null, null]);
+    expect(
+      await h.rows(`SELECT subject_id, channel FROM profile.consent WHERE subject_kind = 'MEMBER' ORDER BY 1`),
+    ).toEqual([
+      { subject_id: 'fam-bob', channel: 'WEB' },
+      { subject_id: 'fam-dora', channel: 'FAMILY_APP' }, // kanal token'ın istemcisinden
     ]);
   });
 

@@ -40,6 +40,7 @@ import {
   type RulesProvider,
   staticRules,
 } from '../event/rules.loader';
+import { latestConsent } from '../profile/consents';
 import { REDIS } from '../signal/idempotency.store';
 import { normalizePhone } from '../telephony/numbers';
 import { bridgedOf, hasOpenUrgentEvent, notifyFamily, retireDevices } from './device-lifecycle';
@@ -679,6 +680,8 @@ export class EnrollmentService {
     const settings = await this.protection.settingsOf(p.protectedPersonId);
     const sub = await subscriptionProtection(this.db, p.protectedPersonId, now);
     const person = await this.personFlags(p.protectedPersonId);
+    // Açık "hayır" uygulanır; cevap yokken davranış ayrı karardır (ELDER_CONSENT_REQUIRED).
+    const health = await latestConsent(this.db, p.protectedPersonId, 'HEALTH', { kind: 'ELDER' });
     const messages: DeviceConfig['messages'] = {};
     const hideDev = process.env.NODE_ENV === 'production';
     for (const [code, m] of Object.entries(catalogs.tr ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
@@ -712,7 +715,11 @@ export class EnrollmentService {
         afterSec: ladderOf(pack).deviceFallbackCallSec,
       },
       heartbeat: heartbeatOf(pack),
-      collect: { location: sub.protectionActive, health: sub.protectionActive, passive: sub.protectionActive },
+      collect: {
+        location: sub.protectionActive,
+        health: sub.protectionActive && health?.accepted !== false,
+        passive: sub.protectionActive,
+      },
       locationSharing: { familyCanSee: person.familyCanSee, elderOptedOut: person.elderOptedOut },
       flags: { hearingImpaired: person.hearingImpaired },
     };

@@ -88,6 +88,22 @@ describe('GET /devices/{id}/config — T-103 alanları', () => {
     expect(body.collect).toEqual(off);
   });
 
+  it('collect.health: kişinin son sağlık cevabı "hayır" ise kapalı; öbür veriler ve sonraki "evet" etkilenmez', async () => {
+    const collect = async () => (await service().config(watch)).body.collect;
+    const say = (accepted: boolean, ago: string) =>
+      h.pg.query(
+        `INSERT INTO profile.consent (id, person_id, subject_kind, subject_id, purpose, text_version, text_hash, accepted, channel, at)
+         VALUES (gen_random_uuid(), $1, 'ELDER', $2, 'HEALTH', 'v1', repeat('a', 64), $3, 'DEVICE', now() - $4::interval)`,
+        [PERSON, phone.deviceId, accepted, ago],
+      );
+    await say(true, '2 days');
+    expect(await collect()).toEqual({ location: true, health: true, passive: true });
+    await say(false, '1 day'); // telefonda verilen cevap saat için de geçerli
+    expect(await collect()).toEqual({ location: true, health: false, passive: true });
+    await say(true, '1 hour');
+    expect((await collect()).health).toBe(true);
+  });
+
   it('locationSharing: aile ayarı ve yaşlının kararı birlikte; yeni kişide kapalı', async () => {
     const see = async () => (await service().config(phone)).body.locationSharing.familyCanSee;
     expect(await see()).toBe(false); // 0041: varsayılan kapalı

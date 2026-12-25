@@ -35,6 +35,8 @@ export interface UserPrincipal {
   graceExp?: number;
   /** Son parola girişi (epoch sn, `auth_time`): hassas işlemde yeniden giriş istenir (T-107). */
   authTime?: number;
+  /** Token'ın alındığı istemci (`azp`, ör. family-app / family-web): rıza kaydının kanalı. */
+  client?: string;
 }
 
 export interface IssuerConfig {
@@ -223,6 +225,7 @@ export class OidcVerifier {
       ...(name ? { name } : {}),
       ...(expired ? { graceExp: claims.exp } : {}),
       ...(typeof claims.auth_time === 'number' ? { authTime: claims.auth_time } : {}),
+      ...(typeof claims.azp === 'string' ? { client: claims.azp } : {}),
     };
   }
 

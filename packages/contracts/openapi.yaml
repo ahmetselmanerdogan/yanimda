@@ -3247,7 +3247,8 @@ paths:
                   collect:
                     type: object
                     description: |
-                      T-103: false olan veri toplanmaz ve gönderilmez (abonelik koruması kapalıyken üçü de false). SOS, FALL,
+                      T-103: false olan veri toplanmaz ve gönderilmez (abonelik koruması kapalıyken üçü de false; kişi
+                      sağlık verisine "hayır" dediyse health false). SOS, FALL,
                       CANCEL, OK ve HEARTBEAT her durumda gönderilir.
                     required: [location, health, passive]
                     properties:

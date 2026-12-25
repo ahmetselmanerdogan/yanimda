@@ -34,6 +34,8 @@ export interface ContactView {
 export interface Actor {
   kind: 'ADMIN' | 'FAMILY';
   id?: string;
+  /** Aile hesabının girdiği istemci (`azp`). */
+  client?: string;
 }
 
 const ROLES: ContactRole[] = ['ELDER', 'WATCH', 'CONTACT', 'NEIGHBOR'];

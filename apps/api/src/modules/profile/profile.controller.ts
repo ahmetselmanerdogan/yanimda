@@ -58,7 +58,8 @@ export class ProfileGuard implements CanActivate {
     const user = await authenticate(this.verifier, req);
     req.user = user;
     if (user.roles.includes('ADMIN')) req.actor = { kind: 'ADMIN', id: user.sub };
-    else if (user.realm === 'consumers' && user.roles.includes('FAMILY')) req.actor = { kind: 'FAMILY', id: user.sub };
+    else if (user.realm === 'consumers' && user.roles.includes('FAMILY'))
+      req.actor = { kind: 'FAMILY', id: user.sub, client: user.client };
     else throw fail(ForbiddenException, 'A-ERR-FORBIDDEN');
     return true;
   }
