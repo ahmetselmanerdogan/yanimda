@@ -85,6 +85,7 @@ describe('web push', () => {
       const p = JSON.parse(sent.at(-1)!.payload) as { title: string; body: string; urgent: boolean };
       expect(p).toMatchObject({ title: '112 süreci: Varış gecikti (Düşme)', urgent: true });
       expect(p.body).toBe(t(code, 'tr', { type: 'Düşme' }));
+      expect(p.body).toMatch(/^112 ekibi .*\(Düşme\)\./);
     }
     await push.onAlert({ ...alert, code: 'O-DISPATCH-OPEN' });
     expect(JSON.parse(sent.at(-1)!.payload)).toMatchObject({ title: t('O-UI-SUP-TITLE'), urgent: false });

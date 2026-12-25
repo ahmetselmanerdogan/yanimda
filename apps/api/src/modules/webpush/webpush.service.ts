@@ -42,7 +42,7 @@ export function vapidSenderFromEnv(env: NodeJS.ProcessEnv = process.env): (PushS
   };
 }
 
-/** T-105 ekip varmadı: metin ne yapılacağını söyler, ne olduğunu (hangi olay, varış gecikti) başlık söyler. */
+/** T-105 ekip varmadı: başlık genel "amir uyarısı" değil, 112 sürecinin geciktiğini ve olay türünü söyler. */
 const ARRIVAL_LATE = new Set(['O-DISPATCH-REMIND', 'O-DISPATCH-ESCALATE']);
 /** Acil: telefonda dokunulana kadar kapanmayan bildirim. */
 const URGENT = new Set([

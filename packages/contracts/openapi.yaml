@@ -3511,9 +3511,14 @@ paths:
                     description: Kayda açık ülkeler (`SIGNUP_COUNTRIES`); tekse web ülke seçimini göstermez
                   legal:
                     type: object
-                    description: Ödeme öncesi onaylanan metinler; `hash` ödeme isteğinde geri gönderilir (T-107)
-                    required: [precontract, contract]
+                    description: |
+                      Onaylanan metinlerin sürümü ve özeti (T-107). `precontract` ve `contract`: özet ödeme isteğinde geri
+                      gönderilir. `kvkkNotice` (F-WEB-KVKK-BODY) ve `explicitConsent` (F-WEB-CONSENT-BODY): sürüm
+                      `kvkkNoticeVersion` ile aynıdır; metni gömülü taşıyan istemci özeti kendi metniyle karşılaştırır.
+                    required: [kvkkNotice, explicitConsent, precontract, contract]
                     properties:
+                      kvkkNotice: { $ref: '#/components/schemas/LegalText' }
+                      explicitConsent: { $ref: '#/components/schemas/LegalText' }
                       precontract: { $ref: '#/components/schemas/LegalText' }
                       contract: { $ref: '#/components/schemas/LegalText' }
                   trialDays: { type: integer, example: 30 }
@@ -4329,7 +4334,7 @@ components:
       required: [version, hash]
       properties:
         version: { type: string }
-        hash: { type: string, description: Metnin sha256 özeti }
+        hash: { type: string, description: Metnin (UTF-8) sha256 özeti, onaltılık }
     Subscription:
       type: object
       required:
