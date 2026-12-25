@@ -24,7 +24,7 @@ export class DeviceConsentService {
   constructor(@Inject(DB) private readonly db: Db) {}
 
   async record(p: DevicePrincipal, c: DeviceConsent, now = new Date()): Promise<void> {
-    const last = await latestConsent(this.db, p.protectedPersonId, c.purpose, p.deviceId);
+    const last = await latestConsent(this.db, p.protectedPersonId, c.purpose, { id: p.deviceId });
     if (last && last.textVersion === c.version && last.textHash === c.hash && last.accepted === c.accepted) return;
     await this.db.transaction(async (tx) => {
       await recordConsents(

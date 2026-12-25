@@ -54,7 +54,7 @@ export async function latestConsent(
   db: Pick<Db, 'select'>,
   personId: string,
   purpose: ConsentPurpose,
-  subjectId?: string,
+  subject: { id?: string; kind?: ConsentEntry['subjectKind'] } = {},
 ) {
   const [r] = await db
     .select()
@@ -63,7 +63,8 @@ export async function latestConsent(
       and(
         eq(consent.personId, personId),
         eq(consent.purpose, purpose),
-        subjectId ? eq(consent.subjectId, subjectId) : undefined,
+        subject.id ? eq(consent.subjectId, subject.id) : undefined,
+        subject.kind ? eq(consent.subjectKind, subject.kind) : undefined,
       ),
     )
     .orderBy(desc(consent.at), desc(consent.id))

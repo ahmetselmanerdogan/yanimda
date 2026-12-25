@@ -1042,6 +1042,13 @@ paths:
                     consentAt:
                       deprecated: true
                       description: Yok sayılır (T-107); rıza anı sunucunun saatidir. Eski uygulamalar için kabul edilir.
+                    consents:
+                      type: object
+                      required: [kvkkNoticeVersion]
+                      description: |
+                        Ailenin bu ekranda gördüğü açık rıza metninin sürümü (T-107). Gönderilmezse kayıt yapılır ama rıza
+                        kaydı yazılmaz; güncel sürüm değilse 400 F-ERR-KVKK-VERSION. Yönetici çağrısında yok sayılır.
+                      properties: { kvkkNoticeVersion: { type: string } }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '200':

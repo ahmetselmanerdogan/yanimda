@@ -60,7 +60,7 @@ async function seedAlice() {
     address: { line: 'Bağdat Cd. No:1 D:3', district: 'Kadıköy', city: 'İstanbul', lat: 40.98731, lng: 29.02912 },
     doorAccessNote: DOOR,
   });
-  await profile.setMedical(ALICE, p.id, MED);
+  await profile.setMedical(ALICE, p.id, { ...MED, consents: { kvkkNoticeVersion: 'taslak-2026-11' } });
   await profile.setContacts(ALICE, p.id, [{ role: 'CONTACT', displayName: 'Mehmet', phone: PHONE }]);
   await h.rows(
     `INSERT INTO device.device (id, protected_person_id, kind, push_token, voice_number, enrolled_at)

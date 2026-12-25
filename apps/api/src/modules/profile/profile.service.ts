@@ -425,11 +425,25 @@ export class ProfileService {
     return r.rows[0]!;
   }
 
+  /**
+   * Hesap sahibinin güncel aydınlatma metnini onaylaması gerekiyor mu. Yalnız şimdiki sahibin kendi kaydı sayılır:
+   * davetle gelen üyenin onayı ya da eski sahibinki yerine geçmez.
+   */
   private async consentRenewal(id: string): Promise<boolean> {
     const sub = await currentSubscription(this.db, id);
     if (!sub) return false; // kurum kişisi: rıza kurumun sürecinde
-    const last = await latestConsent(this.db, id, 'KVKK_NOTICE');
-    return (last?.textVersion ?? sub.kvkkNoticeVersion) !== kvkkNoticeVersionOf();
+    const current = kvkkNoticeVersionOf();
+    // 0044 öncesi kayıtlarda sürüm yalnız abonelikte durur.
+    if (!(await latestConsent(this.db, id, 'KVKK_NOTICE', { kind: 'OWNER' }))) return sub.kvkkNoticeVersion !== current;
+    const owners = await this.db
+      .select({ subject: familyMember.subject })
+      .from(familyMember)
+      .where(and(eq(familyMember.protectedPersonId, id), eq(familyMember.role, 'OWNER')));
+    for (const { subject } of owners) {
+      const own = await latestConsent(this.db, id, 'KVKK_NOTICE', { kind: 'OWNER', id: subject });
+      if (own?.textVersion === current) return false;
+    }
+    return true;
   }
 
   private async subscriptionOf(id: string, role: 'OWNER' | 'MEMBER' | null): Promise<PersonView['subscription']> {
@@ -495,8 +509,11 @@ export class ProfileService {
   async setMedical(actor: Actor, id: string, body: unknown, now = new Date()) {
     await this.authorizeOwner(actor, id);
     const b = obj(body);
+    // Rıza kaydı yalnız istemci gösterdiği metnin sürümünü bildirirse yazılır: gösterilmeyen metin onaylanmış sayılmaz.
+    // Yönetici düzeltmesi rıza değildir (denetim kaydı kalır).
+    const shown = actor.kind === 'FAMILY' && b.consents != null ? obj(b.consents).kvkkNoticeVersion : undefined;
+    if (shown !== undefined && shown !== kvkkNoticeVersionOf()) throw fail(BadRequestException, 'F-ERR-KVKK-VERSION');
     // Rıza anı sunucunun saatidir; eski uygulamanın gönderdiği `consentAt` okunmaz (telefon saati kanıt sayılmaz).
-    const consentAt = now;
     const medical: Medical = {
       conditions: list(b.conditions, 'conditions'),
       medications: list(b.medications, 'medications'),
@@ -505,33 +522,38 @@ export class ProfileService {
       notes: optStr(b.notes, 'notes', 1000),
     };
     const ciphertext = this.cipher.encrypt(JSON.stringify(medical), ctxMedical(id));
-    const values = { ciphertext, consentAt, consentBy: actor.id ?? actor.kind, updatedAt: now };
-    await this.db.transaction(async (tx) => {
-      await tx
+    const values = { ciphertext, consentAt: now, consentBy: actor.id ?? actor.kind, updatedAt: now };
+    // Yönetici düzeltmesi ailenin rıza anını değiştirmez.
+    const set = actor.kind === 'ADMIN' ? { ciphertext, updatedAt: now } : values;
+    const consentAt = await this.db.transaction(async (tx) => {
+      const [saved] = await tx
         .insert(medicalSummary)
         .values({ protectedPersonId: id, ...values })
-        .onConflictDoUpdate({ target: medicalSummary.protectedPersonId, set: values });
-      await recordConsents(
-        tx,
-        [
-          {
-            personId: id,
-            subjectKind: 'OWNER',
-            subjectId: actor.id ?? actor.kind,
-            purpose: 'MEDICAL',
-            text: legalTexts().medical,
-            channel: actor.kind === 'ADMIN' ? 'ADMIN' : 'FAMILY_APP',
-          },
-        ],
-        now,
-      );
+        .onConflictDoUpdate({ target: medicalSummary.protectedPersonId, set })
+        .returning({ consentAt: medicalSummary.consentAt });
+      if (shown !== undefined)
+        await recordConsents(
+          tx,
+          [
+            {
+              personId: id,
+              subjectKind: 'OWNER',
+              subjectId: actor.id!,
+              purpose: 'MEDICAL',
+              text: legalTexts().medical,
+              channel: 'FAMILY_APP',
+            },
+          ],
+          now,
+        );
       // İçerik yazılmaz; yalnız hangi alanların dolu olduğu.
       await this.audit(tx, actor, 'health.medical_set', id, {
-        consentAt: consentAt.toISOString(),
+        consentAt: saved!.consentAt.toISOString(),
         filled: Object.entries(medical)
           .filter(([, v]) => (Array.isArray(v) ? v.length : v))
           .map(([k]) => k),
       });
+      return saved!.consentAt;
     });
     return { present: true, consentAt: consentAt.toISOString(), updatedAt: now.toISOString() };
   }

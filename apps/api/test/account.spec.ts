@@ -247,6 +247,20 @@ describe('rıza kayıtları', () => {
     expect(v.setup.consentRenewal).toBe(false);
   });
 
+  it('üyenin aydınlatma onayı sahibinki yerine geçmez; devirden sonra yeni sahip kendi onayını verir', async () => {
+    const p = await add();
+    process.env.KVKK_NOTICE_VERSION = '2027-01';
+    const inv = await profile.createMemberInvite(ALICE, p.id, {});
+    await profile.acceptMemberInvite(BOB, { code: inv.code, kvkkVersion: '2027-01' });
+    expect((await profile.get(ALICE, p.id)).setup.consentRenewal).toBe(true);
+    const consents = { kvkkNoticeVersion: '2027-01', explicitConsent: true };
+    expect((await profile.update(ALICE, p.id, { consents })).setup.consentRenewal).toBe(false);
+    const target = (await profile.members(ALICE, p.id)).items.find((m) => m.role === 'MEMBER')!;
+    await profile.transferOwner(ALICE, p.id, { memberId: target.id });
+    expect((await profile.get(BOB, p.id)).setup.consentRenewal).toBe(true);
+    expect((await profile.update(BOB, p.id, { consents })).setup.consentRenewal).toBe(false);
+  });
+
   it('cihaz: kişinin izni kaydedilir (yalnız kendi cihazı); aynı cevap bir kez; vazgeçme yeni kayıt', async () => {
     const p = await add();
     const id = await device(p.id);

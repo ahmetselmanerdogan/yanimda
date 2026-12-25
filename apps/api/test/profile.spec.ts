@@ -259,8 +259,16 @@ describe('tıbbi özet (C-03)', () => {
     expect(await status(profile.setMedical(ALICE, p.id, { ...MED, bloodType: 'C+' }))).toBe(400);
 
     const at = new Date('2026-11-05T10:00:00Z');
-    const r = await profile.setMedical(ALICE, p.id, MED, at);
+    // Gösterdiği metnin sürümünü bildirmeyen eski uygulama ve yönetici düzeltmesi rıza kaydı yazmaz.
+    await profile.setMedical({ kind: 'ADMIN' }, p.id, { ...MED, consents: { kvkkNoticeVersion: 'taslak-2026-11' } });
+    expect(await h.rows(`SELECT 1 FROM profile.consent WHERE purpose = 'MEDICAL'`)).toEqual([]);
+    expect(await status(profile.setMedical(ALICE, p.id, { ...MED, consents: { kvkkNoticeVersion: 'eski' } }))).toBe(
+      400,
+    );
+    const r = await profile.setMedical(ALICE, p.id, { ...MED, consents: { kvkkNoticeVersion: 'taslak-2026-11' } }, at);
     expect(r).toMatchObject({ present: true, consentAt: at.toISOString() });
+    // Yönetici düzeltmesi ailenin rıza anını ve sahibini değiştirmez.
+    expect(await profile.setMedical({ kind: 'ADMIN' }, p.id, MED, at)).toMatchObject({ consentAt: at.toISOString() });
     const consents = await h.rows(
       `SELECT subject_kind, subject_id, text_version, text_hash, channel FROM profile.consent
        WHERE person_id = $1 AND purpose = 'MEDICAL' AND at = $2`,
@@ -291,7 +299,7 @@ describe('tıbbi özet (C-03)', () => {
       "SELECT data FROM audit.log WHERE entity_id = $1 AND action = 'health.medical_set'",
       [p.id],
     );
-    expect(audit).toHaveLength(4);
+    expect(audit).toHaveLength(6);
     expect(JSON.stringify(audit)).not.toMatch(/Hipertansiyon|Metformin|Penisilin|Kalp/);
   });
 
