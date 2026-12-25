@@ -32,7 +32,9 @@ const hits = (list: [string, Entry][], re: RegExp) =>
   list.filter(([, v]) => strings(v).some((s) => re.test(s))).map(([k]) => k);
 
 /** Olay anında SMS ve sesle giden kodlar. */
-const EMERGENCY = ['F-EVT-FALL', 'F-EVT-SOS', 'F-EVT-112', 'F-NO-OPERATOR'];
+const EMERGENCY = ['F-EVT-FALL', 'F-EVT-SOS', 'F-EVT-112', 'F-NO-OPERATOR', 'F-EVT-UNREACHABLE', 'F-EVT-EMERGENCY'];
+/** Aileden iş isteyen acil metin: "kendisini arayın, sonra 112" tek parçaya sığmaz. */
+const ASKS_FAMILY = new Set(['F-NO-OPERATOR', 'F-EVT-UNREACHABLE', 'F-EVT-EMERGENCY']);
 
 describe('katalog biçimi', () => {
   it('aynı anahtar iki kez yazılmamış (JSON.parse sonuncuyu sessizce seçer; dal birleştirme kazası)', () => {
@@ -114,6 +116,10 @@ describe('doğruluk: sistemin o anda bilmediği söylenmez', () => {
       'A-ERR-INTERNAL',
       'V-COVERAGE-NONE',
       'F-NO-OPERATOR',
+      'F-EVT-UNREACHABLE',
+      'F-EVT-EMERGENCY',
+      'F-WELLNESS-MISSED',
+      'F-WELLNESS-NOT-CALLED',
     ])
       expect(catalog[k]!.text, k).toContain("112'yi arayın");
   });
@@ -141,8 +147,7 @@ describe('kanal metinleri (icerik-8, icerik-9)', () => {
       const sms = (n: string) => t(code, 'tr', { name: n }, { channel: 'sms' });
       expect(catalog[code]!.sms, code).toMatch(/^Yanımda: /);
       expect(smsParts(sms(longName)), code).toBeLessThanOrEqual(2);
-      // Operatör yokken "kendisini ara, sonra 112" tek parçaya sığmaz.
-      if (code !== 'F-NO-OPERATOR') expect(smsParts(sms(name)), code).toBe(1);
+      if (!ASKS_FAMILY.has(code)) expect(smsParts(sms(name)), code).toBe(1);
     }
   });
 

@@ -316,9 +316,7 @@ describe('S-B-128 kapanış sonucu', () => {
     ['OK', 'FALSE_ALARM', 'UNREACHABLE', 'EMERGENCY'].map((o) => [k, o] as const),
   );
 
-  // ÜRÜN HATASI (notify/policy.ts familyNoticeFor): operatörün kapattığı SOS / düşmede sonuç kodu yok. Alarmı SMS ve
-  // sesle öğrenen yakın sonucu öğrenemez; özet (F-SUM-*) yalnız uygulamada okunur.
-  it.fails.each(cases)('S-B-128: %s, operatör %s kapattı → SMS ile uyarılan aile sonucu öğrenmeli', async (k, o) => {
+  it.each(cases)('S-B-128: %s, operatör %s kapattı → SMS ile uyarılan aile sonucu öğrenmeli', async (k, o) => {
     const { before, after } = await closeAs(k, o);
     expect(after.length).toBeGreaterThan(before);
     expect(cpaas.sms.length).toBeGreaterThan(2);
@@ -327,6 +325,71 @@ describe('S-B-128 kapanış sonucu', () => {
   it.each(cases)('S-B-128: %s, %s kapanışı alarm bildirimini yinelemez', async (k, o) => {
     const { after } = await closeAs(k, o);
     expect(after.filter((r) => r.code === `F-EVT-${k}`)).toHaveLength(4);
+  });
+
+  const RESULT = {
+    OK: ['F-EVT-RESOLVED', 'INFO', ['PUSH', 'SMS', 'SMS']],
+    FALSE_ALARM: ['F-EVT-FALSE', 'INFO', ['PUSH', 'SMS', 'SMS']],
+    UNREACHABLE: ['F-EVT-UNREACHABLE', 'URGENT', ['PUSH', 'SMS', 'SMS', 'VOICE']],
+    EMERGENCY: ['F-EVT-EMERGENCY', 'URGENT', ['PUSH', 'SMS', 'SMS', 'VOICE']],
+  } as const;
+  it.each(Object.keys(RESULT) as (keyof typeof RESULT)[])('S-B-128: %s → kod, aciliyet, kanal; metin', async (o) => {
+    const { after } = await closeAs('SOS', o);
+    const [code, urgency, channels] = RESULT[o];
+    const r = after.filter((x) => x.code !== 'F-EVT-SOS');
+    expect(new Set(r.map((x) => `${x.code}:${x.urgency}:${x.status}`))).toEqual(new Set([`${code}:${urgency}:sent`]));
+    expect(r.map((x) => x.channel)).toEqual(channels);
+    expect(cpaas.sms.slice(2).map((s) => s.to)).toEqual([phone(0), phone(1)]);
+    expect(cpaas.sms[2]!.body).toBe(t(code, 'tr', { name: NAME }, { channel: 'sms' }));
+  });
+
+  it('S-B-128: 112 arandıysa kapanış yeni bildirim üretmez', async () => {
+    await contacts(2);
+    const id = await alarm('SOS');
+    await chain.claim(id, OP);
+    await chain.close(id, OP, { outcome: 'EMERGENCY', notified112: true });
+    await flush();
+    expect([...new Set((await rows()).map((r) => r.code))].sort()).toEqual(['F-EVT-112', 'F-EVT-SOS']);
+  });
+
+  it('S-B-128: yeniden teslim ve API’nin yeniden başlaması sonucu yinelemez', async () => {
+    const { after } = await closeAs('SOS', 'OK');
+    const sent = [fcm.sent.length, cpaas.sms.length];
+    start();
+    for (const { envelope } of await h.rows<{ envelope: never }>(
+      "SELECT envelope FROM event.outbox WHERE topic = 'event.transitioned' ORDER BY id",
+    ))
+      await notify.onTransition(envelope);
+    await flush();
+    await notify.drain(new Date(Date.now() + 120_000));
+    expect((await rows()).map((r) => r.id)).toEqual(after.map((r) => r.id));
+    expect([fcm.sent.length, cpaas.sms.length]).toEqual(sent);
+  });
+
+  it('S-B-128: "durum iyi" gitmeden yeni alarm gelirse iyi haber gönderilmez', async () => {
+    await contacts(1);
+    const id = await alarm('SOS');
+    await chain.claim(id, OP);
+    await chain.close(id, OP, { outcome: 'OK', note: 'görüşme notu' });
+    await bus.deliver<Signal>('signal.received', {
+      payload: sig('SOS', { protectedPersonId: PERSON }),
+    } as unknown as KafkaEnvelope<Signal>);
+    expect(await events.all()).toHaveLength(2);
+    await flush();
+    const good = (await rows()).filter((r) => r.code === 'F-EVT-RESOLVED');
+    expect(good.map((r) => [r.channel, r.status, r.error])).toEqual([['SMS', 'skipped', 'newer-alarm']]);
+    expect(cpaas.sms.map((s) => s.body)).toEqual(
+      Array(2).fill(t('F-EVT-SOS', 'tr', { name: NAME }, { channel: 'sms' })),
+    );
+  });
+
+  it('S-B-128: alarmı kimse telefonla öğrenmediyse iyi haber bilgi yedeğiyle gider', async () => {
+    const id = await alarm('SOS'); // rehber ve uygulama yok
+    await contacts(2);
+    await chain.claim(id, OP);
+    await chain.close(id, OP, { outcome: 'OK', note: 'görüşme notu' });
+    await flush();
+    expect(cpaas.sms.map((s) => s.to)).toEqual([phone(0)]);
   });
 });
 

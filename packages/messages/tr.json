@@ -551,6 +551,32 @@
     "voice": "Yanımda acil yardım servisinden arıyoruz. Operatörümüz {name} için 112'yi aradı ve ekip istedi. Gelişmeleri bildireceğiz. Tekrar ediyorum: Operatörümüz {name} için 112'yi aradı ve ekip istedi. Gelişmeleri bildireceğiz.",
     "action": "Olayı aç"
   },
+  "F-EVT-RESOLVED": {
+    "channel": "family",
+    "text": "Operatörümüz {name} için durumun iyi olduğunu öğrendi ve acil durumu kapattı.",
+    "sms": "Yanımda: {name} için durum iyi. Acil durum kapandı.",
+    "action": "Olayı aç"
+  },
+  "F-EVT-FALSE": {
+    "channel": "family",
+    "text": "{name} için gelen uyarı yanlış alarm çıktı. Operatörümüz acil durumu kapattı.",
+    "sms": "Yanımda: {name} için gelen uyarı yanlış alarmdı.",
+    "action": "Olayı aç"
+  },
+  "F-EVT-UNREACHABLE": {
+    "channel": "family",
+    "text": "Operatörümüz {name} ile görüşemedi ve 112 ekibi istemedi. Lütfen kendisini hemen arayın ya da yanına gidin; ulaşamazsanız 112'yi arayın.",
+    "sms": "Yanımda: {name} ile görüşemedik, 112 ekibi istemedik. Hemen arayın; ulaşamazsanız 112'yi arayın.",
+    "voice": "Yanımda acil yardım servisinden arıyoruz. Operatörümüz {name} ile görüşemedi ve 112 ekibi istemedi. Lütfen kendisini hemen arayın ya da yanına gidin; ulaşamazsanız 112'yi arayın. Tekrar ediyorum: Operatörümüz {name} ile görüşemedi ve 112 ekibi istemedi. Lütfen kendisini hemen arayın ya da yanına gidin; ulaşamazsanız 112'yi arayın.",
+    "action": "Olayı aç"
+  },
+  "F-EVT-EMERGENCY": {
+    "channel": "family",
+    "text": "Operatörümüz {name} için durumun acil olduğunu öğrendi ama 112 ekibi istemedi. Yanında kimse yoksa hemen 112'yi arayın.",
+    "sms": "Yanımda: {name} için durum acil, 112 ekibi istemedik. Yanında kimse yoksa hemen 112'yi arayın.",
+    "voice": "Yanımda acil yardım servisinden arıyoruz. Operatörümüz {name} için durumun acil olduğunu öğrendi ama 112 ekibi istemedi. Yanında kimse yoksa hemen 112'yi arayın. Tekrar ediyorum: Operatörümüz {name} için durumun acil olduğunu öğrendi ama 112 ekibi istemedi. Yanında kimse yoksa hemen 112'yi arayın.",
+    "action": "Olayı aç"
+  },
   "F-NO-OPERATOR": {
     "channel": "family",
     "text": "Operatörümüz henüz {name} ile görüşemedi. Lütfen kendisini hemen arayın; ulaşamazsanız 112'yi arayın.",

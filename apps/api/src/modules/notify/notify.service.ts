@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { type EventState, type KafkaEnvelope, type NotifyRequest, TOPICS } from '@yanimda/contracts';
 import { catalogs, t } from '@yanimda/messages';
-import { and, asc, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { bus as globalBus, type LocalBus } from '../../common/bus';
@@ -58,6 +58,8 @@ const PUSH_TTL_SEC = 3600;
 const UNREACHED_SEC = 60;
 /** Aileye giden acil bildirim satırları. */
 const urgentFamily = and(eq(notification.audience, 'FAMILY'), eq(notification.urgency, 'URGENT'));
+/** Ailenin haberi olmayan ya da bitmiş olay durumları. */
+const UNTOLD: EventState[] = ['CREATED', 'DEVICE_PROMPT', 'CANCELLED_BY_USER', 'CLOSED'];
 /** Mesaj telefonda tuşla en çok bu kadar kez yeniden okutulur. */
 const MAX_VOICE_REPEATS = 2;
 
@@ -122,9 +124,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     this.unsub.forEach((u) => u());
     this.unsub = [
       bus.subscribe<NotifyRequest>(TOPICS.notifyRequested, (e) => this.onRequest(e)),
-      bus.subscribe<{ eventId: string; from?: EventState; to: EventState }>(TOPICS.eventTransitioned, (e) =>
-        this.onTransition(e),
-      ),
+      bus.subscribe<Transitioned>(TOPICS.eventTransitioned, (e) => this.onTransition(e)),
     ];
   }
 
@@ -134,8 +134,8 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     await this.plan(e.payload);
   }
 
-  async onTransition(e: KafkaEnvelope<{ eventId: string; from?: EventState; to: EventState }>) {
-    const { eventId, from, to } = e.payload;
+  async onTransition(e: KafkaEnvelope<Transitioned>) {
+    const { eventId, from, to, actorKind } = e.payload;
     if (!['OPERATOR_QUEUE', 'DISPATCH', 'CLOSED'].includes(to)) return;
     const [ev] = await this.db
       .select({
@@ -152,7 +152,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       .where(eq(event.id, eventId));
     if (!ev) return;
     const facts = { ...ev, helpAsked: ev.screening === 'HELP' } as Parameters<typeof familyNoticeFor>[0];
-    const code = familyNoticeFor(facts, { from, to });
+    const code = familyNoticeFor(facts, { from, to, actorKind });
     if (!code) return;
     await this.plan({
       code,
@@ -190,9 +190,12 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     } else if (req.audience === 'ELDER') {
       for (const r of await this.elderRecipients(req.protectedPersonId, code)) add('DEVICE', r.kind, r.id);
     } else {
+      const alerted = d.goodNews && base.eventId ? await this.alertedByPhone(base.eventId) : [];
+      const smsFallbackSec = alerted.length ? null : d.smsFallbackSec;
       const after = (sec?: number | null) => (sec != null ? { fallbackAt: new Date(now.getTime() + sec * 1000) } : {});
       const targets = await this.familyTargets(req.protectedPersonId, d.ownerOnly ? 'OWNER' : req.memberRole);
-      for (const id of targets) add('PUSH', 'PUSH_TARGET', id, after(d.smsFallbackSec));
+      for (const id of targets) add('PUSH', 'PUSH_TARGET', id, after(smsFallbackSec));
+      for (const r of alerted) add('SMS', r.kind, r.id);
       if (d.parallelSmsVoice) {
         const contacts = await this.familyContacts(req.protectedPersonId);
         const owners = await this.ownerSubjects(req.protectedPersonId);
@@ -203,7 +206,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
         const chain = after(this.webhookBase ? d.voiceFallbackSec : null);
         if (contacts[0]) add('VOICE', 'CONTACT', contacts[0], chain);
         else if (owners[0]) add('VOICE', 'OWNER', owners[0], chain);
-      } else if (!targets.length && d.smsFallbackSec != null) {
+      } else if (!targets.length && smsFallbackSec != null) {
         const r = await this.smsBackup(req.protectedPersonId, d.ownerOnly); // push hedefi yok: yedek hemen
         if (r) add('SMS', r.kind, r.id);
       }
@@ -458,6 +461,28 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     return r.rows[0]?.state ?? null;
   }
 
+  /**
+   * İyi haber ("durum iyi", "yanlış alarm") kişinin yeni alarmından sonra ulaşırsa aileyi yanlış rahatlatır: kişinin
+   * kuyruğa düşmüş başka P1/P2 olayı varsa gönderilmez, aile yeni olayın bildirimlerini alır.
+   */
+  private async alarmedAgain(row: Pick<Row, 'code' | 'eventId' | 'protectedPersonId'>): Promise<boolean> {
+    if (!row.eventId || !deliveryFor(row.code).goodNews) return false;
+    const [open] = await this.db
+      .select({ id: event.id })
+      .from(event)
+      .where(
+        and(
+          eq(event.protectedPersonId, row.protectedPersonId),
+          ne(event.id, row.eventId),
+          notInArray(event.state, UNTOLD),
+          eq(event.isTest, false),
+          lte(event.priority, 2),
+        ),
+      )
+      .limit(1);
+    return !!open;
+  }
+
   /** INFO push yedeği: aynı bildirimin hiçbir push'u teslim edilmediyse ilk yakına (sahip kodunda sahibe) SMS. */
   private async pushFallbacks(due: Row[], now: Date): Promise<number> {
     let planned = 0;
@@ -654,6 +679,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   private async send(row: Row): Promise<Outcome> {
     try {
       if (await this.takenOver(row)) return { kind: 'skipped', error: 'taken-over' };
+      if (await this.alarmedAgain(row)) return { kind: 'skipped', error: 'newer-alarm' };
       const text = await this.render(row);
       switch (row.channel as Channel) {
         case 'PUSH':
@@ -824,6 +850,25 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     if (c) return { kind: 'CONTACT', id: c };
     const [o] = await this.ownerSubjects(personId);
     return o ? { kind: 'OWNER', id: o } : null;
+  }
+
+  /**
+   * Bu olayı SMS ya da aramayla öğrenenler. Sonucu bilinmeyen ya da başarısız görünen satır da sayılır: tuşa basmadan
+   * dinlemiş olabilir. Numarası gönderim anında yeniden okunur (listeden çıkmış yakına gitmez).
+   */
+  private async alertedByPhone(eventId: string): Promise<Recipient[]> {
+    const rows = await this.db
+      .select({ kind: notification.recipientKind, id: notification.recipientId })
+      .from(notification)
+      .where(
+        and(
+          eq(notification.eventId, eventId),
+          eq(notification.audience, 'FAMILY'),
+          inArray(notification.channel, ['SMS', 'VOICE']),
+        ),
+      )
+      .orderBy(asc(notification.id)); // yazılma sırası: yakın önceliği
+    return [...new Map(rows.map((r) => [r.id, r])).values()];
   }
 
   private async familyTargets(personId: string, role?: NotifyRequest['memberRole']): Promise<string[]> {
@@ -1036,6 +1081,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   }
 }
 
+type Transitioned = { eventId: string; from?: EventState; to: EventState; actorKind?: string };
 type LaneName = 'main' | 'owner';
 /** Satır hâlâ bizim aldığımız denemede: rapor gelmedi, başka örnek yeniden almadı. */
 const claimed = (row: Pick<Row, 'id' | 'attempts'>) =>

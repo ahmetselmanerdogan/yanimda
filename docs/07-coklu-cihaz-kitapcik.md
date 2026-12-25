@@ -253,6 +253,18 @@ Yanınızdayız aramasında pencere (`windowMin`, varsayılan 120 dk) uzamaz: ai
 
 **S5.9 — İşitme veya konuşma güçlüğü olan kişi?** Profilde işaretlenir. Otomatik cevapla bağlanılsa bile "ulaşılamadı" sayılır ve yakınlara daha erken geçilir; mümkünse cihaza yazılı "İyi misiniz? Evet / Yardım" sorusu gönderilir.
 
+**S5.10 — Aile sonucu nasıl öğrenir?** Operatörün kapattığı gerçek olayda aileye sonuç gider. Sistemin kapattığı olayda (yeni alarm eskisinin yerine geçti) ve test olayında bu bildirimler gitmez.
+
+| Sonuç | Hangi olay | Bildirim | Teslim |
+| --- | --- | --- | --- |
+| İyi | SOS, düşme, yardım istenen her tür | F-EVT-RESOLVED | Uygulama; alarmı SMS ya da aramayla öğrenene SMS |
+| Yanlış alarm | aynı | F-EVT-FALSE | aynı |
+| Ulaşılamadı, 112 yok | aynı + hareketsizlik, yerinde kontrol | F-EVT-UNREACHABLE: "hemen arayın ya da yanına gidin; ulaşamazsanız 112'yi arayın" | Acil: uygulama, bütün yakınlara SMS, 1. yakına arama |
+| Acil, 112 yok | aynı + hareketsizlik, yerinde kontrol | F-EVT-EMERGENCY | Acil |
+| 112 arandı | hepsi | Yeni bildirim yok | F-EVT-112 ve 112 süreci bildirimleri anlatır |
+
+İyi haber, kişinin yeni bir P1/P2 olayı açıkken gönderilmez: yeni alarmı gölgelemesin.
+
 ## 6. Değerlerde anormallik
 
 Karar: anormal değer bir teşhis değil, "cihaz alışılmadık bir okuma gösterdi, kişiyi arayalım" tetikleyicisidir. Tek başına bir okuma kimseye gitmez; kural ancak takılı, hareketsiz, şarjda olmayan bir cihazda en az 10 dk süren tutarlı okumayla çalışır. Özellik, yazılı bir mevzuat görüşü alınana kadar bayrakla kapalı tutulur.

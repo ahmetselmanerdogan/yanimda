@@ -13,14 +13,18 @@ API örneği aldıysa gönderilmez.
 
 ## Teslim sınıfları
 
-| Sınıf        | Kodlar                                               | Push              | SMS                                              | Sesli arama                                  |
-| ------------ | ---------------------------------------------------- | ----------------- | ------------------------------------------------ | -------------------------------------------- |
-| Acil         | F-EVT-FALL, F-EVT-SOS, F-EVT-112                     | tüm aile          | tüm yakınlar + rehberde yoksa hesap sahibi       | 1. yakın; rehber boşsa sahip                 |
-| Operatör yok | F-NO-OPERATOR (eski V-NO-OPERATOR)                   | tüm aile          | acil gibi                                        | 1. yakın; onaylamazsa sıradaki, en son sahip |
-| Bilgi        | varsayılan                                           | tüm aile          | 10 sn'de onay yoksa 1. yakın; rehber boşsa sahip | yok                                          |
-| Akış         | F-EVT-OK, F-DAILY …                                  | tüm aile          | yok                                              | yok                                          |
-| Sahip        | `F-SUB-*`, `F-CANCEL-CONFIRM*`, `F-SETUP-INCOMPLETE` | sahibin cihazları | yalnız sahip                                     | yok                                          |
-| Yaşlıya ses  | V-COVERAGE-NONE                                      | yok               | yok                                              | yaşlının numarası (tuş istenmez)             |
+| Sınıf        | Kodlar                                                               | Push              | SMS                                                       | Sesli arama                                  |
+| ------------ | -------------------------------------------------------------------- | ----------------- | --------------------------------------------------------- | -------------------------------------------- |
+| Acil         | F-EVT-FALL, F-EVT-SOS, F-EVT-112, F-EVT-UNREACHABLE, F-EVT-EMERGENCY | tüm aile          | tüm yakınlar + rehberde yoksa hesap sahibi                | 1. yakın; rehber boşsa sahip                 |
+| Operatör yok | F-NO-OPERATOR (eski V-NO-OPERATOR)                                   | tüm aile          | acil gibi                                                 | 1. yakın; onaylamazsa sıradaki, en son sahip |
+| Bilgi        | varsayılan                                                           | tüm aile          | 10 sn'de onay yoksa 1. yakın; rehber boşsa sahip          | yok                                          |
+| İyi sonuç    | F-EVT-RESOLVED, F-EVT-FALSE                                          | tüm aile          | olayı SMS ya da aramayla öğrenen herkes; yoksa Bilgi gibi | yok                                          |
+| Akış         | F-EVT-OK, F-DAILY …                                                  | tüm aile          | yok                                                       | yok                                          |
+| Sahip        | `F-SUB-*`, `F-CANCEL-CONFIRM*`, `F-SETUP-INCOMPLETE`                 | sahibin cihazları | yalnız sahip                                              | yok                                          |
+| Yaşlıya ses  | V-COVERAGE-NONE                                                      | yok               | yok                                                       | yaşlının numarası (tuş istenmez)             |
+
+**Kapanış sonucu** (docs/07 S5.10). Yalnız operatörün kapattığı gerçek olayda; 112 süreci açıldıysa yinelenmez. İyi sonuç,
+kişinin başka açık P1/P2 olayı varsa gönderilmez (`skipped`, `newer-alarm`).
 
 **Sesli arama onayı.** Telesekreter ve operatör anonsu da aramayı "açar"; bu yüzden aile aramasında teslim yalnız
 tuşla olur (1 duydum, 2 tekrar). Telesekreter algılama (`AnsweredBy`), cevapsız, meşgul ya da tuşsuz biten aramada
