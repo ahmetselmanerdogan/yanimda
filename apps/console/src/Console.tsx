@@ -288,11 +288,26 @@ export function Console({
   // ---- seçili olay ayrıntısı: seçim veya olayın durumu/sahibi değişince ----
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+  // Ayrıntı isteklerinin sırası: yavaş gelen eski yanıt daha yenisini, bir işlemin (üstlen, ara, sonuç) sonucunu da
+  // ezmesin; ezerse olay kısa süre "sizin değil" sayılır ve basılan tuş (A, Ctrl+1) sessizce kaybolur.
+  const order = useRef({ last: 0, shown: 0, acted: 0 });
+  const showResult = useCallback((d: EventWithChain) => {
+    order.current.acted = ++order.current.last;
+    setDetail(d);
+  }, []);
   const load = useCallback(
     async (id: string) => {
+      const o = order.current;
       try {
-        const d = await api.event(id);
-        if (id === selectedRef.current) setDetail(d); // geç gelen eski yanıtı yok say
+        for (;;) {
+          const n = ++o.last;
+          const d = await api.event(id);
+          if (id !== selectedRef.current || n < o.shown) return;
+          if (n < o.acted) continue; // istek sürerken işlem yapıldı: hangisi yeni bilinmez, yeniden sor
+          o.shown = n;
+          setDetail(d);
+          return;
+        }
       } catch (e) {
         if (!(e instanceof ApiError && e.status === 404)) setError(t('O-UI-ERROR', { detail: errorText(e) }));
       }
@@ -513,7 +528,7 @@ export function Console({
       setError(null);
       try {
         const r = await fn();
-        if (r) setDetail(r);
+        if (r) showResult(r);
         return true;
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) {
@@ -525,7 +540,7 @@ export function Console({
         setBusy(false);
       }
     },
-    [load],
+    [load, showResult],
   );
 
   const claim = () =>

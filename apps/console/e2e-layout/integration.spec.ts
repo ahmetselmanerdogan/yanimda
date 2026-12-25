@@ -363,3 +363,35 @@ test('numara birden çok kişide kayıtlı: geri aramada adaylar listelenir, se�
   await expect(page.locator('.queue-row[data-event-id="e9"]')).toHaveClass(/active/);
   expect(errors).toEqual([]);
 });
+
+test('T-113 yavaş ayrıntı yanıtı üstlenmenin sonucunu ezmez: hemen basılan Ctrl+1 kaybolmaz', async ({ page }) => {
+  let state = 'OPERATOR_QUEUE';
+  let gets = 0;
+  let release = () => undefined as void;
+  const slow = new Promise<void>((r) => (release = r));
+  const view = () => ({ body: withEvent('e1', { state, operatorId: state === 'OPERATOR_QUEUE' ? null : 'op-1' }) });
+  await open(
+    page,
+    '/',
+    {
+      ...AVAILABLE,
+      'GET /v1/events/e1': () => ({ ...view(), ...(state === 'OPERATOR_QUEUE' ? { hold: slow } : {}), n: ++gets }),
+      'POST /v1/events/e1/claim': () => {
+        state = 'OPERATOR_ASSIGNED';
+        return view();
+      },
+    },
+    [item('e1', { state: 'OPERATOR_QUEUE', lockedBy: null, lockUntil: null })],
+  );
+  await passSound(page);
+  await page.locator('.queue-row').click();
+  await expect.poll(() => gets).toBeGreaterThan(0);
+  await page.locator('main').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.state')).toHaveText('Üstlenildi');
+  release();
+  await page.waitForTimeout(500); // eski yanıt geldi
+  await expect(page.locator('.state')).toHaveText('Üstlenildi');
+  await page.keyboard.press('Control+1');
+  await expect(page.getByRole('dialog', { name: "Doğrudan 112'ye aktar" })).toBeVisible();
+});
