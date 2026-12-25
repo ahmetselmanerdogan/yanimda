@@ -1499,6 +1499,10 @@
     "channel": "console",
     "text": "{min} dk önce algılandı"
   },
+  "O-UI-REPEAT": {
+    "channel": "console",
+    "text": "Yinelenen alarm: {n}"
+  },
   "O-UI-TAKEOVER": {
     "channel": "console",
     "text": "Operatör kilidi doldu; olayı devralabilirsiniz.",
@@ -1615,6 +1619,15 @@
   "O-UI-STEP-REOPEN-REASON": {
     "channel": "console",
     "text": "Neden geri açıyorsunuz? (zorunlu)"
+  },
+  "O-UI-RETRY-BUSY": {
+    "channel": "console",
+    "text": "Hattı meşgul çıkan adım: {step}. 112'den önce yeniden arayın.",
+    "action": "Yeniden ara"
+  },
+  "O-UI-RETRY-BUSY-REASON": {
+    "channel": "console",
+    "text": "Meşguldü, yeniden arandı"
   },
   "O-UI-REVEAL": {
     "channel": "console",
@@ -1856,6 +1869,10 @@
   "O-UI-ALERT-PERSISTENT": {
     "channel": "console",
     "text": "Sorun sürüyor. Düzelince kendiliğinden kalkar."
+  },
+  "O-UI-ALERT-REF": {
+    "channel": "console",
+    "text": "Kayıt: {ref}"
   },
   "O-UI-ALERT-OPEN": {
     "channel": "console",
@@ -2742,6 +2759,18 @@
   "O-UI-CLOSE-REASON-HINT": {
     "channel": "console",
     "text": "Kişinin kendisiyle ya da yanındaki yakınıyla görüşülmedi. İyi olduğunu nereden bildiğinizi yazın; gerekçe amire gider."
+  },
+  "O-UI-CLOSE-NEW-ALARM": {
+    "channel": "console",
+    "text": "Bu pencere açıkken yeni alarm geldi: {type}. Sonucu yeniden seçin."
+  },
+  "O-UI-CLOSE-NEW-SOURCE": {
+    "channel": "console",
+    "text": "Bu pencere açıkken olaya yeni sinyal eklendi. Sonucu yeniden seçin."
+  },
+  "O-UI-ALARM-HELP": {
+    "channel": "console",
+    "text": "kişi yardım istedi"
   },
   "O-UI-SUM": {
     "channel": "console",

@@ -38,6 +38,21 @@ describe('eğitim modu (T-026)', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it('T-113 meşgul yakın yeniden aranır; meşgul çıkan saat sunucudaki gibi açılmaz', async () => {
+    const sim = new TrainingSim('egitim', 0);
+    sim.start(0, ['SOS']);
+    const id = (await sim.api.queue()).items[0]!.eventId;
+    await sim.api.claim(id);
+    for (const n of [1, 2]) await sim.api.result(id, n, { result: 'BUSY' });
+    await sim.api.call(id, 3);
+    expect((await sim.api.result(id, 3, { result: 'BUSY' })).chain!.current).toBe(4);
+    await expect(sim.api.reopenStep(id, 1, 'x')).rejects.toMatchObject({ status: 409 });
+    const d = await sim.api.reopenStep(id, 3, 'meşguldü');
+    expect(d.chain!.current).toBe(3);
+    expect(d.chain!.steps[2]!.calledAt).toBeUndefined();
+    expect((await sim.api.call(id, 3)).chain!.steps[2]!.calledAt).toBeTruthy();
+  });
+
   it('T-051 tatbikat araması: Ara → çalıyor → görüşme; beklet, aile ekle, bitir → Ulaşıldı önerisi; ağ yok', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     const sim = new TrainingSim('egitim', 0);

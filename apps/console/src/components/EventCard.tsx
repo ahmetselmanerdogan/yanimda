@@ -12,7 +12,7 @@ import {
   TRIAGE_KEYS,
   type TriageAnswer,
 } from '../lib/api';
-import { asksWithPerson, canSayOk, isOutOfHours, partyText } from '../lib/card';
+import { asksWithPerson, busyBefore112, canRetryBusy, canSayOk, isOutOfHours, partyText } from '../lib/card';
 import { action, t } from '../lib/i18n';
 import { isEditing, type Mode } from '../lib/keys';
 import { deadline112LeftSec, isDeviceStep, resultCode, systemReason } from '../lib/ladder';
@@ -20,7 +20,7 @@ import { canTakeOver, isOffered, offerFor, stateLabel } from '../lib/queue';
 import { clock, slaOf } from '../lib/sla';
 import { LocationRow, PersonBands, ReopenStep, RevealNumber, SubscriptionBadge, Timeline } from './CardFacts';
 import { ScriptPanel } from './Panels';
-import { delayedText } from './Queue';
+import { delayedText, repeatText } from './Queue';
 
 export interface EventCardProps {
   api: Pick<Api, 'revealNumber'>;
@@ -59,6 +59,8 @@ export interface EventCardProps {
   onHandover(): void;
   /** Saat dışı diye atlanan adımı geri aç. */
   onReopen(n: number, reason: string): void;
+  /** T-113: meşgul çıkan yakını yeniden ara. */
+  onRetryBusy(n: number): void;
 }
 
 /** Operatörün girdiği arama sonuçları (SILENT: otomatik cevap, ses yok — T-087). */
@@ -108,6 +110,8 @@ export function EventCard(p: EventCardProps) {
   const ladder = detail?.ladder;
   const left112 = deadline112LeftSec(ladder, state, now);
   const offered = offerFor(item, me, now);
+  const repeat = repeatText(item);
+  const busyKin = mine && open ? busyBefore112(chain, state, left112) : null;
   const delayed = delayedText({ ...item, signalAt: ev?.signalAt ?? item.signalAt }, now);
   // 0039: teklif bandı çizilince odak "Kabul et"e. Enter kısayolu odaklı düğmede çalışmaz (düğmenin kendi Enter'ı);
   // moladan dönerken tıklanan "Müsait"te kalan odak Enter'ı ona verirdi. Operatör bir alana yazıyorsa odak alınmaz
@@ -131,8 +135,13 @@ export function EventCard(p: EventCardProps) {
       </header>
 
       <PersonBands item={item} detail={detail} />
-      {(delayed || detail?.location || detail?.subscription) && (
+      {(repeat || delayed || detail?.location || detail?.subscription) && (
         <div className="card-facts">
+          {repeat && (
+            <strong className="row-repeat" data-testid="repeat">
+              {repeat}
+            </strong>
+          )}
           {delayed && <strong className="row-delayed">{delayed}</strong>}
           {detail?.location && <LocationRow location={detail.location} />}
           <SubscriptionBadge subscription={detail?.subscription ?? null} />
@@ -222,11 +231,23 @@ export function EventCard(p: EventCardProps) {
                 current={s.n === chain.current}
                 busy={p.busy}
                 {...(mine && open && isOutOfHours(s) ? { onReopen: (r: string) => p.onReopen(s.n, r) } : {})}
+                {...(mine && open && canRetryBusy(s, chain.steps, state) ? { onRetry: () => p.onRetryBusy(s.n) } : {})}
               />
             ))}
           </ol>
           {chain.current === null && open && <p className="muted">{t('O-UI-CHAIN-DONE')}</p>}
         </section>
+      )}
+
+      {busyKin && (
+        <div className="claim retry-busy" role="status" data-testid="retry-busy">
+          <p>
+            {t('O-UI-RETRY-BUSY', { step: [stepLabel(busyKin), partyText(busyKin.party)].filter(Boolean).join(' · ') })}
+          </p>
+          <button type="button" className="primary" onClick={() => p.onRetryBusy(busyKin.n)} disabled={p.busy}>
+            {action('O-UI-RETRY-BUSY')}
+          </button>
+        </div>
       )}
 
       {mine && current && open && (
@@ -414,11 +435,13 @@ function StepRow({
   current,
   busy,
   onReopen,
+  onRetry,
 }: {
   step: StepView;
   current: boolean;
   busy: boolean;
   onReopen?(reason: string): void;
+  onRetry?(): void;
 }) {
   const party = partyText(step.party);
   return (
@@ -437,6 +460,11 @@ function StepRow({
         )}
         {step.note && <span className="step-note muted small">{step.note}</span>}
         {onReopen && <ReopenStep busy={busy} onSubmit={onReopen} />}
+        {onRetry && (
+          <button type="button" className="step-retry" disabled={busy} onClick={onRetry}>
+            {action('O-UI-RETRY-BUSY')}
+          </button>
+        )}
       </span>
       <span className="step-result small">
         {step.result ? t(resultCode(step.result)) : current && step.calledAt ? t('O-UI-CALLING') : ''}

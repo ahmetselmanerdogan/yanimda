@@ -288,11 +288,26 @@ export function Console({
   // ---- seçili olay ayrıntısı: seçim veya olayın durumu/sahibi değişince ----
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
+  // Ayrıntı isteklerinin sırası: yavaş gelen eski yanıt daha yenisini, bir işlemin (üstlen, ara, sonuç) sonucunu da
+  // ezmesin; ezerse olay kısa süre "sizin değil" sayılır ve basılan tuş (A, Ctrl+1) sessizce kaybolur.
+  const order = useRef({ last: 0, shown: 0, acted: 0 });
+  const showResult = useCallback((d: EventWithChain) => {
+    order.current.acted = ++order.current.last;
+    setDetail(d);
+  }, []);
   const load = useCallback(
     async (id: string) => {
+      const o = order.current;
       try {
-        const d = await api.event(id);
-        if (id === selectedRef.current) setDetail(d); // geç gelen eski yanıtı yok say
+        for (;;) {
+          const n = ++o.last;
+          const d = await api.event(id);
+          if (id !== selectedRef.current || n < o.shown) return;
+          if (n < o.acted) continue; // istek sürerken işlem yapıldı: hangisi yeni bilinmez, yeniden sor
+          o.shown = n;
+          setDetail(d);
+          return;
+        }
       } catch (e) {
         if (!(e instanceof ApiError && e.status === 404)) setError(t('O-UI-ERROR', { detail: errorText(e) }));
       }
@@ -300,8 +315,18 @@ export function Console({
     [api],
   );
   // Öncelik ve aile alanı: kişi otomatik aramada yardım istedi, aileye bildirim ulaşmadı ya da geç ulaştı.
+  // Yinelenen alarm da ayrıntıyı yeniler: kapanışta gönderilen kaynak sayısı (T-113) ekranla aynı kalsın.
   const itemKey = item
-    ? [item.eventId, item.state, item.lockedBy, item.priority, item.headOfQueue, item.familyUnreachableAt].join('|')
+    ? [
+        item.eventId,
+        item.state,
+        item.lockedBy,
+        item.priority,
+        item.headOfQueue,
+        item.familyUnreachableAt,
+        item.repeatCount,
+        queue.alarms?.[item.eventId]?.n,
+      ].join('|')
     : '';
   useEffect(() => {
     setMode('normal');
@@ -513,7 +538,7 @@ export function Console({
       setError(null);
       try {
         const r = await fn();
-        if (r) setDetail(r);
+        if (r) showResult(r);
         return true;
       } catch (e) {
         if (e instanceof ApiError && e.status === 409) {
@@ -525,7 +550,7 @@ export function Console({
         setBusy(false);
       }
     },
-    [load],
+    [load, showResult],
   );
 
   const claim = () =>
@@ -586,12 +611,13 @@ export function Console({
     followUp?: number,
     notified112?: boolean,
     summary?: FamilySummary,
+    seenSources?: number,
   ) => {
     if (!selected) return;
     setBusy(true);
     setCloseError(null);
     try {
-      await api.close(selected, outcome, closeNote || undefined, followUp, notified112, summary);
+      await api.close(selected, outcome, closeNote || undefined, followUp, notified112, summary, seenSources);
       setMode('normal');
       setNote('');
     } catch (e) {
@@ -605,6 +631,19 @@ export function Console({
     setCloseError(null);
     setMode('close');
     if (selected) void load(selected); // görüşüldü mü: kişi bu arada kendisi aramış olabilir
+  };
+  /** T-113 meşgul yakın: adımı açar ve hemen arar. Arama başlamazsa adım açık (sırada) kalır, hata görünür. */
+  const retryBusy = (n: number) => {
+    if (!mine || !selected) return;
+    const id = selected;
+    void run(async () => {
+      const d = await api.reopenStep(id, n, t('O-UI-RETRY-BUSY-REASON'));
+      if (d.chain?.current !== n) return d;
+      if (selectedRef.current === id) showResult(d);
+      const called = await api.call(id, n);
+      setCallback(null);
+      return called;
+    });
   };
   const chain112 = detail?.chain?.steps.some((s) => s.kind === 'CALL_112' && s.result === 'REACHED');
   const phoneAction = (fn: (callId: string) => Promise<unknown>) => {
@@ -805,6 +844,7 @@ export function Console({
             onClose={openClose}
             onEscalate={() => setMode('escalate')}
             onReopen={(n, reason) => void run(() => api.reopenStep(selected!, n, reason))}
+            onRetryBusy={retryBusy}
           />
         ) : (
           <p className="muted pad">{t('O-UI-NO-SELECTION')}</p>
@@ -980,7 +1020,9 @@ export function Console({
           priority={ev?.priority ?? item?.priority ?? 1}
           isTest={isTest}
           error={closeError}
-          onSubmit={(o, n, f, x, s) => void close(o, n, f, x, s)}
+          {...(ev?.sourceSignalIds ? { sources: ev.sourceSignalIds.length } : {})}
+          {...(selected && queue.alarms?.[selected] ? { alarm: queue.alarms[selected] } : {})}
+          onSubmit={(o, n, f, x, s, seen) => void close(o, n, f, x, s, seen)}
           onCancel={() => setMode('normal')}
         />
       )}

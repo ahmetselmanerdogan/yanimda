@@ -74,7 +74,8 @@ export const dashboard = (x: Record<string, unknown> = {}) => ({
   ...x,
 });
 
-export type Reply = { status?: number; body?: unknown };
+/** `hold`: yanıt istek anındaki gövdeyle, söz çözülünce gider (yavaş ağ). */
+export type Reply = { status?: number; body?: unknown; hold?: Promise<void> };
 export type Handler = (body: unknown) => Reply;
 /** Anahtar: "GET /v1/yol". Tanımsız uç eski NestJS gibi 404 "Cannot GET …" döner. */
 export async function open(page: Page, path: string, routes: Record<string, Handler>, items: unknown[]) {
@@ -105,9 +106,12 @@ export async function open(page: Page, path: string, routes: Record<string, Hand
     const key = `${r.request().method()} ${u.pathname}`;
     calls.push(key);
     const h = routes[key];
-    const { status = 200, body } = h
-      ? h(r.request().postDataJSON())
-      : { status: 404, body: { status: 404, detail: `Cannot ${key}` } };
+    const {
+      status = 200,
+      body,
+      hold,
+    }: Reply = h ? h(r.request().postDataJSON()) : { status: 404, body: { status: 404, detail: `Cannot ${key}` } };
+    await hold;
     await r.fulfill({ status, contentType: 'application/json', body: body === undefined ? '' : JSON.stringify(body) });
   });
   const errors: string[] = [];

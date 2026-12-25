@@ -243,6 +243,12 @@ describe('kapanış', () => {
     const other = plain(panel({ error: new ApiError(400, 'x', 'O-ERR-SUMMARY-MISMATCH') }));
     expect(other).toContain(t('O-ERR-SUMMARY-MISMATCH'));
     expect(other).not.toContain('aria-invalid');
+    // T-113: sunucu "bu arada yeni alarm geldi" derse tek seçenek bile seçili kalmaz; operatör yeniden karar verir.
+    const since = plain(panel({ sources: 1, error: new ApiError(409, 'x', 'O-ERR-NEW-ALARM-SINCE') }));
+    expect(since.match(/Bu sırada yeni alarm geldi/g)).toHaveLength(1);
+    expect(since).not.toContain('checked=""');
+    expect(since).toMatch(new RegExp(`disabled=""[^>]*>${action('O-UI-CLOSE')}`));
+    expect(panel({ sources: 3, alarm: { n: 2, type: 'SOS' } })).not.toContain('close-new-alarm'); // açılıştan önceki alarm
     expect(panel({ allowed: ['FALSE_ALARM'], initialNote: 'komşu gördü, iyi' })).not.toMatch(
       new RegExp(`disabled=""[^>]*>${action('O-UI-CLOSE')}`),
     );

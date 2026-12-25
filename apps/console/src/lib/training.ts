@@ -16,6 +16,7 @@ import {
   type StepView,
 } from './api';
 import type { Backend } from './backend';
+import { canRetryBusy } from './card';
 import { t } from './i18n';
 import type { LiveHandlers, ServerMessage } from './live';
 
@@ -353,10 +354,12 @@ export class TrainingSim {
     reopenStep: async (id, n, reason) => {
       const d = this.mine(id);
       const s = d.steps.find((x) => x.n === n);
-      if (s?.result !== 'SKIPPED') throw new ApiError(409, t('O-TRAIN-ERR-STEP-ORDER'));
+      if (!s || (s.result !== 'SKIPPED' && !canRetryBusy(s, d.steps, d.ev.state)))
+        throw new ApiError(409, t('O-TRAIN-ERR-STEP-ORDER'));
       Object.assign(s, {
         result: undefined,
         reason: undefined,
+        calledAt: undefined,
         completedAt: undefined,
         note: reason,
         reopenedAt: new Date().toISOString(),

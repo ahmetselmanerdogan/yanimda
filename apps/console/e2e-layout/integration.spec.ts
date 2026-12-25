@@ -363,3 +363,221 @@ test('numara birden çok kişide kayıtlı: geri aramada adaylar listelenir, se�
   await expect(page.locator('.queue-row[data-event-id="e9"]')).toHaveClass(/active/);
   expect(errors).toEqual([]);
 });
+
+test('T-113 yavaş ayrıntı yanıtı üstlenmenin sonucunu ezmez: hemen basılan Ctrl+1 kaybolmaz', async ({ page }) => {
+  let state = 'OPERATOR_QUEUE';
+  let gets = 0;
+  let release = () => undefined as void;
+  const slow = new Promise<void>((r) => (release = r));
+  const view = () => ({ body: withEvent('e1', { state, operatorId: state === 'OPERATOR_QUEUE' ? null : 'op-1' }) });
+  await open(
+    page,
+    '/',
+    {
+      ...AVAILABLE,
+      'GET /v1/events/e1': () => ({ ...view(), ...(state === 'OPERATOR_QUEUE' ? { hold: slow } : {}), n: ++gets }),
+      'POST /v1/events/e1/claim': () => {
+        state = 'OPERATOR_ASSIGNED';
+        return view();
+      },
+    },
+    [item('e1', { state: 'OPERATOR_QUEUE', lockedBy: null, lockUntil: null })],
+  );
+  await passSound(page);
+  await page.locator('.queue-row').click();
+  await expect.poll(() => gets).toBeGreaterThan(0);
+  await page.locator('main').click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.state')).toHaveText('Üstlenildi');
+  release();
+  await page.waitForTimeout(500); // eski yanıt geldi
+  await expect(page.locator('.state')).toHaveText('Üstlenildi');
+  await page.keyboard.press('Control+1');
+  await expect(page.getByRole('dialog', { name: "Doğrudan 112'ye aktar" })).toBeVisible();
+});
+
+test('T-113 kapanış: pencere açıkken gelen alarm ve sunucunun reddi seçimi siler; görülen kaynak sayısı gider', async ({
+  page,
+}) => {
+  const bodies: Record<string, unknown>[] = [];
+  let sources = ['s1'];
+  const { push, errors } = await open(
+    page,
+    '/',
+    {
+      ...AVAILABLE,
+      'GET /v1/events/e1': () => ({ body: withEvent('e1', { sourceSignalIds: sources }) }),
+      'POST /v1/events/e1/close': (b) => {
+        const body = b as { seenSources?: number };
+        bodies.push(body);
+        if (bodies.length === 1) sources = [...sources, 's3']; // istek yoldayken gelen SOS
+        return (body.seenSources ?? 0) < sources.length
+          ? { status: 409, body: { status: 409, code: 'O-ERR-NEW-ALARM-SINCE', detail: 'x' } }
+          : { status: 204 };
+      },
+    },
+    [item('e1')],
+  );
+  await passSound(page);
+  await expect(page.locator('.step.current')).toBeVisible();
+  await page.getByRole('button', { name: /^Kapat/ }).click();
+  const dlg = page.getByRole('dialog', { name: 'Olayı kapat' });
+  const outcome = dlg.getByRole('radio', { name: 'Yanlış alarm' });
+  const submit = dlg.getByRole('button', { name: 'Kapat' });
+  const notice = dlg.getByTestId('close-new-alarm');
+  await outcome.check();
+  await dlg.locator('#close-note').fill('komşusu gördü');
+  await expect(submit).toBeEnabled();
+  await expect(notice).toHaveCount(0);
+
+  // 1. Alarm canlı gelir: seçim silinir, yazılan not ve odak kalır (boşluk tuşu sonuç seçmesin).
+  sources = ['s1', 's2'];
+  push(item('e1', { repeatCount: 1 }), 'SOS');
+  await expect(notice).toHaveText('Bu pencere açıkken yeni alarm geldi: SOS. Sonucu yeniden seçin.');
+  await expect(outcome).not.toBeChecked();
+  await expect(submit).toBeDisabled();
+  await expect(dlg.locator('#close-note')).toHaveValue('komşusu gördü');
+  await expect(dlg.locator('#close-note')).toBeFocused();
+  await expect(page.locator('.queue-row')).toContainText('Yinelenen alarm: 1');
+  await axe(page);
+  await page.waitForTimeout(300); // yenilenen ayrıntı da geldi
+
+  // 2. Alarm istek yoldayken gelir, canlı mesaj ulaşmaz: sunucu reddeder, pencere açık kalır.
+  await outcome.check();
+  await submit.click();
+  await expect(notice).toHaveText('Bu sırada yeni alarm geldi, olay kapatılmadı. Yeni alarma bakın, sonra kapatın.');
+  await expect(outcome).not.toBeChecked();
+  await expect(submit).toBeDisabled();
+  await page.waitForTimeout(300);
+
+  // 3. Operatör yeniden karar verir.
+  await outcome.check();
+  await submit.click();
+  await expect(dlg).toHaveCount(0);
+  expect(bodies.map((b) => [b.outcome, b.seenSources, b.note])).toEqual([
+    ['FALSE_ALARM', 2, 'komşusu gördü'],
+    ['FALSE_ALARM', 3, 'komşusu gördü'],
+  ]);
+  expect(errors).toEqual([]);
+});
+
+test('T-113 kapanış: pencere açılırken ekranda olmayan alarm öğrenilir; başka olayın alarmı seçimi silmez', async ({
+  page,
+}) => {
+  let sources = ['s1'];
+  const { push } = await open(
+    page,
+    '/',
+    {
+      ...AVAILABLE,
+      'GET /v1/events/e1': () => ({ body: withEvent('e1', { sourceSignalIds: sources }) }),
+    },
+    [item('e1'), item('e2', { state: 'OPERATOR_QUEUE', lockedBy: null, lockUntil: null })],
+  );
+  await passSound(page);
+  await page.locator('.queue-row[data-event-id="e1"]').click();
+  await expect(page.locator('.step.current')).toBeVisible();
+  sources = ['s1', 's2']; // canlı mesaj kayboldu
+  await page.getByRole('button', { name: /^Kapat/ }).click();
+  const dlg = page.getByRole('dialog', { name: 'Olayı kapat' });
+  await expect(dlg.getByTestId('close-new-alarm')).toHaveText(
+    'Bu pencere açıkken olaya yeni sinyal eklendi. Sonucu yeniden seçin.',
+  );
+  const outcome = dlg.getByRole('radio', { name: 'Ulaşılamadı' });
+  await outcome.check();
+  push(item('e2', { state: 'OPERATOR_QUEUE', lockedBy: null, lockUntil: null, repeatCount: 1 }), 'SOS');
+  await expect(page.locator('.queue-row[data-event-id="e2"]')).toContainText('Yinelenen alarm: 1');
+  await expect(outcome).toBeChecked();
+});
+
+test('T-113 meşgul yakın: sıra 112deyken önerilir; tek basışta adım açılır ve aranır', async ({ page }) => {
+  const one = detail('e1').chain.steps[0]!;
+  const s112 = { ...one, n: 2, kind: 'CALL_112', target: 'EMERGENCY', label: 'O-STEP-112', script: 'O-SCRIPT-112' };
+  let first: Record<string, unknown> = { ...one, result: 'BUSY', calledAt: NOW(), completedAt: NOW() };
+  const body = () => {
+    const d = withEvent('e1', { state: 'CONTACT_CHAIN' });
+    return { ...d, chain: { ...d.chain, current: first.result ? 2 : 1, steps: [first, s112] } };
+  };
+  let reason: unknown;
+  let refuse = true;
+  const { calls } = await open(
+    page,
+    '/',
+    {
+      ...AVAILABLE,
+      'GET /v1/events/e1': () => ({ body: body() }),
+      'POST /v1/events/e1/chain/steps/1/reopen': (b) => {
+        if (refuse) return { status: 409, body: { status: 409, code: 'O-ERR-STEP-NOT-SKIPPED', detail: 'x' } };
+        reason = b;
+        first = { ...one, reopenedAt: NOW() };
+        return { body: body() };
+      },
+      'POST /v1/events/e1/chain/steps/1/call': () => {
+        first = { ...first, calledAt: NOW() };
+        return { body: body() };
+      },
+    },
+    [item('e1', { state: 'CONTACT_CHAIN' })],
+  );
+  await passSound(page);
+  const band = page.getByTestId('retry-busy');
+  await expect(band).toContainText("Hattı meşgul çıkan adım: 1. yakını ara. 112'den önce yeniden arayın.");
+  await axe(page);
+  // Eski sunucu meşgul adımı açmaz: neden yazar, hiçbir arama başlamaz, 112 adımı sırada kalır.
+  await band.getByRole('button', { name: 'Yeniden ara' }).click();
+  await expect(page.locator('.center > .error')).toBeVisible();
+  expect(calls.filter((c) => c.endsWith('/call'))).toEqual([]);
+  await expect(page.locator('.step.current')).toContainText("112'yi ara");
+
+  refuse = false;
+  await band.getByRole('button', { name: 'Yeniden ara' }).click();
+  await expect(page.locator('.step.current')).toContainText('1. yakını ara');
+  await expect(page.locator('.step.current .step-result')).toContainText('Aranıyor');
+  await expect(band).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Yeniden ara' })).toHaveCount(0);
+  expect(reason).toEqual({ reason: 'Meşguldü, yeniden arandı' });
+  expect(calls.filter((c) => c.endsWith('/call'))).toHaveLength(1);
+});
+
+test('T-113 hastaneye ulaştı: sunucu önerince aileden "Hastanede" modunu iste', async ({ page }) => {
+  let status = 'ON_SCENE';
+  const view = () => ({
+    eventId: 'e1',
+    protectedPersonId: 'p1',
+    status,
+    notifiedAt: NOW(),
+    notifiedBy: 'op-1',
+    caseRef: null,
+    etaMin: null,
+    hospital: null,
+    stages: { NOTIFIED: NOW(), ON_SCENE: NOW(), ...(status === 'AT_HOSPITAL' ? { AT_HOSPITAL: NOW() } : {}) },
+    arrivalMin: 8,
+    arrivalLate: false,
+    open: true,
+    checks: 0,
+    timeline: [],
+    hospitalModeSuggestion: status === 'AT_HOSPITAL' ? { kind: 'HOSPITAL', until: '2026-11-14T09:00:00.000Z' } : null,
+  });
+  await open(
+    page,
+    '/',
+    {
+      ...AVAILABLE,
+      'GET /v1/events/e1': () => ({ body: withEvent('e1', { state: 'DISPATCH' }, { chain: null }) }),
+      'GET /v1/events/e1/dispatch': () => ({ body: view() }),
+      'POST /v1/events/e1/dispatch': (b) => {
+        status = (b as { status: string }).status;
+        return { body: view() };
+      },
+    },
+    [item('e1', { state: 'DISPATCH' })],
+  );
+  await passSound(page);
+  const tip = page.getByTestId('hospital-mode');
+  const at = page.getByTestId('dispatch').getByRole('button', { name: 'Hastanede' });
+  await expect(at).toBeVisible();
+  await expect(tip).toHaveCount(0);
+  await at.click();
+  await expect(tip).toContainText('önerilen bitiş: 14 Kasım');
+  await axe(page);
+});

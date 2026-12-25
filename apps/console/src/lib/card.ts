@@ -77,9 +77,12 @@ export function flagTexts(f: PersonFlags | null | undefined): string[] {
   return out;
 }
 
+/** "14 Kasım" */
+export const longDay = (iso: string) => new Date(iso).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' });
+
 export function holdText(h: EventWithChain['hold']): string | null {
   if (!h) return null;
-  const until = new Date(h.until).toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' });
+  const until = longDay(h.until);
   return t(h.reason === 'HOSPITAL' ? 'O-UI-HOLD-HOSPITAL' : 'O-UI-HOLD-TRAVEL', { until });
 }
 
@@ -148,6 +151,33 @@ type CardFactsSource = Pick<EventWithChain, 'chain' | 'ladder' | 'personReached'
 /** Saat dışı diye sistemin atladığı adım: operatör gerekçeyle geri açabilir. */
 export const isOutOfHours = (s: { result?: string; reason?: string }) =>
   s.result === 'SKIPPED' && /^O-SKIP-OUT-OF-HOURS$/.test(s.reason ?? '');
+
+const KIN = new Set(['CONTACT', 'NEIGHBOR', 'KEY_HOLDER']);
+/** Sunucunun adım açtığı durumlar: 112 beklerken (CONFIRMED_EMERGENCY) önce 112, "iyi" teyidinden sonra hiçbiri. */
+const REOPENS = new Set(['OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'DISPATCH']);
+/**
+ * T-113: meşgul çıkan yakın, komşu ya da anahtar sahibi yeniden aranabilir (sunucunun `reopen` kuralı): süren arama
+ * yokken; yükseltilen olayın eski planındaki adım açılmaz (yeni planda aynı kişiler vardır).
+ */
+export const canRetryBusy = (s: StepView, steps: StepView[], state: string) =>
+  s.result === 'BUSY' &&
+  KIN.has(s.target) &&
+  REOPENS.has(state) &&
+  !steps.some((x) => (x.calledAt && !x.result) || (x.reason === 'upgraded' && x.n >= s.n));
+
+/**
+ * Sıra 112'ye geldi ama arada meşgul çıkan biri var: ilk yeniden denenecek adım. Bir kez önerilir (satırdaki düğme
+ * kalır); 112 aranmaya başladıysa ya da 112 sınırı geçtiyse önerilmez, 112 bekletilmez.
+ */
+export function busyBefore112(
+  chain: { steps: StepView[]; current: number | null } | null,
+  state: string,
+  left112: number | undefined,
+): StepView | null {
+  const current = chain?.steps.find((s) => s.n === chain.current);
+  if (!chain || current?.kind !== 'CALL_112' || current.calledAt || (left112 ?? 0) < 0) return null;
+  return chain.steps.find((s) => !s.reopenedAt && canRetryBusy(s, chain.steps, state)) ?? null;
+}
 
 /** Yakın / komşu / anahtar sahibi adımı: "Kişinin yanında mı?" sorulur (cihaz adımında konuşan kişinin kendisidir). */
 export const asksWithPerson = (s: Pick<StepView, 'kind' | 'target'>) => s.kind !== 'CALL_112' && !isDeviceStep(s);

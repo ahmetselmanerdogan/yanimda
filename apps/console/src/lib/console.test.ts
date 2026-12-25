@@ -57,6 +57,19 @@ describe('canlı kuyruk', () => {
     expect(s.arrived?.eventId).toBe('b');
     expect(s.alarm).toBe('FALL');
   });
+  it('T-113: olaya canlı gelen alarmlar sayılır; başka olayın alarmı ve yenilenen liste sayıyı bozmaz, kapanınca silinir', () => {
+    const up = (item: QueueItem, alarm?: string) => ({ type: 'upsert' as const, item, ...(alarm ? { alarm } : {}) });
+    let s = queueReducer({ items: [] }, { type: 'snapshot', items: [a, b] });
+    expect(s.alarms).toBeUndefined();
+    s = queueReducer(s, up(b, 'SOS'));
+    s = queueReducer(s, up(a, 'FALL'));
+    s = queueReducer(s, up(b, 'HELP_ASKED'));
+    s = queueReducer(s, up(b)); // alarmsız güncelleme
+    s = queueReducer(s, { type: 'snapshot', items: [a, b] });
+    expect(s.alarms).toEqual({ b: { n: 2, type: 'HELP_ASKED' }, a: { n: 1, type: 'FALL' } });
+    expect(queueReducer(s, { type: 'remove', eventId: 'b' }).alarms).toEqual({ a: { n: 1, type: 'FALL' } });
+    expect(queueReducer(s, { type: 'snapshot', items: [b] }).alarms).toEqual({ b: { n: 2, type: 'HELP_ASKED' } });
+  });
   it('T-101: kopukken gelen olay (snapshot) ve kuyruğa geri dönen olay da "arrived"; değişmeyen liste sessiz', () => {
     let s = queueReducer({ items: [] }, { type: 'snapshot', items: [a] });
     expect(s.arrived?.eventId).toBe('a');
