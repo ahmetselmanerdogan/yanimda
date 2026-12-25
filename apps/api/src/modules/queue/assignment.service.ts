@@ -6,7 +6,7 @@ import {
   type OnModuleDestroy,
   Optional,
 } from '@nestjs/common';
-import type { EventState, EventType } from '@yanimda/contracts';
+import type { EventType } from '@yanimda/contracts';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 
 import { OutboxBus } from '../../common/outbox';
@@ -15,11 +15,11 @@ import { DB, type Db, type Tx } from '../../db/client';
 import { assignment, auditLog } from '../../db/schema';
 import { EventService } from '../event/event.service';
 import { loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
-import { raiseAlert } from '../metrics/alert-writer';
-import { availableOperator, openUrgentCount } from '../metrics/operators';
+import { availableOperator, openUrgentCount, respondingOperator } from '../metrics/operators';
 import { SyntheticService } from '../metrics/synthetic.service';
 import { callStalenessFromEnv, liveCallSql } from '../telephony/telephony.service';
 import { acceptSecOf, ASSIGNMENT_OPTIONS, type AssignmentOptions, HANDOVER_ACTION } from './assignment.options';
+import { alertOrphan, isConfirmed } from './orphan-alert';
 import { byDeadline, deadlineOf } from './queue-view';
 
 export { ASSIGNMENT_OPTIONS, type AssignmentOptions } from './assignment.options';
@@ -28,13 +28,12 @@ export { ASSIGNMENT_OPTIONS, type AssignmentOptions } from './assignment.options
 const QUEUE_SCAN = 200;
 /** Olayı bırakan operatör, bu süre içinde başka uygun operatör varken aynı olayı geri almaz (sn). */
 const HANDOVER_COOLDOWN_SEC = 120;
-const CONFIRMED = new Set<EventState>(['CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH']);
 
 /**
  * Otomatik atama (0039). Amir bayrağı `auto_assign` açıkken her turda:
  *  1. Süresi dolan teklifler: olay hâlâ o operatörde ve OPERATOR_ASSIGNED ise kuyruğa döner (O-ASSIGN-MISSED). Operatör
  *     yalnız başka müsait operatör varsa molaya alınır (BREAK, status_by 'system'); son operatör müsait kalır ve teklif
- *     yinelenir (sistem-8: hizmet kendini kapatmasın). Bayrak kapansa da bekleyen teklifler sonuçlanır.
+ *     yinelenir (sistem-8: hizmet kendini kapatmasın); ikinci kaçırmada müsait sayılmaz → O-NO-OPERATOR. Bayrak kapansa da bekleyen teklifler sonuçlanır.
  *  2. Kuyruk öncelik (P1 önce; P1'ler 112 sınırına kalan süreye göre), kuyruk başı bayrağı ve yaş sırasıyla; her olay
  *     uygun operatörlerin en uzun boşta kalanına. Uygun: OPERATOR, AVAILABLE, konsolu bağlı (son görülme < ONLINE_WINDOW_SEC), elinde yürüttüğü olay
  *     (OPERATOR_ASSIGNED / CONTACT_CHAIN) ve bekleyen teklif yok, aramada değil. Teyitli / 112'deki olayı izleyen
@@ -257,14 +256,14 @@ export class AssignmentService implements OnApplicationBootstrap, OnModuleDestro
   }
 
   /**
-   * Teklifi kaçıran operatör molaya yalnız başka müsait ve bağlı operatör varsa alınır (E2, S-B-035); elinde açık P1/P2
+   * Teklifi kaçıran operatör molaya yalnız başka müsait ve yanıt veren operatör varsa alınır (E2, S-B-035); elinde açık P1/P2
    * daha varsa hiç alınmaz (E3). Tek sorgu, sabit sırada satır kilidi: aynı anda kaçırılan iki teklifte ikinci işlem birincinin
    * sonucunu bekler ve kilitten sonraki satırı görür; ikisi birden molaya geçip hizmeti operatörsüz bırakamaz.
    */
   private async breakIfCovered(tx: Tx, op: string, missedEventId: string, now: Date): Promise<boolean> {
     const r = (await tx.execute(sql`
       WITH free AS MATERIALIZED (
-        SELECT o.subject FROM identity.operator o WHERE ${availableOperator(now)} ORDER BY o.subject FOR UPDATE
+        SELECT o.subject FROM identity.operator o WHERE ${respondingOperator(now)} ORDER BY o.subject FOR UPDATE
       )
       UPDATE identity.operator x
       SET status = 'BREAK', status_at = ${now.toISOString()}::timestamptz, status_by = 'system',
@@ -282,25 +281,12 @@ export class AssignmentService implements OnApplicationBootstrap, OnModuleDestro
    */
   private async releaseConfirmed(a: { event_id: string; operator_id: string }, now: Date) {
     const ev = await this.events.get(a.event_id).catch(() => null);
-    if (!ev || ev.operatorId !== a.operator_id || !CONFIRMED.has(ev.state)) return;
+    if (!ev || ev.operatorId !== a.operator_id || !isConfirmed(ev.state)) return;
     const [last] = await this.rows<{ outcome: string }>(sql`
       SELECT outcome FROM event.assignment WHERE event_id = ${a.event_id}::uuid ORDER BY id DESC LIMIT 1`);
     if (last?.outcome !== 'SUPERSEDED') return; // bu arada kabul edildi
     await this.events.unclaim(a.event_id, 'system', 'devir kabul edilmedi');
-    if (this.outbox)
-      await raiseAlert(
-        this.db,
-        this.outbox,
-        {
-          dedupeKey: `handover-missed:${a.event_id}:${now.toISOString()}`,
-          code: 'O-LOCK-LOST',
-          eventId: a.event_id,
-          eventType: ev.type,
-          operatorId: a.operator_id,
-        },
-        now,
-      );
-    this.outbox?.notifyCommitted();
+    await alertOrphan(this.db, this.outbox, ev, a.operator_id, now);
   }
 
   private async rows<T>(q: ReturnType<typeof sql>): Promise<T[]> {

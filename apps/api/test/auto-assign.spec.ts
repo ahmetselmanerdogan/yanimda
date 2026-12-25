@@ -291,7 +291,7 @@ describe('otomatik atama', () => {
     expect((await events.queueItem(id))?.offerUntil).toBe(at(42).toISOString());
   });
 
-  it('E2: iki operatör aynı turda teklif kaçırırsa en az biri müsait kalır; üçüncü müsaitse ikisi de molaya', async () => {
+  it('E2: iki operatör aynı anda teklif kaçırırsa biri müsait kalır', async () => {
     await enable();
     await operator('op-1', { idleSec: 300 });
     await operator('op-2', { idleSec: 200 });
@@ -302,6 +302,39 @@ describe('otomatik atama', () => {
     await Promise.all(s.map((x) => x.run(at(22))));
     const both = [(await status('op-1')).status, (await status('op-2')).status].sort();
     expect(both).toEqual(['AVAILABLE', 'BREAK']);
+  });
+
+  it('E2: üçüncü operatör müsaitse aynı anda kaçıran ikisi de molaya alınır', async () => {
+    await enable();
+    await operator('op-1', { idleSec: 300 });
+    await operator('op-2', { idleSec: 200 });
+    await raise('SOS', 'pp-1');
+    await raise('SOS', 'pp-2');
+    expect(await svc().run(at(1))).toMatchObject({ assigned: 2 });
+    await operator('op-3', { idleSec: 100 });
+    await Promise.all([svc(), svc()].map((x) => x.run(at(22))));
+    expect(await Promise.all(['op-1', 'op-2', 'op-3'].map(async (o) => (await status(o)).status))).toEqual([
+      'BREAK',
+      'BREAK',
+      'AVAILABLE',
+    ]);
+  });
+
+  it('kaçıranın yerine geçecek tek operatör tekliflere yanıt vermiyorsa molaya alınmaz', async () => {
+    await enable();
+    await operator('op-1', { idleSec: 300 });
+    await operator('op-2', { idleSec: 200 });
+    for (const s of [-60, -30])
+      await h.rows(
+        `INSERT INTO event.assignment (event_id, operator_id, offered_at, expires_at, outcome, decided_at)
+         VALUES (gen_random_uuid(), 'op-2', $1, $1, 'MISSED', $1)`,
+        [at(s)],
+      );
+    const id = await raise('SOS', 'pp-1');
+    await svc().run(at(1));
+    expect((await events.get(id)).operatorId).toBe('op-1');
+    await svc().run(at(22));
+    expect((await status('op-1')).status).toBe('AVAILABLE');
   });
 
   it('E3: elinde başka açık P1/P2 olan operatör teklifi kaçırınca molaya alınmaz', async () => {
@@ -337,7 +370,7 @@ describe('otomatik atama', () => {
 describe('elle atama ve devir (T-104, operasyon-9, operasyon-11)', () => {
   let ho: HandoverService;
   beforeEach(() => {
-    ho = new HandoverService(h.db, events, { acceptSec: 20 });
+    ho = new HandoverService(h.db, events, { acceptSec: 20 }, h.outbox);
   });
   const audit = async (id: string, action: string) =>
     (
@@ -412,6 +445,74 @@ describe('elle atama ve devir (T-104, operasyon-9, operasyon-11)', () => {
     await s.run(at(22));
     expect(await events.get(id)).toMatchObject({ state: 'CONFIRMED_EMERGENCY', operatorId: undefined });
     expect((await alerts()).map((a) => a.code)).toContain('O-LOCK-LOST');
+  });
+
+  /** op-1'in elinde teyitli olay; `state` DISPATCH ise 112 bildirilmiş. */
+  async function confirmed(state: 'CONFIRMED_EMERGENCY' | 'DISPATCH') {
+    const id = await raise('SOS', 'pp-1');
+    const chain = new ChainService(h.db, events, loadProcedures('TR'));
+    let v = await chain.claim(id, 'op-1');
+    v = await chain.stepResult(id, v.chain!.current!, 'op-1', { result: 'REACHED', assessment: 'EMERGENCY' });
+    if (state === 'DISPATCH')
+      await chain.stepResult(id, v.chain!.steps.find((s) => s.kind === 'CALL_112')!.n, 'op-1', { result: 'REACHED' });
+    expect((await events.get(id)).state).toBe(state);
+    return id;
+  }
+  const lockLost = async () => (await alerts()).filter((a) => a.code === 'O-LOCK-LOST');
+
+  it.each(['CONFIRMED_EMERGENCY', 'DISPATCH'] as const)(
+    '%s olay null ile bırakılırsa sahipsiz kalır ve herkes uyarılır',
+    async (state) => {
+      const id = await confirmed(state);
+      await ho.handover(id, 'op-1', null, 'mola', at(1));
+      expect(await events.get(id)).toMatchObject({ state, operatorId: undefined });
+      expect(await lockLost()).toMatchObject([{ eventId: id, operatorId: 'op-1' }]);
+    },
+  );
+
+  /** Hedef, ilk denetimle teklif arasında başka teklif alır. */
+  const targetTakenMeanwhile = () => {
+    const unclaim = events.unclaim.bind(events);
+    events.unclaim = async (...a: Parameters<EventService['unclaim']>) => {
+      const r = await unclaim(...a);
+      await h.rows(
+        `INSERT INTO event.assignment (event_id, operator_id, offered_at, expires_at)
+         VALUES (gen_random_uuid(), 'op-2', $1, $2)`,
+        [at(1), at(21)],
+      );
+      return r;
+    };
+  };
+
+  it('teyitli olayın hedefi bu arada dolduysa 409; olay devredende (ya da amir aldıysa eski operatörde) kalır', async () => {
+    await operator('op-2');
+    const id = await confirmed('DISPATCH');
+    targetTakenMeanwhile();
+    await expect(ho.handover(id, 'op-1', 'op-2', 'not', at(1))).rejects.toMatchObject({ status: 409 });
+    expect(await events.get(id)).toMatchObject({ state: 'DISPATCH', operatorId: 'op-1' });
+    await h.rows('DELETE FROM event.assignment');
+    await expect(ho.assign(id, 'op-2', 'sup-1', at(1))).rejects.toMatchObject({ status: 409 });
+    expect((await events.get(id)).operatorId).toBe('op-1');
+    expect(await lockLost()).toEqual([]);
+  });
+
+  it('teyitli olay geri de verilemezse sahipsiz kaldığı uyarılır', async () => {
+    await operator('op-2');
+    const id = await confirmed('DISPATCH');
+    targetTakenMeanwhile();
+    events.operate = () => Promise.reject(new Error('veritabanı'));
+    await expect(ho.handover(id, 'op-1', 'op-2', 'not', at(1))).rejects.toThrow('veritabanı');
+    expect(await lockLost()).toMatchObject([{ eventId: id, operatorId: 'op-1' }]);
+  });
+
+  it('teyitsiz olayın hedefi bu arada dolduysa olay kuyruktadır, devir başarılıdır', async () => {
+    await operator('op-2');
+    const id = await raise('SOS', 'pp-1');
+    await events.claim(id, 'op-1');
+    targetTakenMeanwhile();
+    await ho.handover(id, 'op-1', 'op-2', 'not', at(1));
+    expect(await events.get(id)).toMatchObject({ state: 'OPERATOR_QUEUE' });
+    expect(await lockLost()).toEqual([]);
   });
 
   it('olayı kuyruğa bırakan operatöre, başka uygun operatör varken otomatik atama geri vermez', async () => {
