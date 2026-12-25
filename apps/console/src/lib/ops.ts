@@ -83,6 +83,8 @@ export function bannersOf(x: {
   notResponding?: boolean;
   /** Hoparlör testi bekleniyor. */
   soundPending?: boolean;
+  /** Durumum Müsait: test bitmeden de teklif gelebilir, "Müsait olamazsınız" denmez. */
+  available?: boolean;
 }): Banner[] {
   const s = x.status;
   const out: Banner[] = [];
@@ -93,6 +95,11 @@ export function bannersOf(x: {
   if (s?.cpaas === 'down') out.push({ kind: 'cpaas', code: 'O-UI-CPAAS-DOWN', tone: 'danger' });
   if (s?.auth === 'grace' || x.authGrace) out.push({ kind: 'auth', code: 'O-UI-AUTH-GRACE', tone: 'warn' });
   if (x.sound && x.sound !== 'running') out.push({ kind: 'sound-off', code: 'O-UI-SOUND-OFF', tone: 'danger' });
-  if (x.soundPending) out.push({ kind: 'sound-check', code: 'O-UI-SOUND-PENDING', tone: 'warn' });
+  if (x.soundPending)
+    out.push({
+      kind: 'sound-check',
+      code: x.available ? 'O-UI-SOUND-PENDING-AVAILABLE' : 'O-UI-SOUND-PENDING',
+      tone: 'warn',
+    });
   return out;
 }

@@ -1,5 +1,5 @@
 /* global self, caches */
-/* Yanımda konsol service worker (PWA): yalnız uygulama kabuğu (HTML/JS/CSS/simge) önbelleğe alınır.
+/* Yanımda konsol service worker (PWA): yalnız uygulama kabuğu (HTML/JS/CSS/yazı tipi/simge) önbelleğe alınır.
  * API (/v1), kimlik (/realms), WebSocket ve ses kayıtları ASLA önbelleğe alınmaz — operatör her zaman canlı veri görür.
  * Ağ öncelikli: çevrimiçiyken her zaman ağdan; ağ yoksa son kabuk açılır (bağlantı yok uyarısıyla). */
 const CACHE = 'yanimda-shell-v1';
@@ -31,7 +31,10 @@ self.addEventListener('fetch', (e) => {
     fetch(e.request)
       .then((res) => {
         // /config.json (ortam yapılandırması) da: çevrimdışı kabuk doğru Keycloak/API adresiyle açılır.
-        if (res.ok && (shell || url.pathname === '/config.json' || /\.(js|css|svg|webmanifest)$/.test(url.pathname))) {
+        if (
+          res.ok &&
+          (shell || url.pathname === '/config.json' || /\.(js|css|svg|woff2|webmanifest)$/.test(url.pathname))
+        ) {
           const copy = res.clone();
           void caches.open(CACHE).then((c) => c.put(shell ? '/' : e.request, copy));
         }

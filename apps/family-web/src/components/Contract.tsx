@@ -2,6 +2,7 @@ import type { ContractConsents, PlansResponse } from '@/lib/api';
 import { legalPending, t } from '@/lib/i18n';
 
 import { Check } from './Check';
+import { Notice } from './Notice';
 
 export interface ContractState {
   precontract: boolean;
@@ -29,7 +30,7 @@ export function Contract({
   return (
     <>
       {legalPending('F-WEB-PRECONTRACT-BODY', 'F-WEB-CONTRACT-BODY') && (
-        <p className="alert">{t('F-WEB-LEGAL-PENDING')}</p>
+        <Notice tone="warn">{t('F-WEB-LEGAL-PENDING')}</Notice>
       )}
       <Check
         id={`precontract${id}`}

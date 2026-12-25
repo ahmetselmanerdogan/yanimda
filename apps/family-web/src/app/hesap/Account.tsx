@@ -5,7 +5,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { CloseAccount } from '@/components/CloseAccount';
 import { Contract, contractConsents, type ContractState, NO_CONTRACT } from '@/components/Contract';
+import { Field } from '@/components/Field';
+import { Icon } from '@/components/Icon';
 import { Members } from '@/components/Members';
+import { Notice } from '@/components/Notice';
 import { PhoneVerify } from '@/components/PhoneVerify';
 import { accountError, type Billing, billingPayload, EMPTY_BILLING, subscriptionOrNull } from '@/lib/account';
 import { api, ApiError } from '@/lib/api';
@@ -24,9 +27,10 @@ import {
   statusLine,
   type SubscriptionView,
 } from '@/lib/flow';
-import { t } from '@/lib/i18n';
+import { action, t } from '@/lib/i18n';
 import type { MemberRole } from '@/lib/members';
 import { freshToken, login, logout, personParam } from '@/lib/oidc';
+import { firstInvalid, splitLabel, statusTone, validateBilling } from '@/lib/present';
 
 interface Item {
   personId: string;
@@ -55,6 +59,7 @@ export function Account() {
   const [contract, setContract] = useState<Record<string, ContractState>>({});
   // Eksik onayla ödeme denenen ve telefonu doğrulanmamış (409) kişi kartı.
   const [contractInvalid, setContractInvalid] = useState<string | null>(null);
+  const [billingInvalid, setBillingInvalid] = useState<string | null>(null);
   const [phoneFor, setPhoneFor] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
 
@@ -88,6 +93,11 @@ export function Account() {
     });
   }, [load]);
 
+  const reload = (at: string) => {
+    setError(null);
+    return load(at);
+  };
+
   const setSub = (personId: string, sub: SubscriptionView) =>
     setItems((xs) => xs?.map((x) => (x.personId === personId ? { ...x, sub } : x)) ?? null);
 
@@ -111,14 +121,14 @@ export function Account() {
   }
 
   /** İptali geri al, iptal edilmiş aboneliği yeniden başlat ya da bekleyen kapatmadan vazgeç. */
-  async function resume(it: Item, action: 'undoCancel' | 'restart') {
+  async function resume(it: Item, change: 'undoCancel' | 'restart') {
     if (!token) return;
     setBusy(it.personId);
     setError(null);
     setNotice(null);
     try {
-      setSub(it.personId, await api[action](token, it.personId));
-      if (action === 'undoCancel') setNotice({ code: 'F-CANCEL-UNDONE' });
+      setSub(it.personId, await api[change](token, it.personId));
+      if (change === 'undoCancel') setNotice({ code: 'F-CANCEL-UNDONE' });
       else if (it.sub && closeUndoable(it.sub)) setNotice({ code: 'F-WEB-CLOSE-UNDONE' });
       else if (it.sub?.closed) setNotice({ code: restartHint(it.sub) });
     } catch (e) {
@@ -151,15 +161,17 @@ export function Account() {
   async function pay(it: Item) {
     if (!token || !it.sub) return;
     const b = billingPayload(billing[it.personId], it.sub.countryCode);
-    if (b.invalid) {
-      setError('F-WEB-ERROR-INVALID');
-      return;
-    }
     const accepted = contract[it.personId] ?? NO_CONTRACT;
     const complete = accepted.precontract && accepted.contract;
+    setBillingInvalid(b.invalid ? it.personId : null);
     setContractInvalid(complete ? null : it.personId);
     setError(null);
-    if (!complete) return;
+    if (b.invalid || !complete) {
+      const errs = b.invalid ? validateBilling(billing[it.personId] ?? EMPTY_BILLING) : {};
+      const field = firstInvalid(errs, ['city', 'address']) ?? (accepted.precontract ? 'contract' : 'precontract');
+      document.getElementById(`${field}-${it.personId}`)?.focus();
+      return;
+    }
     setBusy(it.personId);
     try {
       const { legal } = await api.plans(it.sub.countryCode);
@@ -181,176 +193,224 @@ export function Account() {
 
   if (!token)
     return (
-      <>
+      <div className="card narrow center">
         <h1>{t('F-WEB-ACCOUNT-PAGE')}</h1>
-        <button type="button" onClick={() => void login()}>
-          {t('F-WEB-LOGIN')}
-        </button>
-      </>
+        <div className="actions stacked">
+          <button type="button" onClick={() => void login()}>
+            {t('F-WEB-LOGIN')}
+          </button>
+          <Link href="/hesap/davet" className="button secondary">
+            {t('F-WEB-MEMBERS-HAVE-CODE')}
+          </Link>
+        </div>
+      </div>
     );
 
   return (
     <>
       <h1>{t('F-WEB-ACCOUNT-PAGE')}</h1>
       {error && (
-        <p className="alert" role="alert">
-          {t(error)}
-        </p>
+        <Notice tone="warn" role="alert">
+          <p>{t(error)}</p>
+          {!items && (
+            <button type="button" className="secondary small" onClick={() => void reload(token)}>
+              {action('F-UI-ERROR')}
+            </button>
+          )}
+        </Notice>
       )}
       {notice && (
-        <p className="alert ok" role="status">
+        <Notice tone="ok" role="status">
           {t(notice.code, notice.vars)}
-        </p>
+        </Notice>
       )}
-      {items?.length === 0 && <p>{t('F-WEB-NO-SUBSCRIPTION')}</p>}
-      {items?.map((it) => {
-        const line = it.sub ? statusLine(it.sub) : null;
-        const closed = it.sub?.closed ? closedLine(it.sub.closed) : null;
-        return (
-          <section className="card" key={it.personId} aria-label={it.name}>
-            <h2>{it.name}</h2>
-            {closed && (
-              <p className={closed.code === 'F-UI-CONDOLENCE' ? undefined : 'alert'}>{t(closed.code, closed.vars)}</p>
-            )}
-            {!closed && (line ? <p>{t(line.code, line.vars)}</p> : <p>{t('F-WEB-NO-SUBSCRIPTION')}</p>)}
-            {it.sub &&
-              !closed &&
-              planLines(it.sub).map((x) => (
-                <p className="muted" key={x.code}>
-                  {t(x.code, x.vars)}
-                </p>
-              ))}
-            {it.owner && phoneFor === it.personId && (
-              <PhoneVerify
-                token={token}
-                personId={it.personId}
-                onVerified={() => {
-                  setPhoneFor(null);
-                  setError(null);
-                  setNotice({ code: 'F-WEB-PHONE-OK' });
-                }}
-                onUnauthorized={() => setToken(null)}
-              />
-            )}
-            {it.owner && it.sub && needsPayment(it.sub) && (
-              <>
-                <h3>{t('F-WEB-COMPLETE-PAYMENT')}</h3>
-                {it.sub.countryCode === 'TR' && (
-                  <>
-                    <label htmlFor={`city-${it.personId}`}>{t('F-WEB-BILLING-CITY')}</label>
-                    <input
-                      id={`city-${it.personId}`}
-                      type="text"
-                      value={billing[it.personId]?.city ?? ''}
-                      onChange={(e) => editBilling(it.personId, 'city', e.target.value)}
-                    />
-                    <label htmlFor={`addr-${it.personId}`}>{t('F-WEB-BILLING-ADDRESS')}</label>
-                    <input
-                      id={`addr-${it.personId}`}
-                      type="text"
-                      value={billing[it.personId]?.address ?? ''}
-                      onChange={(e) => editBilling(it.personId, 'address', e.target.value)}
-                    />
-                  </>
-                )}
-                <Contract
-                  id={`-${it.personId}`}
-                  value={contract[it.personId] ?? NO_CONTRACT}
-                  invalid={contractInvalid === it.personId}
-                  onChange={(v) => setContract((c) => ({ ...c, [it.personId]: v }))}
-                />
-                <p className="muted">{t('F-WEB-PAY-SECURE')}</p>
-                <div className="row">
-                  <button type="button" disabled={busy === it.personId} onClick={() => void pay(it)}>
-                    {t('F-WEB-PAY-CONFIRM')}
-                  </button>
-                </div>
-              </>
-            )}
-            {it.owner && it.sub && cancellable(it.sub) && (
-              <div className="row">
-                <button
-                  type="button"
-                  className="danger"
-                  disabled={busy === it.personId}
-                  onClick={() => void cancel(it)}
-                >
-                  {t('F-WEB-CANCEL')}
-                </button>
+      <div className="split">
+        <div aria-busy={!items && !error}>
+          {!items && !error && <div className="card placeholder tall" aria-hidden="true" />}
+          {items?.length === 0 && (
+            <div className="card">
+              <p>{t('F-WEB-NO-SUBSCRIPTION')}</p>
+              <div className="actions">
+                <Link href="/kayit" className="button">
+                  {t('F-WEB-TITLE')}
+                </Link>
               </div>
-            )}
-            {it.owner && it.sub?.cancelAt && it.sub.cancelUndoable && !closed && (
-              <div className="row">
-                <button type="button" disabled={busy === it.personId} onClick={() => void resume(it, 'undoCancel')}>
-                  {t('F-WEB-CANCEL-UNDO')}
-                </button>
-              </div>
-            )}
-            {it.owner && it.sub && closeUndoable(it.sub) && (
-              <div className="row">
-                <button type="button" disabled={busy === it.personId} onClick={() => void resume(it, 'restart')}>
-                  {t('F-WEB-CLOSE-UNDO')}
-                </button>
-              </div>
-            )}
-            {it.owner && it.sub && restartable(it.sub) && (
-              <>
-                <p>{t(restartHint(it.sub))}</p>
-                <div className="row">
-                  <button type="button" disabled={busy === it.personId} onClick={() => void resume(it, 'restart')}>
-                    {t('F-WEB-RESTART')}
-                  </button>
-                </div>
-              </>
-            )}
-            {(!closed || it.sub?.closed?.pending) && (
-              <Members
-                token={token}
-                personId={it.personId}
-                myRole={it.myRole}
-                onLeft={() => {
-                  setItems((xs) => xs?.filter((x) => x.personId !== it.personId) ?? null);
-                  setNotice({ code: 'F-WEB-MEMBERS-REMOVED' });
-                }}
-                onTransferred={() => {
-                  setNotice({ code: 'F-WEB-MEMBERS-TRANSFERRED' });
-                  void load(token);
-                }}
-                onUnauthorized={() => setToken(null)}
-              />
-            )}
-            {it.owner && it.sub && !closed && (
-              <CloseAccount
-                token={token}
-                personId={it.personId}
-                onClosed={() => {
-                  setNotice(null);
-                  void load(token);
-                }}
-                onUnauthorized={() => setToken(null)}
-              />
-            )}
-          </section>
-        );
-      })}
-      <div id="iyzipay-checkout-form" className="responsive" ref={box} />
-      <section className="card" aria-labelledby="data-export-title">
-        <h2 id="data-export-title">{t('F-WEB-DATA-EXPORT')}</h2>
-        <p>{t('F-WEB-DATA-EXPORT-HINT')}</p>
-        <div className="row">
-          <button type="button" className="secondary" disabled={busy === 'export'} onClick={() => void exportData()}>
-            {t('F-WEB-DATA-EXPORT')}
-          </button>
+            </div>
+          )}
+          {items?.map((it) => (
+            <section className="card person" key={it.personId} aria-label={it.name}>
+              {personCard(it, token)}
+            </section>
+          ))}
+          <div id="iyzipay-checkout-form" className="responsive" ref={box} />
         </div>
-      </section>
-      <div className="row">
-        <Link href="/hesap/davet" className="button secondary">
-          {t('F-WEB-MEMBERS-HAVE-CODE')}
-        </Link>
-        <button type="button" className="secondary" onClick={logout}>
-          {t('F-WEB-LOGOUT')}
-        </button>
+        <aside className="card tools">
+          <section aria-labelledby="data-export-title">
+            <h2 id="data-export-title">{t('F-WEB-DATA-EXPORT')}</h2>
+            <p>{t('F-WEB-DATA-EXPORT-HINT')}</p>
+            <button type="button" className="secondary" disabled={busy === 'export'} onClick={() => void exportData()}>
+              <Icon name="download" />
+              {t('F-WEB-DATA-EXPORT')}
+            </button>
+          </section>
+          <div className="links">
+            <Link href="/hesap/davet" className="button secondary">
+              {t('F-WEB-MEMBERS-HAVE-CODE')}
+            </Link>
+            <button type="button" className="secondary" onClick={logout}>
+              {t('F-WEB-LOGOUT')}
+            </button>
+          </div>
+        </aside>
       </div>
     </>
   );
+
+  /** Kişi kartı: durum, paket satırları, (varsa) bekleyen iş, aile üyeleri; en altta iptal ve hesabı kapatma. */
+  function personCard(it: Item, token: string) {
+    const { sub } = it;
+    const closed = sub?.closed ? closedLine(sub.closed) : null;
+    const line = sub ? statusLine(sub) : { code: 'F-WEB-NO-SUBSCRIPTION', vars: {} };
+    const tone = sub ? statusTone(sub) : 'warn';
+    const working = busy === it.personId;
+    const billingErrors = billingInvalid === it.personId ? validateBilling(billing[it.personId] ?? EMPTY_BILLING) : {};
+    return (
+      <>
+        <h2>{it.name}</h2>
+        {closed?.code === 'F-UI-CONDOLENCE' && <p className="condolence">{t(closed.code)}</p>}
+        {closed && closed.code !== 'F-UI-CONDOLENCE' && <Notice tone="warn">{t(closed.code, closed.vars)}</Notice>}
+        {!closed && (
+          <div className={`status ${tone}`}>
+            <Icon name={tone === 'ok' ? 'shield' : 'alert'} size={28} />
+            <p>{t(line.code, line.vars)}</p>
+          </div>
+        )}
+        {sub && !closed && (
+          <ul className="facts">
+            {planLines(sub).map((x) => {
+              const { label, value } = splitLabel(t(x.code, x.vars));
+              return (
+                <li key={x.code}>
+                  <span>{label} </span>
+                  <strong>{value}</strong>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {it.owner && sub?.cancelAt && sub.cancelUndoable && !closed && (
+          <div className="actions">
+            <button type="button" disabled={working} onClick={() => void resume(it, 'undoCancel')}>
+              {t('F-WEB-CANCEL-UNDO')}
+            </button>
+          </div>
+        )}
+        {it.owner && sub && closeUndoable(sub) && (
+          <div className="actions">
+            <button type="button" disabled={working} onClick={() => void resume(it, 'restart')}>
+              {t('F-WEB-CLOSE-UNDO')}
+            </button>
+          </div>
+        )}
+        {it.owner && sub && restartable(sub) && (
+          <>
+            <p>{t(restartHint(sub))}</p>
+            <div className="actions">
+              <button type="button" disabled={working} onClick={() => void resume(it, 'restart')}>
+                {t('F-WEB-RESTART')}
+              </button>
+            </div>
+          </>
+        )}
+        {it.owner && phoneFor === it.personId && (
+          <PhoneVerify
+            token={token}
+            personId={it.personId}
+            onVerified={() => {
+              setPhoneFor(null);
+              setError(null);
+              setNotice({ code: 'F-WEB-PHONE-OK' });
+            }}
+            onUnauthorized={() => setToken(null)}
+          />
+        )}
+        {it.owner && sub && needsPayment(sub) && (
+          <section className="group" aria-labelledby={`pay-${it.personId}`}>
+            <h3 id={`pay-${it.personId}`}>{t('F-WEB-COMPLETE-PAYMENT')}</h3>
+            {sub.countryCode === 'TR' && (
+              <>
+                <Field
+                  id={`city-${it.personId}`}
+                  label={t('F-WEB-BILLING-CITY')}
+                  type="text"
+                  autoComplete="address-level1"
+                  value={billing[it.personId]?.city ?? ''}
+                  error={billingErrors.city}
+                  onChange={(e) => editBilling(it.personId, 'city', e.target.value)}
+                />
+                <Field
+                  id={`address-${it.personId}`}
+                  label={t('F-WEB-BILLING-ADDRESS')}
+                  type="text"
+                  autoComplete="street-address"
+                  value={billing[it.personId]?.address ?? ''}
+                  error={billingErrors.address}
+                  onChange={(e) => editBilling(it.personId, 'address', e.target.value)}
+                />
+              </>
+            )}
+            <Contract
+              id={`-${it.personId}`}
+              value={contract[it.personId] ?? NO_CONTRACT}
+              invalid={contractInvalid === it.personId}
+              onChange={(v) => setContract((c) => ({ ...c, [it.personId]: v }))}
+            />
+            <div className="actions">
+              <button type="button" disabled={working} onClick={() => void pay(it)}>
+                {t('F-WEB-PAY-CONFIRM')}
+              </button>
+            </div>
+            <p className="secure">
+              <Icon name="lock" size={20} />
+              <span>{t('F-WEB-PAY-SECURE')}</span>
+            </p>
+          </section>
+        )}
+        {(!closed || sub?.closed?.pending) && (
+          <Members
+            token={token}
+            personId={it.personId}
+            myRole={it.myRole}
+            onLeft={() => {
+              setItems((xs) => xs?.filter((x) => x.personId !== it.personId) ?? null);
+              setNotice({ code: 'F-WEB-MEMBERS-REMOVED' });
+            }}
+            onTransferred={() => {
+              setNotice({ code: 'F-WEB-MEMBERS-TRANSFERRED' });
+              void load(token);
+            }}
+            onUnauthorized={() => setToken(null)}
+          />
+        )}
+        {it.owner && sub && !closed && (
+          <div className="group manage">
+            {cancellable(sub) && (
+              <button type="button" className="secondary danger" disabled={working} onClick={() => void cancel(it)}>
+                {t('F-WEB-CANCEL')}
+              </button>
+            )}
+            <CloseAccount
+              token={token}
+              personId={it.personId}
+              onClosed={() => {
+                setNotice(null);
+                void load(token);
+              }}
+              onUnauthorized={() => setToken(null)}
+            />
+          </div>
+        )}
+      </>
+    );
+  }
 }

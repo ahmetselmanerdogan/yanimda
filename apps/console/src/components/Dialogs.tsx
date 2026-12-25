@@ -85,8 +85,15 @@ export function BreakDialog(p: { busy: boolean; onSubmit(r: BreakReason): void; 
 }
 
 /** Doğrudan 112 (Ctrl+1): gerekçe seçilir; 1/2/3 seçer, Enter gönderir. 112'yi operatör masa hattından arar. */
-export function EscalateDialog(p: { busy: boolean; onSubmit(reason: EscalateReason): void; onCancel(): void }) {
+export function EscalateDialog(p: {
+  busy: boolean;
+  /** Son işlemin hatası: gönderildiyse pencerede gösterilir (ekrandaki ileti pencerenin arkasında kalır). */
+  error?: string | null;
+  onSubmit(reason: EscalateReason): void;
+  onCancel(): void;
+}) {
   const [reason, setReason] = useState<EscalateReason | null>(null);
+  const [sent, setSent] = useState(false);
   useEffect(() => {
     const pick = (e: KeyboardEvent) => {
       const r = ESCALATE_REASONS[Number(e.key) - 1];
@@ -96,7 +103,15 @@ export function EscalateDialog(p: { busy: boolean; onSubmit(reason: EscalateReas
     return () => window.removeEventListener('keydown', pick);
   }, []);
   return (
-    <Dialog title={t('O-UI-112')} danger onSubmit={() => reason && !p.busy && p.onSubmit(reason)}>
+    <Dialog
+      title={t('O-UI-112')}
+      danger
+      onSubmit={() => {
+        if (!reason || p.busy) return;
+        setSent(true);
+        p.onSubmit(reason);
+      }}
+    >
       <fieldset>
         <legend>{t('O-UI-112-REASON')}</legend>
         {ESCALATE_REASONS.map((r, i) => (
@@ -106,6 +121,11 @@ export function EscalateDialog(p: { busy: boolean; onSubmit(reason: EscalateReas
           </label>
         ))}
       </fieldset>
+      {sent && !p.busy && p.error && (
+        <p className="error" role="alert">
+          {p.error}
+        </p>
+      )}
       <div className="row end">
         <button type="button" onClick={p.onCancel}>
           {t('O-UI-CANCEL')}

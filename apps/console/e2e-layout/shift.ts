@@ -1,0 +1,551 @@
+import { dashboard, type Handler } from './mock';
+
+/** Dolu bir vardiya: amir panosu ve yönetim ekranlarının her bölümünde veri var (kişiler ve kayıtlar uydurma). */
+const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+const hourly = [0, 0, 1, 0, 0, 0, 0, 1, 2, 3, 2, 1, 4, 2, 1, 0, 2, 5, 3, 2, 1, 1, 3, 2];
+
+const operators = [
+  {
+    subject: 'op-1',
+    name: 'Zeynep Arslan',
+    status: 'AVAILABLE',
+    online: true,
+    lastSeenAt: ago(0),
+    open: [
+      { eventId: 'e1', type: 'SOS', priority: 1, state: 'OPERATOR_ASSIGNED', since: ago(4) },
+      { eventId: 'e2', type: 'FALL', priority: 1, state: 'DISPATCH', since: ago(18) },
+    ],
+    claims24h: 14,
+    avgClaimSec: 8,
+    closed24h: 12,
+  },
+  {
+    subject: 'op-2',
+    name: 'Muhammed Abdülkadir Karahasanoğlu',
+    status: 'AVAILABLE',
+    online: true,
+    notResponding: true,
+    lastSeenAt: ago(1),
+    open: [],
+    claims24h: 9,
+    avgClaimSec: 21,
+    closed24h: 9,
+  },
+  {
+    subject: 'op-3',
+    name: 'Elif Demir',
+    status: 'BREAK',
+    online: true,
+    lastSeenAt: ago(2),
+    open: [],
+    claims24h: 11,
+    avgClaimSec: 9,
+    closed24h: 11,
+  },
+  {
+    subject: 'op-4',
+    name: 'Can Yıldız',
+    status: 'OFFLINE',
+    online: false,
+    lastSeenAt: ago(300),
+    open: [],
+    claims24h: 6,
+    avgClaimSec: 7,
+    closed24h: 6,
+  },
+];
+
+const alert = (id: string, code: string, min: number, x: Record<string, unknown> = {}) => ({
+  id,
+  code,
+  eventId: null,
+  eventType: 'SOS',
+  operatorId: null,
+  at: ago(min),
+  ackedAt: null,
+  ackedBy: null,
+  ...x,
+});
+
+const stages = (n: number) =>
+  Object.fromEntries(['NOTIFIED', 'ACCEPTED', 'EN_ROUTE', 'ON_SCENE'].slice(0, n).map((s, i) => [s, ago(26 - i * 6)]));
+const dispatch = (id: string, x: Record<string, unknown> = {}) => ({
+  eventId: id,
+  protectedPersonId: 'p1',
+  status: 'NOTIFIED',
+  notifiedAt: ago(26),
+  notifiedBy: 'op-1',
+  caseRef: '2026-441207',
+  etaMin: 12,
+  hospital: null,
+  stages: stages(1),
+  arrivalMin: null,
+  arrivalLate: true,
+  open: true,
+  checks: 1,
+  followUps: 1,
+  timeline: [
+    {
+      status: 'NOTIFIED',
+      at: ago(26),
+      actorKind: 'OPERATOR',
+      actorId: 'op-1',
+      source: 'EMS',
+      note: 'Kapı kilitli, anahtar 3 numarada',
+    },
+  ],
+  ...x,
+});
+const step = (name: string, attempted: number, rate: number, stalledHere: number) => ({
+  step: name,
+  attempted,
+  reached: Math.round(attempted * (1 - rate)),
+  unreached: Math.round(attempted * rate),
+  offlineSkipped: 0,
+  unreachableRate: rate,
+  stalledHere,
+});
+const call = (id: string, min: number, x: Record<string, unknown> = {}) => ({
+  id,
+  direction: 'OUT',
+  at: ago(min),
+  eventId: 'e1',
+  eventType: 'SOS',
+  person: 'Hatice Yılmaz',
+  operatorId: 'op-1',
+  operatorName: 'Zeynep Arslan',
+  isTest: false,
+  party: 'CALL_CONTACT:1',
+  stepN: 3,
+  status: 'completed',
+  answered: true,
+  durationSec: 74,
+  result: 'REACHED',
+  recording: true,
+  ...x,
+});
+const adminEvent = (id: string, min: number, x: Record<string, unknown> = {}) => ({
+  id,
+  type: 'FALL',
+  priority: 1,
+  state: 'CLOSED',
+  outcome: 'EMERGENCY',
+  isTest: false,
+  createdAt: ago(min),
+  closedAt: ago(min - 20),
+  operatorId: 'op-1',
+  person: 'Hatice Yılmaz',
+  dispatch: 'COMPLETED',
+  ...x,
+});
+const days = (n: number) =>
+  Array.from({ length: n }, (_, i) => {
+    const events = [22, 31, 18, 27, 35, 41, 29, 24, 33, 38, 26, 30, 44, 37][i % 14]!;
+    return {
+      day: ago((n - 1 - i) * 1440).slice(0, 10),
+      events,
+      emergencies: Math.round(events / 9),
+      calls: events * 3,
+    };
+  });
+
+export const SHIFT: Record<string, Handler> = {
+  'GET /v1/supervisor/dashboard': () => ({
+    body: dashboard({
+      queue: [
+        { priority: 1, waiting: 1, oldestWaitSec: 34 },
+        { priority: 2, waiting: 2, oldestWaitSec: 71 },
+        { priority: 3, waiting: 0, oldestWaitSec: null },
+      ],
+      inProgress: 2,
+      activeOperators: 1,
+      operators,
+      slaBreaches: [
+        {
+          eventId: 'e9',
+          type: 'FALL',
+          priority: 1,
+          kind: 'CLAIM',
+          live: true,
+          waitedSec: 34,
+          at: ago(0),
+          operatorId: null,
+        },
+        {
+          eventId: 'e8',
+          type: 'SOS',
+          priority: 1,
+          kind: 'FIRST_CALL',
+          live: false,
+          waitedSec: 58,
+          at: ago(95),
+          operatorId: 'op-2',
+        },
+        {
+          eventId: 'e7',
+          type: 'INACTIVITY',
+          priority: 2,
+          kind: 'CLAIM',
+          live: false,
+          waitedSec: 23,
+          at: ago(410),
+          operatorId: 'op-3',
+        },
+      ],
+      byType24h: { FALL: 9, SOS: 7, INACTIVITY: 14, COVERAGE_GAP: 5, WELFARE_CHECK: 3 },
+      queueDepth24h: hourly.map((depth, i) => ({ at: ago((23 - i) * 60), depth, entered: depth * 2 })),
+      last24h: {
+        closed: 38,
+        byOutcome: {},
+        falseAlarmRatio: 0.21,
+        claim: { count: 40, p50Sec: 7, p95Sec: 24, overSlaCount: 3 },
+        firstCall: { p50Sec: 16, p95Sec: 41 },
+      },
+      falseAlarms: {
+        windowDays: 7,
+        closedEvents: 212,
+        falseAlarms: 47,
+        ratio: 0.22,
+        byCause: { USER_CANCEL: 31, OPERATOR: 12, FAMILY_FEEDBACK: 4 },
+        repeatPersons: 2,
+      },
+      autoAssign: {
+        enabled: true,
+        changedAt: null,
+        changedBy: null,
+        last24h: { offered: 40, accepted: 36, missed: 4, acceptP50Sec: 6 },
+      },
+      oncall: { phones: 1 },
+      inbound: { queued: 1, ringing: 1, oldestQueuedSec: 19, calls: [] },
+    }),
+  }),
+  'GET /v1/supervisor/alerts': () => ({
+    body: [
+      alert('a1', 'O-ALARM-NO-EVENT', 1, { protectedPersonId: 'p7', personName: 'Mehmet Ali Çetinkaya' }),
+      alert('a2', 'O-P1-UNCLAIMED', 2, { eventId: 'e9', eventType: 'FALL' }),
+      alert('a3', 'O-CPAAS-DOWN', 6, { persistent: true }),
+      alert('a4', 'O-WELLNESS-MISSED', 40),
+    ],
+  }),
+  'GET /v1/supervisor/coverage': () => ({
+    body: {
+      counts: { FULL: 412, BASIC: 63, PHONE_ONLY: 21, NIGHT: 0, NONE: 9 },
+      plannedCharging: 34,
+      total: 505,
+      at: ago(0),
+    },
+  }),
+  'GET /v1/supervisor/coverage/board': () => ({
+    body: {
+      at: ago(0),
+      noneAwake: [
+        { protectedPersonId: 'p2', name: 'Fatma Şahin', since: ago(140), awakeMin: 140, reasons: [] },
+        { protectedPersonId: 'p3', name: 'İbrahim Koç', since: ago(47), awakeMin: 47, reasons: [] },
+      ],
+      chronic: [
+        { protectedPersonId: 'p4', name: 'Ayşe Güneş', protectedPct: 61, chronicSince: ago(9000), toleranceMin: 30 },
+        { protectedPersonId: 'p5', name: 'Hüseyin Kurt', protectedPct: 74, chronicSince: null, toleranceMin: 0 },
+      ],
+      offlineBridges: [{ protectedPersonId: 'p6', name: 'Emine Aydın', phoneSeenAt: ago(95), bridgedDevices: 2 }],
+      unreachable: {
+        days7: [step('CALL_WATCH', 88, 0.34, 0), step('CALL_PHONE', 61, 0.41, 2), step('CALL_CONTACT:1', 33, 0.27, 1)],
+        days30: [
+          step('CALL_WATCH', 361, 0.31, 1),
+          step('CALL_PHONE', 240, 0.38, 5),
+          step('CALL_CONTACT:1', 130, 0.22, 3),
+        ],
+      },
+      unclaimedP1: [{ eventId: 'e9', eventType: 'FALL', at: ago(2), acked: false }],
+      dispatch112: [
+        { eventId: 'e6', eventType: 'WELFARE_CHECK', notifiedAt: ago(2900), status: 'COMPLETED', name: 'Nuri Taş' },
+      ],
+    },
+  }),
+  'GET /v1/supervisor/partners': () => ({
+    body: [
+      { partner: 'BEKCI', samples: 42, p95Ms: 2100, p99Ms: 4800, degradedSince: null, checkedAt: ago(1) },
+      { partner: 'NIRENGI', samples: 17, p95Ms: 14_200, p99Ms: 31_000, degradedSince: ago(12), checkedAt: ago(1) },
+    ],
+  }),
+  'GET /v1/supervisor/work-orders': () => ({
+    body: [
+      {
+        id: 'w1',
+        kind: 'PENDANT_BATTERY',
+        status: 'OPEN',
+        reason: 'LOW_BATTERY',
+        deviceId: 'd1',
+        protectedPersonId: 'p1',
+        batteryPct: 17,
+        predictedEndAt: null,
+        dueAt: ago(-4000),
+        createdAt: ago(60),
+        closedAt: null,
+      },
+    ],
+  }),
+  'GET /v1/supervisor/vital-reviews': () => ({ body: [] }),
+  'GET /v1/events/dispatches': () => ({
+    body: [
+      dispatch('e2'),
+      dispatch('e5', {
+        status: 'COMPLETED',
+        open: false,
+        arrivalLate: false,
+        arrivalMin: 11,
+        hospital: 'Kadıköy Devlet Hastanesi',
+        stages: stages(4),
+      }),
+    ],
+  }),
+  'GET /v1/events/e2/dispatch': () => ({ body: dispatch('e2') }),
+  'GET /v1/events/e5/dispatch': () => ({
+    body: dispatch('e5', {
+      status: 'COMPLETED',
+      open: false,
+      arrivalLate: false,
+      arrivalMin: 11,
+      hospital: 'Kadıköy Devlet Hastanesi',
+      stages: stages(4),
+    }),
+  }),
+  'GET /v1/admin/analytics': () => ({
+    body: {
+      days: 7,
+      events: { total: 226, real: 212, byType: {}, byOutcome: { EMERGENCY: 24 } },
+      sla: { claimP50Sec: 7, claimP95Sec: 24, firstCallP50Sec: 16, firstCallP95Sec: 41 },
+      calls: { total: 641, answered: 430, answerRate: 0.67, avgTalkSec: 82, byParty: {} },
+      inbound: { total: 19, answered: 17, abandoned: 2, avgWaitSec: 9 },
+      dispatch: { total: 24, arrived: 22, arrivalP50Min: 11, arrivalP90Min: 19, late: 2, cancelled: 1 },
+      wellness: { planned: 140, done: 121, help: 2, notified: 9, missed: 8 },
+      falseAlarmRatio: 0.22,
+      operators: operators.map((o, i) => ({
+        operatorId: o.subject,
+        operatorName: o.name,
+        claims: 60 - i * 9,
+        closed: 58 - i * 9,
+        calls: 180 - i * 30,
+        answered: 122 - i * 20,
+        avgClaimSec: [8, 21, 9, null][i],
+        avgHandleMin: [11.4, 14.2, 9.8, null][i],
+      })),
+      daily: days(14),
+    },
+  }),
+  'GET /v1/admin/health': () => ({
+    body: {
+      at: ago(0),
+      outbox: { core: 0, coreOldestSec: null, side: 3, sideOldestSec: 2, dlq: 1, sideDead: 0 },
+      queue: { waiting: 3, oldestSec: 71 },
+      dispatch: { open: 1, late: 1 },
+      wellness: { missed24h: 2 },
+      staffOnline: 4,
+    },
+  }),
+  'GET /v1/admin/events': () => ({
+    body: [
+      adminEvent('e2', 18, { state: 'DISPATCH', outcome: null, closedAt: null, dispatch: 'NOTIFIED' }),
+      adminEvent('e3', 95, {
+        type: 'INACTIVITY',
+        priority: 2,
+        outcome: 'FALSE_ALARM',
+        dispatch: null,
+        person: 'Hüseyin Kurt',
+      }),
+      adminEvent('e4', 240, { type: 'SOS', isTest: true, outcome: 'TEST', dispatch: null, person: 'Fatma Şahin' }),
+      adminEvent('e5', 1500),
+    ],
+  }),
+  'GET /v1/admin/calls': () => ({
+    body: [
+      call('c1', 3),
+      call('c2', 5, { party: 'CALL_PHONE', answered: false, durationSec: null, result: 'NO_ANSWER', recording: false }),
+      call('c3', 6, { party: 'CALL_WATCH', answered: false, durationSec: null, result: 'BUSY', recording: false }),
+      call('c4', 180, {
+        direction: 'IN',
+        party: 'INBOUND',
+        eventId: null,
+        eventType: null,
+        result: null,
+        person: 'Emine Aydın',
+        operatorName: 'Elif Demir',
+      }),
+    ],
+  }),
+  'GET /v1/wellness/checks': () => ({
+    body: (
+      [
+        ['h1', 20, 'SCHEDULED', null],
+        ['h2', 130, 'DONE_OK', null],
+        ['h3', 200, 'MISSED', 'UNREACHABLE'],
+        ['h4', 260, 'SKIPPED', 'OPEN_EVENT'],
+      ] as const
+    ).map(([id, min, status, outcome]) => ({
+      id,
+      protectedPersonId: 'p1',
+      person: 'Ayşe Güneş',
+      dueAt: ago(min),
+      windowUntil: ago(min - 60),
+      channel: 'CALL',
+      status,
+      eventId: null,
+      operatorId: status === 'SCHEDULED' ? null : 'op-3',
+      completedAt: null,
+      outcome,
+    })),
+  }),
+  'GET /v1/admin/audit': () => ({
+    body: ['event.claimed', 'dispatch.updated', 'recording.played', 'supervisor.auto_assign'].map((action, i) => ({
+      id: `au${i}`,
+      at: ago(i * 31 + 2),
+      actorKind: 'OPERATOR',
+      actorId: `op-${(i % 3) + 1}`,
+      action,
+      entityType: 'event',
+      entityId: '01a2ad4c-7d5c-725e-8aa0-4058114672fa',
+    })),
+  }),
+  'GET /v1/admin/coverage-metrics': () => ({
+    body: {
+      days: 7,
+      from: ago(10_080),
+      to: ago(0),
+      coverage: {
+        personDays: 3535,
+        avgProtectedPct: 91,
+        medianProtectedPct: 96,
+        belowTargetShare: 0.08,
+        buckets: [
+          { label: '0–50', n: 96 },
+          { label: '50–80', n: 187 },
+          { label: '80–95', n: 902 },
+          { label: '95–100', n: 2350 },
+        ],
+      },
+      falseAlarms: [
+        { model: 'Galaxy Watch 7', appVersion: '1.0.3', events: 112, falseAlarms: 21, rate: 0.19 },
+        { model: 'Pixel Watch 3', appVersion: '1.0.2', events: 38, falseAlarms: 13, rate: 0.34 },
+      ],
+      latency: [
+        { tier: 'A', adapter: 'wear', signals: 1904, p50Sec: 0.8, p95Sec: 2.4 },
+        { tier: 'B', adapter: 'oem', signals: 311, p50Sec: 3.1, p95Sec: 14.2 },
+      ],
+      charging: { sessions: 3120, worn: 3020, medianToWearMin: 62, p90ToWearMin: 118, beforeReminderShare: 0.71 },
+      eventsPer100PersonDays: { FALL: 1.4, SOS: 0.9, INACTIVITY: 2.6 },
+      battery: [
+        { model: 'Galaxy Watch 7', devices: 340, deviceDays: 2300, medianDailyDrainPct: 62 },
+        { model: 'Pixel Watch 3', devices: 88, deviceDays: 600, medianDailyDrainPct: 74 },
+      ],
+    },
+  }),
+  'GET /v1/admin/events/e5/case': () => ({
+    body: {
+      event: {
+        id: 'e5',
+        type: 'FALL',
+        priority: 1,
+        state: 'CLOSED',
+        outcome: 'EMERGENCY',
+        isTest: false,
+        person: 'Hatice Yılmaz',
+        operatorId: 'op-1',
+        createdAt: ago(1500),
+        escalatedAt: ago(1499),
+        closedAt: ago(1470),
+        closeReason: null,
+        signals: 2,
+      },
+      transitions: [
+        { from: null, to: 'DEVICE_PROMPT', actorKind: 'SYSTEM', actorId: null, at: ago(1500), note: null },
+        { from: 'DEVICE_PROMPT', to: 'OPERATOR_QUEUE', actorKind: 'SYSTEM', actorId: null, at: ago(1499), note: null },
+        {
+          from: 'OPERATOR_QUEUE',
+          to: 'OPERATOR_ASSIGNED',
+          actorKind: 'OPERATOR',
+          actorId: 'op-1',
+          at: ago(1499),
+          note: null,
+        },
+        {
+          from: 'OPERATOR_ASSIGNED',
+          to: 'CLOSED',
+          actorKind: 'OPERATOR',
+          actorId: 'op-1',
+          at: ago(1470),
+          note: 'Ekip teslim aldı',
+        },
+      ],
+      steps: [
+        {
+          n: 1,
+          kind: 'CALL_WATCH',
+          contactIndex: null,
+          result: 'NO_ANSWER',
+          assessment: null,
+          reason: null,
+          note: null,
+          operatorId: 'op-1',
+          calledAt: ago(1498),
+          completedAt: ago(1498),
+        },
+        {
+          n: 2,
+          kind: 'CALL_CONTACT',
+          contactIndex: 1,
+          result: 'REACHED',
+          assessment: null,
+          reason: null,
+          note: null,
+          operatorId: 'op-1',
+          calledAt: ago(1497),
+          completedAt: ago(1496),
+        },
+      ],
+      calls: [call('c9', 1497)],
+      dispatch: {
+        status: 'COMPLETED',
+        caseRef: '2026-440881',
+        hospital: 'Kadıköy Devlet Hastanesi',
+        notifiedAt: ago(1495),
+        onSceneAt: ago(1484),
+        timeline: [
+          { status: 'NOTIFIED', at: ago(1495), actorKind: 'OPERATOR', actorId: 'op-1', source: 'OPERATOR', note: null },
+        ],
+      },
+      notifications: {
+        total: 2,
+        delivered: 1,
+        failed: 1,
+        items: [
+          {
+            code: 'F-EVENT-QUEUED',
+            audience: 'family',
+            recipientKind: 'family',
+            channel: 'push',
+            status: 'delivered',
+            attempts: 1,
+            fallback: false,
+            createdAt: ago(1499),
+            sentAt: ago(1499),
+            deliveredAt: ago(1499),
+          },
+          {
+            code: 'F-EVENT-QUEUED',
+            audience: 'family',
+            recipientKind: 'contact',
+            channel: 'sms',
+            status: 'failed',
+            attempts: 3,
+            fallback: true,
+            createdAt: ago(1499),
+            sentAt: null,
+            deliveredAt: null,
+          },
+        ],
+      },
+      wellness: null,
+      alerts: [{ code: 'O-FIRST-CALL-LATE', at: ago(1498), ackedAt: ago(1490), ackedBy: 'amir-1' }],
+      audit: [],
+    },
+  }),
+};

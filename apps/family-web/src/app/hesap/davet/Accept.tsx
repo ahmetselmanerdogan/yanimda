@@ -5,6 +5,7 @@ import { type FormEvent, useEffect, useState } from 'react';
 
 import { Check } from '@/components/Check';
 import { Field } from '@/components/Field';
+import { Notice } from '@/components/Notice';
 import { api, ApiError } from '@/lib/api';
 import { t } from '@/lib/i18n';
 import { memberErrorCode, normalizeMemberCode } from '@/lib/members';
@@ -60,16 +61,21 @@ export function Accept() {
     }
   }
 
-  if (!ready) return <h1>{t('F-WEB-MEMBERS-ACCEPT-TITLE')}</h1>;
+  if (!ready)
+    return (
+      <div className="card narrow center">
+        <h1>{t('F-WEB-MEMBERS-ACCEPT-TITLE')}</h1>
+      </div>
+    );
 
   if (!token)
     return (
-      <>
+      <div className="card narrow center">
         <h1>{t('F-WEB-MEMBERS-ACCEPT-TITLE')}</h1>
         {noAccount ? (
           <MemberSignupForm />
         ) : (
-          <div className="row">
+          <div className="actions stacked">
             <button type="button" onClick={() => void login('/hesap/davet')}>
               {t('F-WEB-LOGIN')}
             </button>
@@ -78,30 +84,31 @@ export function Accept() {
             </button>
           </div>
         )}
-      </>
+      </div>
     );
 
   if (done)
     return (
-      <>
+      <div className="card narrow center">
         <h1>{t('F-WEB-MEMBERS-ACCEPT-TITLE')}</h1>
-        <p className="alert ok" role="status">
+        <Notice tone="ok" role="status">
           {t('F-WEB-MEMBERS-ACCEPTED')}
-        </p>
-        <div className="row">
+        </Notice>
+        <div className="actions">
           <Link href="/hesap" className="button">
             {t('F-WEB-MEMBERS-TO-ACCOUNT')}
           </Link>
         </div>
-      </>
+      </div>
     );
 
   return (
-    <>
+    <div className="card narrow center">
       <h1>{t('F-WEB-MEMBERS-ACCEPT-TITLE')}</h1>
       <form onSubmit={(e) => void submit(e)} noValidate>
         <Field
           id="member-code"
+          className="code-input invite"
           label={t('F-WEB-MEMBERS-ACCEPT-CODE')}
           hint={t('F-WEB-MEMBERS-ACCEPT-HINT')}
           error={error ?? undefined}
@@ -131,7 +138,7 @@ export function Accept() {
           error={kvkkMissing && !kvkk ? 'F-WEB-REQUIRED' : undefined}
           onChange={setKvkk}
         />
-        <div className="row">
+        <div className="actions">
           <button type="submit" disabled={busy}>
             {t('F-WEB-MEMBERS-ACCEPT')}
           </button>
@@ -140,6 +147,6 @@ export function Accept() {
           </Link>
         </div>
       </form>
-    </>
+    </div>
   );
 }

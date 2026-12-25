@@ -16,7 +16,8 @@ export function t(code: string, vars: Record<string, string | number | null | un
   }
   return m.text.replace(/\{(\w+)\}/g, (_, k: string) => {
     const v = vars[k];
-    return v === undefined || v === null || v === '' ? (messages['O-UI-UNKNOWN']?.text ?? '?') : String(v);
+    if (v === undefined || v === null || v === '') return messages['O-UI-UNKNOWN']?.text ?? '?';
+    return typeof v === 'number' && !Number.isInteger(v) ? v.toLocaleString('tr-TR') : String(v); // 2,4 sn
   });
 }
 

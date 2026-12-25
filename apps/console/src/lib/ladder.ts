@@ -25,7 +25,8 @@ export function deadline112LeftSec(
 }
 
 /** Sonuç etiketi kodu: sistemin çevrimdışı atlaması katalogda O-RES-SKIPPED_OFFLINE. */
-export const resultCode = (r: StepResult) => (r === 'OFFLINE_SKIPPED' ? 'O-RES-SKIPPED_OFFLINE' : `O-RES-${r}`);
+export const resultCode = (r: StepResult) =>
+  r === 'OFFLINE_SKIPPED' ? 'O-RES-SKIPPED_OFFLINE' : r === 'SKIPPED' ? 'O-UI-STEP-SKIPPED' : `O-RES-${r}`;
 
 /** Sistem atlama gerekçesi katalog koduysa (O-SKIP-*, O-RES-*) kod; operatörün serbest metni gösterilmez. */
 export const systemReason = (reason: string | undefined) =>

@@ -4,11 +4,13 @@ import { type FormEvent, useState } from 'react';
 
 import { Check } from '@/components/Check';
 import { Field } from '@/components/Field';
+import { Notice } from '@/components/Notice';
 import { api, ApiError } from '@/lib/api';
 import { errorCode, type FieldErrors, normalizePhone, validateAccount } from '@/lib/flow';
 import { t } from '@/lib/i18n';
 import { memberErrorCode, normalizeMemberCode } from '@/lib/members';
 import { login } from '@/lib/oidc';
+import { firstInvalid } from '@/lib/present';
 
 const FIELDS = [
   ['firstName', 'F-WEB-FIRST-NAME', 'text', 'given-name'],
@@ -35,7 +37,11 @@ export function MemberSignupForm() {
     if (!kvkk) errs.kvkkRead = 'F-WEB-REQUIRED';
     setErrors(errs);
     setError(null);
-    if (!normalized || Object.keys(errs).length) return;
+    const first = firstInvalid(errs, ['code', 'firstName', 'lastName', 'email', 'phone', 'kvkkRead']);
+    if (!normalized || first) {
+      document.getElementById(`signup-${first === 'kvkkRead' ? 'kvkk' : first}`)?.focus();
+      return;
+    }
     setBusy(true);
     try {
       const { kvkkNoticeVersion } = await api.plans('TR');
@@ -66,10 +72,10 @@ export function MemberSignupForm() {
   if (done)
     return (
       <>
-        <p className="alert ok" role="status">
+        <Notice tone="ok" role="status">
           {t('F-WEB-MEMBERS-SIGNED-UP')}
-        </p>
-        <div className="row">
+        </Notice>
+        <div className="actions">
           <button type="button" onClick={() => void login('/hesap')}>
             {t('F-WEB-LOGIN')}
           </button>
@@ -80,12 +86,13 @@ export function MemberSignupForm() {
   return (
     <form onSubmit={(e) => void submit(e)} noValidate>
       {error && (
-        <p className="alert" role="alert">
+        <Notice tone="warn" role="alert">
           {t(error)}
-        </p>
+        </Notice>
       )}
       <Field
         id="signup-code"
+        className="code-input invite"
         label={t('F-WEB-MEMBERS-ACCEPT-CODE')}
         hint={t('F-WEB-MEMBERS-ACCEPT-HINT')}
         error={errors.code}
@@ -117,7 +124,7 @@ export function MemberSignupForm() {
         error={errors.kvkkRead}
         onChange={setKvkk}
       />
-      <div className="row">
+      <div className="actions">
         <button type="submit" disabled={busy}>
           {t('F-WEB-MEMBERS-SIGNUP')}
         </button>

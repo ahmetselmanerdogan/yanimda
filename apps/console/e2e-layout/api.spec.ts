@@ -113,7 +113,7 @@ test('yeni API: bantlar, kart, son müsait operatör molaya çıkamaz, devir, at
     'Bekleyen acil olay: 2',
   ])
     await expect(page.locator('.banners')).toContainText(text);
-  await expect(page.locator('.card')).toContainText('ADRES YOK');
+  await expect(page.getByTestId('missing')).toContainText('Adres yok.');
   await expect(page.getByTestId('location')).toContainText('Evden 1,2 km uzakta');
   expect(await page.content()).not.toContain('41.01234');
 
@@ -140,4 +140,32 @@ test('yeni API: bantlar, kart, son müsait operatör molaya çıkamaz, devir, at
   await alerts.getByRole('button', { name: 'Operatöre ata' }).click();
   await expect.poll(() => assigned).toEqual({ operatorId: 'op-2' });
   expect(errors).toEqual([]);
+});
+
+test("112'ye aktarma başarısız: hata pencerenin içinde görünür, gerekçe durur, yeniden denenir", async ({ page }) => {
+  let tries = 0;
+  await open(
+    page,
+    '/',
+    {
+      'GET /v1/operators/me': () => ({ body: { subject: 'op-1', status: 'AVAILABLE' } }),
+      'GET /v1/events/e1': () => ({ body: detail('e1') }),
+      'POST /v1/events/e1/escalate-112': () =>
+        ++tries === 1
+          ? { status: 500, body: { status: 500, code: 'A-ERR-INTERNAL', detail: 'Bir sorun oldu.' } }
+          : { body: detail('e1') },
+    },
+    [item('e1')],
+  );
+  await passSound(page);
+  await page.locator('.queue-row').click();
+  await page.getByRole('button', { name: /^112'ye aktar/ }).click();
+  const dlg = page.getByRole('dialog');
+  await page.keyboard.press('1');
+  await dlg.getByRole('button', { name: "112'ye aktar" }).click();
+  await expect(dlg.getByRole('alert')).toContainText('Bir sorun oldu.');
+  await expect(dlg.getByRole('radio').first()).toBeChecked();
+  await dlg.getByRole('button', { name: "112'ye aktar" }).click();
+  await expect(dlg).toHaveCount(0);
+  expect(tries).toBe(2);
 });

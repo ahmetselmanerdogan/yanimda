@@ -7,6 +7,9 @@ import { api } from '@/lib/api';
 import { CLOSE_REASONS, type CloseReason } from '@/lib/flow';
 import { t } from '@/lib/i18n';
 
+import { Icon } from './Icon';
+import { Notice } from './Notice';
+
 /** Hesabı kapat: neden seçilir (vefatta aileye hiçbir hatırlatma gitmez), onaydan sonra kapatılır. */
 export function CloseAccount({
   token,
@@ -41,12 +44,15 @@ export function CloseAccount({
 
   return (
     <details>
-      <summary>{t('F-WEB-CLOSE')}</summary>
+      <summary>
+        {t('F-WEB-CLOSE')}
+        <Icon name="chevron" />
+      </summary>
       <p>{t('F-WEB-CLOSE-HINT')}</p>
       {error && (
-        <p className="alert" role="alert">
+        <Notice tone="warn" role="alert">
           {t(error)}
-        </p>
+        </Notice>
       )}
       <fieldset>
         <legend>{t('F-WEB-CLOSE-REASON')}</legend>
@@ -57,7 +63,7 @@ export function CloseAccount({
           </label>
         ))}
       </fieldset>
-      <div className="row">
+      <div className="actions">
         <button type="button" className="danger" disabled={busy || !reason} onClick={() => void close()}>
           {t('F-WEB-CLOSE')}
         </button>

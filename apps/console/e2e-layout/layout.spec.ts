@@ -37,6 +37,14 @@ test('düzen ve üstlenme akışı', async ({ page }, info) => {
     await expect(page.locator('#person-panel')).not.toBeInViewport();
     await page.getByRole('button', { name: 'Kişi', exact: true }).click();
     await expect(page.locator('#person-panel')).toBeInViewport();
+    await page.keyboard.press('Escape'); // Esc çekmeceyi de kapatır
+    await expect(page.locator('#person-panel')).not.toBeInViewport();
+    await page.getByRole('button', { name: 'Kişi', exact: true }).click();
+    await expect(page.locator('#person-panel')).toBeInViewport();
+    await page.locator('.center').click({ position: { x: 20, y: 5 } }); // dışına dokunmak da
+    await expect(page.locator('#person-panel')).not.toBeInViewport();
+    await page.getByRole('button', { name: 'Kişi', exact: true }).click();
+    await expect(page.locator('#person-panel')).toBeInViewport();
   }
   if (v === 'telefon') {
     const tabs = page.getByRole('navigation', { name: 'Bölümler' });
@@ -52,6 +60,8 @@ test('düzen ve üstlenme akışı', async ({ page }, info) => {
   } else {
     await page.locator('.queue-row').first().click();
   }
+  // Olay seçilince çekmece kapanır: "Üstlen" örtülmez.
+  if (v === 'tablet') await expect(page.locator('#person-panel')).not.toBeInViewport();
 
   // Üstlen (her boyutta dokunarak / tıklayarak) → adım düğmeleri görünür ve yeterince büyük.
   const claim = page.getByRole('button', { name: /Üstlen/ });
@@ -64,7 +74,6 @@ test('düzen ve üstlenme akışı', async ({ page }, info) => {
     expect(box.height).toBeGreaterThanOrEqual(44);
   }
   // T-089 (S7.1): cihaz şeridi ve kapsama rozeti; olay bendeyken "Tümünü çaldır" ve cihaz başına komutlar.
-  if (v === 'tablet') await page.getByRole('button', { name: 'Kişi', exact: true }).click(); // çekmeceyi kapat
   const devices = page.getByTestId('devices');
   await expect(devices.getByTestId('coverage-level')).toHaveText('Kapsama: Tam');
   await expect(devices.getByTestId('device-WATCH')).toContainText('Takılı');

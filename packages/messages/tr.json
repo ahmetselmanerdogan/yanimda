@@ -63,6 +63,14 @@
     "channel": "watch",
     "text": "Yanımda arıyor. Telefonunuzu açın."
   },
+  "W-CALL-OTHER": {
+    "channel": "watch",
+    "text": "Biri sizi arıyor."
+  },
+  "W-CALL-ACTIVE": {
+    "channel": "watch",
+    "text": "Görüşüyorsunuz."
+  },
   "W-SOS-HOLD": {
     "channel": "watch",
     "text": "Yardım için 3 saniye basılı tutun.",
@@ -189,6 +197,10 @@
   "P-HOME-UNPROTECTED": {
     "channel": "phone",
     "text": "Bağlantı yok. Koruma şu an çalışmıyor. Acil durumda 112'yi arayın."
+  },
+  "P-HOME-NO-STATUS": {
+    "channel": "phone",
+    "text": "Koruma durumu şu an bilinmiyor. Acil durumda 112'yi arayın."
   },
   "P-PERM-NOTIF": {
     "channel": "phone",
@@ -344,6 +356,10 @@
     "channel": "phone",
     "text": "Merhaba. Yanımda, yardım gerektiğinde sizi operatörümüze bağlar. Birlikte kuralım.",
     "action": "Başla"
+  },
+  "P-SETUP-STEP": {
+    "channel": "phone",
+    "text": "Adım {n} / {total}"
   },
   "P-CONSENT-TITLE": {
     "channel": "phone",
@@ -1296,6 +1312,10 @@
     "channel": "console",
     "text": "Yanımda Operatör Konsolu"
   },
+  "O-UI-BRAND": {
+    "channel": "console",
+    "text": "Yanımda"
+  },
   "O-UI-RELOAD": {
     "channel": "console",
     "text": "Konsol yüklenemedi; yeni sürüm yayınlanmış olabilir. Sayfayı yenileyin.",
@@ -1314,6 +1334,19 @@
   "O-UI-LOGGING-IN": {
     "channel": "console",
     "text": "Giriş yapılıyor…"
+  },
+  "O-UI-LOADING": {
+    "channel": "console",
+    "text": "Yükleniyor…"
+  },
+  "O-UI-LOAD-FAILED": {
+    "channel": "console",
+    "text": "Veri alınamadı.",
+    "action": "Yeniden dene"
+  },
+  "O-UI-WINDOW-CLOSE": {
+    "channel": "console",
+    "text": "Kapat"
   },
   "O-UI-LOGIN-FAILED": {
     "channel": "console",
@@ -1340,6 +1373,10 @@
   "O-NOTE-FAMILY-UNREACHABLE": {
     "channel": "console",
     "text": "Aileye bildirim ulaşmadı. Yakınları telefonla arayın."
+  },
+  "O-NOTE-FAMILY-UNREACHABLE-ALONE": {
+    "channel": "console",
+    "text": "Aileye bildirim ulaşmadı."
   },
   "O-UI-QUEUE": {
     "channel": "console",
@@ -1442,6 +1479,11 @@
     "text": "Hoparlör testi yapılmadı. Test bitmeden Müsait olamazsınız.",
     "action": "Hoparlörü test et"
   },
+  "O-UI-SOUND-PENDING-AVAILABLE": {
+    "channel": "console",
+    "text": "Müsait görünüyorsunuz ama hoparlör testi yapılmadı. Alarmı duyabildiğinizi şimdi deneyin.",
+    "action": "Hoparlörü test et"
+  },
   "O-UI-SOUND-BREAK": {
     "channel": "console",
     "text": "Hoparlör testi yapılmadığı için molaya alındınız. Testi yapıp Müsait seçin."
@@ -1533,6 +1575,10 @@
     "channel": "console",
     "text": "Olay yaşı"
   },
+  "O-UI-ALARM-AT": {
+    "channel": "console",
+    "text": "Alarm saati {time}"
+  },
   "O-UI-CLAIM-SLA": {
     "channel": "console",
     "text": "Üstlenmeye kalan"
@@ -1549,6 +1595,22 @@
     "channel": "console",
     "text": "Arama adımları"
   },
+  "O-UI-NEXT-STEP": {
+    "channel": "console",
+    "text": "Sıradaki adım"
+  },
+  "O-UI-STEP-SKIPPED": {
+    "channel": "console",
+    "text": "Atlandı"
+  },
+  "O-UI-STEP-MISSING": {
+    "channel": "console",
+    "text": "Kayıtlı değil, atlayın"
+  },
+  "O-UI-STEP-MISSING-REASON": {
+    "channel": "console",
+    "text": "Kayıtlı kişi yok"
+  },
   "O-UI-CALL": {
     "channel": "console",
     "text": "Ara"
@@ -1556,6 +1618,10 @@
   "O-UI-CALLING": {
     "channel": "console",
     "text": "Aranıyor"
+  },
+  "O-UI-CALL-AGAIN": {
+    "channel": "console",
+    "text": "Bir daha ara"
   },
   "O-UI-NOTE": {
     "channel": "console",
@@ -1679,18 +1745,6 @@
     "channel": "console",
     "text": "Gizle"
   },
-  "O-UI-FLAG-NO-ADDRESS": {
-    "channel": "console",
-    "text": "ADRES YOK"
-  },
-  "O-UI-FLAG-NO-CONTACTS": {
-    "channel": "console",
-    "text": "YAKIN YOK"
-  },
-  "O-UI-FLAG-NEIGHBOR-ONLY": {
-    "channel": "console",
-    "text": "YAKIN YOK, KOMŞU VAR"
-  },
   "O-UI-FLAG-OUT-OF-PROVINCE": {
     "channel": "console",
     "text": "İL DIŞI: {city}"
@@ -1698,6 +1752,22 @@
   "O-UI-FLAG-DIRECT": {
     "channel": "console",
     "text": "O ilin 112 merkezi: {number}"
+  },
+  "O-UI-MISSING": {
+    "channel": "console",
+    "text": "Kayıtta eksik var"
+  },
+  "O-UI-MISSING-ADDRESS": {
+    "channel": "console",
+    "text": "Adres yok. Görüşmede sorun ve nota yazın."
+  },
+  "O-UI-MISSING-CONTACTS": {
+    "channel": "console",
+    "text": "Yakın yok. Yakın adımlarını atlayın."
+  },
+  "O-UI-MISSING-KIN": {
+    "channel": "console",
+    "text": "Yakın yok, komşu var. Yakın adımlarını atlayın."
   },
   "O-UI-HOLD-TRAVEL": {
     "channel": "console",
@@ -1758,6 +1828,10 @@
   "O-UI-SCRIPT": {
     "channel": "console",
     "text": "Konuşma metni"
+  },
+  "O-UI-SCRIPT-ON-ANSWER": {
+    "channel": "console",
+    "text": "Açılınca okuyun"
   },
   "O-UI-SCRIPT-READ": {
     "channel": "console",
@@ -2011,6 +2085,58 @@
     "channel": "console",
     "text": "Bildirimler (teslim / toplam)"
   },
+  "O-UI-ADM-NOTICE-QUEUED": {
+    "channel": "console",
+    "text": "Sırada"
+  },
+  "O-UI-ADM-NOTICE-SENDING": {
+    "channel": "console",
+    "text": "Gönderiliyor"
+  },
+  "O-UI-ADM-NOTICE-SENT": {
+    "channel": "console",
+    "text": "Gönderildi"
+  },
+  "O-UI-ADM-NOTICE-DELIVERED": {
+    "channel": "console",
+    "text": "Ulaştı"
+  },
+  "O-UI-ADM-NOTICE-FAILED": {
+    "channel": "console",
+    "text": "Ulaşmadı"
+  },
+  "O-UI-ADM-NOTICE-SKIPPED": {
+    "channel": "console",
+    "text": "Gönderilmedi"
+  },
+  "O-UI-ADM-NOTICE-VIA-PUSH": {
+    "channel": "console",
+    "text": "Bildirim"
+  },
+  "O-UI-ADM-NOTICE-VIA-SMS": {
+    "channel": "console",
+    "text": "SMS"
+  },
+  "O-UI-ADM-NOTICE-VIA-VOICE": {
+    "channel": "console",
+    "text": "Sesli arama"
+  },
+  "O-UI-ADM-NOTICE-VIA-DEVICE": {
+    "channel": "console",
+    "text": "Cihaz"
+  },
+  "O-UI-ADM-NOTICE-TO-PUSH_TARGET": {
+    "channel": "console",
+    "text": "Aile uygulaması"
+  },
+  "O-UI-ADM-NOTICE-TO-CONTACT": {
+    "channel": "console",
+    "text": "Aranacak kişi"
+  },
+  "O-UI-ADM-NOTICE-TO-DEVICE": {
+    "channel": "console",
+    "text": "Kişinin cihazı"
+  },
   "O-UI-ADM-FALLBACK": {
     "channel": "console",
     "text": "yedek SMS"
@@ -2041,11 +2167,15 @@
   },
   "O-UI-ADM-CLAIM-SLA": {
     "channel": "console",
-    "text": "Üstlenme p50 / p95"
+    "text": "Üstlenme süresi (ortanca)"
+  },
+  "O-UI-ADM-P95": {
+    "channel": "console",
+    "text": "Olayların %95'i {v} içinde"
   },
   "O-UI-ADM-FIRST-CALL": {
     "channel": "console",
-    "text": "İlk arama p50 / p95"
+    "text": "İlk arama süresi (ortanca)"
   },
   "O-UI-ADM-ANSWER-RATE": {
     "channel": "console",
@@ -2057,7 +2187,11 @@
   },
   "O-UI-ADM-112-ARRIVAL": {
     "channel": "console",
-    "text": "112 varış p50 / p90"
+    "text": "112 varış süresi (ortanca)"
+  },
+  "O-UI-ADM-P90": {
+    "channel": "console",
+    "text": "Süreçlerin %90'ı {v} içinde"
   },
   "O-UI-ADM-112-COUNT": {
     "channel": "console",
@@ -2089,7 +2223,11 @@
   },
   "O-UI-ADM-HEALTH-QUEUE": {
     "channel": "console",
-    "text": "Kuyruk · en eski"
+    "text": "Kuyrukta bekleyen"
+  },
+  "O-UI-ADM-HEALTH-QUEUE-VALUE": {
+    "channel": "console",
+    "text": "{n} (en eskisi {age})"
   },
   "O-UI-ADM-HEALTH-STAFF": {
     "channel": "console",
@@ -2097,11 +2235,15 @@
   },
   "O-UI-ADM-HEALTH-OUTBOX": {
     "channel": "console",
-    "text": "Outbox bekleyen (kritik / yan) · DLQ"
+    "text": "İşlenmeyi bekleyen kayıt (acil / diğer)"
+  },
+  "O-UI-ADM-HEALTH-STUCK": {
+    "channel": "console",
+    "text": "İşlenemeyen kayıt (acil / diğer)"
   },
   "O-UI-ADM-HEALTH-OUTBOX-VALUE": {
     "channel": "console",
-    "text": "{core} / {side} · DLQ {dlq} / {dead}"
+    "text": "{core} / {side}"
   },
   "O-UI-ADM-HEALTH-112": {
     "channel": "console",
@@ -2113,7 +2255,19 @@
   },
   "O-UI-ADM-DAILY": {
     "channel": "console",
-    "text": "Günlük olay · acil"
+    "text": "Günlük olaylar (en çok 14 gün)"
+  },
+  "O-UI-ADM-DAILY-POINT": {
+    "channel": "console",
+    "text": "{day}: {events} olay, {emergencies} acil"
+  },
+  "O-UI-ADM-DAILY-OTHER": {
+    "channel": "console",
+    "text": "Diğer olaylar"
+  },
+  "O-UI-ADM-DAILY-EMERGENCY": {
+    "channel": "console",
+    "text": "Acil durum"
   },
   "O-UI-ADM-OPERATORS": {
     "channel": "console",
@@ -2178,6 +2332,22 @@
   "O-UI-ADM-COL-ACTOR": {
     "channel": "console",
     "text": "Kim"
+  },
+  "O-UI-ADM-ACTOR-SYSTEM": {
+    "channel": "console",
+    "text": "Sistem"
+  },
+  "O-UI-ADM-ACTOR-OPERATOR": {
+    "channel": "console",
+    "text": "Operatör"
+  },
+  "O-UI-ADM-ACTOR-USER": {
+    "channel": "console",
+    "text": "Kişi"
+  },
+  "O-UI-ADM-ACTOR-FAMILY": {
+    "channel": "console",
+    "text": "Aile"
   },
   "O-UI-ADM-COL-ACTION": {
     "channel": "console",
@@ -2854,6 +3024,14 @@
     "channel": "console",
     "text": "112 son sınırı: {time}"
   },
+  "O-UI-112-LIMIT": {
+    "channel": "console",
+    "text": "112 son sınırı"
+  },
+  "O-UI-112-RAIL-END": {
+    "channel": "console",
+    "text": "112 aranır"
+  },
   "O-UI-112-DEADLINE-PASSED": {
     "channel": "console",
     "text": "112 son sınırı geçti. Kişiye ulaşılmadıysa 112'yi şimdi arayın."
@@ -2889,10 +3067,6 @@
   "O-UI-CONFLICT": {
     "channel": "console",
     "text": "Olay başka operatörde veya durumu değişti. Liste yenilendi."
-  },
-  "O-UI-SHORTCUTS": {
-    "channel": "console",
-    "text": "Enter üstlen · A ara · 1–5 sonuç · N not · C kapat · Ctrl+1 112"
   },
   "O-UI-TEST": {
     "channel": "console",
@@ -3046,6 +3220,10 @@
     "channel": "console",
     "text": "Tatbikat kişisi {n}"
   },
+  "O-UI-TRAINING-OPERATOR": {
+    "channel": "console",
+    "text": "Tatbikat Operatörü"
+  },
   "V-CALL-RECORDED": {
     "channel": "voice",
     "text": "Bu görüşme kaydedilmektedir."
@@ -3198,6 +3376,10 @@
     "channel": "console",
     "text": "Kuyrukta bekleyen"
   },
+  "O-UI-SUP-WAITING-NOTE": {
+    "channel": "console",
+    "text": "En uzun bekleyen {wait}"
+  },
   "O-UI-SUP-INBOUND": {
     "channel": "console",
     "text": "Kuyrukta gelen SOS araması"
@@ -3210,17 +3392,41 @@
     "channel": "console",
     "text": "İşlemde"
   },
-  "O-UI-SUP-ACTIVE-OPS": {
+  "O-UI-SUP-112": {
     "channel": "console",
-    "text": "Olay yürüten operatör"
+    "text": "Süren 112 süreci"
+  },
+  "O-UI-SUP-112-LATE": {
+    "channel": "console",
+    "text": "Varışı geciken: {n}"
+  },
+  "O-UI-SUP-FREE-OPS": {
+    "channel": "console",
+    "text": "Boştaki operatör"
+  },
+  "O-UI-SUP-BUSY-OPS": {
+    "channel": "console",
+    "text": "Olay yürüten: {n}"
+  },
+  "O-UI-SUP-DAY": {
+    "channel": "console",
+    "text": "Son 24 saat"
+  },
+  "O-UI-SUP-SHIFT": {
+    "channel": "console",
+    "text": "Vardiya ayarları"
   },
   "O-UI-SUP-CLOSED-24H": {
     "channel": "console",
-    "text": "Son 24 saatte kapanan"
+    "text": "Kapanan olay"
   },
   "O-UI-SUP-CLAIM": {
     "channel": "console",
-    "text": "Üstlenme süresi p50 / p95 (24 saat)"
+    "text": "Üstlenme süresi (ortanca)"
+  },
+  "O-UI-SUP-OVER-SLA": {
+    "channel": "console",
+    "text": "{sec} sn sınırını aşan: {n}"
   },
   "O-UI-SUP-SECONDS": {
     "channel": "console",
@@ -3248,7 +3454,7 @@
   },
   "O-UI-SUP-QUEUE-DEPTH": {
     "channel": "console",
-    "text": "Kuyruk derinliği (son 24 saat)"
+    "text": "Kuyrukta bekleyen, saat saat"
   },
   "O-UI-SUP-DEPTH-MAX": {
     "channel": "console",
@@ -3285,6 +3491,10 @@
   "O-UI-SUP-OPERATORS-NONE": {
     "channel": "console",
     "text": "Henüz bağlanan operatör yok"
+  },
+  "O-UI-SUP-OP-IDLE": {
+    "channel": "console",
+    "text": "Elinde olay yok"
   },
   "O-UI-SUP-STATUS": {
     "channel": "console",
@@ -3325,7 +3535,7 @@
   },
   "O-UI-SUP-BY-TYPE": {
     "channel": "console",
-    "text": "Olay dağılımı (son 24 saat)"
+    "text": "Olay türleri"
   },
   "O-UI-SUP-BY-TYPE-NONE": {
     "channel": "console",
@@ -4423,6 +4633,10 @@
     "channel": "family",
     "text": "Sonra eşleştiririm"
   },
+  "F-UI-SETUP-SKIP": {
+    "channel": "family",
+    "text": "Bu adımı atla"
+  },
   "F-UI-TEST-HINT": {
     "channel": "family",
     "text": "Test çağrısında operatörümüz yakınınızı arayıp kurulumu birlikte kontrol eder. 112 aranmaz.",
@@ -4665,23 +4879,23 @@
   },
   "F-UI-STEP-CALL_WATCH": {
     "channel": "family",
-    "text": "Saati aranıyor"
+    "text": "Saat"
   },
   "F-UI-STEP-CALL_PHONE": {
     "channel": "family",
-    "text": "Telefonu aranıyor"
+    "text": "Telefon"
   },
   "F-UI-STEP-CALL_CONTACT": {
     "channel": "family",
-    "text": "{n}. yakın aranıyor"
+    "text": "{n}. yakın"
   },
   "F-UI-STEP-CALL_NEIGHBOR": {
     "channel": "family",
-    "text": "Komşu aranıyor"
+    "text": "Komşu"
   },
   "F-UI-STEP-CALL_112": {
     "channel": "family",
-    "text": "112 aranıyor"
+    "text": "112"
   },
   "F-UI-STEP-PENDING": {
     "channel": "family",
@@ -4750,6 +4964,10 @@
   "F-UI-EVENT-STARTED": {
     "channel": "family",
     "text": "{time} saatinde başladı"
+  },
+  "F-UI-EVENT-ELAPSED": {
+    "channel": "family",
+    "text": "Geçen süre {time}"
   },
   "F-UI-EVENT-CLOSED-AT": {
     "channel": "family",
@@ -5890,6 +6108,10 @@
     "channel": "family",
     "text": "Henüz haftalık özet yok. Saat birkaç gün takılınca burada görünür."
   },
+  "F-UI-VITAL-TRENDS-OFF": {
+    "channel": "family",
+    "text": "Haftalık sağlık eğilimleri henüz kullanımda değil. Kullanıma açıldığında haftalık özetler burada görünür."
+  },
   "F-UI-VITAL-SETTINGS": {
     "channel": "family",
     "text": "Nabız ve oksijen ayarları"
@@ -6257,7 +6479,7 @@
   },
   "O-UI-LOC-UNSURE": {
     "channel": "console",
-    "text": "Yeri belirsiz"
+    "text": "Son bilinen konum"
   },
   "O-UI-LOC-ACCURACY": {
     "channel": "console",
@@ -6274,10 +6496,6 @@
   "O-UI-SAME-ADDRESS-EVENT": {
     "channel": "console",
     "text": "Açık olayını aç"
-  },
-  "O-UI-SUP-COVERAGE-BOARD": {
-    "channel": "console",
-    "text": "Kapsama panosu"
   },
   "O-UI-SUP-EMPTY": {
     "channel": "console",

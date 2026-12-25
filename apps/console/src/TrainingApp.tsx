@@ -9,7 +9,7 @@ export default function TrainingApp() {
   const [backend] = useState(trainingBackend);
   return (
     <Console
-      operator={{ sub: 'egitim', name: t('O-UI-TRAINING') }}
+      operator={{ sub: 'egitim', name: t('O-UI-TRAINING-OPERATOR') }}
       backend={backend}
       training
       onLogout={() => window.location.assign('/')}

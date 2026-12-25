@@ -5,7 +5,7 @@ import { Banners } from './components/Banners';
 import { DevicePanel } from './components/Devices';
 import { BreakDialog, EscalateDialog, HandoverDialog, SoundCheckDialog } from './components/Dialogs';
 import { DispatchPanel } from './components/Dispatch';
-import { EventCard, type OperatorResult } from './components/EventCard';
+import { EventActions, EventCard, NotePanel, type OperatorResult } from './components/EventCard';
 import { MissedCallsDialog, PersonSearchDialog } from './components/Inbound';
 import { useLogoutGuard } from './components/LogoutGuard';
 import { ClosePanel, PersonPanel, PhoneBar, TopBar } from './components/Panels';
@@ -42,7 +42,7 @@ import {
   useLiveCall,
   watchGone,
 } from './lib/calls';
-import { asks112For, assessBody, canSayOk, closeFacts, knowsWithPerson, NO_TRIAGE } from './lib/card';
+import { asks112For, assessBody, canSayOk, closeFacts, isMissingParty, knowsWithPerson, NO_TRIAGE } from './lib/card';
 import { promptPending, welfareReasonCode } from './lib/devices';
 import { type HandoverTarget, handoverTargets } from './lib/handover';
 import { action, t } from './lib/i18n';
@@ -127,7 +127,8 @@ export function Console({
   const [dialog, setDialog] = useState<'sound' | 'break' | 'search' | 'missed' | 'handover' | null>(() =>
     soundOk ? null : 'sound',
   );
-  const [note, setNote] = useState('');
+  // Not yazıldığı olayındır: operatör başka olaya geçince onunla karışmaz.
+  const [notes, setNotes] = useState<Record<string, string>>({});
   const [skipReason, setSkipReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -143,6 +144,8 @@ export function Console({
   const [pane, setPane] = useState<Pane>('queue');
   const [personOpen, setPersonOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const note = (selected && notes[selected]) || '';
+  const setNote = (v: string) => selected && setNotes((m) => ({ ...m, [selected]: v }));
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const skipRef = useRef<HTMLInputElement>(null);
   const prevItems = useRef(queue.items);
@@ -420,6 +423,7 @@ export function Console({
     setSelected(id);
     setWanted(null);
     clearEventParam();
+    setPersonOpen(false); // tablette çekmece, seçilen olayın "Üstlen" düğmesini örtmesin
   };
 
   // "Geri ara" kaydı: bağlanan görüşmeyle biter, bağlanmazsa süreyle düşer. Gelen aramanın kaydını telefon tutar.
@@ -528,6 +532,7 @@ export function Console({
     holding: !!heldKey,
     sound,
     soundPending: !soundOk && dialog !== 'sound',
+    available: myStatus === 'AVAILABLE',
     notResponding: silent && myStatus === 'AVAILABLE',
   });
   // Elinde olay varken bekleyen acil olay: kuyruk alarmı zaten çalıyorsa ikinci ses yok (112 sınırı sesi saymaz).
@@ -606,6 +611,9 @@ export function Console({
   };
   const skip = () => {
     if (!mine || !current) return;
+    // Aranacak kişi kayıtlı değil: gerekçe bellidir, sorulmaz.
+    if (isMissingParty(current, detail, mine))
+      return void send({ result: 'SKIPPED', reason: t('O-UI-STEP-MISSING-REASON') });
     setMode('skip');
     setTimeout(() => skipRef.current?.focus(), 0);
   };
@@ -721,6 +729,7 @@ export function Console({
         if (isEditing(document.activeElement)) (document.activeElement as HTMLElement).blur();
         setMode('normal');
         setDialog(null);
+        setPersonOpen(false);
         guard.close();
         return;
       case 'up':
@@ -781,6 +790,26 @@ export function Console({
     type: item ? t(`O-TYPE-${item.type}`) : undefined,
   };
 
+  const showTimeline = () => {
+    const title = document.getElementById('timeline-title');
+    title?.scrollIntoView({ block: 'start' });
+    title?.focus({ preventScroll: true });
+  };
+  // Masaüstünde kişi panelinde, dar ekranda olay kartının altında; her zaman tek panel.
+  const devices = ev && (
+    <DevicePanel
+      key={`devices-${ev.id}`}
+      api={api}
+      event={ev}
+      mine={mine}
+      now={now}
+      prompts={detail?.ladder?.prompts}
+      onSent={() => {
+        if (selected) void load(selected);
+      }}
+    />
+  );
+
   const layout = (
     <div
       className={`layout v-${viewport} pane-${pane}${personOpen ? ' person-open' : ''}${training ? ' training' : ''}`}
@@ -792,12 +821,12 @@ export function Console({
         training={training}
         operator={operatorName}
         online={online}
-        count={queue.items.length}
         flash={flash}
         inbound={inbound}
         onLogout={guard.logout}
         myStatus={myStatus}
         onMyStatus={changeMyStatus}
+        soundPending={!soundOk}
         {...(onSupervisor ? { onSupervisor } : {})}
         {...(onAdmin ? { onAdmin } : {})}
       />
@@ -811,18 +840,31 @@ export function Console({
               : setDialog('sound')
         }
       />
-      <QueueList
-        items={rows}
-        selected={selected}
-        me={me}
-        now={now}
-        lockNow={offlineAt ?? now}
-        onSelect={(id) => {
-          choose(id);
-          setPane('event');
-        }}
-      />
-      <main className="center">
+      <div className="side">
+        <QueueList
+          items={rows}
+          selected={selected}
+          me={me}
+          now={now}
+          lockNow={offlineAt ?? now}
+          onSelect={(id) => {
+            choose(id);
+            setPane('event');
+          }}
+        />
+        {viewport !== 'phone' && ev && (
+          <div className="dock">
+            {mine && <NotePanel value={note} noteRef={noteRef} onChange={setNote} />}
+            {!!detail?.timeline?.length && (
+              <button type="button" onClick={showTimeline}>
+                {t('O-UI-TIMELINE')}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      {/* Tablette kişi çekmecesi açıkken alttaki karta dokunmak çekmeceyi de kapatır: yanıt düğmeleri örtülü kalmaz. */}
+      <main className="center" onClickCapture={() => setPersonOpen(false)}>
         {error && (
           <p className="error" role="alert">
             {error}
@@ -830,6 +872,7 @@ export function Console({
         )}
         {item ? (
           <EventCard
+            layout={viewport}
             api={api}
             cpaasDown={ops?.cpaas === 'down'}
             item={item}
@@ -863,70 +906,49 @@ export function Console({
             onEscalate={() => setMode('escalate')}
             onReopen={(n, reason) => void run(() => api.reopenStep(selected!, n, reason))}
             onRetryBusy={retryBusy}
-          />
+            onBack={() => setMode('normal')}
+          >
+            {ev?.type === 'WELFARE_CHECK' && (
+              <section className="script welfare-script" aria-labelledby="welfare-script-title" data-testid="welfare">
+                <h2 id="welfare-script-title">{t('O-UI-SCRIPT-WELFARE')}</h2>
+                {welfareReasonCode(detail?.ladder?.welfareReason) && (
+                  <p className="gap-reason">
+                    {t('O-UI-WELFARE-REASON', { reason: t(welfareReasonCode(detail?.ladder?.welfareReason)!) })}
+                  </p>
+                )}
+                <p>{t('O-SCRIPT-WELFARE', scriptVars)}</p>
+                <p className="muted small">{t('O-UI-WELFARE-112')}</p>
+              </section>
+            )}
+            {ev?.type === 'COVERAGE_GAP' && (
+              <section className="script coverage-script" aria-labelledby="coverage-script-title">
+                <h2 id="coverage-script-title">{t('O-UI-SCRIPT-COVERAGE')}</h2>
+                <p>{t('O-SCRIPT-COVERAGE', scriptVars)}</p>
+              </section>
+            )}
+            {item && (ev?.state ?? item.state) === 'DISPATCH' && (
+              // Uçtan uca bulgu (2026-11-13): anahtar DevicePanel'inkiyle aynıydı (olay kimliği); DISPATCH'te iki kardeş
+              // aynı anahtarla çizilince React cihaz panelini her saniye çoğaltıyor, konsol kilitleniyordu.
+              <DispatchPanel
+                key={`dispatch-${item.eventId}`}
+                api={api}
+                eventId={item.eventId}
+                personName={item.person?.displayName}
+              />
+            )}
+            {ev?.type === 'CALLBACK' && ev.sourceSignalIds?.some((s) => s.startsWith('wellness:')) && (
+              <section className="script wellness-script" aria-labelledby="wellness-script-title">
+                <h2 id="wellness-script-title">{t('O-UI-SCRIPT-WELLNESS')}</h2>
+                <p>{t('O-SCRIPT-WELLNESS', scriptVars)}</p>
+              </section>
+            )}
+          </EventCard>
         ) : (
           <p className="muted pad">{t('O-UI-NO-SELECTION')}</p>
         )}
-        {ev && (
-          <DevicePanel
-            key={`devices-${ev.id}`}
-            api={api}
-            event={ev}
-            mine={mine}
-            now={now}
-            prompts={detail?.ladder?.prompts}
-            onSent={() => {
-              if (selected) void load(selected);
-            }}
-          />
-        )}
+        {viewport !== 'desktop' && devices}
         {ev && ev.state !== 'CLOSED' && <VitalsPanel key={`vitals-${ev.id}`} api={api} event={ev} />}
-        {ev?.type === 'WELFARE_CHECK' && (
-          <section className="script welfare-script" aria-labelledby="welfare-script-title" data-testid="welfare">
-            <h2 id="welfare-script-title">{t('O-UI-SCRIPT-WELFARE')}</h2>
-            {welfareReasonCode(detail?.ladder?.welfareReason) && (
-              <p className="gap-reason">
-                {t('O-UI-WELFARE-REASON', { reason: t(welfareReasonCode(detail?.ladder?.welfareReason)!) })}
-              </p>
-            )}
-            <p>{t('O-SCRIPT-WELFARE', scriptVars)}</p>
-            <p className="muted small">{t('O-UI-WELFARE-112')}</p>
-          </section>
-        )}
-        {ev?.type === 'COVERAGE_GAP' && (
-          <section className="script coverage-script" aria-labelledby="coverage-script-title">
-            <h2 id="coverage-script-title">{t('O-UI-SCRIPT-COVERAGE')}</h2>
-            <p>{t('O-SCRIPT-COVERAGE', scriptVars)}</p>
-          </section>
-        )}
-        {item && (ev?.state ?? item.state) === 'DISPATCH' && (
-          // Uçtan uca bulgu (2026-11-13): anahtar DevicePanel'inkiyle aynıydı (olay kimliği); DISPATCH'te iki kardeş
-          // aynı anahtarla çizilince React cihaz panelini her saniye çoğaltıyor, konsol kilitleniyordu.
-          <DispatchPanel
-            key={`dispatch-${item.eventId}`}
-            api={api}
-            eventId={item.eventId}
-            personName={item.person?.displayName}
-          />
-        )}
-        {ev?.type === 'CALLBACK' && ev.sourceSignalIds?.some((s) => s.startsWith('wellness:')) && (
-          <section className="script wellness-script" aria-labelledby="wellness-script-title">
-            <h2 id="wellness-script-title">{t('O-UI-SCRIPT-WELLNESS')}</h2>
-            <p>{t('O-SCRIPT-WELLNESS', scriptVars)}</p>
-          </section>
-        )}
       </main>
-      {viewport === 'tablet' && (
-        <button
-          type="button"
-          className="person-toggle"
-          aria-expanded={personOpen}
-          aria-controls="person-panel"
-          onClick={() => setPersonOpen((o) => !o)}
-        >
-          {t('O-UI-PERSON')}
-        </button>
-      )}
       <PersonPanel
         item={item}
         card={card && card.id === selected ? card.card : undefined}
@@ -934,7 +956,10 @@ export function Console({
         onRetryCard={() => setCardTry((n) => n + 1)}
         mine={mine}
         onOpenEvent={choose}
-      />
+        {...(viewport === 'desktop' && ev ? { location: detail?.location, flags: detail?.personFlags } : {})}
+      >
+        {viewport === 'desktop' && devices}
+      </PersonPanel>
       <PhoneBar
         phone={phoneState}
         call={live?.call ?? null}
@@ -954,7 +979,29 @@ export function Console({
         onAccept={() => phoneRef.current?.accept()}
         onReject={() => phoneRef.current?.reject()}
         onOpenEvent={choose}
-      />
+      >
+        {viewport === 'tablet' && (
+          <button
+            type="button"
+            className="person-toggle"
+            aria-expanded={personOpen}
+            aria-controls="person-panel"
+            onClick={() => setPersonOpen((o) => !o)}
+          >
+            {t('O-UI-PERSON')}
+          </button>
+        )}
+        {viewport !== 'phone' && mine && (
+          <EventActions
+            state={ev.state}
+            current={current}
+            busy={busy}
+            onEscalate={() => setMode('escalate')}
+            onHandover={openHandover}
+            onClose={openClose}
+          />
+        )}
+      </PhoneBar>
       {viewport === 'phone' && (
         <nav className="tabbar" aria-label={t('O-UI-NAV')}>
           {(['queue', 'event', 'person'] as const).map((p) => (
@@ -1044,7 +1091,12 @@ export function Console({
         />
       )}
       {mode === 'escalate' && mine && (
-        <EscalateDialog busy={busy} onSubmit={(r) => void escalate(r)} onCancel={() => setMode('normal')} />
+        <EscalateDialog
+          busy={busy}
+          error={error}
+          onSubmit={(r) => void escalate(r)}
+          onCancel={() => setMode('normal')}
+        />
       )}
     </div>
   );

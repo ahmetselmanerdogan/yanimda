@@ -2,6 +2,8 @@ import Link from 'next/link';
 
 import { t } from '@/lib/i18n';
 
+import { FieldError } from './Field';
+
 /** Onay kutusu: yasal metnin bağlantısı + beyan; hata Field ile aynı biçimde alana bağlı. */
 export function Check({
   id,
@@ -21,7 +23,7 @@ export function Check({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <>
+    <div className="check-row">
       <label className="check">
         <input
           id={id}
@@ -39,11 +41,7 @@ export function Check({
           {t(textCode)}
         </span>
       </label>
-      {error && (
-        <p id={`${id}-err`} className="error" role="alert">
-          {t(error)}
-        </p>
-      )}
-    </>
+      {error && <FieldError id={`${id}-err`} code={error} />}
+    </div>
   );
 }

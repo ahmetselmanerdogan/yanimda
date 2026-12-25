@@ -2,6 +2,7 @@ import type { AdminCoverageMetrics, LadderStepStat, SupervisorCoverageBoard } fr
 
 import { ageText } from '../lib/devices';
 import { has, t } from '../lib/i18n';
+import { Bars } from './Figures';
 
 /** Merdiven adımı anahtarı (CALL_CONTACT:1 …) → katalog adım adı (O-STEP-*); bilinmeyen adım "bilinmiyor". */
 const STEP_CODES: Record<string, string> = {
@@ -22,7 +23,7 @@ export function stepLabel(step: string): string {
 }
 const pct = (x: number | null) => (x === null ? '–' : `%${Math.round(x * 100)}`);
 const pct100 = (x: number | null) => (x === null ? '–' : `%${Math.round(x)}`);
-const n1 = (v: number | null) => (v === null ? '–' : String(v));
+const n1 = (v: number | null) => (v === null ? '–' : v.toLocaleString('tr-TR'));
 
 /**
  * T-089 (docs/07 S7.2) amir kapsama panosu listeleri (durumsuz; test edilir): uyanıkken 20 dk+ YOK, kronik boşluk,
@@ -82,11 +83,6 @@ export function CoverageBoardView({ board, now }: { board: SupervisorCoverageBoa
           </ul>
         )}
       </section>
-      <section aria-labelledby="cov-unreach-title">
-        <h3 id="cov-unreach-title">{t('O-UI-SUP-UNREACHABLE')}</h3>
-        <StepTable title={t('O-UI-SUP-DAYS', { n: 7 })} rows={board.unreachable.days7} testId="unreach-7" />
-        <StepTable title={t('O-UI-SUP-DAYS', { n: 30 })} rows={board.unreachable.days30} testId="unreach-30" />
-      </section>
       <section aria-labelledby="cov-p1-title">
         <h3 id="cov-p1-title">{t('O-UI-SUP-UNCLAIMED-P1')}</h3>
         {board.unclaimedP1.length === 0 ? (
@@ -116,6 +112,13 @@ export function CoverageBoardView({ board, now }: { board: SupervisorCoverageBoa
             ))}
           </ul>
         )}
+      </section>
+      <section className="full" aria-labelledby="cov-unreach-title">
+        <h3 id="cov-unreach-title">{t('O-UI-SUP-UNREACHABLE')}</h3>
+        <div className="side-by-side">
+          <StepTable title={t('O-UI-SUP-DAYS', { n: 7 })} rows={board.unreachable.days7} testId="unreach-7" />
+          <StepTable title={t('O-UI-SUP-DAYS', { n: 30 })} rows={board.unreachable.days30} testId="unreach-30" />
+        </div>
       </section>
     </div>
   );
@@ -174,16 +177,10 @@ export function CoverageMetricsView({ m }: { m: AdminCoverageMetrics }) {
             n: c.personDays,
           })}
         </p>
-        <table className="cov-table">
-          <tbody>
-            {c.buckets.map((b) => (
-              <tr key={b.label}>
-                <td>%{b.label}</td>
-                <td>{b.n}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Bars
+          empty={t('O-UI-SUP-EMPTY')}
+          rows={c.buckets.map((b) => ({ key: b.label, label: `%${b.label}`, n: b.n }))}
+        />
       </section>
       <section>
         <h3>{t('O-UI-ADM-COV-FALSE-ALARM')}</h3>
@@ -244,16 +241,16 @@ export function CoverageMetricsView({ m }: { m: AdminCoverageMetrics }) {
       </section>
       <section>
         <h3>{t('O-UI-ADM-COV-EVENTS')}</h3>
-        <table className="cov-table" data-testid="cov-events">
-          <tbody>
-            {Object.entries(m.eventsPer100PersonDays).map(([type, n]) => (
-              <tr key={type}>
-                <td>{t(`O-TYPE-${type}`)}</td>
-                <td>{n}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div data-testid="cov-events">
+          <Bars
+            empty={t('O-UI-SUP-EMPTY')}
+            rows={Object.entries(m.eventsPer100PersonDays).map(([type, n]) => ({
+              key: type,
+              label: t(`O-TYPE-${type}`),
+              n,
+            }))}
+          />
+        </div>
       </section>
       <section>
         <h3>{t('O-UI-ADM-COV-BATTERY')}</h3>

@@ -37,7 +37,7 @@ const order = (o: Partial<WorkOrder> = {}): WorkOrder => ({
 
 describe('Ortak gecikmesi ve kolye iş emirleri (amir)', () => {
   it('ortak satırı: p95 / p99 saniye, olay yoksa "olay yok"', () => {
-    expect(partnerLine(partner())).toBe('FAKE_PENDANT: p95 8.4 sn, p99 71.3 sn (42 olay)');
+    expect(partnerLine(partner())).toBe('FAKE_PENDANT: p95 8,4 sn, p99 71,3 sn (42 olay)');
     expect(partnerLine(partner({ samples: 0, p95Ms: null, p99Ms: null }))).toBe(
       t('O-UI-SUP-PARTNER-NODATA', { partner: 'FAKE_PENDANT' }),
     );

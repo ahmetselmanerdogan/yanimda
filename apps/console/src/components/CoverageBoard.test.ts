@@ -188,7 +188,7 @@ describe('S7.3 yönetim kapsama ölçüleri', () => {
     expect(s).toContain('WEAROS_WATCH 1.4.0 12 %25');
     expect(s).toContain(t('O-UI-SUP-SECONDS', { n: 4.8 }));
     expect(s).toContain(t('O-UI-ADM-COV-CHARGING-ROW', { n: 40, median: 9, p90: 31, early: '%70' }));
-    expect(s).toContain(`${t('O-TYPE-SOS')} 1.7`);
+    expect(s).toContain(`${t('O-TYPE-SOS')} 1,7`);
     expect(s).toContain('WEAROS_WATCH 4 %38');
   });
 });

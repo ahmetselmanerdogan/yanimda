@@ -5617,7 +5617,7 @@ components:
         noContacts: { type: boolean, description: Aranacak yakın da komşu da yok }
         neighborOnly:
           type: boolean
-          description: Komşu var, yakın yok. Komşuya aile bildirimi gitmez; konsol O-UI-FLAG-NEIGHBOR-ONLY gösterir
+          description: Komşu var, yakın yok. Komşuya aile bildirimi gitmez; konsol O-UI-MISSING-KIN gösterir
         outOfProvince: { type: boolean, description: Kişinin ili merkezin ilinden (kural paketi center.city) farklı }
         city: { type: [string, 'null'] }
         directNumber: { type: [string, 'null'], description: Kişinin ilindeki 112 merkezinin doğrudan numarası }

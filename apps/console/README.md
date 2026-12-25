@@ -1,7 +1,11 @@
 # Operatör konsolu (React + Vite)
 
-T-023. Düzen: üst bar, kuyruk (240 px), olay kartı, kişi paneli (260 px), telefon barı. Metinler
-`packages/messages` kataloğundan (O-*), renkler `packages/ui-tokens/tokens.json`'dan. Giriş Keycloak
+T-023. Düzen: üst bar, sol sütun (kuyruk + görüşme notu, 264 px), olay, kişi paneli (340 px), alt bar (telefon + olay
+düğmeleri); 1400 px altında 240 / 304 px. Çalışma alanında tek büyük düğme vardır: sıradaki iş ("Üstlen", "Ara",
+"Ulaşıldı", kayıtlı kişi yoksa "Atla"). Dolgu renginin anlamı tektir: buz mavisi sıradaki iş, yeşil iyi, kırmızı 112
+ve acil, kehribar uyarı. Metinler `packages/messages` kataloğundan (O-*), renkler ve yazı boyları
+`packages/ui-tokens/tokens.json`'dan (`color.console`, `typography.console`). Yazı tipi Atkinson Hyperlegible (OFL-1.1,
+`@fontsource-variable`), uygulamayla birlikte sunulur; dışarıdan yüklenmez. Giriş Keycloak
 `operations` realm'i (PKCE, OTP zorunlu); API ve canlı kuyruk (`/v1/ws/queue`) operatör token'ıyla.
 
 ```bash
@@ -10,7 +14,7 @@ pnpm --filter @yanimda/console dev                      # http://localhost:5173
 ```
 
 Klavye: ↑ ↓ seç · Enter üstlen · A ara · 1 ulaşıldı (sonra 1 iyi / 2 acil / 3 devam) · 2 cevap yok · 3 meşgul ·
-4 yanlış numara · 5 atla (gerekçe) · N not · C kapat · D devret · Ctrl+1 doğrudan 112 (1/2/3 gerekçe) · Esc vazgeç.
+4 yanlış numara · 5 atla (gerekçe; kayıtlı kişi yoksa sorulmaz) · 6 ses yok · N not · C kapat · D devret · Ctrl+1 doğrudan 112 (1/2/3 gerekçe) · Esc vazgeç.
 Yakın adımında "ulaşıldı"dan sonra E / H: kişinin yanında mı.
 
 ## Kesinti ve vardiya davranışı (T-108)

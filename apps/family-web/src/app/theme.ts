@@ -1,9 +1,28 @@
 import tokens from '@yanimda/ui-tokens/tokens.json';
 
-/** packages/ui-tokens → CSS değişkenleri (açık / koyu). */
+const vars = (theme: Record<string, string>) =>
+  Object.entries(theme)
+    .map(([k, v]) => `--${k.replace(/[A-Z]/g, (x) => `-${x.toLowerCase()}`)}:${v}`)
+    .join(';');
+
+/** packages/ui-tokens → CSS değişkenleri: açık / koyu tema (`color.app`), dolgu renkleri, yazı, köşe ve dokunma ölçüsü. */
 export function themeCss(): string {
-  const c = tokens.color;
-  const fam = tokens.typography.family;
-  return `:root{--brand:${c.brand};--safe:${c.safe};--help:${c.help};--attention:${c.attention};--bg:${c.neutral.bgLight};--text:${c.neutral.textLight};--body:${fam.body}px;--caption:${fam.caption}px;--touch:${tokens.touch.phoneMinDp}px}
-@media (prefers-color-scheme: dark){:root{--bg:${c.neutral.bgDark};--text:${c.neutral.textDark}}}`;
+  const { color: c, typography, shape, touch } = tokens;
+  const f = typography.family;
+  const fixed = {
+    brand: c.brand,
+    safe: c.safe,
+    help: c.help,
+    attention: c.attention,
+    'fs-title': `${f.title}px`,
+    'fs-heading': `${f.heading}px`,
+    'fs-body': `${f.body}px`,
+    'fs-caption': `${f.caption}px`,
+    'fs-button': `${f.button}px`,
+    'r-card': `${shape.card}px`,
+    'r-control': `${shape.control}px`,
+    touch: `${touch.phoneMinDp}px`,
+  };
+  return `:root{color-scheme:light dark;${vars(fixed)};${vars(c.app.light)}}
+@media (prefers-color-scheme: dark){:root{${vars(c.app.dark)}}}`;
 }

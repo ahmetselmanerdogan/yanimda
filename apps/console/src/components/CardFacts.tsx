@@ -9,7 +9,16 @@ import {
   REVEAL_REASONS,
   type RevealReason,
 } from '../lib/api';
-import { eventNotes, flagTexts, holdText, locationText, mapUrl, subscriptionBadge, timelineRows } from '../lib/card';
+import {
+  eventNotes,
+  flagTexts,
+  holdText,
+  locationText,
+  mapUrl,
+  missingTexts,
+  subscriptionBadge,
+  timelineRows,
+} from '../lib/card';
 import { action, t } from '../lib/i18n';
 import { emergencyWaits } from '../lib/queue';
 
@@ -45,6 +54,20 @@ export function PersonBands({ item, detail }: { item: QueueItem; detail: EventWi
         </strong>
       ))}
     </div>
+  );
+}
+
+/** Kayıttaki eksikler tek kartta: ne eksik, ne yapılacak (bantlar ve adımlar bununla çelişmez). */
+export function MissingCard({ flags }: { flags: EventWithChain['personFlags'] }) {
+  const items = missingTexts(flags);
+  if (!items.length) return null;
+  return (
+    <section className="missing" aria-label={t('O-UI-MISSING')} data-testid="missing">
+      <h3>{t('O-UI-MISSING')}</h3>
+      {items.map((x) => (
+        <p key={x}>{x}</p>
+      ))}
+    </section>
   );
 }
 
@@ -85,7 +108,9 @@ export function Timeline({ items, me }: { items: EventWithChain['timeline']; me:
   if (!rows.length) return null;
   return (
     <section className="timeline" aria-labelledby="timeline-title" data-testid="timeline">
-      <h2 id="timeline-title">{t('O-UI-TIMELINE')}</h2>
+      <h2 id="timeline-title" tabIndex={-1}>
+        {t('O-UI-TIMELINE')}
+      </h2>
       <ol className="small">
         {rows.map((r, i) => (
           <li key={i}>
