@@ -117,6 +117,8 @@ const WRONG_NUMBER_TEXT = {
   CONTACT: 'F-NUMBER-WRONG-CONTACT',
   NEIGHBOR: 'F-NUMBER-WRONG-NEIGHBOR',
 } as const;
+/** Geri araması açılamadan bu kadar gün geçen yanlış numara artık aranmaz (hesap sahibine haber zaten gitti). */
+const WRONG_NUMBER_DAYS = 7;
 const REASON_TEXT: Record<DispatchReason, string> = {
   UNREACHABLE: 'O-112-REASON-UNREACHABLE',
   EMERGENCY_CONFIRMED: 'O-112-REASON-EMERGENCY_CONFIRMED',
@@ -189,29 +191,25 @@ export class ChainService implements OnModuleInit, OnModuleDestroy {
   /** Kapanan olaylar (side şerit: hatası alarm akışını bekletmez, işçi yeniden dener). Testler için ayrı bus. */
   subscribe(bus: LocalBus = globalBus) {
     this.unsub?.();
-    this.unsub = bus.subscribe<Pick<EventRecord, 'id' | 'type' | 'isTest' | 'protectedPersonId'>>(
+    this.unsub = bus.subscribe<Pick<EventRecord, 'protectedPersonId'>>(
       TOPICS.eventClosed,
-      (e) => this.wrongNumberCallback(e.payload).then(() => undefined),
-      {
-        lane: 'side',
-        name: 'chain.wrong-number',
-        accepts: (e) => {
-          const ev = e.payload as Pick<EventRecord, 'type' | 'isTest'>;
-          // Geri aramanın kendisi yanlış numarayla biterse yenisi açılmaz (sonsuz döngü).
-          return !ev.isTest && ev.type !== 'CALLBACK';
-        },
-      },
+      (e) => this.wrongNumberCallback(e.payload.protectedPersonId),
+      { lane: 'side', name: 'chain.wrong-number' },
     );
   }
 
   /**
    * T-113 (S-B-042): gerçek olayda bir numara yanlış çıktıysa olay kapanınca P4 geri arama: operatör numarayı kişiyle
    * ya da hesap sahibiyle düzeltir. Kaynak kimliği olaydan: yeniden teslim ve ikinci API sunucusu ikinci iş açmaz.
+   * Kişinin başka olayı açıksa ona eklenmez (o olay kapanınca kaybolurdu): kaynak yazılmaz, o olayın kapanışı bu
+   * işlevi yeniden çağırır. Bu yüzden her türün ve test olayının kapanışı dinlenir; geri aramanın kendisi yanlış
+   * numarayla biterse yenisi açılmaz (sonsuz döngü).
    */
-  private async wrongNumberCallback(ev: Pick<EventRecord, 'id' | 'protectedPersonId'>): Promise<boolean> {
-    const run = await this.repo.run(ev.id);
-    if (!run?.steps.some((s) => s.result === 'WRONG_NUMBER' && s.kind !== CALL_112)) return false;
-    return this.events.raiseCallback(ev.protectedPersonId, `wrong-number:${ev.id}`, t('O-NOTE-WRONG-NUMBER'));
+  private async wrongNumberCallback(personId: string): Promise<void> {
+    const [first, ...rest] = await this.repo.pendingWrongNumbers(personId, WRONG_NUMBER_DAYS);
+    const note = t('O-NOTE-WRONG-NUMBER');
+    if (!first || !(await this.events.raiseCallback(personId, first, note, { exclusive: true }))) return;
+    for (const source of rest) await this.events.raiseCallback(personId, source, note); // aynı geri aramaya eklenir
   }
 
   /** `viewer`: isteyen operatör. Aranan kişinin adı ve dört soru yalnız olayı yürüten operatöre döner (T-105). */

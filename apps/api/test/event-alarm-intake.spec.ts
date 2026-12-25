@@ -226,7 +226,9 @@ describe('abonelik çizgisi (docs/decisions/2026-12-25-koruma-cizgisi.md)', () =
       await deliver(sig('INACTIVITY', { protectedPersonId: PERSON }));
       await deliver(sig('OFF_BODY', { protectedPersonId: PERSON, occurredAt: '2026-11-10T09:00:00.000Z' }));
       expect(await events.raiseWelfare(PERSON, 'ALL_SILENT', `w:${status}`, new Date(0))).toBe(false);
-      expect(await events.raiseCallback(PERSON, `wellness:${status}`, 'düzenli arama', true)).toBe(false);
+      expect(
+        await events.raiseCallback(PERSON, `wellness:${status}`, 'düzenli arama', { exclusive: true, passive: true }),
+      ).toBe(false);
       expect(
         await events.raiseVital('SPO2_LOW', { protectedPersonId: PERSON, sourceId: `v:${status}`, note: 'x' }),
       ).toBe(null);

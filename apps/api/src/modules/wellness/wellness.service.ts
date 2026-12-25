@@ -406,7 +406,10 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
     if (call && (await this.busy(c, now))) return false; // kapasite: sonraki taramada yeniden dene
     let eventId: string | null = null;
     if (call) {
-      await this.events.raiseCallback(c.protectedPersonId, source, 'düzenli arama (yanınızdayız)', true);
+      await this.events.raiseCallback(c.protectedPersonId, source, 'düzenli arama (yanınızdayız)', {
+        exclusive: true,
+        passive: true,
+      });
       const [ev] = await this.db
         .select({ id: event.id })
         .from(event)

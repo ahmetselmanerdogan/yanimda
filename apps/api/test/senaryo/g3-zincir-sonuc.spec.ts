@@ -278,6 +278,87 @@ describe('zincir sürer', () => {
       await k.chain.close(geri!.id, OP, { outcome: 'UNREACHABLE', note: 'x' });
       expect((await kapaninca(geri!.id)).map((e) => e.id)).toEqual([id]);
     });
+
+    describe('kişinin başka açık olayı varken geri arama kaybolmaz', () => {
+      /** Kapanışı, yeniden başlamış gibi yeni bir servis örneğine iki kez teslim eder. */
+      const teslim = async (id: string) => {
+        const yeni = new ChainService(h.db, k.events, loadProcedures('TR'), undefined, undefined, staticRules(PACK));
+        const bus = new LocalBus();
+        yeni.subscribe(bus);
+        const ev = (await yayin(h, 'event.closed')).find((e) => e.id === id);
+        expect(ev).toBeDefined();
+        for (let i = 0; i < 2; i++)
+          await bus.deliver('event.closed', { payload: ev } as unknown as KafkaEnvelope<unknown>);
+      };
+      const olaylar = async (type?: string) => (await k.events.all()).filter((e) => !type || e.type === type);
+      const yanlisNumarali = async () => {
+        const id = await adimda('SOS', 2);
+        await k.chain.stepResult(id, 2, OP, { result: 'WRONG_NUMBER' });
+        return id;
+      };
+      const kapat = async (id: string) => {
+        await k.events.claim(id, OP);
+        await k.chain.close(id, OP, { outcome: 'FALSE_ALARM', note: 'x' });
+        await teslim(id);
+      };
+
+      it('S-B-042: "iyi" teyitli olay yeni SOS ile kapandı → geri arama SOS kapanınca açılır', async () => {
+        const ilk = await yanlisNumarali();
+        await k.chain.stepResult(ilk, 3, OP, { result: 'REACHED', assessment: 'OK' });
+        const sos = await kuyrukta(k, 'SOS', 'pp-1');
+        expect((await k.events.get(ilk)).state).toBe('CLOSED');
+        await teslim(ilk);
+        expect(await olaylar('CALLBACK')).toEqual([]);
+        expect((await k.events.get(sos)).sourceSignalIds).toHaveLength(1);
+        await kapat(sos);
+        expect(await olaylar('CALLBACK')).toMatchObject([
+          { priority: 4, state: 'OPERATOR_QUEUE', sourceSignalIds: [`wrong-number:${ilk}`] },
+        ]);
+      });
+
+      it('S-B-042: açık olay geri arama isteğiyse de bekler, o kapanınca açılır', async () => {
+        const ilk = await yanlisNumarali();
+        await k.chain.close(ilk, OP, { outcome: 'FALSE_ALARM', note: 'x' });
+        const istek = await kuyrukta(k, 'CALLBACK_REQUEST', 'pp-1');
+        await teslim(ilk);
+        expect(await olaylar('CALLBACK')).toMatchObject([{ id: istek, sourceSignalIds: [expect.anything()] }]);
+        await kapat(istek);
+        expect(
+          (await olaylar('CALLBACK')).map((e) => [e.state, e.sourceSignalIds[0] === `wrong-number:${ilk}`]),
+        ).toEqual([
+          ['CLOSED', false],
+          ['OPERATOR_QUEUE', true],
+        ]);
+      });
+
+      it('S-B-042: kuyruktaki geri arama SOS’a dönüştüyse SOS kapanınca yeniden açılır (bir kez)', async () => {
+        const ilk = await yanlisNumarali();
+        await k.chain.close(ilk, OP, { outcome: 'FALSE_ALARM', note: 'x' });
+        await teslim(ilk);
+        const [geri] = await olaylar('CALLBACK');
+        await kuyrukta(k, 'SOS', 'pp-1');
+        expect((await k.events.get(geri!.id)).type).toBe('SOS');
+        await kapat(geri!.id);
+        const [yeni, ...fazla] = await olaylar('CALLBACK');
+        expect(fazla).toEqual([]);
+        expect(yeni).toMatchObject({ priority: 4, state: 'OPERATOR_QUEUE' });
+        await kapat(yeni!.id); // geri arama yapıldı: iş bitti
+        expect((await olaylar('CALLBACK')).filter((e) => e.state !== 'CLOSED')).toEqual([]);
+      });
+
+      it('S-B-042: bekleyen iki yanlış numara tek geri aramada birleşir', async () => {
+        const ilk = await yanlisNumarali();
+        await k.chain.stepResult(ilk, 3, OP, { result: 'REACHED', assessment: 'OK' });
+        const sos = await kuyrukta(k, 'SOS', 'pp-1');
+        await teslim(ilk);
+        await k.chain.claim(sos, OP);
+        await k.chain.stepResult(sos, 1, OP, { result: 'WRONG_NUMBER' });
+        await kapat(sos);
+        expect(await olaylar('CALLBACK')).toMatchObject([
+          { sourceSignalIds: [`wrong-number:${ilk}`, `wrong-number:${sos}`] },
+        ]);
+      });
+    });
   });
 });
 

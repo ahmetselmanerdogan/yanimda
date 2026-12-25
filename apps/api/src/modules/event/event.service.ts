@@ -796,11 +796,16 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
 
   /**
    * T-071: kişiye "eşik görüşmesi" CALLBACK olayı (P4) açar. Aynı kaynak için bir kez; kişinin açık olayı varsa ona
-   * eklenir. Yeni olay açıldıysa true.
+   * eklenir. Yeni olay açıldıysa true. `exclusive`: açık olaya eklenmez, kaynak da yazılmaz. `passive`: düzenli arama
+   * (pasif hizmet), koruma kapalıyken açılmaz.
    */
-  raiseCallback(protectedPersonId: string, sourceId: string, note: string, exclusive = false): Promise<boolean> {
-    // `exclusive` yalnız düzenli aramadır (pasif hizmet): koruma kapalıyken açılmaz.
-    return this.create('CALLBACK', { protectedPersonId, sourceId, note, exclusive, passive: exclusive });
+  raiseCallback(
+    protectedPersonId: string,
+    sourceId: string,
+    note: string,
+    opts: { exclusive?: boolean; passive?: boolean } = {},
+  ): Promise<boolean> {
+    return this.create('CALLBACK', { protectedPersonId, sourceId, note, ...opts });
   }
 
   /**

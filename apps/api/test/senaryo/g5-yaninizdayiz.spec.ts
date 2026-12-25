@@ -344,7 +344,10 @@ describe('S-B-119 arama hiç üstlenilmez', () => {
     const id = await person();
     await plan(id);
     const c = await pending(id);
-    await events.raiseCallback(id, `wellness:${c.id}:0`, 'düzenli arama (yanınızdayız)', true);
+    await events.raiseCallback(id, `wellness:${c.id}:0`, 'düzenli arama (yanınızdayız)', {
+      exclusive: true,
+      passive: true,
+    });
     await wellness.sweep(new Date(c.dueAt));
     const [ev] = await events.all();
     expect((await wellness.checks({ personId: id })).find((x) => x.id === c.id)).toMatchObject({
