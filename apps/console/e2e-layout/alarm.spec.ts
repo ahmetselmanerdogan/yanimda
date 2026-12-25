@@ -134,7 +134,7 @@ test('teyitli olay sahipsiz bırakılınca öteki konsolda çalar ve satır "Sah
   expect(errors).toEqual([]);
 });
 
-test('teyitli olay: devirde ve çıkışta sahipsiz kalacağı seçilmeden bırakılamaz', async ({ page }) => {
+test('112 süreci başlamış olay: devirde ve çıkışta sahipsiz kalacağı seçilmeden bırakılamaz', async ({ page }) => {
   const handed: unknown[] = [];
   const e1 = item('e1', { state: 'DISPATCH' });
   await open(
@@ -156,7 +156,7 @@ test('teyitli olay: devirde ve çıkışta sahipsiz kalacağı seçilmeden bıra
   const dlg = page.getByRole('dialog', { name: 'Olayı devret' });
   await dlg.getByRole('textbox').fill('ambulans yolda');
   await expect(dlg.getByRole('button', { name: 'Devret' })).toBeDisabled();
-  await expect(dlg).toContainText('Teyitli olay kuyruğa dönmez');
+  await expect(dlg).toContainText('Bu olay kuyruğa dönmez');
   await dlg.getByRole('combobox').selectOption({ label: 'Sahipsiz bırak' });
   await expect(dlg.getByRole('button', { name: 'Devret' })).toBeEnabled();
   await page.keyboard.press('Escape');
@@ -243,7 +243,10 @@ for (const last of [false, true])
       page,
       '/',
       {
-        ...AVAILABLE,
+        // Durum 30 sn'de bir yeniden okunur: sunucu gibi, molaya alınınca mola döner.
+        'GET /v1/operators/me': () => ({
+          body: { subject: 'op-1', status: asked.length && !last ? 'BREAK' : 'AVAILABLE' },
+        }),
         'PUT /v1/operators/me/status': (b) => {
           asked.push(b);
           return last

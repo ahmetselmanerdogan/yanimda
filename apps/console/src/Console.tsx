@@ -3,13 +3,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { alertText } from './components/Alerts';
 import { Banners } from './components/Banners';
 import { DevicePanel } from './components/Devices';
-import {
-  BreakDialog,
-  EscalateDialog,
-  HandoverDialog,
-  type HandoverTarget,
-  SoundCheckDialog,
-} from './components/Dialogs';
+import { BreakDialog, EscalateDialog, HandoverDialog, SoundCheckDialog } from './components/Dialogs';
 import { DispatchPanel } from './components/Dispatch';
 import { EventCard, type OperatorResult } from './components/EventCard';
 import { MissedCallsDialog, PersonSearchDialog } from './components/Inbound';
@@ -37,9 +31,12 @@ import type { Backend } from './lib/backend';
 import {
   type Callback,
   clearEventParam,
+  clearMissedParam,
   type DeskCall,
   deskTalking,
   eventParam,
+  isAmbiguous,
+  missedParam,
   nextCallback,
   nextDesk,
   useLiveCall,
@@ -47,6 +44,7 @@ import {
 } from './lib/calls';
 import { assessBody, canSayOk, closeFacts, knowsWithPerson, NO_TRIAGE } from './lib/card';
 import { promptPending, welfareReasonCode } from './lib/devices';
+import { type HandoverTarget, handoverTargets, useEmergencyRows } from './lib/handover';
 import { t } from './lib/i18n';
 import { commandFor, isEditing, type Mode } from './lib/keys';
 import { isDeviceStep } from './lib/ladder';
@@ -56,13 +54,13 @@ import {
   canTakeOver,
   HELD,
   heldBy,
-  isConfirmed,
   isOrphan,
   keepSelection,
   newOffer,
   offerFor,
   overdueMine,
   queueReducer,
+  releasesTo,
   waitingAlarms,
 } from './lib/queue';
 import { RingScheduler, TALKING_VOLUME } from './lib/ring';
@@ -82,6 +80,8 @@ import { type Pane, useViewport } from './lib/viewport';
 
 /** Kilit P1/P2'de 90 sn; arka plandaki sekme zamanlayıcıyı dakikada bire indirse de yetişir. */
 const HEARTBEAT_MS = 15_000;
+/** Canlı yayında olmayan ayrıntılar (aileye ulaşmayan bildirim) seçili açık olayda bu aralıkla yenilenir. */
+const DETAIL_MS = 15_000;
 
 /** T-023 operatör konsolu: düzen 04 "Operatör konsolu" (üst bar, kuyruk, olay kartı, kişi paneli, telefon barı). */
 export interface Operator {
@@ -145,6 +145,7 @@ export function Console({
 
   /** Ekrandaki sıra: 112 sınırı geçen olaylar en üstte (T-108). Ok tuşları da bu sırayı izler. */
   const rows = byUrgency(queue.items, now);
+  const emergency = useEmergencyRows(api, queue.items);
   const item = queue.items.find((i) => i.eventId === selected) ?? null;
   const ev = detail && detail.event.id === selected ? detail.event : null;
   const chain = detail && detail.event.id === selected ? detail.chain : null;
@@ -182,6 +183,10 @@ export function Console({
     const read = () => {
       const id = eventParam();
       if (id) setWanted({ id, link: true });
+      if (missedParam()) {
+        clearMissedParam();
+        setDialog('missed');
+      }
     };
     read();
     window.addEventListener('popstate', read);
@@ -218,11 +223,15 @@ export function Console({
     const type = (queue.alarm ?? queue.arrived.type) as typeof queue.arrived.type;
     alertSound(type, queue.arrived.priority);
     ringer.heard(queue.arrived.eventId, Date.now());
+    // Önceki liste henüz eski (aşağıdaki efekt yeniler): acil teyitliyken bırakılmışsa "yeni olay" denmez.
+    const before = prevItems.current.find((i) => i.eventId === queue.arrived!.eventId);
     const code = queue.alarm
       ? 'O-UI-NEW-ALARM'
-      : isOrphan(queue.arrived, me, Date.now())
-        ? 'O-UI-ORPHAN'
-        : 'O-UI-NEW-EVENT';
+      : before?.state === 'CONFIRMED_EMERGENCY' && queue.arrived.state === 'OPERATOR_QUEUE'
+        ? 'O-UI-EMERGENCY-BACK'
+        : isOrphan(queue.arrived, me, Date.now())
+          ? 'O-UI-ORPHAN'
+          : 'O-UI-NEW-EVENT';
     setFlash(t(code, { type: t(`O-TYPE-${type}`) }));
   }, [queue.arrived, queue.alarm, ringer, me]);
 
@@ -323,6 +332,21 @@ export function Console({
     return () => clearInterval(id);
   }, [callActive, selected, load]);
 
+  // T-106: aileye bildirimin ulaşmaması ve geç ulaşması canlı yayına düşmez.
+  const openId = ev && ev.state !== 'CLOSED' ? ev.id : null;
+  useEffect(() => {
+    if (!openId) return;
+    const id = setInterval(
+      () =>
+        void api.event(openId).then(
+          (d) => openId === selectedRef.current && setDetail(d),
+          () => undefined,
+        ),
+      DETAIL_MS,
+    );
+    return () => clearInterval(id);
+  }, [openId, api]);
+
   // T-089: operatörün sorusu cevap bekliyorken (cihaz cevabı / süre dolması) ayrıntıyı yenile.
   const awaitingAnswer = promptPending(detail?.ladder?.prompts, now);
   useEffect(() => {
@@ -385,12 +409,21 @@ export function Console({
   // "Geri ara" kaydı: bağlanan görüşmeyle biter, bağlanmazsa süreyle düşer. Gelen aramanın kaydını telefon tutar.
   const [callback, setCallback] = useState<Callback | null>(null);
   useEffect(() => setCallback((c) => nextCallback(c, phoneState, now)), [phoneState, now]);
-  const [searchFor, setSearchFor] = useState<string | null>(null);
+  const [searchFor, setSearchFor] = useState<{ inboundId: string; ambiguous: boolean } | null>(null);
   const openSearch = (inboundId: string) => {
-    setSearchFor(inboundId);
+    // Gelen aramada aday olup olmadığı bellidir; geri aramada bilinmez, sorulur.
+    const c = [phoneState.incoming, phoneState.caller].find((x) => x?.inboundId === inboundId);
+    setSearchFor({ inboundId, ambiguous: !c || isAmbiguous(c) });
     setDialog('search');
   };
   const missed = useMissedCalls(api);
+  // Kişinin kendi araması bu konsolda cevaplandı: olay görünümünde yok, sunucu görüşme sayar (kapanış gerekçesi).
+  const [calledIn, setCalledIn] = useState<string | null>(null);
+  const caller = phoneState.connected && phoneState.inbound ? phoneState.caller : null;
+  const elderEvent = caller?.callerRole === 'ELDER' ? caller.eventId : null;
+  useEffect(() => {
+    if (elderEvent) setCalledIn(elderEvent);
+  }, [elderEvent]);
 
   // ---- operatörün kendi durumu (gelen SOS yönlendirmesi) ve telefoni yapılandırması (T-052 masa hattı) ----
   const [myStatus, setMyStatus] = useState<OperatorStatus | null>(null);
@@ -575,6 +608,7 @@ export function Console({
       : ev?.state === 'CONFIRMED_OK'
         ? ['OK', 'FALSE_ALARM', ...testOutcome]
         : ['OK', 'FALSE_ALARM', 'UNREACHABLE', ...testOutcome, 'EMERGENCY'];
+  const [closeError, setCloseError] = useState<unknown>(null);
   const close = async (
     outcome: CloseOutcome,
     closeNote: string,
@@ -582,11 +616,23 @@ export function Console({
     notified112?: boolean,
     summary?: FamilySummary,
   ) => {
-    const ok = await run(() => api.close(selected!, outcome, closeNote || undefined, followUp, notified112, summary));
-    if (ok) {
+    if (!selected) return;
+    setBusy(true);
+    setCloseError(null);
+    try {
+      await api.close(selected, outcome, closeNote || undefined, followUp, notified112, summary);
       setMode('normal');
       setNote('');
+    } catch (e) {
+      setCloseError(e); // pencere açık kalır, hata içinde görünür
+      if (e instanceof ApiError && e.status === 409) void load(selected);
+    } finally {
+      setBusy(false);
     }
+  };
+  const openClose = () => {
+    setCloseError(null);
+    setMode('close');
   };
   const chain112 = detail?.chain?.steps.some((s) => s.kind === 'CALL_112' && s.result === 'REACHED');
   const phoneAction = (fn: (callId: string) => Promise<unknown>) => {
@@ -610,17 +656,7 @@ export function Console({
     setDialogError(null);
     setTargets([]);
     setDialog('handover');
-    // Operatör listesi amir panosundadır; operatör yalnız kuyruğa bırakır.
-    if (onSupervisor)
-      void api.dashboard().then(
-        (d) =>
-          setTargets(
-            d.operators
-              .filter((o) => o.subject !== me && o.online && o.status === 'AVAILABLE')
-              .map((o) => ({ id: o.subject, name: o.name ?? o.subject })),
-          ),
-        () => undefined,
-      );
+    void handoverTargets(api, me, !!onSupervisor).then(setTargets);
   };
   const handover = async (to: string | null, handoverNote: string) => {
     if (!selected) return;
@@ -693,7 +729,7 @@ export function Console({
         setTimeout(() => noteRef.current?.focus(), 0);
         break;
       case 'close':
-        if (mine) setMode('close');
+        if (mine) openClose();
         break;
       case 'escalate':
         if (mine) {
@@ -743,6 +779,7 @@ export function Console({
         me={me}
         now={now}
         lockNow={offlineAt ?? now}
+        emergency={emergency}
         onSelect={(id) => {
           choose(id);
           setPane('event');
@@ -785,7 +822,7 @@ export function Console({
             onSkip={skip}
             onSkipSubmit={skipSubmit}
             onScriptRead={(n) => void run(() => api.scriptRead(selected!, n))}
-            onClose={() => setMode('close')}
+            onClose={openClose}
             onEscalate={() => setMode('escalate')}
             onReopen={(n, reason) => void run(() => api.reopenStep(selected!, n, reason))}
           />
@@ -913,7 +950,8 @@ export function Console({
       {dialog === 'search' && searchFor && (
         <PersonSearchDialog
           api={api}
-          inboundId={searchFor}
+          inboundId={searchFor.inboundId}
+          ambiguous={searchFor.ambiguous}
           onOpened={(id) => {
             setDialog(null);
             setWanted({ id, link: false });
@@ -930,11 +968,11 @@ export function Console({
           onClose={() => setDialog(null)}
         />
       )}
-      {dialog === 'handover' && mine && (
+      {dialog === 'handover' && mine && ev && (
         <HandoverDialog
           busy={busy}
           targets={targets}
-          confirmed={!!ev && isConfirmed(ev.state)}
+          returns={releasesTo(ev.state)}
           error={dialogError}
           onSubmit={(to, n) => void handover(to, n)}
           onCancel={() => setDialog(null)}
@@ -957,10 +995,11 @@ export function Console({
           initialNote={note}
           busy={busy}
           ask112For={ev?.state === 'DISPATCH' ? [] : alarm ? ['EMERGENCY', 'UNREACHABLE'] : ['EMERGENCY']}
-          facts={closeFacts(detail)}
+          facts={closeFacts(detail, calledIn === selected)}
           called112={ev?.state === 'DISPATCH' || !!chain112}
           priority={ev?.priority ?? item?.priority ?? 1}
           isTest={isTest}
+          error={closeError}
           onSubmit={(o, n, f, x, s) => void close(o, n, f, x, s)}
           onCancel={() => setMode('normal')}
         />

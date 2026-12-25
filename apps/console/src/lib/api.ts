@@ -85,6 +85,8 @@ export interface EventRecord {
   signalAt?: string | null;
   /** T-108: sunucunun olaya düştüğü notlar (katalog kodu, ör. geç gelen "İyiyim"). */
   notes?: { code: string; at: string }[] | null;
+  /** T-106: aileye acil bildirim ulaşmadı; geç teslimde yeniden null. */
+  familyUnreachableAt?: string | null;
 }
 
 /** T-040 olay anında kişi kartı: yalnız olayı yürüten operatöre; tıbbi özet burada çözülür (sunucu audit'e yazar). */
@@ -242,6 +244,11 @@ export interface PersonHit {
   name: string;
   district: string | null;
   phoneMasked: string | null;
+}
+export interface AvailableOperator {
+  subject: string;
+  name: string | null;
+  openEvents: number;
 }
 export interface MissedCall {
   id: string;
@@ -489,6 +496,8 @@ export interface SupervisorAlertView {
   eventId: string | null;
   eventType: string;
   operatorId: string | null;
+  /** T-102: olayı açılamayan alarmda (O-ALARM-NO-EVENT) aranacak kişi. */
+  protectedPersonId?: string | null;
   at: string;
   ackedAt: string | null;
   ackedBy: string | null;
@@ -675,9 +684,18 @@ export function createApi(token: TokenSource, base: string = runtimeConfig().api
       }),
     reopenStep: (id: string, n: number, reason: string) =>
       req<EventWithChain>('POST', `${ev(id)}/chain/steps/${n}/reopen`, { reason }),
-    /** Kişi arama gövdeyle gider: ad ve numara adrese (günlüğe) düşmez. */
-    searchPersons: (q: string, inboundId: string) =>
-      req<{ items: PersonHit[] }>('POST', '/operator/persons/search', { q, inboundId }),
+    /**
+     * Kişi arama gövdeyle gider: ad ve numara adrese (günlüğe) düşmez. `q` null: süren aramadaki numaranın kayıtlı
+     * olduğu kişiler (aday yoksa 400).
+     */
+    searchPersons: (q: string | null, inboundId: string) =>
+      req<{ items: PersonHit[] }>('POST', '/operator/persons/search', { ...(q !== null ? { q } : {}), inboundId }),
+    /** Devredilebilecek müsait operatörler (operatör rolüne açık). */
+    availableOperators: () => req<{ items: AvailableOperator[] }>('GET', '/operators/available'),
+    /** Kişinin yalnız adı; uç yönetici rolü ister, yalnız amirde 403. */
+    personName: async (personId: string) =>
+      (await req<{ displayName?: string | null }>('GET', `/protected-persons/${encodeURIComponent(personId)}`))
+        .displayName ?? null,
     manualEvent: (personId: string, type: 'SOS' | 'FALL', reason: string) =>
       req<{ eventId: string }>('POST', '/events/manual', { personId, type, reason }),
     missedCalls: () => req<{ items: MissedCall[] }>('GET', '/telephony/inbound/missed'),

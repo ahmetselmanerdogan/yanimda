@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { type Api, errorText, type MissedCall, type PersonHit } from '../lib/api';
+import { candidatePersons } from '../lib/calls';
 import { t } from '../lib/i18n';
 import { clock } from '../lib/sla';
 import { Dialog } from './Dialogs';
@@ -11,21 +12,26 @@ const REASON_MIN = 5;
 
 /**
  * T-108 (operasyon-10) arayanı eşleşmeyen gelen arama: kişi aranır (ad ya da numaranın sonu, gövdede gider) ve olay
- * elle açılır. Sonuçlar yalnız pencere açıkken bellekte durur.
+ * elle açılır. Numara birden çok kişide kayıtlıysa (`ambiguous`) adaylar kendiliğinden listelenir; arayan listede yoksa
+ * yine aranır. Sonuçlar yalnız pencere açıkken bellekte durur.
  */
 export function PersonSearchDialog({
   api,
   inboundId,
+  ambiguous = false,
   onOpened,
   onCancel,
 }: {
   api: Pick<Api, 'searchPersons' | 'manualEvent'>;
   inboundId: string;
+  /** Numara birden çok kişide kayıtlı ya da bu bilinmiyor (geri arama). */
+  ambiguous?: boolean;
   onOpened(eventId: string): void;
   onCancel(): void;
 }) {
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<PersonHit[] | null>(null);
+  const [candidates, setCandidates] = useState<PersonHit[]>([]);
   const [person, setPerson] = useState<PersonHit | null>(null);
   const [type, setType] = useState<'SOS' | 'FALL'>('SOS');
   const [reason, setReason] = useState('');
@@ -48,11 +54,42 @@ export function PersonSearchDialog({
       setHits((await api.searchPersons(q.trim(), inboundId)).items);
     });
   const open = () => act(async () => onOpened((await api.manualEvent(person!.personId, type, reason.trim())).eventId));
+  useEffect(() => {
+    if (!ambiguous) return;
+    let live = true;
+    void candidatePersons(api, inboundId).then(
+      (xs) => live && setCandidates(xs),
+      (e: unknown) => live && setError(errorText(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, inboundId, ambiguous]);
   const label = (h: PersonHit) => [h.name, h.district, h.phoneMasked].filter(Boolean).join(' · ');
+  const list = (xs: PersonHit[], onPick: (h: PersonHit) => void) => (
+    <ul className="hits">
+      {xs.map((h) => (
+        <li key={h.personId}>
+          <button type="button" onClick={() => onPick(h)}>
+            {label(h)}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
   return (
     <Dialog title={t('O-UI-SEARCH')} onSubmit={() => void (person ? open() : q.trim() && search())}>
       {!person ? (
         <>
+          {candidates.length > 0 && (
+            <div role="group" aria-labelledby="candidates-title" data-testid="candidates">
+              <strong id="candidates-title">{t('O-UI-CANDIDATES')}</strong>
+              {list(candidates, (h) => {
+                setPerson(h);
+                setReason((r) => r || t('O-UI-CANDIDATES-REASON'));
+              })}
+            </div>
+          )}
           <label htmlFor="person-q">{t('O-UI-SEARCH-QUERY')}</label>
           <input id="person-q" value={q} maxLength={100} autoComplete="off" onChange={(e) => setQ(e.target.value)} />
           {hits?.length === 0 && (
@@ -60,17 +97,7 @@ export function PersonSearchDialog({
               {t('O-UI-SEARCH-NONE')}
             </p>
           )}
-          {!!hits?.length && (
-            <ul className="hits">
-              {hits.map((h) => (
-                <li key={h.personId}>
-                  <button type="button" onClick={() => setPerson(h)}>
-                    {label(h)}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          {!!hits?.length && list(hits, setPerson)}
         </>
       ) : (
         <>

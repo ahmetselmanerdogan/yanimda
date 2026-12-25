@@ -24,7 +24,7 @@ import { SupervisorBoard } from './Supervisor';
 const SUPERVISOR_PATH = '/supervisor';
 /** Yönetim ve çağrı merkezi paneli (amir, yönetici). */
 const ADMIN_PATH = '/yonetim';
-/** Konsol; `?event=<id>` olayı seçer (bildirim, amir panosu). */
+/** Konsol; `?event=<id>` olayı seçer (bildirim, amir panosu), `?missed=1` cevapsız aramaları açar. */
 const CONSOLE_PATH = '/konsol';
 /** Sayfayı yenilemeden adrese geç: süren görüşme kopmasın. Görünümü ve `?event=`i popstate dinleyicileri okur. */
 function openPath(path: string): void {
@@ -160,6 +160,7 @@ function LiveApp() {
         onAdmin={() => go('admin')}
         me={p.sub}
         onOpenEvent={(id) => openPath(`${CONSOLE_PATH}?event=${encodeURIComponent(id)}`)}
+        onMissed={() => openPath(`${CONSOLE_PATH}?missed=1`)}
       />
     );
   return (

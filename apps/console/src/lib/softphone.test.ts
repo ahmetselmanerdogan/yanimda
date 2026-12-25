@@ -176,6 +176,12 @@ describe('yazılım telefonu', () => {
     expect(state().incoming).toBeNull();
     expect(state().caller).toBeNull(); // cevaplanmayan arama iz bırakmaz
 
+    // Numara birden çok kişide kayıtlı: aday sayısı gelir; bozuk değer yok sayılır.
+    const many = ring({ inboundId: 'in-4', candidates: '2' });
+    expect(state().incoming).toEqual({ inboundId: 'in-4', eventId: null, callerRole: null, candidates: 2 });
+    many.handlers.get('cancel')!();
+    ring({ inboundId: 'in-5', candidates: 'x' }).handlers.get('cancel')!();
+
     // Arayan kapattı ya da süre doldu (sıradaki operatöre geçti): çalma susar.
     const c = ring({ inboundId: 'in-3', callerRole: 'BILINMEYEN' });
     expect(state().incoming?.callerRole).toBeNull();

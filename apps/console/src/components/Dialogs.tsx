@@ -1,7 +1,9 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
 import { BREAK_REASONS, type BreakReason, ESCALATE_REASONS, type EscalateReason } from '../lib/api';
+import type { HandoverTarget } from '../lib/handover';
 import { action, t } from '../lib/i18n';
+import type { ReleasesTo } from '../lib/queue';
 
 /** Konsolun küçük pencereleri (T-108): ortak kabuk; Esc konsolun genel klavye işleyicisinde. */
 export function Dialog(p: { title: string; danger?: boolean; onSubmit?(): void; children: ReactNode }) {
@@ -116,32 +118,28 @@ export function EscalateDialog(p: { busy: boolean; onSubmit(reason: EscalateReas
   );
 }
 
-export interface HandoverTarget {
-  id: string;
-  name: string;
-}
-
 const ORPHAN = '__orphan';
 /**
- * Olayı devret: kuyruğa (varsayılan) ya da seçilen operatöre; not zorunlu. Operatör listesi yalnız amirde vardır
- * (operatör rolüne açık liste ucu yok). Teyitli olay kuyruğa dönmez: müsait operatör varsa hedef zorunludur; yoksa
- * "sahipsiz bırak" açıkça seçilir ve ne olacağı yazılır.
+ * Olayı devret: kuyruğa (varsayılan) ya da seçilen operatöre; not zorunlu. Acil teyitli olay kuyruğun başına döner.
+ * Kuyruğa dönmeyen olayda (`ownerless`) müsait operatör varsa hedef zorunludur; yoksa "sahipsiz bırak" açıkça seçilir
+ * ve ne olacağı yazılır.
  */
 export function HandoverDialog(p: {
   busy: boolean;
   targets: HandoverTarget[];
-  /** Olay teyitli (CONFIRMED_*, DISPATCH): kuyruğa dönemez. */
-  confirmed?: boolean;
+  /** Bırakılırsa nereye gider (lib/queue releasesTo). */
+  returns?: ReleasesTo;
   error?: string | null;
   onSubmit(toOperatorId: string | null, note: string): void;
   onCancel(): void;
 }) {
   const [picked, setTo] = useState('');
   const [note, setNote] = useState('');
-  const canOrphan = !!p.confirmed && !p.targets.length;
+  const ownerless = p.returns === 'ownerless';
+  const canOrphan = ownerless && !p.targets.length;
   // Liste sonradan gelirse artık sunulmayan seçim geçersizdir.
   const to = p.targets.some((x) => x.id === picked) || (canOrphan && picked === ORPHAN) ? picked : '';
-  const ready = !!note.trim() && !p.busy && (!p.confirmed || !!to);
+  const ready = !!note.trim() && !p.busy && (!ownerless || !!to);
   return (
     <Dialog
       title={t('O-UI-HANDOVER')}
@@ -149,17 +147,17 @@ export function HandoverDialog(p: {
     >
       <label htmlFor="handover-to">{t('O-UI-HANDOVER-TO')}</label>
       <select id="handover-to" value={to} onChange={(e) => setTo(e.target.value)}>
-        <option value="">{t(p.confirmed ? 'O-UI-HANDOVER-PICK' : 'O-UI-HANDOVER-QUEUE')}</option>
+        <option value="">{t(ownerless ? 'O-UI-HANDOVER-PICK' : 'O-UI-HANDOVER-QUEUE')}</option>
         {canOrphan && <option value={ORPHAN}>{t('O-UI-HANDOVER-ORPHAN')}</option>}
         {p.targets.map((x) => (
           <option key={x.id} value={x.id}>
-            {x.name}
+            {x.openEvents === undefined ? x.name : t('O-UI-HANDOVER-TARGET', { name: x.name, n: x.openEvents })}
           </option>
         ))}
       </select>
-      {p.confirmed && (
+      {(ownerless || (p.returns === 'front' && !to)) && (
         <p className="warn" role="note">
-          {t('O-UI-HANDOVER-ORPHAN-WARN')}
+          {t(ownerless ? 'O-UI-HANDOVER-ORPHAN-WARN' : 'O-UI-HANDOVER-EMERGENCY')}
         </p>
       )}
       <HandoverNote value={note} onChange={setNote} />
@@ -190,19 +188,20 @@ function HandoverNote({ value, onChange }: { value: string; onChange(v: string):
 }
 
 /**
- * Çıkışta elde açık olay: önce devir. Tek notla hepsi kuyruğa bırakılır ya da vazgeçilip tek tek devredilir. Teyitli
- * olay kuyruğa dönmez: sahipsiz kalacağı ayrıca onaylanmadan çıkılamaz.
+ * Çıkışta elde açık olay: önce devir. Tek notla hepsi kuyruğa bırakılır ya da vazgeçilip tek tek devredilir. Acil
+ * teyitli olay kuyruğun başına döner; kuyruğa dönmeyen olayın sahipsiz kalacağı ayrıca onaylanmadan çıkılamaz.
  */
 export function LogoutDialog(p: {
   busy: boolean;
-  events: { id: string; label: string; confirmed?: boolean }[];
+  events: { id: string; label: string; returns?: ReleasesTo }[];
   error?: string | null;
   onRelease(note: string): void;
   onCancel(): void;
 }) {
   const [note, setNote] = useState('');
   const [accepted, setAccepted] = useState(false);
-  const orphans = p.events.some((e) => e.confirmed);
+  const orphans = p.events.some((e) => e.returns === 'ownerless');
+  const front = p.events.some((e) => e.returns === 'front');
   const ready = !!note.trim() && !p.busy && (!orphans || accepted);
   return (
     <Dialog title={t('O-UI-LOGOUT')} onSubmit={() => ready && p.onRelease(note.trim())}>
@@ -211,10 +210,20 @@ export function LogoutDialog(p: {
         {p.events.map((e) => (
           <li key={e.id}>
             {e.label}
-            {e.confirmed && <strong className="row-orphan"> · {t('O-UI-LOGOUT-ORPHAN')}</strong>}
+            {(e.returns === 'ownerless' || e.returns === 'front') && (
+              <strong className="row-orphan">
+                {' '}
+                · {t(e.returns === 'front' ? 'O-UI-LOGOUT-EMERGENCY' : 'O-UI-LOGOUT-ORPHAN')}
+              </strong>
+            )}
           </li>
         ))}
       </ul>
+      {front && (
+        <p className="warn" role="note">
+          {t('O-UI-HANDOVER-EMERGENCY')}
+        </p>
+      )}
       {orphans && (
         <>
           <p className="warn" role="note">

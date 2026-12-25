@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { QueueList } from '../components/Queue';
 import type { QueueItem } from './api';
 import { t } from './i18n';
-import { byUrgency, deadlineLeftSec, order, overdueMine, queueReducer, waitingAlarms } from './queue';
+import { byUrgency, deadlineLeftSec, order, overdueMine, queueReducer, releasesTo, waitingAlarms } from './queue';
 import { delayedMin } from './sla';
 
 /** T-108 (operasyon-1): kuyrukta 112 son sınırı, sınır geçince en üst + ses, geç gelen alarm etiketi. */
@@ -57,6 +57,14 @@ describe('112 son sınırı kuyrukta', () => {
     expect(byUrgency(calm, now)).toBe(calm);
   });
 
+  it('öne alınan P1 (acil teyitli, yardım isteyen) sınırı olmasa da en başta; sınırı geçen de önüne geçmez', () => {
+    const front = item('front', { headOfQueue: true, createdAt: '2026-12-01T10:04:50Z' });
+    const p2 = item('p2', { priority: 2, headOfQueue: true });
+    const sorted = [p2, soon, passed, front].sort(order);
+    expect(sorted.map((i) => i.eventId)).toEqual(['front', 'soon', 'p2', 'passed']);
+    expect(byUrgency(sorted, now).map((i) => i.eventId)).toEqual(['front', 'passed', 'soon', 'p2']);
+  });
+
   it('satır: geri sayım; sınır geçince kırmızı sınıf ve metin; eski API satırı değişmez', () => {
     const html = render([soon]);
     expect(html).toContain(t('O-UI-ROW-112', { time: '1:30' }));
@@ -80,7 +88,36 @@ describe('112 son sınırı kuyrukta', () => {
   });
 });
 
-describe('sahipsiz bırakılan teyitli olay (inceleme)', () => {
+describe('bırakılan olay nereye gider (sunucu kuralı)', () => {
+  it.each([
+    ['OPERATOR_ASSIGNED', 'queue'],
+    ['CONTACT_CHAIN', 'queue'],
+    ['CONFIRMED_EMERGENCY', 'front'],
+    ['CONFIRMED_OK', 'ownerless'],
+    ['DISPATCH', 'ownerless'],
+  ] as const)('%s → %s', (state, to) => expect(releasesTo(state)).toBe(to));
+
+  it('kuyruktaki acil teyitli olay satırda yazar, çalar; teyit bilinmiyorsa "acil teyitli" denmez', () => {
+    const back = item('back', { headOfQueue: true });
+    const row = (confirmed: string[]) =>
+      renderToStaticMarkup(
+        createElement(QueueList, {
+          items: [back],
+          selected: null,
+          me: 'me',
+          now,
+          onSelect: () => undefined,
+          emergency: new Set(confirmed),
+        }),
+      );
+    expect(row(['back'])).toContain(t('O-UI-ROW-EMERGENCY'));
+    // Öne alınmış olmak yetmez: otomatik aramada yardım isteyen kişi de öne alınır.
+    expect(row([])).not.toContain(t('O-UI-ROW-EMERGENCY'));
+    expect(waitingAlarms([back], 'me', now)).toHaveLength(1);
+  });
+});
+
+describe('sahipsiz bırakılan olay (inceleme)', () => {
   const held = (x: Partial<QueueItem> = {}) =>
     item('acil', {
       state: 'CONFIRMED_EMERGENCY',

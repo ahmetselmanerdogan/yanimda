@@ -46,6 +46,7 @@ export function SupervisorBoard({
   onLogout,
   onAdmin,
   onOpenEvent,
+  onMissed,
   me,
 }: {
   backend: Backend;
@@ -56,6 +57,8 @@ export function SupervisorBoard({
   onAdmin?(): void;
   /** Olayı operatör konsolunda aç (`/konsol?event=<id>`). */
   onOpenEvent(eventId: string): void;
+  /** Konsolda cevapsız aramalar listesi (`/konsol?missed=1`). */
+  onMissed(): void;
   me: string;
 }) {
   const api = backend.api;
@@ -204,6 +207,15 @@ export function SupervisorBoard({
                 loadAlerts();
               })
             }
+            personName={api.personName}
+            onManual={(a, personId, type) =>
+              void act(async () => {
+                const { eventId } = await api.manualEvent(personId, type, t('O-UI-ALERT-MANUAL-REASON'));
+                void api.ackAlert(a.id).catch(() => undefined); // kişiyle artık bu amir ilgileniyor
+                onOpenEvent(eventId);
+              })
+            }
+            onMissed={onMissed}
           />
           <section className="sup-tiles" aria-label={t('O-UI-SUP-TITLE')}>
             <Tile label={t('O-UI-SUP-WAITING')} value={waiting} testId="tile-waiting" />

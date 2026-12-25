@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 
 import {
+  ApiError,
   CALL_ACTIVE,
   type CallView,
   type CloseOutcome,
   type DispatchScript,
+  errorText,
   type FamilySummary,
   type OperatorStatus,
   type PersonCard,
@@ -14,11 +16,11 @@ import {
   type StepView,
   type SummaryCode,
 } from '../lib/api';
-import { callerText } from '../lib/calls';
-import { type CloseFacts, closeNeedsReason, summaryChoices } from '../lib/card';
+import { type Caller, callerText, isAmbiguous } from '../lib/calls';
+import { type CloseFacts, closeNeedsReason, suggestedSummary, summaryChoices } from '../lib/card';
 import { action, t } from '../lib/i18n';
 import { clock } from '../lib/sla';
-import type { DeviceState, IncomingSos, PhoneSnapshot } from '../lib/softphone';
+import type { DeviceState, PhoneSnapshot } from '../lib/softphone';
 
 /**
  * Üst bar: başlık, canlı bağlantı, kuyruk sayısı, yeni olayda yanıp sönme (E-08), operatörün kendi durumu
@@ -288,6 +290,8 @@ export function ClosePanel(p: {
   called112: boolean;
   priority: number;
   isTest: boolean;
+  /** Son denemede sunucunun verdiği hata; O-ERR-CLOSE-REASON not alanını işaretler. */
+  error?: unknown;
   onSubmit(
     outcome: CloseOutcome,
     note: string,
@@ -306,17 +310,25 @@ export function ClosePanel(p: {
   const forced = outcome === 'EMERGENCY';
   const plan = forced || followUp;
   const hoursOk = Number.isInteger(hours) && hours >= 1 && hours <= 168;
-  const needsReason = closeNeedsReason(outcome, { ...p, reached: p.facts.reached });
+  // Sunucu istediyse (konsolun bilmediği bir değişiklik) sonuç değişene dek alan zorunlu kalır.
+  const refused = p.error instanceof ApiError && p.error.code === 'O-ERR-CLOSE-REASON';
+  const needsReason =
+    closeNeedsReason(outcome, { ...p, reached: p.facts.reached }) ||
+    (refused && (outcome === 'OK' || outcome === 'FALSE_ALARM'));
   const asks112 = !!outcome && !!p.ask112For?.includes(outcome);
-  const summaries = p.isTest
-    ? []
-    : summaryChoices(outcome, { ...p.facts, notified112: p.called112 || (asks112 && notified112) });
+  const summaryFacts = { ...p.facts, notified112: p.called112 || (asks112 && notified112) };
+  const summaries = p.isTest ? [] : summaryChoices(outcome, summaryFacts);
   const [picked, setPicked] = useState<SummaryCode | '' | null>(null); // null: önerilen, '': gönderme
   const [familyNote, setFamilyNote] = useState('');
-  const summary = picked === '' ? '' : picked && summaries.includes(picked) ? picked : (summaries[0] ?? '');
+  const summary =
+    picked === '' ? '' : picked && summaries.includes(picked) ? picked : suggestedSummary(outcome, summaryFacts);
   const ready = !!outcome && (!plan || hoursOk) && (!needsReason || !!note.trim()) && !p.busy;
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
+  const noteRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (refused) noteRef.current?.focus();
+  }, [refused, p.error]);
   return (
     <div className="dialog-backdrop">
       <form
@@ -355,13 +367,26 @@ export function ClosePanel(p: {
         </fieldset>
         <label htmlFor="close-note">{t(needsReason ? 'O-UI-CLOSE-REASON' : 'O-UI-NOTE')}</label>
         <textarea
+          ref={noteRef}
           id="close-note"
+          aria-invalid={refused && needsReason ? true : undefined}
+          aria-describedby={needsReason ? 'close-note-why' : undefined}
           value={note}
           required={needsReason}
           maxLength={2000}
           rows={3}
           onChange={(e) => setNote(e.target.value)}
         />
+        {needsReason && (
+          <p id="close-note-why" className="muted small">
+            {t('O-UI-CLOSE-REASON-HINT')}
+          </p>
+        )}
+        {!!p.error && (
+          <p className="error" role="alert">
+            {errorText(p.error)}
+          </p>
+        )}
         <div className="row">
           <label className="radio">
             <input type="checkbox" checked={plan} disabled={forced} onChange={(e) => setFollowUp(e.target.checked)} />
@@ -480,12 +505,12 @@ export function PhoneBar(p: {
   // Sunucuda olaya bağlı kaydı olmayan görüşme (geri arama): yalnız yazılım telefonu bilir.
   const softOnly = p.phone.connected && !active && !inboundTalking;
   // Arayan yalnız kendi aramasında gösterilir: giden aramada bayat kayıt yanlış olayı açtırırdı.
-  const caller: IncomingSos | null =
+  const caller: Caller | null =
     ringing ??
     (inboundTalking
       ? (p.phone.caller ?? null)
       : softOnly && p.callbackId
-        ? { inboundId: p.callbackId, eventId: null, callerRole: null }
+        ? { inboundId: p.callbackId, eventId: null, callerRole: null, callback: true }
         : null);
   const inboundEvent = caller?.eventId ?? null;
   return (
@@ -510,9 +535,9 @@ export function PhoneBar(p: {
           {callerText(caller)}
         </span>
       )}
-      {caller && !caller.eventId && p.onSearch && (
+      {caller && (!caller.eventId || isAmbiguous(caller)) && p.onSearch && (
         <button type="button" onClick={() => p.onSearch!(caller.inboundId)}>
-          {t('O-UI-SEARCH')}
+          {t(isAmbiguous(caller) ? 'O-UI-CALLER-PICK' : 'O-UI-SEARCH')}
         </button>
       )}
       {inboundEvent && p.onOpenEvent && (

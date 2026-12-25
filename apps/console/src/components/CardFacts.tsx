@@ -8,19 +8,34 @@ import {
   REVEAL_REASONS,
   type RevealReason,
 } from '../lib/api';
-import { eventNotes, flagTexts, holdText, locationText, mapUrl, subscriptionBadge, timelineRows } from '../lib/card';
+import {
+  emergencyWaits,
+  eventNotes,
+  flagTexts,
+  holdText,
+  locationText,
+  mapUrl,
+  subscriptionBadge,
+  timelineRows,
+} from '../lib/card';
 import { action, t } from '../lib/i18n';
 
 /** T-108 olay kartının ek satırları: kişi bantları, konum, abonelik, zaman çizelgesi, numara gösterme. */
 
-/** Kırmızı kişi bantları, "seyahatte / hastanede" ve sunucu notları. */
+/** Kuyruğa dönmüş acil teyidi, kırmızı kişi bantları, "seyahatte / hastanede" ve sunucu notları. */
 export function PersonBands({ detail }: { detail: EventWithChain | null }) {
   const flags = flagTexts(detail?.personFlags);
   const hold = holdText(detail?.hold ?? null);
   const notes = eventNotes(detail);
-  if (!flags.length && !hold && !notes.length) return null;
+  const waits = emergencyWaits(detail?.event);
+  if (!waits && !flags.length && !hold && !notes.length) return null;
   return (
     <div className="person-bands" role="status">
+      {waits && (
+        <strong className="flag" data-testid="emergency-waits">
+          {t('O-UI-EMERGENCY-WAITS')}
+        </strong>
+      )}
       {flags.map((f) => (
         <strong key={f} className="flag" data-testid="person-flag">
           {f}

@@ -1,12 +1,14 @@
 import {
   type CloseOutcome,
   type EventLocation,
+  type EventRecord,
   type EventWithChain,
   type PersonFlags,
   type StepParty,
   type StepResultBody,
   type StepTriage,
   type StepView,
+  SUMMARY_CODES,
   type SummaryCode,
   type TimelineItem,
   TRIAGE_KEYS,
@@ -119,14 +121,37 @@ export const timelineRows = (items: TimelineItem[] | undefined, me: string): Tim
   }));
 
 /** Olayın sunucu notları (ör. kuyruğa düştükten sonra gelen "İyiyim"); katalogda olmayan kod atlanır. */
-export const eventNotes = (d: EventWithChain | null): string[] =>
-  (d?.event.notes ?? []).filter((n) => has(n.code)).map((n) => t(n.code));
+export function eventNotes(d: EventWithChain | null): string[] {
+  const codes = (d?.event.notes ?? []).map((n) => n.code).filter((c) => c !== FAMILY_UNREACHABLE && has(c));
+  return [...(familyUnreachable(d) ? [FAMILY_UNREACHABLE] : []), ...codes].map((c) => t(c));
+}
+const FAMILY_UNREACHABLE = 'O-NOTE-FAMILY-UNREACHABLE';
+/** Aileye acil bildirim ulaşmadı; geç de olsa ulaşınca sunucu alanı boşaltır ve not kalkar. */
+const familyUnreachable = (d: EventWithChain | null) => !!d?.event.familyUnreachableAt;
 
-/** Kişinin kendisiyle görüşüldü mü (sunucu kuralı: cihaz adımı ulaşıldı ya da cihaz sorusuna "İyiyim"). */
-export const personReached = (d: Pick<EventWithChain, 'chain' | 'ladder'> | null): boolean =>
-  !!d &&
-  (!!d.chain?.steps.some((s) => s.result === 'REACHED' && isDeviceStep(s)) ||
-    !!d.ladder?.prompts?.some((p) => p.answer === 'OK'));
+/** Yanında olduğu söylenen yakını "iyi" dedi (sunucuda `with_person`). */
+const kinSaysOk = (s: StepView) => s.assessment === 'OK' && s.withPerson === true;
+
+/**
+ * Kişiyle görüşüldü mü (sunucunun `reachedPerson` sorgusu): cihaz adımı ulaşıldı, yanındaki yakını "iyi" dedi, cihaz
+ * sorusuna "İyiyim" cevabı var ya da kişi kendisi aradı. Gelen arama olay görünümünde yoktur: `calledIn` bu konsolda
+ * cevaplanan aramadan gelir; başka konsolda cevaplandıysa gerekçe istenir, sunucu yine kabul eder.
+ */
+export const personReached = (d: CardFactsSource | null, calledIn = false): boolean =>
+  calledIn ||
+  !!d?.chain?.steps.some((s) => s.result === 'REACHED' && (isDeviceStep(s) || kinSaysOk(s))) ||
+  !!d?.ladder?.prompts?.some((p) => p.answer === 'OK');
+type CardFactsSource = Pick<EventWithChain, 'chain' | 'ladder'> & { event?: Pick<EventRecord, 'transitions'> };
+
+/**
+ * Acil teyidi verildi (sunucunun `emergencyConfirmed` kuralı). Teyitli olay kuyruğa dönse de teyidi sürer: üstlenen
+ * operatörde doğrudan CONFIRMED_EMERGENCY olur ve yalnız acil kapanır.
+ */
+export const emergencyConfirmed = (ev: Pick<EventRecord, 'transitions'> | null | undefined): boolean =>
+  !!ev?.transitions?.some((x) => x.to === 'CONFIRMED_EMERGENCY');
+/** Teyitli ama kimsenin yürütmediği (kuyrukta ya da teklifte) olay: 112 henüz aranmadı. */
+export const emergencyWaits = (ev: Pick<EventRecord, 'transitions' | 'state'> | null | undefined): boolean =>
+  !!ev && (ev.state === 'OPERATOR_QUEUE' || ev.state === 'OPERATOR_ASSIGNED') && emergencyConfirmed(ev);
 
 /** Saat dışı diye sistemin atladığı adım: operatör gerekçeyle geri açabilir. */
 export const isOutOfHours = (s: { result?: string; reason?: string }) =>
@@ -173,42 +198,54 @@ export const closeNeedsReason = (
   x: { reached: boolean; priority: number; isTest: boolean },
 ) => (outcome === 'OK' || outcome === 'FALSE_ALARM') && x.priority <= 2 && !x.isTest && !x.reached;
 
-/** Kapanış özetinin dayandığı gerçekler (zincir adımlarından). */
+/** Kapanış özetinin dayandığı gerçekler (zincir adımlarından ve geçişlerden). */
 export interface CloseFacts {
-  /** Kişinin kendisiyle görüşüldü. */
+  /** Kişiyle görüşüldü (`personReached`). */
   reached: boolean;
   /** Kişi kendisi "iyiyim" dedi ya da yakını yanındayken "iyi" dedi (sunucunun F-SUM-OK kuralı). */
   okConfirmed: boolean;
   /** En az bir yakın, komşu ya da anahtar sahibine ulaşıldı. */
   kinReached: boolean;
+  /** Olay DISPATCH'ten geçti (112 arandı). */
+  dispatched: boolean;
 }
-export const closeFacts = (d: Pick<EventWithChain, 'chain' | 'ladder'> | null): CloseFacts => {
+export const closeFacts = (d: CardFactsSource | null, calledIn = false): CloseFacts => {
   const done = d?.chain?.steps.filter((s) => s.result === 'REACHED' && s.kind !== 'CALL_112') ?? [];
   return {
-    reached: personReached(d),
-    okConfirmed: done.some((s) => s.assessment === 'OK' && (isDeviceStep(s) || s.withPerson === true)),
+    reached: personReached(d, calledIn),
+    okConfirmed: done.some((s) => s.assessment === 'OK' && (isDeviceStep(s) || kinSaysOk(s))),
     kinReached: done.some(asksWithPerson),
+    dispatched: !!d?.event?.transitions?.some((x) => x.to === 'DISPATCH'),
   };
 };
 
+type SummaryFacts = CloseFacts & { notified112: boolean };
+const SUMMARY_FITS: Record<SummaryCode, (o: CloseOutcome, x: SummaryFacts) => boolean> = {
+  'F-SUM-OK': (o, x) => o !== 'UNREACHABLE' && o !== 'EMERGENCY' && x.okConfirmed,
+  'F-SUM-112': (o, x) => x.dispatched || (x.notified112 && (o === 'EMERGENCY' || o === 'UNREACHABLE')),
+  'F-SUM-FALSE': (o) => o === 'FALSE_ALARM',
+  'F-SUM-UNREACHABLE': (o) => o === 'UNREACHABLE',
+};
+/** Seçilebilir özetler: sunucunun kabul ettikleri, bire bir (chain.service `summaryFits`; close-rules.test). */
+export const summaryChoices = (outcome: CloseOutcome | null, x: SummaryFacts): SummaryCode[] =>
+  outcome ? SUMMARY_CODES.filter((c) => SUMMARY_FITS[c](outcome, x)) : [];
+
 /**
- * Aileye bırakılabilecek özetler, ilki önerilen; olmamış bir şey söylenemesin: "görüştük, iyi" yalnız iyi olduğu
- * teyitliyse, "yanlış alarm olduğunu doğruladık" yalnız kişiyle ya da yanındaki yakınıyla görüşüldüyse, "yakınlarına
- * haber verdik" yalnız birine ulaşıldıysa, "112" yalnız arandıysa. Liste boşsa özet gönderilmez.
+ * Seçili gelen özet; olmamış bir şey kendiliğinden söylenmesin: "doğruladık" yalnız kişiyle ya da yanındaki yakınıyla
+ * görüşüldüyse, "yakınlarına haber verdik" yalnız birine ulaşıldıysa. Hiçbiri uymuyorsa '' (özet gönderme).
  */
-export function summaryChoices(outcome: CloseOutcome | null, x: CloseFacts & { notified112: boolean }): SummaryCode[] {
-  const on112: SummaryCode[] = x.notified112 ? ['F-SUM-112'] : [];
-  const ok: SummaryCode[] = x.okConfirmed ? ['F-SUM-OK'] : [];
+export function suggestedSummary(outcome: CloseOutcome | null, x: SummaryFacts): SummaryCode | '' {
+  const on112 = x.dispatched || x.notified112 ? 'F-SUM-112' : '';
   switch (outcome) {
     case 'OK':
-      return ok;
+      return x.okConfirmed ? 'F-SUM-OK' : '';
     case 'FALSE_ALARM':
-      return [...(x.reached || x.okConfirmed ? (['F-SUM-FALSE'] as const) : []), ...ok];
+      return x.reached || x.okConfirmed ? 'F-SUM-FALSE' : '';
     case 'UNREACHABLE':
-      return [...on112, ...(x.kinReached ? (['F-SUM-UNREACHABLE'] as const) : [])];
+      return on112 || (x.kinReached ? 'F-SUM-UNREACHABLE' : '');
     case 'EMERGENCY':
       return on112;
     default:
-      return [];
+      return '';
   }
 }

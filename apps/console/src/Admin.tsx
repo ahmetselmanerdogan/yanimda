@@ -1,6 +1,7 @@
 import type { AdminCoverageMetrics, StepResult } from '@yanimda/contracts';
 import { useCallback, useEffect, useState } from 'react';
 
+import { alertText } from './components/Alerts';
 import { CoverageMetricsView } from './components/CoverageBoard';
 import { DispatchPanel } from './components/Dispatch';
 import { useLogoutGuard } from './components/LogoutGuard';
@@ -627,7 +628,7 @@ function CaseFile({
           <ol className="case-list">
             {c.alerts.map((a, i) => (
               <li key={i}>
-                <time>{dt(a.at)}</time> {a.code}
+                <time>{dt(a.at)}</time> {alertText({ code: a.code, eventType: ev.type })}
                 {a.ackedBy ? ` · ${t('O-UI-ALERTS-ACKED', { by: a.ackedBy, time: dt(a.ackedAt) })}` : ''}
               </li>
             ))}

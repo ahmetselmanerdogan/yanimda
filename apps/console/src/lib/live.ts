@@ -12,6 +12,7 @@ export type ServerMessage =
         eventId: string | null;
         eventType: string;
         operatorId?: string;
+        protectedPersonId?: string;
         at: string;
         persistent?: boolean;
       };

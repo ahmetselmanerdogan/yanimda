@@ -27,13 +27,13 @@ const byDeadline = (a: QueueItem, b: QueueItem) => {
 };
 
 /**
- * Öncelik → P1'de 112 son sınırı (T-108) → kuyruğun başı (T-092 P2 değer kombinasyonu) → yaş → kimlik (sunucuyla aynı
- * sıra).
+ * Öncelik → kuyruğun başı (acil teyidi verilip bırakılan, yardım isteyen, P2 değer kombinasyonu) → P1'de 112 son
+ * sınırı (T-108) → yaş → kimlik (sunucuyla aynı sıra).
  */
 export const order = (a: QueueItem, b: QueueItem) =>
   a.priority - b.priority ||
-  (a.priority === 1 ? byDeadline(a, b) : 0) ||
   Number(!!b.headOfQueue) - Number(!!a.headOfQueue) ||
+  (a.priority === 1 ? byDeadline(a, b) : 0) ||
   a.createdAt.localeCompare(b.createdAt) ||
   a.eventId.localeCompare(b.eventId);
 
@@ -46,11 +46,20 @@ export function deadlineLeftSec(i: QueueItem, now: number): number | undefined {
 }
 export const deadlinePassed = (i: QueueItem, now: number) => (deadlineLeftSec(i, now) ?? 0) < 0;
 
-/** Ekran sırası: 112 sınırı geçen olaylar (en eski sınır önce) önceliğe bakılmadan en üstte; ötekiler yerinde. */
+/** Kuyruğun başına alınmış, bekleyen P1: hiçbir olay önüne geçmez. */
+const atFront = (i: QueueItem) => i.priority === 1 && !!i.headOfQueue && isWaiting(i);
+/**
+ * Ekran sırası: öne alınan bekleyen P1'ler, sonra 112 sınırı geçen olaylar (en eski sınır önce) önceliğe bakılmadan;
+ * ötekiler yerinde.
+ */
 export function byUrgency(items: QueueItem[], now: number): QueueItem[] {
-  const passed = items.filter((i) => deadlinePassed(i, now));
+  const passed = items.filter((i) => deadlinePassed(i, now) && !atFront(i));
   if (!passed.length) return items;
-  return [...passed.sort(byDeadline), ...items.filter((i) => !deadlinePassed(i, now))];
+  return [
+    ...items.filter(atFront),
+    ...passed.sort(byDeadline),
+    ...items.filter((i) => !atFront(i) && !deadlinePassed(i, now)),
+  ];
 }
 
 /** Operatörün yürüttüğü (teyitli dahil) olay durumları. */
@@ -61,8 +70,13 @@ export const HELD: readonly string[] = [
   'CONFIRMED_EMERGENCY',
   'DISPATCH',
 ];
-/** Teyitli olay kuyruğa dönmez (sunucu kuralı): bırakılırsa biri devralana kadar sahipsiz kalır. */
-export const isConfirmed = (state: string) => ['CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH'].includes(state);
+/**
+ * Bırakılan olay nereye gider (sunucu kuralı): acil teyitli olay P1 olarak kuyruğun başına; "iyi" teyitli ve 112 süreci
+ * başlamış olay kuyruğa dönmez, biri devralana kadar sahipsiz kalır; ötekiler kuyruğa.
+ */
+export type ReleasesTo = 'queue' | 'front' | 'ownerless';
+export const releasesTo = (state: string): ReleasesTo =>
+  state === 'CONFIRMED_EMERGENCY' ? 'front' : state === 'CONFIRMED_OK' || state === 'DISPATCH' ? 'ownerless' : 'queue';
 
 /**
  * Yürütülüyor görünen ama kimsede olmayan olay: bırakılmış ya da kilidi düşmüş. Bağlantı kopukken kilitler

@@ -121,7 +121,7 @@ test('yeni API: bantlar, kart, son müsait operatör molaya çıkamaz, devir, at
   const brk = page.getByRole('dialog', { name: 'Mola nedeni' });
   await brk.getByRole('radio').first().check();
   await brk.getByRole('button', { name: 'Molaya çık' }).click();
-  await expect(page.locator('.center > .error')).toHaveText('Sizden başka müsait operatör yok.');
+  await expect(page.locator('.center > .error')).toContainText('Şu an tek müsait operatörsünüz.');
 
   await page.getByRole('button', { name: /^Devret/ }).click();
   const dlg = page.getByRole('dialog', { name: 'Olayı devret' });
