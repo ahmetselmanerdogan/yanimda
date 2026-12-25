@@ -15,8 +15,9 @@ import { v7 as uuidv7 } from 'uuid';
 
 import { bus as globalBus, type LocalBus } from '../../common/bus';
 import { fail } from '../../common/catalog-error';
+import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
-import { DB, type Db } from '../../db/client';
+import { DB, type Db, type Tx } from '../../db/client';
 import {
   auditLog,
   contact,
@@ -75,6 +76,7 @@ const MAX_VOICE_REPEATS = 2;
 @Injectable()
 export class NotifyService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Notify');
+  private readonly outbox: OutboxBus;
   private unsub: (() => void)[] = [];
   private timer?: NodeJS.Timeout;
   private readonly lanes: Record<LaneName, { running?: Promise<void>; again: boolean }> = {
@@ -91,7 +93,10 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     private readonly cpaas: Pick<CpaasProvider, 'sendSms' | 'ttsCall' | 'verify'> | null = null,
     @Optional() @Inject(NOTIFY_ENV) private readonly env: NodeJS.ProcessEnv = process.env,
     @Optional() @Inject(OWNER_CONTACTS) private readonly owners: OwnerContacts | null = null,
-  ) {}
+    @Optional() @Inject(OutboxBus) outbox?: OutboxBus,
+  ) {
+    this.outbox = outbox ?? new OutboxBus(db);
+  }
 
   onModuleInit() {
     if (this.cpaas && !this.webhookBase) {
@@ -564,13 +569,13 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   private async reached(row: Pick<Row, 'code' | 'eventId' | 'audience'>) {
     if (!row.eventId || row.audience !== 'FAMILY' || !deliveryFor(row.code).parallelSmsVoice) return;
     const eventId = row.eventId;
-    await this.db.transaction(async (tx) => {
+    const cleared = await this.db.transaction(async (tx) => {
       const [cleared] = await tx
         .update(event)
         .set({ familyUnreachableAt: null })
         .where(and(eq(event.id, eventId), isNotNull(event.familyUnreachableAt)))
-        .returning({ id: event.id });
-      if (!cleared) return;
+        .returning({ personId: event.protectedPersonId });
+      if (!cleared) return false;
       await tx.insert(auditLog).values({
         actorKind: 'SYSTEM',
         actorId: 'notify',
@@ -579,7 +584,31 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
         entityId: eventId,
         data: { code: row.code },
       });
+      await this.eventUpdated(tx, eventId, cleared.personId, null);
+      return true;
     });
+    if (cleared) this.outbox.notifyCommitted();
+  }
+
+  /** İşaret değişti: kart ve kuyruk hemen yenilensin (aynı transaction'da outbox'a). */
+  private async eventUpdated(tx: Tx, eventId: string, personId: string, at: Date | null) {
+    await this.outbox.publish(
+      TOPICS.eventUpdated,
+      {
+        eventId: uuidv7(),
+        type: TOPICS.eventUpdated,
+        version: 1,
+        occurredAt: new Date().toISOString(),
+        countryCode: this.env.COUNTRY_CODE ?? 'TR',
+        subjectUserId: personId,
+        payload: {
+          eventId,
+          reason: at ? 'FAMILY_UNREACHABLE' : 'FAMILY_REACHED',
+          familyUnreachableAt: at?.toISOString() ?? null,
+        },
+      },
+      tx,
+    );
   }
 
   /**
@@ -599,6 +628,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
           .where(and(eq(event.id, n.eventId), isNull(event.familyUnreachableAt)))
           .returning({ id: event.id });
         if (!first) return false;
+        await this.eventUpdated(tx, n.eventId, n.protectedPersonId, now);
       } else {
         const [seen] = await tx
           .select({ id: auditLog.id })
@@ -617,6 +647,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       });
       return true;
     });
+    if (written && urgent) this.outbox.notifyCommitted();
     if (written) this.log.warn(`Bildirim hiçbir alıcıya ulaştırılamadı: ${n.code}`);
   }
 

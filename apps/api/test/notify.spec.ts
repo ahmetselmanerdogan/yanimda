@@ -391,6 +391,34 @@ describe('aileye ulaşılamadı işareti olay kartında ve kuyrukta', () => {
   });
 });
 
+describe('aileye ulaşılamadı işaretinin yayını', () => {
+  it('konunca FAMILY_UNREACHABLE, geç ulaşınca FAMILY_REACHED; her değişimde bir event.updated', async () => {
+    await addEvent();
+    cpaas = new FakeProvider({ stepMs: 1, transport: async () => undefined });
+    withOwner();
+    const t0 = new Date();
+    const updates = async () =>
+      (
+        await h.rows<{ envelope: { payload: Record<string, unknown> } }>(
+          "SELECT envelope FROM event.outbox WHERE topic = 'event.updated' ORDER BY id",
+        )
+      ).map((r) => r.envelope.payload);
+    await notify.plan({ ...req('F-EVT-SOS'), eventId: EV }, t0);
+    await notify.settled();
+    expect(await updates()).toEqual([]);
+    for (const s of [600, 700]) await notify.drain(new Date(t0.getTime() + s * 1000));
+    const at = await unreachable();
+    expect(at).not.toBeNull();
+    const down = { eventId: EV, reason: 'FAMILY_UNREACHABLE', familyUnreachableAt: at!.toISOString() };
+    expect(await updates()).toEqual([down]);
+    const [sms] = await h.rows<{ id: string }>("SELECT id FROM notify.notification WHERE channel = 'SMS' LIMIT 1");
+    await notify.smsStatus(sms!.id, { MessageStatus: 'delivered' });
+    await notify.smsStatus(sms!.id, { MessageStatus: 'delivered' });
+    expect(await unreachable()).toBeNull();
+    expect(await updates()).toEqual([down, { eventId: EV, reason: 'FAMILY_REACHED', familyUnreachableAt: null }]);
+  });
+});
+
 describe('T-106 üstlenilmeyen acil durum (F-NO-OPERATOR)', () => {
   it('üç yakın: push + 3 SMS + 1. yakına 1 arama; eski ad V-NO-OPERATOR aynı metni ve sınıfı kullanır', async () => {
     await addThird();
