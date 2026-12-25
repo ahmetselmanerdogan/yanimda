@@ -1859,9 +1859,13 @@
     "channel": "voice",
     "text": "Yanımda acil yardım servisinden arıyoruz. {name} için acil durum uyarısı aldık ve kendisine henüz ulaşamadık. Lütfen hemen 112'yi arayın. Tekrar ediyorum: lütfen hemen 112'yi arayın."
   },
-  "V-REPEAT": {
+  "V-NOTICE-KEYS": {
     "channel": "voice",
-    "text": "Tekrar dinlemek için 1'e basın."
+    "text": "Duyduysanız 1'e basın. Tekrar dinlemek için 2'ye basın."
+  },
+  "V-NOTICE-TAKEN": {
+    "channel": "voice",
+    "text": "Operatörümüz şu anda bu durumla ilgileniyor. Teşekkürler, hoşça kalın."
   },
   "V-COVERAGE-NONE": {
     "channel": "voice",

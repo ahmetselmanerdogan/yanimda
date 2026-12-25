@@ -67,13 +67,15 @@ export interface ScreenRequest {
 
 /** Sesli bildirim araması seçenekleri (T-106). */
 export interface TtsOptions {
-  /** Arama durumu webhook'u (completed / no-answer / busy / failed). */
+  /** Arama durumu webhook'u (in-progress / completed / no-answer / busy / failed; telesekreterde `AnsweredBy`). */
   statusUrl?: string;
-  /** Metinden sonra okunan istem; 1'e basılırsa `url` yeni TwiML döner (metin yeniden okunur). */
-  repeat?: TtsRepeat;
+  /** Metinden sonra tuş istemi: aramayı bir insanın dinlediği yalnız tuşla anlaşılır (telesekreter de "açar"). */
+  ask?: TtsAsk;
 }
-export interface TtsRepeat {
+export interface TtsAsk {
+  /** "Duyduysanız 1'e basın. Tekrar dinlemek için 2'ye basın." */
   prompt: string;
+  /** Basılan tuşun (`Digits`) gittiği webhook; yanıtı TwiML. */
   url: string;
 }
 
@@ -85,7 +87,7 @@ export interface CpaasProvider {
   deleteRecording(recordingId: string): Promise<void>;
   /** statusCallback: teslim raporu webhook'u (T-053). */
   sendSms(to: string, body: string, statusCallback?: string): Promise<{ providerId: string }>;
-  /** Metni okuyup kapatan arama (D-08 sesli bildirim); istenirse durum webhook'u ve "1'e basın" tekrarı. */
+  /** Metni okuyup kapatan arama (D-08 sesli bildirim); istenirse durum webhook'u ve tuş onayı. */
   ttsCall(to: string, text: string, opts?: TtsOptions): Promise<{ providerCallId: string }>;
   /** T-072: soru sorup DTMF/konuşma bekleyen arama (otomatik sesli ön eleme). */
   screenCall(r: ScreenRequest): Promise<{ providerCallId: string }>;
@@ -118,14 +120,16 @@ export function verifySignature(
 const XML: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' };
 export const xml = (s: string) => s.replace(/[&<>"']/g, (c) => XML[c]!);
 
-/** Sesli bildirim: metin, istenirse ardından tek tuşluk tekrar istemi (okurken de basılabilir). */
-export function ttsTwiml(text: string, repeat?: TtsRepeat): string {
-  if (!repeat) return sayTwiml(text);
+/**
+ * Sesli bildirim: metin, istenirse ardından tuş istemi (cevap yoksa istem bir kez daha). Metin `<Gather>` dışındadır:
+ * telefonu kulağına götürürken yanağıyla tuşa basan kişinin mesajı yarıda kesilmez. `text` yoksa yalnız istem okunur.
+ */
+export function ttsTwiml(text: string | null, ask?: TtsAsk): string {
   const say = (s: string) => `<Say language="tr-TR" voice="Polly.Filiz">${xml(s)}</Say>`;
-  return (
-    `<?xml version="1.0" encoding="UTF-8"?><Response><Gather input="dtmf" numDigits="1" timeout="5"` +
-    ` action="${xml(repeat.url)}" method="POST">${say(text)}${say(repeat.prompt)}</Gather></Response>`
-  );
+  const gather = ask
+    ? `<Gather input="dtmf" numDigits="1" timeout="8" action="${xml(ask.url)}" method="POST">${say(ask.prompt)}</Gather>`
+    : '';
+  return `<?xml version="1.0" encoding="UTF-8"?><Response>${text ? say(text) : ''}${gather.repeat(2)}</Response>`;
 }
 
 /** Aranan tarafa okunacak anons (TwiML). */

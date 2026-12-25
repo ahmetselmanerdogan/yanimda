@@ -56,8 +56,8 @@ type WebhookRes = { setHeader(name: string, value: string): void };
 /**
  * CPaaS geri çağrıları (Twilio imzası; bozuksa 403), `?n=<bildirim>`:
  *  - `sms`: SMS teslim raporu (T-053)
- *  - `voice`: sesli bildirim araması açıldı mı (T-106; açılmadıysa sıradaki yakın aranır)
- *  - `voice-repeat`: "Tekrar dinlemek için 1'e basın." cevabı (`&r=<kaçıncı tekrar>`)
+ *  - `voice`: sesli bildirim aramasının durumu ve telesekreter algılama sonucu (T-106)
+ *  - `voice-repeat`: basılan tuş, 1 duydum / 2 tekrar (`&r=<kaçıncı istem>`); teslim onayı budur
  */
 @Controller('webhooks/notify')
 export class NotifyWebhookController {
@@ -102,7 +102,7 @@ export class NotifyWebhookController {
     @Req() req: WebhookReq,
     @Res({ passthrough: true }) res: WebhookRes,
   ) {
-    return this.notify.voiceRepeat(id ?? '', Number(round), this.verified(req, body, signature, res));
+    return this.notify.voiceKey(id ?? '', Number(round), this.verified(req, body, signature, res));
   }
 
   /** İmza denetimi; geçerse form alanları ve TwiML içerik türü. */

@@ -61,7 +61,10 @@ export interface Delivery {
   parallelSmsVoice: boolean;
   /** INFO: push bu sürede teslim edilmezse (uygulama onayı yok / push başarısız) ilk yakına SMS. null = yedek yok. */
   smsFallbackSec: number | null;
-  /** Sesli arama bu sürede açılmazsa sıradaki yakın aranır (liste bitince hesap sahibi). */
+  /**
+   * Bildirim olay üstlenilmediği sürece doğrudur ve sesli zinciri vardır: arama bu sürede (sn) tuşla onaylanmazsa
+   * sıradaki yakın aranır (liste bitince hesap sahibi). Olay üstlenilince zincir durur.
+   */
   voiceFallbackSec?: number;
   /** Yalnız hesap sahibine (abonelik, ödeme, iptal, kurulum): push sahibin cihazları, SMS doğrulanmış telefonu. */
   ownerOnly?: boolean;
@@ -72,7 +75,7 @@ export interface Delivery {
 const URGENT: Delivery = { urgency: 'URGENT', parallelSmsVoice: true, smsFallbackSec: null };
 /**
  * T-106 üstlenilmeyen P1: hizmetin yetişemediği tek an, bu yüzden en geniş dağıtım. Tüm hedeflere push, tüm yakınlara
- * SMS, 1. yakına sesli arama; 60 sn'de açmazsa sıradaki aranır.
+ * SMS, 1. yakına sesli arama; açıp 1'e basmazsa (telesekreter de açar) sıradaki aranır.
  */
 const NO_OPERATOR: Delivery = { ...URGENT, voiceFallbackSec: 60 };
 /** T-087 (docs/07 S4.7): kapsama YOK (uyanık) 20. dk yaşlının numarasına otomatik sesli arama. */

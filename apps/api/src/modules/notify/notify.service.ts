@@ -30,7 +30,7 @@ import {
 } from '../../db/schema';
 import { DevicePush } from '../device/device-push';
 import { PUSH, type PushPort } from '../device/push.port';
-import { type CpaasProvider, EMPTY_TWIML, type TtsRepeat, ttsTwiml } from '../telephony/cpaas';
+import { type CpaasProvider, EMPTY_TWIML, sayAndHangupTwiml, type TtsAsk, ttsTwiml } from '../telephony/cpaas';
 import { CPAAS } from '../telephony/telephony.service';
 import { FCM, type FcmClient } from './fcm-client';
 import { OWNER_CONTACTS, type OwnerContacts } from './owner-contacts';
@@ -52,7 +52,7 @@ const MAX_ATTEMPTS = 5;
 const LEASE_MS = 30_000;
 const BATCH = 20;
 const PUSH_TTL_SEC = 3600;
-/** "1'e basın" en çok bu kadar tekrar okutur. */
+/** Mesaj telefonda tuşla en çok bu kadar kez yeniden okutulur. */
 const MAX_VOICE_REPEATS = 2;
 
 /**
@@ -61,7 +61,7 @@ const MAX_VOICE_REPEATS = 2;
  *     `notify.notification` satırı (tekrar teslimde aynı satır: dedupe). Ağ çağrısı yok; olay akışı beklemez.
  *  2. Dağıtım (arka plan): kira ile satır alınır, kanaldan gönderilir; geçici hata üstel geri çekilmeyle 5 deneme.
  *     INFO push teslim edilmezse (uygulama onayı yok / push başarısız / hedef yok) ilk yakına SMS (yedek);
- *     üstlenilmeyen acil durumda sesli arama açılmazsa sıradaki yakın aranır.
+ *     üstlenilmeyen acil durumda sesli aramayı bir insan dinlediğini tuşla onaylamazsa sıradaki yakın aranır.
  *  3. Hiçbir alıcıya ulaşılamadıysa (T-106) olay işaretlenir ve denetime yazılır: operatör aileye haber
  *     gittiğini sanmasın.
  * Hesap sahibinin doğrulanmış telefonu (OWNER satırı) rehberde olmasa da acil SMS alır; numara gönderimde okunur.
@@ -87,6 +87,11 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
+    if (this.cpaas && !this.webhookBase) {
+      // Arama açıldı mı, SMS ulaştı mı, kimse bilemez: üretimde bu ayarla açılmaz.
+      if (this.env.NODE_ENV === 'production') throw new Error('Üretimde CPAAS_WEBHOOK_BASE gerekli');
+      this.log.warn('CPAAS_WEBHOOK_BASE yok: SMS ve arama sonucu alınamaz, sesli zincirde yalnız 1. yakın aranır');
+    }
     this.subscribe();
     const every = Number(this.env.NOTIFY_SWEEP_MS ?? 2000);
     if (every > 0) {
@@ -178,8 +183,11 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
         const owners = await this.ownerSubjects(req.protectedPersonId);
         for (const c of contacts) add('SMS', 'CONTACT', c);
         for (const o of owners) add('SMS', 'OWNER', o); // numarası rehberdeyse gönderimde atlanır
-        if (contacts[0]) add('VOICE', 'CONTACT', contacts[0], after(d.voiceFallbackSec));
-        else if (owners[0]) add('VOICE', 'OWNER', owners[0]);
+        // Sonucu öğrenemediğimiz aramada (webhook tabanı yok) zincir kurulmaz: mesajı dinlemiş kişiden sonra
+        // herkes sırayla aranırdı.
+        const chain = after(this.webhookBase ? d.voiceFallbackSec : null);
+        if (contacts[0]) add('VOICE', 'CONTACT', contacts[0], chain);
+        else if (owners[0]) add('VOICE', 'OWNER', owners[0], chain);
       } else if (!targets.length && d.smsFallbackSec != null) {
         const r = await this.smsBackup(req.protectedPersonId, d.ownerOnly); // push hedefi yok: yedek hemen
         if (r) add('SMS', r.kind, r.id);
@@ -271,7 +279,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
         .update(notification)
         .set({ status: 'skipped', error: o.error, leaseUntil: null, fallbackAt: row.fallbackAt ? now : null })
         .where(eq(notification.id, row.id));
-      await this.checkUnreached(row, now);
+      if (o.error !== 'taken-over') await this.checkUnreached(row, now);
       return;
     }
     const giveUp = o.kind === 'failed' || row.attempts >= MAX_ATTEMPTS;
@@ -319,11 +327,11 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Sesli arama açılmadı (cevapsız / meşgul / hata ya da süre doldu): henüz aranmamış sıradaki yakın; liste bitince
-   * hesap sahibi. Açıldıysa (delivered) biter.
+   * Sesli arama onaylanmadı (cevapsız, meşgul, hata, telesekreter, tuşa basılmadı ya da süre doldu): henüz aranmamış
+   * sıradaki yakın; liste bitince hesap sahibi. Biri tuşla onayladıysa (delivered) ya da olay üstlenildiyse biter.
    */
   private async voiceFallback(row: Row, now: Date): Promise<number> {
-    const next = row.status === 'delivered' ? null : await this.nextToCall(row);
+    const next = await this.nextToCall(row);
     const wait = (deliveryFor(row.code).voiceFallbackSec ?? 60) * 1000;
     const n = await this.db.transaction(async (tx) => {
       // Yarış: aynı satırın yedeğini yalnız bir süreç planlar.
@@ -355,20 +363,34 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async nextToCall(row: Row): Promise<Recipient | null> {
-    // Olay bu arada kapandıysa "henüz görüşemedi" artık doğru değil: yeni kimse aranmaz.
-    const [ev] = row.eventId
-      ? await this.db.select({ state: event.state }).from(event).where(eq(event.id, row.eventId))
-      : [];
-    if (ev?.state === 'CLOSED') return null;
+    if (await this.takenOver(row)) return null;
     const called = await this.db
-      .select({ id: notification.recipientId })
+      .select({ id: notification.recipientId, status: notification.status })
       .from(notification)
       .where(and(eq(notification.dedupeKey, row.dedupeKey), eq(notification.channel, 'VOICE')));
+    if (called.some((c) => c.status === 'delivered')) return null; // biri dinledi (önceki aranan da olabilir)
     const seen = new Set(called.map((c) => c.id));
     const contact = (await this.familyContacts(row.protectedPersonId)).find((id) => !seen.has(id));
     if (contact) return { kind: 'CONTACT', id: contact };
     const owner = (await this.ownerSubjects(row.protectedPersonId)).find((id) => !seen.has(id));
     return owner ? { kind: 'OWNER', id: owner } : null;
+  }
+
+  /**
+   * "Henüz görüşemedik" yalnız olay sahipsizken doğrudur: bir operatör üstlendiyse ya da olay kapandıysa bu bildirim
+   * artık gönderilmez. Kabul bekleyen otomatik atama teklifi üstlenme sayılmaz (kabul edilmezse olay kuyruğa döner).
+   * Olayın durumunu döner; olay hâlâ sahipsizse null.
+   */
+  private async takenOver(row: Pick<Row, 'code' | 'eventId'>): Promise<string | null> {
+    if (!row.eventId || !deliveryFor(row.code).voiceFallbackSec) return null;
+    const r = (await this.db.execute(sql`
+      SELECT e.state FROM event.event e
+      WHERE e.id = ${row.eventId} AND e.state NOT IN ('ESCALATED', 'OPERATOR_QUEUE')
+        AND NOT (e.state = 'OPERATOR_ASSIGNED' AND EXISTS (
+          SELECT 1 FROM event.assignment a WHERE a.event_id = e.id AND a.outcome IS NULL))`)) as unknown as {
+      rows: { state: string }[];
+    };
+    return r.rows[0]?.state ?? null;
   }
 
   /** INFO push yedeği: aynı bildirimin hiçbir push'u teslim edilmediyse ilk yakına (sahip kodunda sahibe) SMS. */
@@ -475,6 +497,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
 
   private async send(row: Row): Promise<Outcome> {
     try {
+      if (await this.takenOver(row)) return { kind: 'skipped', error: 'taken-over' };
       const text = await this.render(row);
       switch (row.channel as Channel) {
         case 'PUSH':
@@ -561,8 +584,8 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     }
     if (row.channel === 'VOICE') {
       const statusUrl = this.callback('voice', row.id);
-      const repeat = this.repeatOf(row.id, 1);
-      const opts = { ...(statusUrl ? { statusUrl } : {}), ...(repeat ? { repeat } : {}) };
+      const ask = needsKey(row) ? this.askOf(row.id, 1) : undefined;
+      const opts = { ...(statusUrl ? { statusUrl } : {}), ...(ask ? { ask } : {}) };
       return { kind: 'sent', providerId: (await this.cpaas.ttsCall(phone, text, opts)).providerCallId };
     }
     return {
@@ -611,14 +634,18 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   }
 
   private callback(kind: 'sms' | 'voice' | 'voice-repeat', id: string) {
-    const base = this.env.CPAAS_WEBHOOK_BASE?.replace(/\/+$/, '');
+    const base = this.webhookBase;
     return base ? `${base}/v1/webhooks/notify/${kind}?n=${id}` : undefined;
   }
 
-  /** Kaçıncı tekrarın istemi; hak bittiyse ya da webhook tabanı yoksa istem okunmaz (tutulamayacak söz verilmez). */
-  private repeatOf(id: string, round: number): TtsRepeat | undefined {
+  private get webhookBase(): string {
+    return (this.env.CPAAS_WEBHOOK_BASE ?? '').replace(/\/+$/, '');
+  }
+
+  /** Kaçıncı tuş istemi; hak bittiyse ya da webhook tabanı yoksa istem okunmaz (tutulamayacak söz verilmez). */
+  private askOf(id: string, round: number): TtsAsk | undefined {
     const url = this.callback('voice-repeat', id);
-    return url && round <= MAX_VOICE_REPEATS ? { prompt: t('V-REPEAT'), url: `${url}&r=${round}` } : undefined;
+    return url && round <= MAX_VOICE_REPEATS ? { prompt: t('V-NOTICE-KEYS'), url: `${url}&r=${round}` } : undefined;
   }
 
   // ---- alıcılar ----
@@ -778,44 +805,73 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     if (row && status === 'failed') await this.checkUnreached(row, now);
   }
 
-  /** Sesli bildirimin arama durumu: açıldı → teslim; cevapsız / meşgul / hata → sıradaki yakın hemen aranır. */
+  /**
+   * Sesli bildirimin arama durumu. Aile aramasında "açıldı" teslim sayılmaz: telesekreter ve operatör anonsu da açar.
+   * Teslim yalnız tuşla (`voiceKey`). Açılınca dinleme süresi tanınır; cevapsız, meşgul, hata, telesekreter
+   * (`AnsweredBy`) ya da tuşa basılmadan biten arama başarısızdır ve sıradaki yakın hemen aranır.
+   */
   async voiceStatus(id: string, params: Record<string, string>, now = new Date()) {
     if (!UUID.test(id)) return;
-    const s = params.CallStatus ?? '';
-    const answered = s === 'in-progress' || s === 'completed';
-    if (!answered && !['no-answer', 'busy', 'failed', 'canceled'].includes(s)) return;
-    const [row] = await this.db
-      .update(notification)
-      .set(
-        answered
-          ? { status: 'delivered', deliveredAt: now }
-          : {
-              status: 'failed',
-              error: s,
-              fallbackAt: sql`CASE WHEN ${notification.fallbackAt} IS NULL THEN NULL ELSE ${now}::timestamptz END`,
-            },
-      )
-      .where(
-        and(
-          eq(notification.id, id),
-          eq(notification.channel, 'VOICE'),
-          inArray(notification.status, ['sent', 'sending']),
-        ),
-      )
-      .returning();
-    if (!row || answered) return;
-    if (row.fallbackAt && !row.fallbackDone) this.kick();
-    else await this.checkUnreached(row, now);
-  }
-
-  /** "Tekrar dinlemek için 1'e basın." cevabı: 1 → metin yeniden (en çok 2 kez); başka tuş → arama biter. */
-  async voiceRepeat(id: string, round: number, params: Record<string, string>): Promise<string> {
-    if (!UUID.test(id) || params.Digits !== '1' || !(round >= 1 && round <= MAX_VOICE_REPEATS)) return EMPTY_TWIML;
     const [row] = await this.db
       .select()
       .from(notification)
       .where(and(eq(notification.id, id), eq(notification.channel, 'VOICE')));
-    return row ? ttsTwiml(await this.render(row), this.repeatOf(id, round + 1)) : EMPTY_TWIML;
+    if (!row) return;
+    const s = params.CallStatus ?? '';
+    const open = and(eq(notification.id, id), inArray(notification.status, ['sent', 'sending']));
+    let error: string;
+    if (/^(machine|fax)/.test(params.AnsweredBy ?? '')) error = 'machine';
+    else if (['no-answer', 'busy', 'failed', 'canceled'].includes(s)) error = s;
+    else if (s !== 'in-progress' && s !== 'completed') return;
+    else if (!needsKey(row)) {
+      await this.db.update(notification).set({ status: 'delivered', deliveredAt: now }).where(open);
+      return;
+    } else if (s === 'in-progress') {
+      const listen = new Date(now.getTime() + (deliveryFor(row.code).voiceFallbackSec ?? 0) * 1000);
+      await this.db
+        .update(notification)
+        .set({ fallbackAt: listen })
+        .where(and(open, isNotNull(notification.fallbackAt), eq(notification.fallbackDone, false)));
+      return;
+    } else error = 'unconfirmed';
+    const [failed] = await this.db
+      .update(notification)
+      .set({
+        status: 'failed',
+        error,
+        fallbackAt: sql`CASE WHEN ${notification.fallbackAt} IS NULL THEN NULL ELSE ${now}::timestamptz END`,
+      })
+      .where(open)
+      .returning();
+    if (!failed) return;
+    if (failed.fallbackAt && !failed.fallbackDone) this.kick();
+    else await this.checkUnreached(failed, now);
+  }
+
+  /**
+   * "Duyduysanız 1'e basın. Tekrar dinlemek için 2'ye basın." cevabı. 1 ve 2 insan onayıdır: bildirim teslim edildi,
+   * başka yakın aranmaz (telesekreter sanılıp başarısız yazılmış arama da düzelir). 2 metni yeniden okur (en çok 2 kez).
+   * Başka tuş (kulağa değen ekran) onay değildir: istem yeniden okunur.
+   */
+  async voiceKey(id: string, round: number, params: Record<string, string>, now = new Date()): Promise<string> {
+    if (!UUID.test(id) || !(round >= 1 && round <= MAX_VOICE_REPEATS)) return EMPTY_TWIML;
+    const [row] = await this.db
+      .select()
+      .from(notification)
+      .where(and(eq(notification.id, id), eq(notification.channel, 'VOICE')));
+    if (!row) return EMPTY_TWIML;
+    const key = params.Digits;
+    if (key !== '1' && key !== '2') {
+      const ask = this.askOf(id, round + 1);
+      return ask ? ttsTwiml(null, ask) : EMPTY_TWIML;
+    }
+    await this.db
+      .update(notification)
+      .set({ status: 'delivered', deliveredAt: now, error: null })
+      .where(and(eq(notification.id, id), inArray(notification.status, ['sent', 'sending', 'failed'])));
+    const taken = await this.takenOver(row);
+    if (key === '2' && !taken) return ttsTwiml(await this.render(row), this.askOf(id, round + 1));
+    return sayAndHangupTwiml(t(taken && taken !== 'CLOSED' ? 'V-NOTICE-TAKEN' : 'V-SCREEN-OK'));
   }
 
   verifyWebhook(url: string, params: Record<string, string>, signature: string | undefined) {
@@ -825,6 +881,8 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
 
 type Recipient = { kind: Row['recipientKind']; id: string };
 const VOICE = { channel: 'voice' } as const;
+/** Aile araması tuşla onaylanır; yaşlıya giden otomatik arama (V-COVERAGE-NONE) düz okunur. */
+const needsKey = (row: Pick<Row, 'code'>) => !deliveryFor(row.code).elderVoice;
 
 /** Olay açılalı kaç saat oldu (en az 1): F-WATCH-OFF-4H "saat {hours} saattir takılı değil". */
 const hoursSince = (at: Date, now = new Date()) =>

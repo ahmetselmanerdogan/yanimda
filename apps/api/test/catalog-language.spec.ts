@@ -170,7 +170,7 @@ describe('kanal metinleri (icerik-8, icerik-9)', () => {
       const [first, second] = v.slice(INTRO.length).split(` ${AGAIN}`);
       expect(second, code).toBe(first);
     }
-    expect(catalog['V-REPEAT']!.text).toBe("Tekrar dinlemek için 1'e basın.");
+    expect(catalog['V-NOTICE-KEYS']!.text).toBe("Duyduysanız 1'e basın. Tekrar dinlemek için 2'ye basın.");
   });
 
   it('SMS kanalı metinleri (kod, davet) tek parça', () => {

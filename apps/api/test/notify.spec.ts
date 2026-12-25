@@ -18,8 +18,9 @@ import { NotifyWebhookController } from '../src/modules/notify/notify.controller
 import { NotifyService } from '../src/modules/notify/notify.service';
 import { ownerContactsFrom } from '../src/modules/notify/owner-contacts';
 import { deliveryFor, familyNoticeFor } from '../src/modules/notify/policy';
-import { cpaasSignature, EMPTY_TWIML } from '../src/modules/telephony/cpaas';
+import { cpaasSignature, EMPTY_TWIML, ttsTwiml } from '../src/modules/telephony/cpaas';
 import { FAKE_CPAAS_TOKEN, FakeProvider } from '../src/modules/telephony/fake-cpaas';
+import { TwilioProvider } from '../src/modules/telephony/twilio';
 import { createHarness, type Harness, sig } from './support/harness';
 
 /**
@@ -334,79 +335,188 @@ describe('T-106 üstlenilmeyen acil durum (F-NO-OPERATOR)', () => {
     expect(cpaas.tts[0]!.text.split(main)).toHaveLength(3); // cümle iki kez
   });
 
-  it('1. yakın 60 sn içinde açmazsa 2. yakın aranır; açarsa aranmaz; liste bitince sahip', async () => {
-    withOwner();
+  /** Gerçek sağlayıcı gibi: durum ve tuş webhook'ları bildirime döner. Son hane senaryoyu seçer (fake-cpaas.ts). */
+  const live = (o: { drop?: boolean } = {}) => {
+    cpaas = new FakeProvider({
+      stepMs: 1,
+      transport: async (url, params) => {
+        if (o.drop) return;
+        const u = new URL(url);
+        const id = u.searchParams.get('n')!;
+        if (u.pathname.endsWith('/voice-repeat')) await notify.voiceKey(id, Number(u.searchParams.get('r')), params);
+        else await notify.voiceStatus(id, params);
+      },
+    });
+    withOwner(undefined, { CPAAS_WEBHOOK_BASE: 'https://api.test/' });
+  };
+  const setPhone = (who: 'c1' | 'c2', phone: string) =>
+    h.pg.exec(`UPDATE profile.contact SET phone_e164 = '${phone}' WHERE id::text LIKE '%${who}'`);
+  const voice = async (key?: string) =>
+    (
+      await h.rows<{ id: string; who: string; status: string; error: string | null }>(
+        `SELECT id, right(recipient_id, 2) AS who, status, error FROM notify.notification
+         WHERE channel = 'VOICE' AND ($1::text IS NULL OR dedupe_key = $1) ORDER BY created_at, id`,
+        [key ?? null],
+      )
+    ).map((r) => ({ ...r, brief: [r.who, r.status, r.error] }));
+  const called = () => cpaas.tts.map((x) => x.to);
+
+  it('1. yakın 60 sn içinde sonuçlanmazsa 2. yakın aranır; liste bitince sahip; onaylayan olunca durur', async () => {
+    live({ drop: true });
     const t0 = new Date();
     await notify.plan(req('F-NO-OPERATOR'), t0);
     await notify.settled();
     const at = (s: number) => notify.drain(new Date(t0.getTime() + s * 1000));
-    await at(59);
-    expect(cpaas.tts.map((x) => x.to)).toEqual([PHONES.kizi]);
+    await at(50);
+    expect(called()).toEqual([PHONES.kizi]);
     await at(61);
-    expect(cpaas.tts.map((x) => x.to)).toEqual([PHONES.kizi, PHONES.oglu]);
+    expect(called()).toEqual([PHONES.kizi, PHONES.oglu]);
     await at(62);
     expect(cpaas.tts).toHaveLength(2);
     await at(122);
-    expect(cpaas.tts.map((x) => x.to)).toEqual([PHONES.kizi, PHONES.oglu, OWNER_PHONE]);
+    expect(called()).toEqual([PHONES.kizi, PHONES.oglu, OWNER_PHONE]);
     await at(600);
     expect(cpaas.tts).toHaveLength(3);
 
-    await notify.plan(req('F-NO-OPERATOR', 'FAMILY', 'acan'), t0);
+    // 2. yakın aranırken 1. yakın geç de olsa 1'e basarsa sahip aranmaz.
+    await notify.plan(req('F-NO-OPERATOR', 'FAMILY', 'gec'), t0);
     await notify.settled();
-    const [v] = await h.rows<{ id: string }>(
-      "SELECT id FROM notify.notification WHERE dedupe_key = 'acan' AND channel = 'VOICE'",
-    );
-    await notify.voiceStatus(v!.id, { CallStatus: 'in-progress' });
-    await notify.voiceStatus(v!.id, { CallStatus: 'no-answer' }); // durum geri gitmez
-    await at(700);
-    expect(cpaas.tts).toHaveLength(4);
+    await at(661);
+    expect(cpaas.tts).toHaveLength(5);
+    await notify.voiceKey((await voice('gec'))[0]!.id, 1, { Digits: '1' });
+    await at(1300);
+    expect(cpaas.tts).toHaveLength(5);
   });
 
-  it('olay kapandıysa sıradaki yakın aranmaz; erken gelen teslim raporu ezilmez', async () => {
+  it('telesekreter açarsa teslim sayılmaz: sıradaki yakın hemen aranır, o tuşa basınca zincir durur', async () => {
+    await setPhone('c1', '+905550000028'); // sesli mesaj kutusu
+    live();
+    await notify.plan(req('F-NO-OPERATOR'));
+    await vi.waitFor(async () =>
+      expect((await voice()).map((v) => v.brief)).toEqual([
+        ['c1', 'failed', 'machine'],
+        ['c2', 'delivered', null],
+      ]),
+    );
+    await notify.drain(new Date(Date.now() + 600_000));
+    expect(called()).toEqual(['+905550000028', PHONES.oglu]);
+  });
+
+  it('algılanmayan telesekreter ya da operatör anonsu: tuşsuz biten arama onaysızdır, sıradaki aranır', async () => {
+    await setPhone('c1', '+905550000026'); // açar, tuşa basmaz
+    live();
+    await notify.plan(req('F-NO-OPERATOR'));
+    await vi.waitFor(async () =>
+      expect((await voice()).map((v) => v.brief)).toEqual([
+        ['c1', 'failed', 'unconfirmed'],
+        ['c2', 'delivered', null],
+      ]),
+    );
+  });
+
+  it('açılan aramada dinleme süresi tanınır; telesekreter sanılan kişi tuşa basarsa teslim sayılır', async () => {
+    live({ drop: true });
+    const t0 = new Date();
+    const at = (s: number) => new Date(t0.getTime() + s * 1000);
+    await notify.plan(req('F-NO-OPERATOR'), t0);
+    await notify.settled();
+    const [c1] = await voice();
+    await notify.voiceStatus(c1!.id, { CallStatus: 'in-progress' }, at(40));
+    await notify.drain(at(70));
+    expect(called()).toEqual([PHONES.kizi]); // mesajı dinliyor
+    await notify.voiceStatus(c1!.id, { AnsweredBy: 'human' }, at(45)); // tek başına onay değil
+    expect((await voice())[0]!.status).toBe('sent');
+    await notify.drain(at(101));
+    expect(called()).toEqual([PHONES.kizi, PHONES.oglu]);
+
+    await notify.plan(req('F-NO-OPERATOR', 'FAMILY', 'insan'), t0);
+    await notify.settled();
+    const id = (await voice('insan'))[0]!.id;
+    await notify.voiceStatus(id, { AnsweredBy: 'machine_start' });
+    await notify.settled();
+    await notify.voiceKey(id, 1, { Digits: '1' });
+    await notify.voiceStatus(id, { CallStatus: 'completed' }); // durum geri gitmez
+    expect((await voice('insan'))[0]!.brief).toEqual(['c1', 'delivered', null]);
+  });
+
+  it.each(['CLOSED', 'OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'DISPATCH'])(
+    'olay %s olduysa sıradaki yakın aranmaz, yoldaki SMS gönderilmez ("henüz görüşemedik" artık yanlış)',
+    async (state) => {
+      live({ drop: true });
+      await addEvent();
+      const t0 = new Date();
+      await notify.plan({ ...req('F-NO-OPERATOR'), eventId: EV }, t0);
+      await notify.settled();
+      await h.pg.exec(`UPDATE event.event SET state = '${state}' WHERE id = '${EV}'`);
+      await notify.drain(new Date(t0.getTime() + 61_000));
+      expect(called()).toEqual([PHONES.kizi]);
+
+      const id = (await voice())[0]!.id;
+      const again = await notify.voiceKey(id, 1, { Digits: '2' });
+      expect(again).not.toContain('görüşemedi');
+      expect(again).toContain(t(state === 'CLOSED' ? 'V-SCREEN-OK' : 'V-NOTICE-TAKEN'));
+
+      cpaas.sms.length = 0;
+      await notify.plan({ ...req('F-NO-OPERATOR', 'FAMILY', 'sonra'), eventId: EV });
+      await notify.settled();
+      expect([cpaas.sms.length, cpaas.tts.length, fcm.sent.length]).toEqual([0, 1, 1]);
+    },
+  );
+
+  it('kabul bekleyen otomatik atama teklifi üstlenme değildir: zincir sürer', async () => {
+    live({ drop: true });
     await addEvent();
     const t0 = new Date();
     await notify.plan({ ...req('F-NO-OPERATOR'), eventId: EV }, t0);
     await notify.settled();
-    await h.pg.exec(`UPDATE event.event SET state = 'CLOSED', closed_at = now() WHERE id = '${EV}'`);
+    await h.pg.exec(`UPDATE event.event SET state = 'OPERATOR_ASSIGNED' WHERE id = '${EV}';
+      INSERT INTO event.assignment (event_id, operator_id, offered_at, expires_at)
+        VALUES ('${EV}', 'op-1', now(), now() + interval '20 seconds')`);
     await notify.drain(new Date(t0.getTime() + 61_000));
-    expect(cpaas.tts).toHaveLength(1);
-    expect(await unreachable()).toBeNull(); // SMS ve push gitti
+    expect(called()).toEqual([PHONES.kizi, PHONES.oglu]);
+  });
 
-    // Rapor, sağlayıcı çağrısı dönmeden gelir.
+  it('erken gelen tuş onayı ezilmez (webhook, sağlayıcı çağrısı dönmeden gelir)', async () => {
+    live({ drop: true });
     cpaas.ttsCall = async () => {
-      const [v] = await h.rows<{ id: string }>(
-        "SELECT id FROM notify.notification WHERE dedupe_key = 'erken' AND channel = 'VOICE'",
-      );
-      await notify.voiceStatus(v!.id, { CallStatus: 'in-progress' });
+      await notify.voiceKey((await voice())[0]!.id, 1, { Digits: '1' });
       return { providerCallId: 'CA1' };
     };
-    await notify.plan(req('F-NO-OPERATOR', 'FAMILY', 'erken'));
+    await notify.plan(req('F-NO-OPERATOR'));
     await notify.settled();
-    const [r] = await h.rows("SELECT status FROM notify.notification WHERE dedupe_key = 'erken' AND channel = 'VOICE'");
-    expect(r).toEqual({ status: 'delivered' });
+    expect((await voice()).map((v) => v.status)).toEqual(['delivered']);
   });
 
   it('meşgul / cevapsız sonucu gelince sıradaki yakın süre beklemeden aranır (durum webhook’u)', async () => {
-    await h.pg.exec("UPDATE profile.contact SET phone_e164 = '+905550000021' WHERE id::text LIKE '%c1'");
-    withOwner(undefined, { CPAAS_WEBHOOK_BASE: 'https://api.test/' });
-    cpaas = new FakeProvider({
-      stepMs: 1,
-      transport: async (url, params) => {
-        const u = new URL(url);
-        expect(u.pathname).toBe('/v1/webhooks/notify/voice');
-        await notify.voiceStatus(u.searchParams.get('n')!, params);
-      },
-    });
-    withOwner(undefined, { CPAAS_WEBHOOK_BASE: 'https://api.test/' });
-    await notify.plan(req('F-NO-OPERATOR')); // …21: meşgul, …22: açar
-    await vi.waitFor(async () => {
-      const v = (await rows()).filter((r) => r.channel === 'VOICE');
-      expect(v.map((r) => [r.recipient_id.slice(-2), r.status])).toEqual([
-        ['c1', 'failed'],
-        ['c2', 'delivered'],
-      ]);
-    });
-    expect(cpaas.ttsOptions[0]!.repeat).toMatchObject({ prompt: "Tekrar dinlemek için 1'e basın." });
+    live(); // …21: meşgul, …22: açar ve 1'e basar
+    await notify.plan(req('F-NO-OPERATOR'));
+    await vi.waitFor(async () =>
+      expect((await voice()).map((v) => v.brief)).toEqual([
+        ['c1', 'failed', 'busy'],
+        ['c2', 'delivered', null],
+      ]),
+    );
+    expect(cpaas.ttsOptions[0]!.ask).toMatchObject({ prompt: t('V-NOTICE-KEYS') });
+  });
+
+  it('webhook tabanı yoksa sonuç öğrenilemez: zincir kurulmaz, tuş istenmez; üretimde API açılmaz', async () => {
+    const t0 = new Date();
+    await notify.plan(req('F-NO-OPERATOR'), t0);
+    await notify.settled();
+    await notify.drain(new Date(t0.getTime() + 600_000));
+    expect(called()).toEqual([PHONES.kizi]);
+    expect(cpaas.ttsOptions[0]).toEqual({});
+    expect(cpaas.sms.map((x) => x.to).sort()).toEqual([PHONES.kizi, PHONES.oglu]);
+
+    const boot = (env: NodeJS.ProcessEnv, provider: FakeProvider | null = cpaas) => {
+      const n = new NotifyService(h.db, devicePush, fcm, provider, { NOTIFY_SWEEP_MS: '0', ...env });
+      n.onModuleInit();
+      n.onModuleDestroy();
+    };
+    expect(() => boot({ NODE_ENV: 'production' })).toThrow(/CPAAS_WEBHOOK_BASE/);
+    expect(() => boot({ NODE_ENV: 'production', CPAAS_WEBHOOK_BASE: 'https://api.test' })).not.toThrow();
+    expect(() => boot({ NODE_ENV: 'production' }, null)).not.toThrow(); // telefoni kapalı
+    expect(() => boot({})).not.toThrow();
   });
 
   it('rehber boşken SMS ve arama hesap sahibine gider', async () => {
@@ -418,24 +528,63 @@ describe('T-106 üstlenilmeyen acil durum (F-NO-OPERATOR)', () => {
     expect(cpaas.tts.map((x) => x.to)).toEqual([OWNER_PHONE]);
   });
 
-  it('"1’e basın" tekrarı: en çok 2 kez; son turda istem okunmaz; başka tuş bitirir', async () => {
-    withOwner(undefined, { CPAAS_WEBHOOK_BASE: 'https://api.test' });
-    cpaas.ttsCall = async () => ({ providerCallId: 'CA1' });
-    await notify.plan(req('F-NO-OPERATOR'));
-    await notify.settled();
-    const [v] = await h.rows<{ id: string }>("SELECT id FROM notify.notification WHERE channel = 'VOICE'");
-    const first = await notify.voiceRepeat(v!.id, 1, { Digits: '1' });
+  it('tuşlar: 1 teşekkür, 2 metni yeniden okur (en çok 2 kez), başka tuş mesajı bitirmez, istem yinelenir', async () => {
+    live({ drop: true });
+    const start = async (key: string) => {
+      await notify.plan(req('F-NO-OPERATOR', 'FAMILY', key));
+      await notify.settled();
+      return (await voice(key))[0]!.id;
+    };
+    const status = async (key: string) => (await voice(key))[0]!.status;
+    const a = await start('a');
+    const other = await notify.voiceKey(a, 1, { Digits: '5' });
+    expect(other).toContain(t('V-NOTICE-KEYS').replaceAll("'", '&apos;'));
+    expect(other).toContain(`/v1/webhooks/notify/voice-repeat?n=${a}&amp;r=2`);
+    expect(await status('a')).toBe('sent'); // onay değil
+    expect(await notify.voiceKey(a, 2, { Digits: '5' })).toBe(EMPTY_TWIML);
+    expect(await notify.voiceKey(a, 1, { Digits: '1' })).toContain(t('V-SCREEN-OK'));
+    expect(await status('a')).toBe('delivered');
+
+    const b = await start('b');
+    const first = await notify.voiceKey(b, 1, { Digits: '2' });
     expect(first).toContain('Tekrar ediyorum');
-    expect(first).toContain(`/v1/webhooks/notify/voice-repeat?n=${v!.id}&amp;r=2`);
-    const second = await notify.voiceRepeat(v!.id, 2, { Digits: '1' });
+    expect(first).toContain('&amp;r=2');
+    expect(await status('b')).toBe('delivered');
+    const second = await notify.voiceKey(b, 2, { Digits: '2' });
     expect(second).toContain('Tekrar ediyorum');
     expect(second).not.toContain('Gather');
-    for (const [round, d] of [
-      [3, '1'],
-      [1, '2'],
-      [Number.NaN, '1'],
-    ] as const)
-      expect(await notify.voiceRepeat(v!.id, round, { Digits: d })).toBe(EMPTY_TWIML);
+    for (const round of [3, 0, Number.NaN]) expect(await notify.voiceKey(b, round, { Digits: '2' })).toBe(EMPTY_TWIML);
+  });
+});
+
+describe('T-106 sesli bildirim TwiML’i ve Twilio isteği', () => {
+  const ask = { prompt: 'istem', url: 'https://api.test/k?n=1&r=1' };
+  it('mesaj Gather dışında okunur (mesaj sırasında basılan tuş kesmez); istem iki kez sorulur', () => {
+    const x = ttsTwiml('mesaj', ask);
+    expect(x).toMatch(/<Response><Say [^>]*>mesaj<\/Say><Gather /);
+    const gathers = x.match(/<Gather [^>]*>.*?<\/Gather>/g)!;
+    expect(gathers).toHaveLength(2);
+    for (const g of gathers) expect(g).not.toContain('mesaj');
+    expect(ttsTwiml(null, ask)).not.toContain('mesaj');
+    expect(ttsTwiml('mesaj')).not.toContain('Gather');
+  });
+
+  it('tuş onayı istenen aramada telesekreter algılama açık ve eşzamansız; düz aramada yok', async () => {
+    const bodies: URLSearchParams[] = [];
+    const http = (async (_u: string, init: { body: URLSearchParams }) => {
+      bodies.push(init.body);
+      return new Response(JSON.stringify({ sid: 'CA1' }), { status: 201 });
+    }) as unknown as typeof fetch;
+    const tw = new TwilioProvider({ accountSid: 'AC1', authToken: 'tok', from: '+902120000001' }, http);
+    await tw.ttsCall('+905550000012', 'mesaj', { statusUrl: 'https://api.test/s', ask });
+    await tw.ttsCall('+905550000012', 'mesaj', { statusUrl: 'https://api.test/s' });
+    expect(Object.fromEntries(bodies[0]!)).toMatchObject({
+      MachineDetection: 'Enable',
+      AsyncAmd: 'true',
+      AsyncAmdStatusCallback: 'https://api.test/s',
+      StatusCallback: 'https://api.test/s',
+    });
+    expect(bodies[1]!.has('MachineDetection')).toBe(false);
   });
 });
 
@@ -526,9 +675,10 @@ describe('T-106 webhook imzası', () => {
       );
       expect(await voice()).toBe('sent');
       await ctrl.voice(v!.id, done, sign(status, done), { originalUrl: status }, res);
-      expect(await voice()).toBe('delivered');
+      expect(await voice()).toBe('failed'); // tuşa basılmadan bitti
       const xml = await ctrl.voiceRepeat(v!.id, '1', one, sign(again, one), { originalUrl: again }, res);
-      expect(xml).toContain('Yanımda acil yardım servisinden arıyoruz.');
+      expect(xml).toContain(t('V-SCREEN-OK'));
+      expect(await voice()).toBe('delivered');
       expect(res.setHeader).toHaveBeenCalledWith('content-type', 'text/xml; charset=utf-8');
     } finally {
       vi.unstubAllEnvs();
@@ -630,6 +780,9 @@ describe('kişinin cihazı (ELDER)', () => {
       ['V-COVERAGE-NONE', 'VOICE', 'sent', 'c6'],
     ]);
     expect(cpaas.tts).toEqual([{ to: '+905550000046', text: t('V-COVERAGE-NONE') }]);
+    const [v] = await h.rows<{ id: string }>("SELECT id FROM notify.notification WHERE channel = 'VOICE'");
+    await notify.voiceStatus(v!.id, { CallStatus: 'completed' }); // yaşlıdan tuş istenmez
+    expect((await rows())[0]!.status).toBe('delivered');
     expect(devicePush.sent).toEqual([]);
     expect(fcm.sent).toEqual([]);
     expect(deliveryFor('V-COVERAGE-NONE')).toMatchObject({ urgency: 'URGENT', elderVoice: true });

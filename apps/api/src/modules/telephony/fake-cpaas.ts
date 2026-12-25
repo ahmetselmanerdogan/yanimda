@@ -215,7 +215,10 @@ export class FakeProvider implements CpaasProvider {
     return { providerCallId: sid };
   }
 
-  /** Sesli bildirimler; `ttsOptions` aynı sırada. Durum webhook'u istenirse son hane kuralıyla gelir. */
+  /**
+   * Sesli bildirimler; `ttsOptions` aynı sırada. Durum webhook'u istenirse son hane kuralıyla gelir: 0/1/9 yukarıdaki
+   * gibi, 8 telesekreter, 6 açar ama tuşa basmaz, diğerleri açıp 1'e basar (tuş onayı isteniyorsa).
+   */
   readonly tts: { to: string; text: string }[] = [];
   readonly ttsOptions: TtsOptions[] = [];
   ttsSettled: Promise<void> = Promise.resolve();
@@ -224,13 +227,20 @@ export class FakeProvider implements CpaasProvider {
     this.tts.push({ to, text });
     this.ttsOptions.push(opts);
     const sid = `CAfake${randomUUID()}`;
-    const { statusUrl } = opts;
+    const { statusUrl, ask } = opts;
     if (statusUrl) {
-      const end = { '0': 'no-answer', '1': 'busy', '9': 'failed' }[to.at(-1)!];
+      const last = to.at(-1)!;
+      const end = { '0': 'no-answer', '1': 'busy', '9': 'failed' }[last];
+      const steps: [string, Record<string, string>][] = [[statusUrl, { CallStatus: end ?? 'in-progress' }]];
+      if (!end) {
+        if (ask && last === '8') steps.push([statusUrl, { AnsweredBy: 'machine_start' }]);
+        else if (ask && last !== '6') steps.push([ask.url, { Digits: '1' }]);
+        steps.push([statusUrl, { CallStatus: 'completed' }]);
+      }
       this.ttsSettled = (async () => {
-        for (const CallStatus of end ? [end] : ['in-progress', 'completed']) {
+        for (const [url, params] of steps) {
           await new Promise((res) => setTimeout(res, this.step));
-          await this.send(statusUrl, { CallSid: sid, CallStatus });
+          await this.send(url, { CallSid: sid, ...params });
         }
       })();
     }

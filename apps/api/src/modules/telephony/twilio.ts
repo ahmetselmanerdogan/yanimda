@@ -109,12 +109,21 @@ export class TwilioProvider implements CpaasProvider {
     return { providerId: j.sid };
   }
 
-  /** Çalma 45 sn: cevapsız sonucu, bildirimin 60 sn'lik yedek süresinden (policy.ts voiceFallbackSec) önce gelir. */
+  /**
+   * Çalma 45 sn: cevapsız sonucu, bildirimin 60 sn'lik yedek süresinden (policy.ts voiceFallbackSec) önce gelir.
+   * Tuş onayı istenen aramada telesekreter algılama açık. Eşzamansız (AsyncAmd): mesaj algılamayı beklemeden okunur,
+   * açan kişi sessizlik duymaz; sonuç (`AnsweredBy`) aynı durum webhook'una gelir.
+   */
   async ttsCall(to: string, text: string, opts: TtsOptions = {}) {
-    const p = new URLSearchParams({ To: to, From: this.cfg.from, Twiml: ttsTwiml(text, opts.repeat), Timeout: '45' });
+    const p = new URLSearchParams({ To: to, From: this.cfg.from, Twiml: ttsTwiml(text, opts.ask), Timeout: '45' });
     if (opts.statusUrl) {
       p.set('StatusCallback', opts.statusUrl);
       for (const e of ['answered', 'completed']) p.append('StatusCallbackEvent', e);
+      if (opts.ask) {
+        p.set('MachineDetection', 'Enable');
+        p.set('AsyncAmd', 'true');
+        p.set('AsyncAmdStatusCallback', opts.statusUrl);
+      }
     }
     const j = (await this.req('POST', '/Calls.json', this.byoc(p, to))) as { sid: string };
     return { providerCallId: j.sid };
