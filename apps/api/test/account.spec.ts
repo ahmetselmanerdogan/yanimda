@@ -166,6 +166,10 @@ describe('canlı kapısı', () => {
     expect(await code(profile.create(ADMIN, { displayName: 'Kurum' }))).toBe('ok');
     expect(await code(profile.update(ALICE, p.id, { birthYear: 1944 }))).toBe('ok');
     expect(await code(profile.get(ALICE, p.id))).toBe('ok');
+    // Alarm hattı kapıdan etkilenmez: SOS üretimde taslak metin varken de kuyrukta.
+    const sos = await openEvent(p.id);
+    const page = await h.events().queuePage({ limit: 50, offset: 0 });
+    expect(page.items).toEqual([expect.objectContaining({ eventId: sos })]);
   });
 
   it('ülke listesi', () => {

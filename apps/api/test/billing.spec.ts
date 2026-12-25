@@ -271,6 +271,72 @@ describe('sağlayıcı imzaları', () => {
     );
   });
 
+  type Call = { url: string; method: string; body: string };
+  /** Sırayla yanıt veren sahte HTTP; çağrıları kaydeder. */
+  const scripted = (calls: Call[], ...replies: [number, unknown][]) =>
+    (async (url: string, init: RequestInit) => {
+      calls.push({ url: String(url), method: init.method ?? 'GET', body: String(init.body ?? '') });
+      const [status, body] = replies.shift() ?? [500, {}];
+      return new Response(JSON.stringify(body), { status });
+    }) as unknown as typeof fetch;
+
+  it('Stripe: dönem sonunda iptal ve geri alma aynı alan; hemen iptal siler; zaten bitmiş abonelik başarı', async () => {
+    const calls: Call[] = [];
+    const end = T0.getTime() / 1000;
+    const p = new StripeProvider(
+      STRIPE,
+      scripted(
+        calls,
+        [200, {}],
+        [200, {}],
+        [200, {}],
+        [400, {}],
+        [200, { status: 'canceled' }],
+        [500, {}],
+        [200, { status: 'active', items: { data: [{ current_period_end: end }] } }],
+        [404, {}],
+      ),
+    );
+    await p.cancel('sub_1', { atPeriodEnd: true });
+    await p.undoCancel('sub_1');
+    await p.cancel('sub_1');
+    expect(calls.map((c) => [c.method, c.body])).toEqual([
+      ['POST', 'cancel_at_period_end=true'],
+      ['POST', 'cancel_at_period_end=false'],
+      ['DELETE', ''],
+    ]);
+    await p.cancel('sub_1'); // 400 + durum ENDED
+    await expect(p.cancel('sub_1')).rejects.toThrow('500'); // 500 + hâlâ etkin: iptal edildi sayılmaz
+    expect(await p.fetchSubscription('sub_1')).toEqual({ state: 'ENDED' });
+  });
+
+  it('iyzico: zaten iptal edilmiş abonelik başarı, etkinse hata (S-C-055); dönem sonu son başarılı siparişten (E5)', async () => {
+    const calls: Call[] = [];
+    const orders = [
+      { orderStatus: 'SUCCESS', endPeriod: T0.getTime() },
+      { orderStatus: 'WAITING', endPeriod: T0.getTime() + 1 },
+    ];
+    const sub = (subscriptionStatus: string) => ({
+      status: 'success',
+      data: { items: [{ subscriptionStatus, orders }] },
+    });
+    const p = new IyzicoProvider(
+      IYZ,
+      scripted(
+        calls,
+        [200, { status: 'failure', errorCode: '1' }],
+        [200, sub('CANCELED')],
+        [200, { status: 'failure' }],
+        [200, sub('ACTIVE')],
+      ),
+    );
+    await p.cancel('isub-1');
+    await expect(p.cancel('isub-1')).rejects.toThrow('iyzico');
+    expect(calls.map((c) => c.method)).toEqual(['POST', 'GET', 'POST', 'GET']);
+    const q = new IyzicoProvider(IYZ, scripted([], [200, sub('ACTIVE')]));
+    expect(await q.fetchSubscription('isub-1')).toEqual({ state: 'ACTIVE', periodEnd: T0 });
+  });
+
   it("kayıt token'ı: aboneliğe ve süreye bağlı", () => {
     const { token } = issueSignupToken(SIGNUP_SECRET, 'sub-1', T0);
     expect(verifySignupToken(SIGNUP_SECRET, token, T0)).toBe('sub-1');
