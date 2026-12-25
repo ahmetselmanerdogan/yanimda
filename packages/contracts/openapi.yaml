@@ -342,7 +342,8 @@ paths:
     get:
       summary: Operatör kuyruğu (öncelik → yaş, sayfalı). E-02, T-022
       description: |
-        P1'ler kendi aralarında 112 son sınırına kalan süreye göre sıralanır (T-104).
+        P1'ler kendi aralarında 112 son sınırına kalan süreye göre sıralanır (T-104); `headOfQueue` olanlar önce (T-102:
+        otomatik aramada yardım istenen ya da acil teyidi verilip bırakılan olay).
         Bekleyen (OPERATOR_QUEUE) ve operatördeki (lockedBy dolu) açık olaylar. Canlı değişiklikler için WebSocket
         `/v1/ws/queue`: bağlanınca ilk mesaj `{"type":"auth","token":"<operatör erişim token'ı>"}` (5 sn içinde; token
         yenilenince tekrar). Sunucu `ready`, `snapshot` (tam liste), ardından `upsert {item}`, `remove {eventId}`,
@@ -5536,7 +5537,7 @@ components:
         call112DeadlineAt:
           type: [string, 'null']
           format: date-time
-          description: Kuyruğa düşüş + call112DeadlineSec (SOS 180, düşme 300, hareketsizlik 1200); test/diğer türlerde null
+          description: Kuyruğa düşüş + call112DeadlineSec (SOS 180, düşme 300, hareketsizlik 1200; P1'e yükselen diğer türlerde SOS'unki); testte ve diğer türlerde null
         call112DeadlineSec: { type: [integer, 'null'] }
         corroborated: { type: boolean, description: İki farklı cihaz 90 sn içinde düşme bildirdi }
         sourceDeviceCount: { type: integer, description: Olayı bildiren farklı cihaz sayısı ("2 cihaz") }
@@ -5781,7 +5782,11 @@ components:
         lockedBy: { type: [string, 'null'], description: Üstlenen operatör (token sub) }
         lockUntil: { type: [string, 'null'], format: date-time }
         isTest: { type: boolean }
-        headOfQueue: { type: boolean, description: 'T-092: aynı öncelikte önce (P2 değer kombinasyonu)' }
+        headOfQueue:
+          {
+            type: boolean,
+            description: 'Aynı öncelikte önce: T-092 P2 değer kombinasyonu; T-102 yardım istenen ya da acil teyidi verilip bırakılan P1',
+          }
         offerUntil:
           type: [string, 'null']
           format: date-time

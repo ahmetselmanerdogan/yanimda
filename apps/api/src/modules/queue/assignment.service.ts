@@ -137,11 +137,12 @@ export class AssignmentService implements OnApplicationBootstrap, OnModuleDestro
       id: string;
       type: EventType;
       priority: number;
+      head_of_queue: boolean;
       is_test: boolean;
       escalated_at: Date | string | null;
       left_by: string | null;
     }>(sql`
-      SELECT e.id::text AS id, e.type, e.priority, e.is_test, e.escalated_at,
+      SELECT e.id::text AS id, e.type, e.priority, e.head_of_queue, e.is_test, e.escalated_at,
              (SELECT l.actor_id FROM audit.log l WHERE l.entity_id = e.id::text AND l.action = ${HANDOVER_ACTION}
                 AND l.at > ${new Date(now.getTime() - HANDOVER_COOLDOWN_SEC * 1000).toISOString()}::timestamptz
               ORDER BY l.id DESC LIMIT 1) AS left_by
@@ -154,9 +155,11 @@ export class AssignmentService implements OnApplicationBootstrap, OnModuleDestro
         id: r.id,
         left: r.left_by,
         priority: r.priority,
+        headOfQueue: r.head_of_queue,
         call112DeadlineAt: deadlineOf(
           {
             type: r.type,
+            priority: r.priority,
             state: 'OPERATOR_QUEUE',
             isTest: r.is_test,
             escalatedAt: r.escalated_at ? new Date(r.escalated_at).toISOString() : null,

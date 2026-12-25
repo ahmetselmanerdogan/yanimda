@@ -651,7 +651,7 @@ export class ChainService {
 
   /**
    * Olay türünün adımları: P1'de sesli cihaz adımları otomatik cevap süresini taşır (yanınızdayız aramasında asla;
-   * S5.8); doğrulanmış düşmede doğrulayan cihaz önce aranır (S3.3).
+   * S5.8). Kuralı P1 olmayan olay P1'e yükseldiyse (kişi yardım istedi) zincirin sonuna 112 adımı da girer. Doğrulanmış düşmede doğrulayan cihaz önce aranır (S3.3).
    */
   private async plan(c: OperatorCtx): Promise<ChainStep[]> {
     if (!c.rule) return [];
@@ -659,8 +659,10 @@ export class ChainService {
     const devices = await deviceSummaries(c.tx, this.rules.current(), c.ev.protectedPersonId, c.now);
     // S5.2: "2. sesli cihaz" yalnız kişinin ikinci sesli giyilebilir cihazı varsa.
     let steps = dropMissingVoiceSteps(buildSteps(c.rule, c.ev.isTest, this.proc), devices);
-    if (c.rule.priority === 1 && autoAnswerSec > 0)
-      steps = steps.map((s) => (isDeviceStep(s) ? { ...s, autoAnswerSec } : s));
+    const urgent = c.ev.priority === 1 && !c.ev.isTest;
+    if (urgent && !steps.some((s) => s.kind === CALL_112))
+      steps = [...steps, stepOf(CALL_112, (steps.at(-1)?.n ?? 0) + 1, c.rule, this.proc)];
+    if (urgent && autoAnswerSec > 0) steps = steps.map((s) => (isDeviceStep(s) ? { ...s, autoAnswerSec } : s));
     const by = corroboratorOf(c.ev);
     if (by) {
       const d = devices.find((x) => x.id === by);
@@ -676,7 +678,7 @@ export class ChainService {
     run: Run | null,
     person: PersonFacts | null,
   ): Promise<LadderView> {
-    const sec = ev.isTest ? null : call112DeadlineSecOf(this.rules.current(), ev.type);
+    const sec = ev.isTest ? null : call112DeadlineSecOf(this.rules.current(), ev);
     const impaired = !!person?.impaired;
     return {
       call112DeadlineAt: call112Deadline(ev, sec),

@@ -1175,6 +1175,10 @@
     "channel": "console",
     "text": "Olay kuyruğa düştükten sonra kişi cihazdan \"İyiyim\" dedi. Yine de arayın."
   },
+  "O-NOTE-HELP-ASKED": {
+    "channel": "console",
+    "text": "Kişi otomatik aramada yardım istedi."
+  },
   "O-NOTE-INBOUND-LOST": {
     "channel": "console",
     "text": "Kişi aradı, bağlanamadan kapattı."
