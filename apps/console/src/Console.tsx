@@ -35,7 +35,7 @@ import {
 } from './lib/api';
 import type { Backend } from './lib/backend';
 import { clearEventParam, type DeskCall, deskTalking, eventParam, nextDesk, useLiveCall } from './lib/calls';
-import { asksWithPerson, canSayOk, NO_TRIAGE, personReached, triageAnswered } from './lib/card';
+import { assessBody, canSayOk, closeFacts, knowsWithPerson, NO_TRIAGE } from './lib/card';
 import { promptPending, welfareReasonCode } from './lib/devices';
 import { t } from './lib/i18n';
 import { commandFor, isEditing, type Mode } from './lib/keys';
@@ -523,12 +523,7 @@ export function Console({
   };
   const assess = (a: 'OK' | 'EMERGENCY' | 'CONTINUE') => {
     if (!current || (a === 'OK' && !canSayOk(current, withPerson, triage))) return;
-    void send({
-      result: 'REACHED',
-      ...(a === 'CONTINUE' ? {} : { assessment: a }),
-      ...(asksWithPerson(current) && withPerson !== null ? { withPerson } : {}),
-      ...(triageAnswered(triage) ? { triage } : {}),
-    });
+    void send(assessBody(a, { step: current, withPerson, triage, knows: knowsWithPerson(detail) }));
   };
   const skip = () => {
     if (!mine || !current) return;
@@ -929,7 +924,7 @@ export function Console({
           initialNote={note}
           busy={busy}
           ask112For={ev?.state === 'DISPATCH' ? [] : alarm ? ['EMERGENCY', 'UNREACHABLE'] : ['EMERGENCY']}
-          reached={personReached(detail)}
+          facts={closeFacts(detail)}
           called112={ev?.state === 'DISPATCH' || !!chain112}
           priority={ev?.priority ?? item?.priority ?? 1}
           isTest={isTest}

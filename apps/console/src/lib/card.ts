@@ -4,6 +4,7 @@ import {
   type EventWithChain,
   type PersonFlags,
   type StepParty,
+  type StepResultBody,
   type StepTriage,
   type StepView,
   type SummaryCode,
@@ -88,9 +89,16 @@ export function subscriptionBadge(s: EventWithChain['subscription']): { text: st
   return { text: [status, t('O-UI-SUB-UNPROTECTED')].filter(Boolean).join(' · '), active: false };
 }
 
-/** Sistem notları kod olabilir (`CHARGING`, `resolved`); katalogda yoksa ham kod gösterilmez. */
-const noteText = (note: string | null): string | null =>
-  !note ? null : has(note) ? t(note) : /^(?:[A-Z0-9_:-]+|[a-z_]+)$/.test(note) ? null : note;
+/**
+ * Sistemin (ve cihazdan gelen kullanıcı cevabının) notu kod olabilir (`CHARGING`, `resolved`); katalogda yoksa ham kod
+ * gösterilmez. Operatör ve aile notu her zaman gösterilir: tek kelimelik devir notu ("hastanede") kod sanılmasın.
+ */
+const noteText = (note: string | null, actor: string): string | null => {
+  if (!note) return null;
+  if (has(note)) return t(note);
+  const machine = actor === 'SYSTEM' || actor === 'USER';
+  return machine && /^(?:[A-Z0-9_:-]+|[a-z_]+)$/.test(note) ? null : note;
+};
 
 const ACTORS = new Set(['SYSTEM', 'USER', 'FAMILY']);
 
@@ -107,7 +115,7 @@ export const timelineRows = (items: TimelineItem[] | undefined, me: string): Tim
     at: x.at,
     state: x.from === x.to ? null : t(`O-STATE-${x.to}`),
     actor: t(ACTORS.has(x.actor) ? `O-UI-ACTOR-${x.actor}` : x.actor === me ? 'O-UI-ACTOR-ME' : 'O-UI-ACTOR-OPERATOR'),
-    note: noteText(x.note),
+    note: noteText(x.note, x.actor),
   }));
 
 /** Olayın sunucu notları (ör. kuyruğa düştükten sonra gelen "İyiyim"); katalogda olmayan kod atlanır. */
@@ -138,28 +146,66 @@ export const triageAnswered = (x: StepTriage) => TRIAGE_KEYS.some((k) => x[k] !=
 export const canSayOk = (s: Pick<StepView, 'kind' | 'target'>, withPerson: boolean | null, x: StepTriage) =>
   (!asksWithPerson(s) || withPerson !== null) && x.conscious !== 'NO' && x.breathing !== 'NO';
 
+/** Sunucu "yanında mı"yı tanıyor mu: aynı sürümde gelen alanlardan anlaşılır (eski API alanı sessizce yutar). */
+export const knowsWithPerson = (d: EventWithChain | null) => !!d && !!(d.timeline ?? d.personFlags);
+
+/**
+ * "Ulaşıldı" sonrası değerlendirmenin adım sonucu. Yakını yanında değilken "iyi" teyit değildir. Eski API bunu
+ * bilmez ve olayı "teyitli iyi" yapıp kalan adımları atlardı: ona değerlendirmesiz "ulaşıldı" gider, zincir sürer.
+ */
+export function assessBody(
+  a: 'OK' | 'EMERGENCY' | 'CONTINUE',
+  x: { step: Pick<StepView, 'kind' | 'target'>; withPerson: boolean | null; triage: StepTriage; knows: boolean },
+): Omit<StepResultBody, 'note'> {
+  const asked = asksWithPerson(x.step) && x.withPerson !== null;
+  const hearsay = a === 'OK' && asked && !x.withPerson;
+  return {
+    result: 'REACHED',
+    ...(a === 'CONTINUE' || (hearsay && !x.knows) ? {} : { assessment: a }),
+    ...(asked ? { withPerson: x.withPerson! } : {}),
+    ...(triageAnswered(x.triage) ? { triage: x.triage } : {}),
+  };
+}
+
 /** Kapanış gerekçesi zorunlu mu (sunucu kuralı): gerçek P1/P2, kişiyle görüşülmeden "iyi" ya da "yanlış alarm". */
 export const closeNeedsReason = (
   outcome: CloseOutcome | null,
   x: { reached: boolean; priority: number; isTest: boolean },
 ) => (outcome === 'OK' || outcome === 'FALSE_ALARM') && x.priority <= 2 && !x.isTest && !x.reached;
 
+/** Kapanış özetinin dayandığı gerçekler (zincir adımlarından). */
+export interface CloseFacts {
+  /** Kişinin kendisiyle görüşüldü. */
+  reached: boolean;
+  /** Kişi kendisi "iyiyim" dedi ya da yakını yanındayken "iyi" dedi (sunucunun F-SUM-OK kuralı). */
+  okConfirmed: boolean;
+  /** En az bir yakın, komşu ya da anahtar sahibine ulaşıldı. */
+  kinReached: boolean;
+}
+export const closeFacts = (d: Pick<EventWithChain, 'chain' | 'ladder'> | null): CloseFacts => {
+  const done = d?.chain?.steps.filter((s) => s.result === 'REACHED' && s.kind !== 'CALL_112') ?? [];
+  return {
+    reached: personReached(d),
+    okConfirmed: done.some((s) => s.assessment === 'OK' && (isDeviceStep(s) || s.withPerson === true)),
+    kinReached: done.some(asksWithPerson),
+  };
+};
+
 /**
- * Aileye bırakılabilecek özetler, ilki önerilen; yanlış bir şey söylenemesin: "görüştük, iyi" yalnız kişiyle
- * görüşüldüyse, "112 yönlendirildi" yalnız 112 arandıysa. Önerilen yoksa (liste boş) özet gönderilmez.
+ * Aileye bırakılabilecek özetler, ilki önerilen; olmamış bir şey söylenemesin: "görüştük, iyi" yalnız iyi olduğu
+ * teyitliyse, "yanlış alarm olduğunu doğruladık" yalnız kişiyle ya da yanındaki yakınıyla görüşüldüyse, "yakınlarına
+ * haber verdik" yalnız birine ulaşıldıysa, "112" yalnız arandıysa. Liste boşsa özet gönderilmez.
  */
-export function summaryChoices(
-  outcome: CloseOutcome | null,
-  x: { reached: boolean; notified112: boolean },
-): SummaryCode[] {
+export function summaryChoices(outcome: CloseOutcome | null, x: CloseFacts & { notified112: boolean }): SummaryCode[] {
   const on112: SummaryCode[] = x.notified112 ? ['F-SUM-112'] : [];
+  const ok: SummaryCode[] = x.okConfirmed ? ['F-SUM-OK'] : [];
   switch (outcome) {
     case 'OK':
-      return x.reached ? ['F-SUM-OK', 'F-SUM-FALSE'] : [];
+      return ok;
     case 'FALSE_ALARM':
-      return x.reached ? ['F-SUM-FALSE', 'F-SUM-OK'] : ['F-SUM-FALSE'];
+      return [...(x.reached || x.okConfirmed ? (['F-SUM-FALSE'] as const) : []), ...ok];
     case 'UNREACHABLE':
-      return [...on112, 'F-SUM-UNREACHABLE'];
+      return [...on112, ...(x.kinReached ? (['F-SUM-UNREACHABLE'] as const) : [])];
     case 'EMERGENCY':
       return on112;
     default:

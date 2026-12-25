@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import type { DispatchScript, StepView } from '../lib/api';
-import { closeNeedsReason, summaryChoices } from '../lib/card';
+import { closeFacts, closeNeedsReason, summaryChoices } from '../lib/card';
 import { action, t } from '../lib/i18n';
 import { commandFor } from '../lib/keys';
 import { EscalateDialog, HandoverDialog, LogoutDialog } from './Dialogs';
@@ -121,15 +121,52 @@ describe('kapanış', () => {
     expect(closeNeedsReason('UNREACHABLE', real)).toBe(false);
     expect(closeNeedsReason(null, real)).toBe(false);
   });
-  it('aileye yanlış özet önerilmez: görüşülmediyse "görüştük" yok, aranmadıysa "112" yok', () => {
-    expect(summaryChoices('OK', { reached: true, notified112: false })[0]).toBe('F-SUM-OK');
-    expect(summaryChoices('OK', { reached: false, notified112: false })).toEqual([]);
-    expect(summaryChoices('FALSE_ALARM', { reached: false, notified112: false })).toEqual(['F-SUM-FALSE']);
-    expect(summaryChoices('UNREACHABLE', { reached: false, notified112: false })).toEqual(['F-SUM-UNREACHABLE']);
-    expect(summaryChoices('UNREACHABLE', { reached: false, notified112: true })[0]).toBe('F-SUM-112');
-    expect(summaryChoices('EMERGENCY', { reached: true, notified112: false })).toEqual([]);
-    expect(summaryChoices('EMERGENCY', { reached: false, notified112: true })).toEqual(['F-SUM-112']);
-    expect(summaryChoices('TEST', { reached: true, notified112: true })).toEqual([]);
+  describe('aileye yanlış özet önerilmez', () => {
+    const none = { reached: false, okConfirmed: false, kinReached: false, notified112: false };
+    it('kimseye ulaşılmadıysa "yakınlarına haber verdik" yok', () => {
+      expect(summaryChoices('UNREACHABLE', none)).toEqual([]);
+      expect(summaryChoices('UNREACHABLE', { ...none, kinReached: true })).toEqual(['F-SUM-UNREACHABLE']);
+      expect(summaryChoices('UNREACHABLE', { ...none, notified112: true })).toEqual(['F-SUM-112']);
+      expect(summaryChoices('UNREACHABLE', { ...none, notified112: true, kinReached: true })[0]).toBe('F-SUM-112');
+    });
+    it('kişiyle ya da yanındaki yakınıyla görüşülmediyse "yanlış alarm olduğunu doğruladık" yok', () => {
+      expect(summaryChoices('FALSE_ALARM', none)).toEqual([]);
+      expect(summaryChoices('FALSE_ALARM', { ...none, kinReached: true })).toEqual([]); // yanında değil
+      expect(summaryChoices('FALSE_ALARM', { ...none, reached: true })).toEqual(['F-SUM-FALSE']);
+      expect(summaryChoices('FALSE_ALARM', { ...none, okConfirmed: true })).toEqual(['F-SUM-FALSE', 'F-SUM-OK']);
+    });
+    it('"görüştük, iyi" yalnız iyi olduğu teyitliyse; sunucunun reddedeceği eşleşme sunulmaz', () => {
+      expect(summaryChoices('OK', none)).toEqual([]);
+      expect(summaryChoices('OK', { ...none, reached: true })).toEqual([]);
+      expect(summaryChoices('OK', { ...none, okConfirmed: true })).toEqual(['F-SUM-OK']);
+    });
+    it('acil: yalnız 112 arandıysa; test: hiç', () => {
+      const all = { reached: true, okConfirmed: true, kinReached: true, notified112: true };
+      expect(summaryChoices('EMERGENCY', { ...all, notified112: false })).toEqual([]);
+      expect(summaryChoices('EMERGENCY', all)).toEqual(['F-SUM-112']);
+      expect(summaryChoices('TEST', all)).toEqual([]);
+      expect(summaryChoices(null, all)).toEqual([]);
+    });
+    it('gerçekler adımlardan: ulaşılan yakın, yanındayken "iyi", 112 yakın sayılmaz', () => {
+      const facts = (x: Partial<StepView>) =>
+        closeFacts({ chain: { procedureVersion: 1, current: null, steps: [{ ...step, ...x } as StepView] } });
+      const kin = { kind: 'CALL_CONTACT', target: 'CONTACT' } as const;
+      expect(facts({ ...kin, result: 'NO_ANSWER' })).toEqual({ reached: false, okConfirmed: false, kinReached: false });
+      expect(facts({ ...kin, result: 'REACHED', assessment: 'OK', withPerson: false })).toEqual({
+        reached: false,
+        okConfirmed: false,
+        kinReached: true,
+      });
+      expect(facts({ ...kin, result: 'REACHED', assessment: 'OK', withPerson: true }).okConfirmed).toBe(true);
+      expect(facts({ kind: 'CALL_NEIGHBOR', target: 'NEIGHBOR', result: 'REACHED' }).kinReached).toBe(true);
+      expect(facts({ kind: 'CALL_112', target: 'EMERGENCY', result: 'REACHED' }).kinReached).toBe(false);
+      expect(facts({ kind: 'CALL_WATCH', target: 'WATCH', result: 'REACHED', assessment: 'OK' })).toEqual({
+        reached: true,
+        okConfirmed: true,
+        kinReached: false,
+      });
+      expect(closeFacts(null)).toEqual({ reached: false, okConfirmed: false, kinReached: false });
+    });
   });
   it('pencere: tek sonuç seçili gelir; özet ve zorunlu gerekçe görünür, test olayında özet yok', () => {
     const panel = (x: Partial<Parameters<typeof ClosePanel>[0]>) =>
@@ -138,7 +175,7 @@ describe('kapanış', () => {
           allowed: ['EMERGENCY'],
           initialNote: '',
           busy: false,
-          reached: false,
+          facts: { reached: false, okConfirmed: false, kinReached: false },
           called112: true,
           priority: 1,
           isTest: false,
@@ -149,6 +186,10 @@ describe('kapanış', () => {
       );
     expect(panel({})).toContain(t('O-UI-SUM-112'));
     expect(panel({ isTest: true })).not.toContain('family-summary');
+    // Doğru özet yoksa seçili gelen "gönderme"dir; aileye kendiliğinden bir şey gitmez.
+    const alone = panel({ allowed: ['UNREACHABLE'], called112: false });
+    expect(alone).toMatch(new RegExp(`<option value="" selected="">${t('O-UI-SUM-NONE')}`));
+    expect(alone).not.toContain(t('O-UI-SUM-UNREACHABLE'));
     const reason = panel({ allowed: ['FALSE_ALARM'] });
     expect(reason).toContain(t('O-UI-CLOSE-REASON'));
     expect(reason).toMatch(new RegExp(`disabled=""[^>]*>${action('O-UI-CLOSE')}`));

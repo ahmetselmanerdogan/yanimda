@@ -15,7 +15,7 @@ import {
   type SummaryCode,
 } from '../lib/api';
 import { callerText } from '../lib/calls';
-import { closeNeedsReason, summaryChoices } from '../lib/card';
+import { type CloseFacts, closeNeedsReason, summaryChoices } from '../lib/card';
 import { action, t } from '../lib/i18n';
 import { clock } from '../lib/sla';
 import type { DeviceState, IncomingSos, PhoneSnapshot } from '../lib/softphone';
@@ -282,8 +282,8 @@ export function ClosePanel(p: {
    * acil kapanış ve ulaşılamayan SOS / düşme (denetim bulgu 4–5).
    */
   ask112For?: CloseOutcome[];
-  /** T-108: kişinin kendisiyle görüşüldü mü; gerekçe zorunluluğu ve özet seçenekleri buna bağlı. */
-  reached: boolean;
+  /** T-108: kiminle görüşüldü; gerekçe zorunluluğu ve özet seçenekleri buna bağlı. */
+  facts: CloseFacts;
   /** 112 zincirde arandı (kapanış penceresinde sorulmadan bilinen). */
   called112: boolean;
   priority: number;
@@ -306,11 +306,11 @@ export function ClosePanel(p: {
   const forced = outcome === 'EMERGENCY';
   const plan = forced || followUp;
   const hoursOk = Number.isInteger(hours) && hours >= 1 && hours <= 168;
-  const needsReason = closeNeedsReason(outcome, p);
+  const needsReason = closeNeedsReason(outcome, { ...p, reached: p.facts.reached });
   const asks112 = !!outcome && !!p.ask112For?.includes(outcome);
   const summaries = p.isTest
     ? []
-    : summaryChoices(outcome, { reached: p.reached, notified112: p.called112 || (asks112 && notified112) });
+    : summaryChoices(outcome, { ...p.facts, notified112: p.called112 || (asks112 && notified112) });
   const [picked, setPicked] = useState<SummaryCode | '' | null>(null); // null: önerilen, '': gönderme
   const [familyNote, setFamilyNote] = useState('');
   const summary = picked === '' ? '' : picked && summaries.includes(picked) ? picked : (summaries[0] ?? '');
@@ -381,7 +381,7 @@ export function ClosePanel(p: {
             {t('O-UI-CLOSE-NOTIFIED-112')}
           </label>
         )}
-        {summaries.length > 0 && (
+        {!!outcome && !p.isTest && (
           <div className="family-summary" data-testid="family-summary">
             <label htmlFor="close-summary">{t('O-UI-SUM')}</label>
             <select id="close-summary" value={summary} onChange={(e) => setPicked(e.target.value as SummaryCode | '')}>

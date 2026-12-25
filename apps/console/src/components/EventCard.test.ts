@@ -4,8 +4,10 @@ import { describe, expect, it } from 'vitest';
 
 import type { EventWithChain, QueueItem, StepView } from '../lib/api';
 import {
+  assessBody,
   flagTexts,
   isOutOfHours,
+  knowsWithPerson,
   locationText,
   mapUrl,
   NO_TRIAGE,
@@ -209,6 +211,18 @@ describe('zaman çizelgesi', () => {
   });
 });
 
+describe('zaman çizelgesinde tek kelimelik notlar', () => {
+  it.each(['hastanede', '112', 'ACIL'])('operatörün ve ailenin "%s" notu kod sanılıp gizlenmez', (note) => {
+    const row = (actor: string) =>
+      timelineRows([{ at: item.createdAt, from: 'DISPATCH', to: 'DISPATCH', actor, note }], 'me')[0]!.note;
+    expect(row('op-77')).toBe(note);
+    expect(row('me')).toBe(note);
+    expect(row('FAMILY')).toBe(note);
+    expect(row('SYSTEM')).toBeNull();
+    expect(row('USER')).toBeNull();
+  });
+});
+
 describe('kişiyle görüşüldü mü', () => {
   it('cihaz adımı ulaşıldı ya da cihaz sorusuna "İyiyim"; yakını sayılmaz', () => {
     expect(personReached(detail({}, [step(1, { result: 'REACHED' })]))).toBe(false);
@@ -237,6 +251,26 @@ describe('değerlendirme (Ulaşıldı sonrası)', () => {
     expect(ok(render(detail(), { ...w, triage: { ...NO_TRIAGE, breathing: 'NO' } }))).toBeTruthy();
     expect(ok(render(detail(), { ...w, triage: { ...NO_TRIAGE, conscious: 'NO' } }))).toBeTruthy();
     expect(ok(render(detail(), { ...w, triage: { ...NO_TRIAGE, fell: 'YES' } }))).toBeUndefined();
+  });
+});
+
+describe('"yanında değil" + "iyi" (eski API uyumu)', () => {
+  const body = (a: 'OK' | 'EMERGENCY' | 'CONTINUE', knows: boolean, withPerson: boolean | null = false, s = step(1)) =>
+    assessBody(a, { step: s, withPerson, triage: NO_TRIAGE, knows });
+  it('sunucu soruyu bilmiyorsa "iyi" gönderilmez: eski API olayı teyitli iyi yapardı', () => {
+    expect(body('OK', false)).toEqual({ result: 'REACHED', withPerson: false });
+    expect(body('OK', true)).toEqual({ result: 'REACHED', assessment: 'OK', withPerson: false });
+  });
+  it('yanındaysa, cihaz adımında ve acilde değerlendirme her zaman gider', () => {
+    expect(body('OK', false, true)).toEqual({ result: 'REACHED', assessment: 'OK', withPerson: true });
+    expect(body('OK', false, null, step(1, { target: 'WATCH' }))).toEqual({ result: 'REACHED', assessment: 'OK' });
+    expect(body('EMERGENCY', false)).toEqual({ result: 'REACHED', assessment: 'EMERGENCY', withPerson: false });
+    expect(body('CONTINUE', true)).toEqual({ result: 'REACHED', withPerson: false });
+  });
+  it('sunucu sürümü olay yanıtından anlaşılır', () => {
+    expect(knowsWithPerson(detail())).toBe(false);
+    expect(knowsWithPerson(null)).toBe(false);
+    expect(knowsWithPerson(detail({ timeline: [] }))).toBe(true);
   });
 });
 
