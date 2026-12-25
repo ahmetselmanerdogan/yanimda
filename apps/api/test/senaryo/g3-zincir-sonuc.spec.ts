@@ -181,13 +181,23 @@ describe('zincir sürer', () => {
     expect((await denetim(h, 'chain.step.result', id)).at(-1)!.data).toMatchObject({ n, result: 'BUSY' });
   });
 
-  // Ürün hatası: reopen yalnız atlanan adımı açar; meşgul yakın aynı olayda bir daha aranamaz, öneri de çıkmaz.
-  it.fails('S-B-041: meşgul çıkan 1. yakın, liste bitince yeniden denenebilir', async () => {
+  it('S-B-041: meşgul çıkan 1. yakın, liste bitince yeniden denenebilir', async () => {
     const id = await adimda('SOS', 4);
     await k.chain.stepResult(id, 4, OP, { result: 'BUSY' });
     await k.chain.stepResult(id, 5, OP, { result: 'NO_ANSWER' });
     expect(await sonuc(k.chain.reopen(id, 4, OP, { reason: 'meşguldü, yeniden dene' }))).toBe('ok');
     expect((await k.chain.get(id)).chain!.current).toBe(4);
+    expect((await denetim(h, 'chain.step.reopened', id)).at(-1)!.data).toMatchObject({ n: 4, was: { result: 'BUSY' } });
+  });
+
+  it.each([
+    ['kişinin meşgul telefonu', 2, 'BUSY'],
+    ['cevap vermeyen yakın', 4, 'NO_ANSWER'],
+    ['numarası yanlış yakın', 4, 'WRONG_NUMBER'],
+  ])('S-B-041: %s geri açılmaz (409)', async (_ad, n, result) => {
+    const id = await adimda('SOS', n);
+    await k.chain.stepResult(id, n, OP, { result });
+    expect(await sonuc(k.chain.reopen(id, n, OP, { reason: 'yeniden dene' }))).toBe('409 O-ERR-STEP-NOT-SKIPPED');
   });
 
   it.each([
@@ -268,12 +278,9 @@ describe('telefon sonucu önerisi', () => {
     expect([v.chain!.current, v.chain!.steps[0]!.result ?? null]).toEqual([1, null]);
   });
 
-  // Ürün hatası: telephony.service.ts suggestionFor 'failed' → WRONG_NUMBER; kapalı ya da kapsama dışı telefon ile
-  // ağ hatası da "failed" gelir, rehberdeki doğru numara yanlış diye işaretlenir.
-  it.fails('S-B-044: son hane 9 (failed: kapalı, kapsama dışı, ağ hatası) → "yanlış numara" önerilmez', async () => {
+  it('S-B-044: son hane 9 (failed: kapalı, kapsama dışı, ağ hatası) → "yanlış numara" önerilmez', async () => {
     const { arama } = await ara('9');
-    if (arama.status !== 'failed') return; // kurulum bozulursa test "geçer" ve it.fails kırmızıya döner
-    expect(arama.suggestedResult).not.toBe('WRONG_NUMBER');
+    expect(arama).toMatchObject({ status: 'failed', suggestedResult: 'NO_ANSWER' });
   });
 
   it.each([

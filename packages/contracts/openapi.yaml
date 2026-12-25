@@ -760,10 +760,11 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
   /events/{id}/chain/steps/{n}/reopen:
     post:
-      summary: Atlanmış adımı geri aç (ör. saat dışı anahtar sahibi). T-105
+      summary: Atlanmış ya da meşgul çıkmış adımı geri aç (ör. saat dışı anahtar sahibi). T-105, T-113
       description: |
-        Yalnız olayı yürüten operatör; gerekçe zorunlu, denetlenir. Adım SKIPPED / OFFLINE_SKIPPED değilse (yükseltilen
-        olayın eski planı, reason upgraded, dahil), 112 adımı bekliyorsa ya da olay teyit edildiyse / kapandıysa 409.
+        Yalnız olayı yürüten operatör; gerekçe zorunlu, denetlenir. Açılan adımlar: SKIPPED, OFFLINE_SKIPPED ve
+        (T-113) BUSY çıkan yakın / komşu / anahtar sahibi. Başka sonuçta ya da yükseltilen olayın eski planında
+        (reason upgraded) O-ERR-STEP-NOT-SKIPPED; 112 adımı bekliyorsa ya da olay teyit edildiyse / kapandıysa 409.
         Aranmış ama sonucu yazılmamış adım varken 409 (O-ERR-CALL-IN-PROGRESS). 112 arandıktan sonra (DISPATCH) yakın adımları açılabilir;
         sonucu 112 sürecini değiştirmez. Geri açılan adım sistemce yeniden atlanmaz.
       operationId: reopenStep
@@ -5475,7 +5476,8 @@ components:
         error:
           type: [string, 'null']
           description: |
-            Başarısızlık nedeni (numara yok). `stale`: arama asılı kaldı (queued/ringing CALL_SETUP_STALE_SEC,
+            Başarısızlık nedeni (numara yok). T-113: sağlayıcının kodu (`21211`, `sip:404`); numaranın geçersiz olduğunu
+            söyleyen kodda öneri WRONG_NUMBER, diğer başarısızlıkta NO_ANSWER. `stale`: arama asılı kaldı (queued/ringing CALL_SETUP_STALE_SEC,
             in-progress CALL_MAX_DURATION_SEC aşıldı; webhook gelmedi veya arama başlatılamadı) — sistem kapattı,
             öneri yok, "Ara" yeniden arar.
         createdAt: { type: string, format: date-time }

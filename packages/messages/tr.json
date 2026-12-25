@@ -6569,7 +6569,7 @@
   },
   "O-ERR-STEP-NOT-SKIPPED": {
     "channel": "console",
-    "text": "Yalnız atlanmış adım geri açılır."
+    "text": "Yalnız atlanan adımlar ve meşgul çıkan yakınlar yeniden aranabilir."
   },
   "O-ERR-STEP-112-FIRST": {
     "channel": "console",

@@ -355,7 +355,8 @@ export class ChainService {
   }
 
   /**
-   * T-105: atlanmış adımı geri aç (ör. saat dışı diye atlanan anahtar sahibi). 112 bekliyorsa önce o tamamlanır; 112
+   * T-105: atlanmış adımı geri aç (ör. saat dışı diye atlanan anahtar sahibi). T-113: meşgul çıkan yakın, komşu ve
+   * anahtar sahibi adımı da açılır; hattı birkaç dakika sonra boşalmış olabilir. 112 bekliyorsa önce o tamamlanır; 112
    * arandıktan sonra (DISPATCH) yakın adımları yine açılabilir: kapıyı açacak kişiyi aramak için. Aranmakta olan (sonucu
    * yazılmamış) adım varken açılmaz: geri açılan adım sıraya girer, süren aramanın sonucu yazılamaz olurdu. Yükseltilen
    * olayın eski planı da açılmaz; yeni planda aynı kişiler vardır.
@@ -370,8 +371,10 @@ export class ChainService {
         const run = await this.ensureRun(c);
         const step = run.steps.find((s) => s.n === n);
         if (!step) throw fail(ConflictException, 'O-ERR-STEP-NONE');
-        if ((step.result !== 'SKIPPED' && step.result !== 'OFFLINE_SKIPPED') || step.reason === UPGRADED)
-          throw fail(ConflictException, 'O-ERR-STEP-NOT-SKIPPED');
+        const skipped = step.result === 'SKIPPED' || step.result === 'OFFLINE_SKIPPED';
+        const busy = step.result === 'BUSY' && CONTACT_TARGETS.has(step.target);
+        const oldPlan = run.steps.some((s) => s.reason === UPGRADED && s.n >= step.n);
+        if ((!skipped && !busy) || oldPlan) throw fail(ConflictException, 'O-ERR-STEP-NOT-SKIPPED');
         if (c.ev.state === 'CONFIRMED_EMERGENCY') throw fail(ConflictException, 'O-ERR-STEP-112-FIRST');
         const open = c.ev.state === 'OPERATOR_ASSIGNED' || c.ev.state === 'CONTACT_CHAIN';
         if (!open && !(c.ev.state === 'DISPATCH' && step.kind !== CALL_112))

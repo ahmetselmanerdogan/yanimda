@@ -11,6 +11,7 @@ import { MemoryRecordingStore, S3RecordingStore } from '../src/modules/telephony
 import { CpaasWebhookController } from '../src/modules/telephony/telephony.controller';
 import {
   mapStatus,
+  providerErrorOf,
   suggestionFor,
   TelephonyService,
   type WebhookKind,
@@ -117,10 +118,22 @@ describe('durum → öneri', () => {
     ['completed', false, 'NO_ANSWER'],
     ['busy', false, 'BUSY'],
     ['no-answer', false, 'NO_ANSWER'],
-    ['failed', false, 'WRONG_NUMBER'],
+    ['failed', false, 'NO_ANSWER'], // T-113 (S-B-044): kapalı telefon ya da ağ hatası da "failed" gelir
     ['canceled', false, null],
     ['ringing', false, null],
   ] as const)('%s (açıldı=%s) → %s', (s, a, r) => expect(suggestionFor(s, a)).toBe(r));
+  it.each([
+    [{ ErrorCode: '21211' }, '21211', 'WRONG_NUMBER'],
+    [{ DialSipResponseCode: '404' }, 'sip:404', 'WRONG_NUMBER'],
+    [{ ErrorCode: '31005', SipResponseCode: '404' }, 'sip:404', 'WRONG_NUMBER'],
+    [{ SipResponseCode: '480' }, 'sip:480', 'NO_ANSWER'],
+    [{ ErrorCode: '21214' }, '21214', 'NO_ANSWER'],
+    [{ ErrorCode: '+905550000001 geçersiz' }, null, 'NO_ANSWER'],
+    [{}, null, 'NO_ANSWER'],
+  ])('T-113: failed + %j → kod %s, öneri %s', (p, code, suggestion) => {
+    expect(providerErrorOf(p as Record<string, string>)).toBe(code);
+    expect(suggestionFor('failed', false, code)).toBe(suggestion);
+  });
   it('Twilio durumları eşlenir', () => {
     expect(['initiated', 'ringing', 'answered', 'in-progress', 'x'].map(mapStatus)).toEqual([
       'queued',
@@ -167,18 +180,18 @@ describe('sahte CPaaS ile tam akış', () => {
     );
   });
 
-  it('meşgul / cevap yok / hatalı numara adım sonucunu önerir; kayıt yok', async () => {
+  it('meşgul / cevap yok / arama başarısız adım sonucunu önerir; kayıt yok', async () => {
     await tel.setContacts(PERSON, [
       { role: 'WATCH', phone: '+905550000001' }, // 1 → meşgul
       { role: 'ELDER', phone: '+905550000000' }, // 0 → cevap yok
-      { role: 'CONTACT', priority: 1, phone: '+905550000009' }, // 9 → hatalı
+      { role: 'CONTACT', priority: 1, phone: '+905550000009' }, // 9 → failed
     ]);
     const id = await claimed();
     for (const [n, expected] of [
       [1, 'BUSY'],
       [2, 'NO_ANSWER'],
       [3, 'BUSY'], // T-087 en iyi cihaza yeniden: cihaz kaydı yok → saat numarası
-      [4, 'WRONG_NUMBER'],
+      [4, 'NO_ANSWER'],
     ] as const) {
       await chain.call(id, n, 'op-1');
       await fake.settled;
@@ -186,6 +199,19 @@ describe('sahte CPaaS ile tam akış', () => {
       await chain.stepResult(id, n, 'op-1', { result: expected }); // operatör onaylar
     }
     expect(store.objects.size).toBe(0);
+  });
+
+  it('T-113: hata kodu ikinci webhook ile gelse de satıra yazılır ve öneriyi düzeltir; kod yoksa "cevap yok"', async () => {
+    fake = new FakeProvider({ stepMs: 1, talkMs: 1, transport: async () => undefined });
+    const quiet = new TelephonyService(h.db, h.outbox, fake, null, ENV);
+    const ch = new ChainService(h.db, h.events(new InMemoryTimers()), loadProcedures(), quiet);
+    const id = await claimed();
+    const { calls } = await ch.call(id, 1, 'op-1');
+    const last = async () => (await callsOf(id)).at(-1);
+    await quiet.webhook('status', calls[0]!.id, { CallSid: 'leg', CallStatus: 'failed' });
+    expect(await last()).toMatchObject({ status: 'failed', suggestedResult: 'NO_ANSWER', error: null });
+    await quiet.webhook('dial', calls[0]!.id, { DialCallStatus: 'failed', DialSipResponseCode: '404' });
+    expect(await last()).toMatchObject({ status: 'failed', suggestedResult: 'WRONG_NUMBER', error: 'sip:404' });
   });
 
   it('süren aramada tekrar "Ara" yeni arama açmaz; bittikten sonra yeniden aranabilir', async () => {

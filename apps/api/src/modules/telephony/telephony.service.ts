@@ -153,8 +153,32 @@ export function mapStatus(s: string | undefined): CallStatus | null {
   }
 }
 
-/** E-05 (4): arama sonucu adım sonucunu önerir; operatör onaylar. */
-export function suggestionFor(status: CallStatus, answered: boolean): SuggestedResult | null {
+/**
+ * Numaranın kendisinin geçersiz olduğunu söyleyen sağlayıcı kodları. Twilio: 21211 / 21217 geçersiz numara, 13223
+ * numara biçimi hatalı. SIP: 404 numara yok, 410 numara kaldırılmış, 484 eksik numara, 604 hiçbir yerde yok. Nedeni
+ * birden çok olabilen kodlar (21214 "ulaşılamıyor", 13224 "desteklenmiyor ya da geçersiz", SIP 480) listede yoktur.
+ */
+const BAD_NUMBER_CODES = new Set(['21211', '21217', '13223', 'sip:404', 'sip:410', 'sip:484', 'sip:604']);
+
+/** Webhook'taki hata kodu: `21211` ya da `sip:404`. Yalnız kod alınır; serbest metin (numara taşıyabilir) alınmaz. */
+export function providerErrorOf(p: Record<string, string>): string | null {
+  const code = /^\d{4,6}$/.exec(p.ErrorCode ?? '')?.[0];
+  const sip = /^[4-6]\d\d$/.exec(p.DialSipResponseCode ?? p.SipResponseCode ?? '')?.[0];
+  if (code && BAD_NUMBER_CODES.has(code)) return code;
+  if (sip && BAD_NUMBER_CODES.has(`sip:${sip}`)) return `sip:${sip}`;
+  return code ?? (sip ? `sip:${sip}` : null);
+}
+
+/**
+ * E-05 (4): arama sonucu adım sonucunu önerir; operatör onaylar. T-113 (S-B-044): `failed` kapalı telefon, kapsama
+ * dışı ya da ağ hatası da olabilir, "cevap yok" önerilir; "yanlış numara" yalnız kod numaranın geçersiz olduğunu
+ * söylüyorsa.
+ */
+export function suggestionFor(
+  status: CallStatus,
+  answered: boolean,
+  error: string | null = null,
+): SuggestedResult | null {
   switch (status) {
     case 'completed':
       return answered ? 'REACHED' : 'NO_ANSWER';
@@ -163,7 +187,7 @@ export function suggestionFor(status: CallStatus, answered: boolean): SuggestedR
     case 'no-answer':
       return 'NO_ANSWER';
     case 'failed':
-      return 'WRONG_NUMBER';
+      return error && BAD_NUMBER_CODES.has(error) ? 'WRONG_NUMBER' : 'NO_ANSWER';
     default:
       return null;
   }
@@ -671,7 +695,12 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
     if (!status) return EMPTY_TWIML;
     const leg = kind === 'status' ? p.CallSid : undefined;
     const dur = Number(kind === 'dial' ? p.DialCallDuration : p.CallDuration);
+    const code = status === 'failed' ? providerErrorOf(p) : null;
     await this.update(callId, (r) => {
+      // Aynı başarısızlık iki webhook'la gelir (bacak ve `<Dial action>`); kod ikincisinde olabilir. Kendi hatası
+      // (agent, stale, numara yok) yazılmış satıra dokunulmaz.
+      if (r.status === 'failed' && code && !r.error)
+        return { ...r, error: code, suggestedResult: suggestionFor('failed', r.answered, code) };
       const seconds = Number.isFinite(dur) && dur >= 0 ? dur : r.durationSec;
       // "Kapat" satırı bildirimden önce bitirir: geç gelen bitiş yalnız eksik süreyi tamamlar.
       if (r.status === 'completed' && status === 'completed' && r.durationSec === null && seconds !== null)
@@ -683,8 +712,9 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
         ...r,
         status,
         answered,
-        suggestedResult: suggestionFor(status, answered),
+        suggestedResult: suggestionFor(status, answered, code),
         durationSec: seconds,
+        ...(code ? { error: code } : {}),
       };
     });
     return EMPTY_TWIML;
