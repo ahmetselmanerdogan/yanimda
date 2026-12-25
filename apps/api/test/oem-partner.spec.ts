@@ -390,12 +390,13 @@ describe('İmzalı webhook (S2.6: imza, tekrar koruması, idempotency)', () => {
     expect(
       await status(webhook.ingest('FAKE_PENDANT', { rawBody: Buffer.from(body + ' '), headers: signed(body) })),
     ).toBe(401);
+    // Sınır 300 sn; ileri tarihte 10 sn pay: test sürerken saniye ilerlerse 301 sınırın içine düşer.
     const now = Math.floor(Date.now() / 1000);
     expect(
       await status(webhook.ingest('FAKE_PENDANT', { rawBody: raw, headers: signed(body, { ts: now - 301 }) })),
     ).toBe(401);
     expect(
-      await status(webhook.ingest('FAKE_PENDANT', { rawBody: raw, headers: signed(body, { ts: now + 301 }) })),
+      await status(webhook.ingest('FAKE_PENDANT', { rawBody: raw, headers: signed(body, { ts: now + 310 }) })),
     ).toBe(401);
     expect(
       await status(webhook.ingest('FAKE_PENDANT', { rawBody: raw, headers: signed(body, { ts: now - 290 }) })),
