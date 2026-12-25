@@ -449,7 +449,8 @@ describe('classifyScreening (saf)', () => {
     // Tablo gerçek kural paketinin sözleriyle koşar.
     acceptIf: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.acceptIf,
     helpIf: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.helpIf!,
-    acceptDigits: ['1'],
+    acceptDigits: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.acceptDigits!,
+    helpDigits: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.helpDigits!,
     minConfidence: rule(BASE.rules, 'INACTIVITY').autoVoiceScreening!.minConfidence!,
   };
   it('kural paketi: yalnız "iyiyim" kabul, güven 0,6; iki ön eleme aynı sözleri kullanır', () => {
@@ -459,7 +460,8 @@ describe('classifyScreening (saf)', () => {
   });
   it.each([
     [{ Digits: '1' }, 'OK', 'DTMF', '1'],
-    [{ Digits: '2' }, 'UNCLEAR', 'DTMF', null],
+    [{ Digits: '2' }, 'HELP', 'DTMF', '2'], // "Yardım gerekiyorsa 2'ye basın."
+    [{ Digits: '7' }, 'UNCLEAR', 'DTMF', null],
     [{ SpeechResult: 'EVET.', Confidence: '0.9' }, 'UNCLEAR', 'SPEECH', null],
     [{ SpeechResult: 'Evet, buyurun', Confidence: '0.95' }, 'UNCLEAR', 'SPEECH', null],
     [{ SpeechResult: 'Alo, efendim', Confidence: '0.95' }, 'UNCLEAR', 'SPEECH', null],
@@ -555,6 +557,17 @@ describe('Webhook ucu ve Twilio', () => {
     await settle();
     expect(fake.screens).toEqual([{ to: phone('2'), text: t('V-SCREEN-ASK-KEYS') }]);
     expect(await rowOf(id)).toMatchObject({ status: 'OK', input: 'DTMF', matched: '1' });
+  });
+
+  it('tuşlu soruda 2 → yardım istedi: operatör kartında ve istatistikte "anlaşılmadı" değil', async () => {
+    setup(packWith((r) => (rule(r, 'INACTIVITY').autoVoiceScreening!.speech = false)));
+    const id = await inactivityUnanswered('7'); // sahte sağlayıcı 2'ye basar
+    await settle();
+    const ev = await events.get(id);
+    expect(ev.state).toBe('OPERATOR_QUEUE');
+    expect(ev.transitions.find((x) => x.to === 'ESCALATED')!.note).toBe('sesli ön eleme: yardım istedi');
+    expect(await rowOf(id)).toMatchObject({ status: 'HELP', input: 'DTMF', matched: '2' });
+    expect((await screening.stats(new Date(Date.now() - 3600_000))).byResult.HELP).toBe(1);
   });
 
   it('TwilioProvider.screenCall: arama TwiML ile, durum geri çağrısı, numara gövdede yalnız To', async () => {

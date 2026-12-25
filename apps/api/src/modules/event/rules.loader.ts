@@ -30,6 +30,8 @@ export interface AutoVoiceScreening {
   acceptIf: string[];
   helpIf?: string[];
   acceptDigits?: string[];
+  /** Yardım tuşları (varsayılan 2). */
+  helpDigits?: string[];
   minConfidence?: number;
   /** false: konuşma tanıma kapalı, yalnız tuş (`<phrase>-KEYS` metni). Varsayılan true. */
   speech?: boolean;

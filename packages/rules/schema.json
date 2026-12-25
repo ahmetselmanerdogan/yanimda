@@ -370,6 +370,11 @@
                 "description": "Eşleşirse HELP (OK'dan önce bakılır; ör. hayır, yardım, değil)"
               },
               "acceptDigits": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]$" } },
+              "helpDigits": {
+                "type": "array",
+                "items": { "type": "string", "pattern": "^[0-9]$" },
+                "description": "Yardım isteği sayılan tuşlar (<phrase>-KEYS metni \"2'ye basın\" der). Varsayılan 2"
+              },
               "minConfidence": { "type": "number", "minimum": 0, "maximum": 1 },
               "speech": {
                 "type": "boolean",

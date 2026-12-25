@@ -200,6 +200,7 @@ rules:
         - hasta
         - kan
       acceptDigits: ['1']
+      helpDigits: ['2']
       minConfidence: 0.6
       speech: true
       timeoutSec: 120
@@ -276,6 +277,7 @@ rules:
         - hasta
         - kan
       acceptDigits: ['1']
+      helpDigits: ['2']
       minConfidence: 0.6
       speech: true
       timeoutSec: 120
