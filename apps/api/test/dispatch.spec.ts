@@ -240,7 +240,7 @@ describe('112 süreci', () => {
   });
 
   it('T-105: aranma nedeni — operatörün kodu, acil teyit ya da ulaşılamama', async () => {
-    expect(await dispatch.get(await dispatched())).toMatchObject({ reason: 'UNREACHABLE', spokenPlace: null });
+    expect(await dispatch.viewFor(await dispatched(), op)).toMatchObject({ reason: 'UNREACHABLE', spokenPlace: null });
     const open = async (person: string, act: (id: string) => Promise<unknown>) => {
       await bus.deliver<Signal>('signal.received', {
         payload: sig('SOS', { protectedPersonId: person }),
@@ -275,7 +275,7 @@ describe('112 süreci', () => {
       await chain.escalate112(id, OP, { reason: 'UNREACHABLE' });
       await chain.stepResult(id, (await chain.get(id)).chain!.current!, OP, { result: 'REACHED' });
       await h.worker().drain();
-      return { id, place: (await dispatch.get(id))!.spokenPlace };
+      return { id, place: (await dispatch.viewFor(id, op))!.spokenPlace };
     };
     const away = await at('01960000-0000-7000-8000-0000000000d2', { lat: 41.05, lng: 29, accuracyM: 20 });
     expect(away.place).toBe('41.05000, 29.00000');
@@ -315,8 +315,33 @@ describe('112 süreci', () => {
     const reached = async (at: Date) => {
       await chain.stepResult(id, await n112(), OP, { result: 'REACHED' }, at);
       await h.worker().drain();
-      return (await dispatch.get(id))!.spokenPlace;
+      return (await dispatch.viewFor(id, op))!.spokenPlace;
     };
+
+    it('yer listede yok; tek süreçte yalnız yürüten operatöre ve amire, her görüntüleme denetimde (yer yazılmadan)', async () => {
+      await script(min(1));
+      expect(await reached(min(2))).toBe(HOME);
+      const ctl = new ChainController(chain, dispatch);
+      const as = async (sub: string, ...roles: string[]) =>
+        (await ctl.dispatchOf(id, { user: { sub, roles } } as never)) as object;
+      expect(await as('op-2', 'OPERATOR')).not.toHaveProperty('spokenPlace');
+      expect(await as(OP, 'OPERATOR')).toHaveProperty('spokenPlace', HOME);
+      expect(await as('sup-1', 'SUPERVISOR')).toHaveProperty('spokenPlace', HOME);
+      for (const open of ['1', undefined]) {
+        const [row] = await ctl.dispatches(open);
+        expect(row).toMatchObject({ eventId: id });
+        expect(row).not.toHaveProperty('spokenPlace');
+      }
+      const seen = await h.rows<{ who: string; data: unknown }>(
+        "SELECT actor_kind || ':' || actor_id AS who, data FROM audit.log WHERE action = 'dispatch.place_viewed' AND entity_id = $1 ORDER BY id",
+        [id],
+      );
+      expect(seen.map((x) => x.who)).toEqual([`OPERATOR:${OP}`, `OPERATOR:${OP}`, 'SUPERVISOR:sup-1']);
+      expect(JSON.stringify(seen)).not.toContain('Çınar');
+      expect(
+        await status(ctl.dispatchOf('01960000-0000-7000-8000-00000000ffff', { user: { sub: OP, roles: [] } } as never)),
+      ).toBe(404);
+    });
 
     it('betik ev adresini okuttu, sonuç yazılmadan konum geldi: kayıtta okunan yer', async () => {
       expect(await script(min(1))).toContain(HOME);

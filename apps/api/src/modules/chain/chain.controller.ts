@@ -18,7 +18,13 @@ import { fail } from '../../common/catalog-error';
 import { OpenApiBody } from '../../common/openapi-body';
 import { OidcGuard, Roles, userOf, type UserRequest } from '../identity/oidc.guard';
 import { ChainService } from './chain.service';
-import { DispatchService } from './dispatch.service';
+import { type DispatchActor, DispatchService } from './dispatch.service';
+
+const dispatchActor = (req: UserRequest): DispatchActor => {
+  const u = userOf(req);
+  const kind = u.roles.includes('ADMIN') ? 'ADMIN' : u.roles.includes('SUPERVISOR') ? 'SUPERVISOR' : 'OPERATOR';
+  return { kind, id: u.sub };
+};
 
 /** E-02 üstlenme, E-03/E-04 zincir adımları, E-06 112 kısayolu, E-07 kapatma (T-021). */
 @Controller('events')
@@ -36,10 +42,13 @@ export class ChainController {
     return this.dispatch.list({ open: open === '1' || open === 'true' });
   }
 
-  /** GET /v1/events/{id}/dispatch — 112 süreci ve zaman çizelgesi (yoksa 404). */
+  /**
+   * GET /v1/events/{id}/dispatch — 112 süreci ve zaman çizelgesi (yoksa 404). 112'ye söylenen yer yalnız olayı yürüten
+   * operatöre ve amire (denetimli).
+   */
   @Get(':id/dispatch')
-  async dispatchOf(@Param('id') id: string) {
-    const v = await this.dispatch.get(id);
+  async dispatchOf(@Param('id') id: string, @Req() req: UserRequest) {
+    const v = await this.dispatch.viewFor(id, dispatchActor(req));
     if (!v) throw fail(NotFoundException, 'O-ERR-DISPATCH-NOT-FOUND');
     return v;
   }
@@ -52,10 +61,8 @@ export class ChainController {
     @Req() req: UserRequest,
     @Body(new OpenApiBody('updateDispatch')) body: unknown,
   ) {
-    const u = userOf(req);
     // Amir/yönetici her süreci, operatör yalnız yürüttüğü olayınkini günceller (DispatchService.update).
-    const kind = u.roles.includes('ADMIN') ? 'ADMIN' : u.roles.includes('SUPERVISOR') ? 'SUPERVISOR' : 'OPERATOR';
-    return this.dispatch.update(id, { kind, id: u.sub }, body);
+    return this.dispatch.update(id, dispatchActor(req), body);
   }
 
   /** GET /v1/events/{id} — olay + zincir. Aranan kişinin adı ve dört soru yalnız olayı yürüten operatöre (T-105). */

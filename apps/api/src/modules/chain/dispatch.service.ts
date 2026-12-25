@@ -94,8 +94,11 @@ export interface DispatchView {
   hospital: string | null;
   /** T-105: 112'nin aranma nedeni (UNREACHABLE | EMERGENCY_CONFIRMED | CONTACT_REQUESTED). */
   reason: string | null;
-  /** T-105: 112'ye söylenen yer (kişi evden uzaktaysa konumu, değilse ev adresi). */
-  spokenPlace: string | null;
+  /**
+   * T-105: 112'ye söylenen yer (kişi evden uzaktaysa konumu, değilse ev adresi). Kişisel veri: yalnız tek süreç
+   * görünümünde, olayı yürüten operatöre ve amire (`viewFor`, denetimli); başkasında ve listede alan hiç yoktur.
+   */
+  spokenPlace?: string | null;
   stages: Partial<Record<DispatchStage, string>>;
   /** 112'nin aranmasından olay yerine varışa (dk); varılmadıysa null. */
   arrivalMin: number | null;
@@ -118,6 +121,11 @@ export interface DispatchView {
 
 /** Aileye giden sade görünüm: aşama, zamanlar ve hastane (operatör, not, vaka numarası yok). */
 export type FamilyDispatchView = Pick<DispatchView, 'status' | 'stages' | 'hospital'>;
+
+export interface DispatchActor {
+  kind: 'OPERATOR' | 'SUPERVISOR' | 'ADMIN';
+  id: string;
+}
 
 type Row = typeof dispatch.$inferSelect;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -221,12 +229,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
    * Yetki: amir/yönetici her süreci; operatör yalnız olayı yürüttüğü (event.operator_id) sürecin — olay kapandıktan
    * sonra da (kapanış operatörü korur). Değilse 403 O-DISPATCH-NOT-OWNER.
    */
-  async update(
-    eventId: string,
-    actor: { kind: 'OPERATOR' | 'SUPERVISOR' | 'ADMIN'; id: string },
-    body: unknown,
-    now = new Date(),
-  ): Promise<DispatchView> {
+  async update(eventId: string, actor: DispatchActor, body: unknown, now = new Date()): Promise<DispatchView> {
     const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
     const status = b.status as DispatchStage | undefined;
     if (status !== undefined && status !== 'CANCELLED' && !DISPATCH_STAGES.includes(status as never))
@@ -330,7 +333,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       await this.timers?.schedule(eventId, 'dispatch-check', openRemindMin() * 60_000);
     }
     this.outbox.notifyCommitted();
-    return (await this.get(eventId))!;
+    return (await this.viewFor(eventId, actor))!;
   }
 
   /**
@@ -375,6 +378,24 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     this.outbox.notifyCommitted();
   }
 
+  /**
+   * GET /v1/events/{id}/dispatch: süreç; 112'ye söylenen yer yalnız olayı yürüten operatöre ve amire / yöneticiye
+   * eklenir ve her görüntüleme denetime yazılır (yerin kendisi yazılmaz).
+   */
+  async viewFor(eventId: string, actor: DispatchActor, now = new Date()): Promise<DispatchView | null> {
+    const v = await this.get(eventId, now);
+    if (!v) return null;
+    const [row] = await this.db
+      .select({ place: dispatch.spokenPlace, operatorId: event.operatorId })
+      .from(dispatch)
+      .innerJoin(event, eq(event.id, dispatch.eventId))
+      .where(eq(dispatch.eventId, eventId));
+    if (!row || (actor.kind === 'OPERATOR' && row.operatorId !== actor.id)) return v;
+    if (row.place) await this.audit(this.db, actor.kind, actor.id, 'dispatch.place_viewed', eventId, {});
+    return { ...v, spokenPlace: row.place };
+  }
+
+  /** Süreç ve zaman çizelgesi, 112'ye söylenen yer olmadan. */
   async get(eventId: string, now = new Date()): Promise<DispatchView | null> {
     if (!UUID.test(eventId)) return null;
     const [row] = await this.db.select().from(dispatch).where(eq(dispatch.eventId, eventId));
@@ -470,7 +491,6 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       etaMin: row.etaMin,
       hospital: row.hospital,
       reason: row.reason,
-      spokenPlace: row.spokenPlace,
       stages,
       arrivalMin,
       arrivalLate: status !== 'CANCELLED' && elapsedMin > arrivalSlaMin(),
@@ -524,7 +544,14 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  private async audit(tx: Tx, actorKind: string, actorId: string | null, action: string, id: string, data: unknown) {
+  private async audit(
+    tx: Db | Tx,
+    actorKind: string,
+    actorId: string | null,
+    action: string,
+    id: string,
+    data: unknown,
+  ) {
     await tx.insert(auditLog).values({ actorKind, actorId, action, entityType: 'event', entityId: id, data });
   }
 }

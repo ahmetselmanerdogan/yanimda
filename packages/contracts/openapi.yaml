@@ -459,7 +459,7 @@ paths:
       parameters: [{ name: open, in: query, schema: { type: string, enum: ['1', 'true'] } }]
       responses:
         '200':
-          description: Süreçler (zaman çizelgesiz)
+          description: Süreçler (zaman çizelgesi ve spokenPlace yok)
           content:
             { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/DispatchView' } } } }
         '401': { $ref: '#/components/responses/Problem' }
@@ -4541,7 +4541,11 @@ components:
         etaMin: { type: [integer, 'null'] }
         hospital: { type: [string, 'null'] }
         reason: { type: [string, 'null'], description: UNREACHABLE | EMERGENCY_CONFIRMED | CONTACT_REQUESTED (T-105) }
-        spokenPlace: { type: [string, 'null'], description: T-105 112'ye söylenen yer }
+        spokenPlace:
+          type: [string, 'null']
+          description: |
+            T-105 112'ye söylenen yer. Yalnız tek süreç yanıtında, olayı yürüten operatöre ve SUPERVISOR / ADMIN'e; her
+            görüntüleme denetime yazılır (dispatch.place_viewed). Listede ve başka operatörde alan yoktur.
         stages: { type: object, additionalProperties: { type: string, format: date-time } }
         arrivalMin: { type: [number, 'null'], description: '112 aranması → ekip olay yerinde (dk)' }
         arrivalLate: { type: boolean }
