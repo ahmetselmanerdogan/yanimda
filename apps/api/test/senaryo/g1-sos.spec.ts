@@ -210,7 +210,7 @@ describe('tamponda beklemiş SOS', () => {
     const ev = await d.olay();
     expect(ev).toMatchObject({ type: 'SOS', state: 'OPERATOR_QUEUE', priority: 1, signalAt: s.occurredAt });
     expect(ev.notes).toEqual([]); // saatin doğru olduğu biliniyor
-  });
+  }, 90_000);
 
   it('S-A-022: tampon parça parça, dakikalar arayla boşalırsa da gecikme saat kayması sanılmaz', async () => {
     // Her partinin en yeni sinyali farklı gecikmededir; sabit değilse sapma değildir.

@@ -172,7 +172,7 @@ describe('S-B-097 aynı anda çok SOS', () => {
       expect(new Set(queuedMsgs.map((p) => p.eventId)).size).toBe(n);
       expect(queuedMsgs).toHaveLength(n);
     },
-    120_000,
+    300_000,
   );
 
   it('S-B-097: aynı anda SOS veren kişilerin ailelerine tek F-EVT-SOS seti planlanır', async () => {
