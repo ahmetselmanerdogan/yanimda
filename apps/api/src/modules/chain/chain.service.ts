@@ -651,7 +651,8 @@ export class ChainService {
 
   /**
    * Olay türünün adımları: P1'de sesli cihaz adımları otomatik cevap süresini taşır (yanınızdayız aramasında asla;
-   * S5.8). Kuralı P1 olmayan olay P1'e yükseldiyse (kişi yardım istedi) zincirin sonuna 112 adımı da girer. Doğrulanmış düşmede doğrulayan cihaz önce aranır (S3.3).
+   * S5.8). Kuralı P1 olmayan olay P1'e yükseldiyse (kişi yardım istedi) zincirin sonuna 112 adımı da girer.
+   * Doğrulanmış düşmede doğrulayan cihaz önce aranır (S3.3).
    */
   private async plan(c: OperatorCtx): Promise<ChainStep[]> {
     if (!c.rule) return [];

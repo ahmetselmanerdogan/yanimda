@@ -48,7 +48,8 @@ const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
  * aile uçlarından (profil, üyeler, rehber, cihazlar, olaylar, günlük özet, abonelik) zaten okuyabildiğinin toplamıdır.
  * Bu yüzden tıbbi özet içeriği verilmez (CLAUDE.md: sağlık verisi yalnız olay anında, olayı yürüten operatöre
  * çözülür; aile ucu da yalnız var/yok + rıza zamanı döner), rehberde numaranın son 2 hanesi, olayda konum / operatör /
- * operatör notu / durum soruları yoktur (aileye bırakılan kapanış özeti vardır). Bilerek verilmeyenler `withheld` kodlarıyla listelenir (docs/security/saklama.md "Dışa aktarma").
+ * operatör notu / durum soruları yoktur (aileye bırakılan kapanış özeti vardır).
+ * Bilerek verilmeyenler `withheld` kodlarıyla listelenir (docs/security/saklama.md "Dışa aktarma").
  * Her indirme audit.log'a yazılır: yalnız hesap ve kişi kimlikleri + sayılar.
  */
 @Injectable()

@@ -1530,8 +1530,8 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     // M-20 (sahip kararı): alarm olmayan olay (TEST, geri arama …) gerçek alarma döndüyse SLA saatleri (üstlenme,
     // 112 son sınırı, karar süresi metriği) alarm anından başlar; eski zaman denetimde kalır. Henüz kuyruğa
     // girmemiş olayda escalate() zaten şimdiyi yazar. Alarm → alarm (hareketsizlik → düşme) ve alarm olmayan türe
-    // yükseltme (KAPSAMA BOŞLUĞU → YERİNDE KONTROL) saati değiştirmez; kişi yardım istediyse saat o an başlamıştır. Kuyruk taramaları (O-QUEUE-UNCLAIMED,
-    // O-P1-UNCLAIMED) max(kuyruğa giriş, escalated_at) kullanır.
+    // yükseltme (KAPSAMA BOŞLUĞU → YERİNDE KONTROL) saati değiştirmez; kişi yardım istediyse saat o an başlamıştır.
+    // Kuyruk taramaları (O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED) max(kuyruğa giriş, escalated_at) kullanır.
     const restart =
       ALARM_TYPES.has(type) &&
       !ALARM_TYPES.has(from.type) &&
