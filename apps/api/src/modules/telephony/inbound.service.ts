@@ -447,7 +447,8 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
       FROM (
         SELECT protected_person_id AS person,
                CASE WHEN role IN ('WATCH', 'ELDER') THEN 'ELDER' WHEN has_key THEN 'KEY_HOLDER' ELSE role END AS role
-        FROM profile.contact WHERE phone_e164 = ${e164} AND role IN ('WATCH', 'ELDER', 'CONTACT', 'NEIGHBOR')
+        FROM profile.contact WHERE phone_e164 = ${e164} AND active
+          AND role IN ('WATCH', 'ELDER', 'CONTACT', 'NEIGHBOR')
         UNION ALL
         SELECT protected_person_id::text, 'ELDER' FROM device.device
         WHERE voice_number = ${e164} AND revoked_at IS NULL AND protected_person_id IS NOT NULL

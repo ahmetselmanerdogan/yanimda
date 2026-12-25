@@ -21,6 +21,7 @@ import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db, type Tx } from '../../db/client';
 import { auditLog, call, contact, device, event, protectedPerson } from '../../db/schema';
+import { replaceAll } from '../profile/contact-items';
 import {
   type ChainContact,
   chainContacts,
@@ -28,7 +29,6 @@ import {
   type ContactInput,
   type ContactRole,
   personNumber,
-  replaceContacts,
 } from '../profile/contacts';
 import { conferenceTwiml, type CpaasProvider, EMPTY_TWIML, sayTwiml, type WebhookUrls } from './cpaas';
 import type { RecordingStore } from './recording-store';
@@ -351,6 +351,7 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
               eq(contact.protectedPersonId, ev.personId),
               eq(contact.role, 'CONTACT'),
               eq(contact.priority, contactIndex),
+              eq(contact.active, true),
             ),
           )
       : [];
@@ -435,7 +436,7 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
 
   /** Yönetici betikleri ve testler için (aile/yönetici HTTP ucu T-040 ProfileController). */
   setContacts(personId: string, input: unknown): Promise<{ count: number }> {
-    return replaceContacts(this.db, personId, input, { kind: 'ADMIN' });
+    return replaceAll(this.db, personId, input, { kind: 'ADMIN' });
   }
 
   /** Adımda aranacak rehber kaydı (seçim: profile/contacts.ts contactForStep). */
@@ -601,7 +602,12 @@ export class TelephonyService implements OnModuleInit, OnModuleDestroy {
       const to = row.deviceId
         ? await this.deviceNumberOf(this.db, row.deviceId)
         : row.contactId
-          ? ((await this.db.select().from(contact).where(eq(contact.id, row.contactId)))[0]?.phoneE164 ?? null)
+          ? ((
+              await this.db
+                .select()
+                .from(contact)
+                .where(and(eq(contact.id, row.contactId), eq(contact.active, true)))
+            )[0]?.phoneE164 ?? null)
           : null;
       if (!to) throw new Error('Numara bulunamadı');
       const { providerCallId } = await this.provider.call({

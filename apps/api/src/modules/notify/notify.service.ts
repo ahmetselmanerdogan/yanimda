@@ -703,7 +703,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       const [c] = await this.db
         .select({ phone: contact.phoneE164 })
         .from(contact)
-        .where(eq(contact.id, row.recipientId));
+        .where(and(eq(contact.id, row.recipientId), eq(contact.active, true))); // sıradayken listeden çıkmış olabilir
       phone = c?.phone;
       if (!phone) return { kind: 'failed', error: 'no-contact' };
     }
@@ -731,6 +731,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
           eq(notification.channel, row.channel),
           eq(notification.recipientKind, 'CONTACT'),
           eq(contact.phoneE164, phone),
+          eq(contact.active, true),
         ),
       )
       .limit(1);
@@ -810,7 +811,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       const [c] = await this.db
         .select({ id: contact.id })
         .from(contact)
-        .where(and(eq(contact.protectedPersonId, personId), eq(contact.role, role)))
+        .where(and(eq(contact.protectedPersonId, personId), eq(contact.role, role), eq(contact.active, true)))
         .orderBy(asc(contact.priority))
         .limit(1);
       if (c) return c.id;
@@ -818,18 +819,12 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     return null;
   }
 
-  /** Yakınlar (rehber CONTACT, öncelik sırasıyla). Pasif yakın (T-106 `active = false`) bildirim almaz. */
+  /** Yakınlar (rehber CONTACT, öncelik sırasıyla). Listeden çıkan yakın bildirim almaz. */
   private async familyContacts(personId: string): Promise<string[]> {
     const rows = await this.db
       .select({ id: contact.id })
       .from(contact)
-      .where(
-        and(
-          eq(contact.protectedPersonId, personId),
-          eq(contact.role, 'CONTACT'),
-          sql`coalesce(to_jsonb(contact)->>'active', 'true') = 'true'`,
-        ),
-      )
+      .where(and(eq(contact.protectedPersonId, personId), eq(contact.role, 'CONTACT'), eq(contact.active, true)))
       .orderBy(asc(contact.priority));
     return rows.map((r) => r.id);
   }
