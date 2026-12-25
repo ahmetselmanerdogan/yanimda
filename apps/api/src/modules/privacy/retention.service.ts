@@ -113,6 +113,8 @@ const DAY_MS = 86_400_000;
 /** Tek ifadede en çok bu kadar satır (sorgu zaman aşımı 30 sn); tur başına sınıf başına en çok BATCH × MAX_BATCHES. */
 const BATCH = 5_000;
 const MAX_BATCHES = 200;
+/** Tur başına en çok bu kadar sinyal satırından nabız temizlenir (6 saatte bir: günde 1 milyon). */
+const HEART_MAX_ROWS = 50 * BATCH;
 type Rows = { rows: unknown[] };
 
 /**
@@ -162,8 +164,95 @@ export class RetentionService implements OnApplicationBootstrap, OnModuleDestroy
     return r.rows[0]?.ok === true;
   }
 
-  /** Bir tur. Kilit alınamazsa null. */
+  /**
+   * Bir tur. Kilit alınamazsa null. Nabız temizliği ayrı ve kısa transaction'larda, en sonda: ilk turda aylarca
+   * birikmiş HEARTBEAT satırı yeniden yazılır; zaman aşımına düşerse öteki sınıfların silmesi geri alınmaz.
+   */
   async run(now = new Date()): Promise<RetentionReport | null> {
+    const report = await this.purge(now);
+    if (!report || this.cfg.heartRateDays <= 0) return report;
+    const hr = { heartRates: 0, dailyHeartRates: 0 };
+    try {
+      await this.purgeHeartRates(new Date(now.getTime() - this.cfg.heartRateDays * DAY_MS), hr);
+    } catch (e) {
+      this.log.error(`Nabız temizliği yarıda kaldı (sonraki turda sürer): ${safeError(e)}`);
+    }
+    if (hr.heartRates + hr.dailyHeartRates > 0) await this.record(this.db, hr, now);
+    return Object.assign(report, hr);
+  }
+
+  /**
+   * Nabız: ham HEART_RATE satırı silinir, öteki satırlardaki hrAvg boşaltılır. En yeni süresi dolmuş günden geriye,
+   * günlük dilimlerle (her parça ayrı transaction, ifade yalnız o günü okur); boş günler atlanır. Yeni dolan gün her
+   * turda önce temizlenir, birikmiş iş HEART_MAX_ROWS tavanıyla turlara yayılır.
+   */
+  private async purgeHeartRates(cutoff: Date, r: { heartRates: number; dailyHeartRates: number }) {
+    const day = cutoff.toISOString();
+    r.dailyHeartRates = await this.locked((tx) =>
+      batched(
+        tx,
+        sql`UPDATE signal.daily_summary SET hr_min = NULL, hr_avg = NULL, hr_max = NULL
+            WHERE (protected_person_id, day) IN (
+              SELECT protected_person_id, day FROM signal.daily_summary
+              WHERE day < (${day}::timestamptz)::date AND num_nonnulls(hr_min, hr_avg, hr_max) > 0 LIMIT ${BATCH})
+            RETURNING 1`,
+      ),
+    );
+    let before = cutoff.toISOString();
+    while (r.heartRates < HEART_MAX_ROWS) {
+      const last = (await this.db.execute(sql`
+        SELECT max(time) AS at FROM signal.signal WHERE time < ${before}::timestamptz`)) as unknown as {
+        rows: { at: Date | string | null }[];
+      };
+      const at = last.rows[0]?.at;
+      if (!at) return;
+      const from = new Date(new Date(at).getTime() - DAY_MS).toISOString();
+      const slice = sql`time >= ${from}::timestamptz AND time < ${before}::timestamptz`;
+      for (const stmt of [
+        sql`DELETE FROM signal.signal WHERE (idempotency_key, time) IN (
+              SELECT idempotency_key, time FROM signal.signal WHERE ${slice} AND kind = 'HEART_RATE' LIMIT ${BATCH})
+              AND ${slice}
+            RETURNING 1`,
+        sql`UPDATE signal.signal SET payload = payload #- '{payload,hrAvg}' WHERE (idempotency_key, time) IN (
+              SELECT idempotency_key, time FROM signal.signal
+              WHERE ${slice} AND payload->'payload'->'hrAvg' IS NOT NULL LIMIT ${BATCH})
+              AND ${slice}
+            RETURNING 1`,
+      ]) {
+        let n = BATCH;
+        while (n === BATCH && r.heartRates < HEART_MAX_ROWS) {
+          n = await this.locked(async (tx) => ((await tx.execute(stmt)) as unknown as Rows).rows.length);
+          r.heartRates += n;
+        }
+      }
+      before = from;
+    }
+  }
+
+  /** Kendi kısa transaction'ında, saklama kilidiyle. Kilit başka örnekteyse 0 (iş onda ya da sonraki turda). */
+  private locked(work: (tx: Tx) => Promise<number>): Promise<number> {
+    return this.db.transaction(async (tx) => ((await this.tryLock(tx)) ? work(tx) : 0));
+  }
+
+  /** Denetim ve log: yalnız sayılar ve süreler. */
+  private async record(db: Db | Tx, counts: Partial<RetentionReport>, now: Date) {
+    await db.insert(auditLog).values({
+      actorKind: 'SYSTEM',
+      actorId: null,
+      action: 'privacy.retention_purged',
+      entityType: 'retention',
+      entityId: now.toISOString().slice(0, 10),
+      data: { counts, days: daysOf(this.cfg) },
+    });
+    this.log.log(
+      `Saklama temizliği: ${Object.entries(counts)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(' ')}`,
+    );
+  }
+
+  /** Nabız dışındaki sınıflar: tek transaction. */
+  private async purge(now: Date): Promise<RetentionReport | null> {
     const c = this.cfg;
     const cut = (days: number) => new Date(now.getTime() - days * DAY_MS).toISOString();
     return this.db.transaction(async (tx) => {
@@ -208,31 +297,6 @@ export class RetentionService implements OnApplicationBootstrap, OnModuleDestroy
           sql`DELETE FROM signal.daily_summary WHERE (protected_person_id, day) IN (
                 SELECT protected_person_id, day FROM signal.daily_summary
                 WHERE day < (${t}::timestamptz)::date LIMIT ${BATCH})
-              RETURNING 1`,
-        );
-      }
-      if (c.heartRateDays > 0) {
-        const t = cut(c.heartRateDays);
-        r.heartRates = await batched(
-          tx,
-          sql`DELETE FROM signal.signal WHERE (idempotency_key, time) IN (
-                SELECT idempotency_key, time FROM signal.signal
-                WHERE time < ${t}::timestamptz AND kind = 'HEART_RATE' LIMIT ${BATCH})
-              RETURNING 1`,
-        );
-        r.heartRates += await batched(
-          tx,
-          sql`UPDATE signal.signal SET payload = payload #- '{payload,hrAvg}' WHERE (idempotency_key, time) IN (
-                SELECT idempotency_key, time FROM signal.signal
-                WHERE time < ${t}::timestamptz AND payload->'payload'->'hrAvg' IS NOT NULL LIMIT ${BATCH})
-              RETURNING 1`,
-        );
-        r.dailyHeartRates = await batched(
-          tx,
-          sql`UPDATE signal.daily_summary SET hr_min = NULL, hr_avg = NULL, hr_max = NULL
-              WHERE (protected_person_id, day) IN (
-                SELECT protected_person_id, day FROM signal.daily_summary
-                WHERE day < (${t}::timestamptz)::date AND num_nonnulls(hr_min, hr_avg, hr_max) > 0 LIMIT ${BATCH})
               RETURNING 1`,
         );
       }
@@ -293,21 +357,7 @@ export class RetentionService implements OnApplicationBootstrap, OnModuleDestroy
         );
       }
       const total = Object.values(r).reduce((a, b) => a + b, 0);
-      if (total > 0) {
-        await tx.insert(auditLog).values({
-          actorKind: 'SYSTEM',
-          actorId: null,
-          action: 'privacy.retention_purged',
-          entityType: 'retention',
-          entityId: now.toISOString().slice(0, 10),
-          data: { counts: r, days: daysOf(c) },
-        });
-        this.log.log(
-          `Saklama temizliği: ${Object.entries(r)
-            .map(([k, v]) => `${k}=${v}`)
-            .join(' ')}`,
-        );
-      }
+      if (total > 0) await this.record(tx, r, now);
       return r;
     });
   }

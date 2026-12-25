@@ -121,6 +121,51 @@ describe('saklama temizliği (8.3.8)', () => {
     expect(await svc.run(NOW)).toMatchObject({ heartRates: 0, dailyHeartRates: 0 });
   });
 
+  it('nabız: birikmiş aylar günlük dilimlerle temizlenir, her parça ayrı ve o günle sınırlı; boş günler atlanır', async () => {
+    const hb = (days: number) =>
+      h.rows(
+        `INSERT INTO signal.signal (time, device_id, protected_person_id, kind, payload, idempotency_key)
+         VALUES ($1, 'dev-1', $2, 'HEARTBEAT', '{"payload":{"hrAvg":70}}', $3)`,
+        [ago(days), PERSON, `d${days}`],
+      );
+    for (const d of [89, 91, 91.5, 92, 200, 399]) await hb(d);
+    svc = new RetentionService(h.db, { ...RETENTION_DEFAULTS, sweepMs: 0 });
+    let statements = 0;
+    const lock = svc.tryLock.bind(svc);
+    svc.tryLock = (tx) => (statements++, lock(tx));
+    expect(await svc.run(NOW)).toMatchObject({ heartRates: 5 });
+    expect(await count('signal.signal', "payload->'payload'->'hrAvg' IS NOT NULL")).toBe(1);
+    expect(await count('signal.signal')).toBe(6);
+    // Genel tur + günlük özet + dolu gün dilimi başına iki ifade; 310 günün her biri değil.
+    expect(statements).toBeLessThanOrEqual(12);
+    expect(statements).toBeGreaterThanOrEqual(8);
+  });
+
+  it('nabız temizliği zaman aşımına düşerse öteki sınıfların silmesi kalır', async () => {
+    const old = ago(RETENTION_DEFAULTS.outboxDays + 1);
+    await h.rows(`INSERT INTO event.outbox (topic, envelope, created_at, processed_at) VALUES ('t', '{}', $1, $1)`, [
+      old,
+    ]);
+    await signalAt(ago(RETENTION_DEFAULTS.signalDays + 1), 'old');
+    await h.rows(
+      `INSERT INTO signal.signal (time, device_id, protected_person_id, kind, payload, idempotency_key)
+       VALUES ($1, 'dev-1', $2, 'HEARTBEAT', '{"payload":{"hrAvg":70}}', 'hb')`,
+      [ago(100), PERSON],
+    );
+    await h.pg.exec(`CREATE FUNCTION pg_temp.slow() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN RAISE EXCEPTION 'canceling statement due to statement timeout'; END $$;
+      CREATE TRIGGER slow BEFORE UPDATE ON signal.signal FOR EACH ROW
+        WHEN (OLD.payload->'payload'->'hrAvg' IS NOT NULL) EXECUTE FUNCTION pg_temp.slow()`);
+    try {
+      expect(await svc.run(NOW)).toMatchObject({ outbox: 1, signals: 1, heartRates: 0 });
+    } finally {
+      await h.pg.exec('DROP TRIGGER slow ON signal.signal');
+    }
+    expect(await count('event.outbox')).toBe(0);
+    expect(await count('signal.signal')).toBe(1);
+    expect(await svc.run(NOW)).toMatchObject({ heartRates: 1 }); // sonraki tur kaldığı yerden
+  });
+
   it('outbox: yalnız işlenmiş ve süresi dolmuş; işlenmemiş, DLQ ve ölü side satırı kalır', async () => {
     const old = ago(RETENTION_DEFAULTS.outboxDays + 1);
     await h.rows(

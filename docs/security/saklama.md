@@ -45,6 +45,9 @@ Yeni tablo / veri türü ekleyen görev bu tabloya satır ekler.
   ≤ 10 dk sonra; 0 kapatır). BullMQ değil: tur idempotent ve kaçırılırsa bir sonrakinde telafi edilir.
 - Birden çok API örneği: tur tek transaction'da `pg_try_advisory_xact_lock(4200181)` alır; alamayan örnek turu atlar.
 - Parçalı: her ifade ≤ 5000 satır, sınıf başına tur başına ≤ 200 parça (sorgu zaman aşımı 30 sn); kalan sonraki tura.
+- Nabız ayrı yürür (T-106): öteki sınıflar bittikten sonra, günlük dilimlerle ve her parça kendi transaction'ında; tur
+  başına ≤ 250.000 satır. En yeni süresi dolmuş gün önce temizlenir, birikmiş geçmiş turlara yayılır (ilk dağıtımda
+  günler sürebilir). Zaman aşımına düşerse öteki sınıfların silmesi geri alınmaz; kalan iş sonraki turda sürer.
 - İş yapıldıysa `audit.log`'a `SYSTEM` / `privacy.retention_purged` (yalnız sınıf başına sayı ve süreler) yazılır;
   log satırı da yalnız sayılar.
 - Testler: `apps/api/test/retention.spec.ts` (sınır değerleri, DLQ / ölü side / takılı bildirim korunur, FK'li
