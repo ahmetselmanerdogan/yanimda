@@ -729,6 +729,7 @@ export function Console({
         if (isEditing(document.activeElement)) (document.activeElement as HTMLElement).blur();
         setMode('normal');
         setDialog(null);
+        setPersonOpen(false);
         guard.close();
         return;
       case 'up':
@@ -862,7 +863,8 @@ export function Console({
           </div>
         )}
       </div>
-      <main className="center">
+      {/* Tablette kişi çekmecesi açıkken alttaki karta dokunmak çekmeceyi de kapatır: yanıt düğmeleri örtülü kalmaz. */}
+      <main className="center" onClickCapture={() => setPersonOpen(false)}>
         {error && (
           <p className="error" role="alert">
             {error}

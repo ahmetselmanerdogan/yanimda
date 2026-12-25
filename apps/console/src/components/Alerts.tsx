@@ -107,51 +107,53 @@ export function AlertList({
             const person = alarmPerson(a);
             return (
               <li key={a.id} className={`alert-item ${a.persistent ? 'danger' : alertTone(a.code)}`} data-code={a.code}>
-                <time className="muted small">{hhmm(a.at)}</time>
-                <span>{alertText(a)}</span>
-                {a.paymentRef && (
-                  <span className="muted small alert-ref">{t('O-UI-ALERT-REF', { ref: a.paymentRef })}</span>
-                )}
-                {eventId && (
-                  <>
-                    <button type="button" onClick={() => onOpen(eventId)}>
-                      {t('O-UI-ALERT-OPEN')}
-                    </button>
-                    <button type="button" disabled={busy} onClick={() => onClaim(eventId)}>
-                      {t('O-UI-ALERT-CLAIM')}
-                    </button>
-                    <AssignPicker operators={free} busy={busy} onAssign={(op) => onAssign(eventId, op)} />
-                  </>
-                )}
-                {person && (
-                  <>
-                    {a.personName ? (
-                      <strong>{t('O-UI-ALERT-PERSON', { name: a.personName })}</strong>
+                <time>{hhmm(a.at)}</time>
+                <div className="alert-body">
+                  <p>{alertText(a)}</p>
+                  {person &&
+                    (a.personName ? (
+                      <p>
+                        <strong>{t('O-UI-ALERT-PERSON', { name: a.personName })}</strong>
+                      </p>
                     ) : (
-                      <span className="muted small">{t('O-UI-ALERT-PERSON-HIDDEN')}</span>
-                    )}
+                      <p className="small">{t('O-UI-ALERT-PERSON-HIDDEN')}</p>
+                    ))}
+                  {a.paymentRef && <p className="small alert-ref">{t('O-UI-ALERT-REF', { ref: a.paymentRef })}</p>}
+                  {a.persistent && <p className="small">{t('O-UI-ALERT-PERSISTENT')}</p>}
+                </div>
+                <div className="alert-actions">
+                  {eventId && (
+                    <>
+                      <button type="button" className="primary" disabled={busy} onClick={() => onClaim(eventId)}>
+                        {t('O-UI-ALERT-CLAIM')}
+                      </button>
+                      <button type="button" onClick={() => onOpen(eventId)}>
+                        {t('O-UI-ALERT-OPEN')}
+                      </button>
+                      <AssignPicker operators={free} busy={busy} onAssign={(op) => onAssign(eventId, op)} />
+                    </>
+                  )}
+                  {person && (
                     <button
                       type="button"
-                      className="danger"
+                      className="primary"
                       disabled={busy}
                       onClick={() => onManual(a, person.personId, person.type)}
                     >
                       {t('O-UI-ALERT-MANUAL')}
                     </button>
-                  </>
-                )}
-                {a.code === 'O-INBOUND-AMBIGUOUS-LOST' && (
-                  <button type="button" onClick={onMissed}>
-                    {t('O-UI-MISSED-TITLE')}
-                  </button>
-                )}
-                {a.persistent ? (
-                  <span className="muted small">{t('O-UI-ALERT-PERSISTENT')}</span>
-                ) : (
-                  <button type="button" onClick={() => onAck(a.id)}>
-                    {t('O-UI-ALERT-ACK')}
-                  </button>
-                )}
+                  )}
+                  {a.code === 'O-INBOUND-AMBIGUOUS-LOST' && (
+                    <button type="button" onClick={onMissed}>
+                      {t('O-UI-MISSED-TITLE')}
+                    </button>
+                  )}
+                  {!a.persistent && (
+                    <button type="button" className="quiet" onClick={() => onAck(a.id)}>
+                      {t('O-UI-ALERT-ACK')}
+                    </button>
+                  )}
+                </div>
               </li>
             );
           })}
@@ -206,7 +208,7 @@ export function OncallTile({
   const set = oncall.phones > 0;
   return (
     <form
-      className={`tile oncall${set ? '' : ' warn'}`}
+      className={`setting oncall${set ? '' : ' missing'}`}
       data-testid="oncall"
       onSubmit={(e) => {
         e.preventDefault();
@@ -215,18 +217,18 @@ export function OncallTile({
         setPhone('');
       }}
     >
-      <span className="muted small">{t('O-UI-ONCALL')}</span>
-      <span className="small">{t(set ? 'O-UI-ONCALL-SET' : 'O-UI-ONCALL-UNSET')}</span>
-      <input
-        type="tel"
-        autoComplete="off"
-        maxLength={30}
-        aria-label={t('O-UI-ONCALL-INPUT')}
-        placeholder={t('O-UI-ONCALL-INPUT')}
-        value={phone}
-        onChange={(e) => setPhone(e.target.value)}
-      />
-      <span className="row">
+      <h3>{t('O-UI-ONCALL')}</h3>
+      <p>{t(set ? 'O-UI-ONCALL-SET' : 'O-UI-ONCALL-UNSET')}</p>
+      <span className="setting-form">
+        <input
+          type="tel"
+          autoComplete="off"
+          maxLength={30}
+          aria-label={t('O-UI-ONCALL-INPUT')}
+          placeholder={t('O-UI-ONCALL-INPUT')}
+          value={phone}
+          onChange={(e) => setPhone(e.target.value)}
+        />
         <button type="submit" disabled={busy || !phone.trim()}>
           {t('O-UI-ONCALL-SAVE')}
         </button>

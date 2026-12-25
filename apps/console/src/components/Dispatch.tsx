@@ -106,7 +106,7 @@ export function DispatchPanel({
         {v.arrivalMin !== null && (
           <span className="muted small"> · {t('O-UI-DISPATCH-ARRIVAL', { min: v.arrivalMin })}</span>
         )}
-        {v.arrivalLate && v.arrivalMin === null && <span className="badge-late"> {t('O-UI-DISPATCH-LATE')}</span>}
+        {v.arrivalLate && v.arrivalMin === null && <span className="badge-late">{t('O-UI-DISPATCH-LATE')}</span>}
       </h2>
       <ol className="dispatch-stages">
         {[...DISPATCH_STAGES, 'CANCELLED' as const]

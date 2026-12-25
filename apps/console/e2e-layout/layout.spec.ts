@@ -37,6 +37,14 @@ test('düzen ve üstlenme akışı', async ({ page }, info) => {
     await expect(page.locator('#person-panel')).not.toBeInViewport();
     await page.getByRole('button', { name: 'Kişi', exact: true }).click();
     await expect(page.locator('#person-panel')).toBeInViewport();
+    await page.keyboard.press('Escape'); // Esc çekmeceyi de kapatır
+    await expect(page.locator('#person-panel')).not.toBeInViewport();
+    await page.getByRole('button', { name: 'Kişi', exact: true }).click();
+    await expect(page.locator('#person-panel')).toBeInViewport();
+    await page.locator('.center').click({ position: { x: 20, y: 5 } }); // dışına dokunmak da
+    await expect(page.locator('#person-panel')).not.toBeInViewport();
+    await page.getByRole('button', { name: 'Kişi', exact: true }).click();
+    await expect(page.locator('#person-panel')).toBeInViewport();
   }
   if (v === 'telefon') {
     const tabs = page.getByRole('navigation', { name: 'Bölümler' });

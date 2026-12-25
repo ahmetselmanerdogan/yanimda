@@ -36,11 +36,13 @@ export function VitalReviewsView({
       <h2 id="sup-vital-reviews-title">
         {t('O-UI-SUP-VITAL-REVIEWS')} ({reviews.length})
       </h2>
-      <ul className="alert-list">
+      <ul className="plain-list">
         {reviews.map((r) => (
-          <li key={r.id} className="alert-item">
-            <span className="small">{t(`O-UI-VITAL-REVIEW-${r.reason}`)}</span>
-            <span>{reviewLine(r)}</span>
+          <li key={r.id}>
+            <span>
+              {reviewLine(r)}
+              <span className="muted"> · {t(`O-UI-VITAL-REVIEW-${r.reason}`)}</span>
+            </span>
             <button
               type="button"
               disabled={busy}

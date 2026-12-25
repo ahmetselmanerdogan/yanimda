@@ -457,6 +457,7 @@ export interface AdminAnalytics {
   falseAlarmRatio: number;
   operators: {
     operatorId: string;
+    operatorName?: string | null;
     claims: number;
     closed: number;
     calls: number;

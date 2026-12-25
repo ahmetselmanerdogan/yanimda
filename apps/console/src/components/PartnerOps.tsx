@@ -34,43 +34,48 @@ export function PartnerOpsView({
   onDone(id: string): void;
 }) {
   return (
-    <section className="sup-panel wide" data-testid="sup-partner-ops" aria-labelledby="sup-partners-title">
-      <h2 id="sup-partners-title">{t('O-UI-SUP-PARTNERS')}</h2>
-      <ul className="alert-list">
-        {partners.map((p) => (
-          <li key={p.partner} className={`alert-item${p.degradedSince ? ' a-O-QUEUE-UNCLAIMED' : ''}`}>
-            <span className="small">{p.degradedSince ? t('O-UI-SUP-PARTNER-DEGRADED') : ''}</span>
-            <span>{partnerLine(p)}</span>
-            <span />
-          </li>
-        ))}
-      </ul>
-      <h2>
-        {t('O-UI-SUP-WORK-ORDERS')} ({orders.length})
-      </h2>
-      {orders.length === 0 ? (
-        <p className="muted">{t('O-UI-SUP-WORK-ORDERS-NONE')}</p>
-      ) : (
-        <ul className="alert-list" data-testid="work-orders">
-          {orders.map((o) => {
-            const reason = workOrderReasonCode(o.reason);
-            return (
-              <li key={o.id} className="alert-item">
-                <span className="small">{reason ? t(reason) : ''}</span>
-                <span>{t('O-UI-SUP-WORK-ORDER-ROW', { pct: o.batteryPct, due: day(o.dueAt) })}</span>
-                <button
-                  type="button"
-                  disabled={busy}
-                  title={t('O-UI-SUP-WORK-ORDER-DONE')}
-                  onClick={() => onDone(o.id)}
-                >
-                  {action('O-UI-SUP-WORK-ORDER-DONE')}
-                </button>
-              </li>
-            );
-          })}
+    <section className="sup-panel wide two-lists" data-testid="sup-partner-ops" aria-labelledby="sup-partners-title">
+      <div>
+        <h2 id="sup-partners-title">{t('O-UI-SUP-PARTNERS')}</h2>
+        <ul className="plain-list">
+          {partners.map((p) => (
+            <li key={p.partner}>
+              <span>{partnerLine(p)}</span>
+              {p.degradedSince && <span className="flag-warn">{t('O-UI-SUP-PARTNER-DEGRADED')}</span>}
+            </li>
+          ))}
         </ul>
-      )}
+      </div>
+      <div>
+        <h2>
+          {t('O-UI-SUP-WORK-ORDERS')} ({orders.length})
+        </h2>
+        {orders.length === 0 ? (
+          <p className="muted">{t('O-UI-SUP-WORK-ORDERS-NONE')}</p>
+        ) : (
+          <ul className="plain-list" data-testid="work-orders">
+            {orders.map((o) => {
+              const reason = workOrderReasonCode(o.reason);
+              return (
+                <li key={o.id}>
+                  <span>
+                    {t('O-UI-SUP-WORK-ORDER-ROW', { pct: o.batteryPct, due: day(o.dueAt) })}
+                    {reason && <span className="muted"> · {t(reason)}</span>}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    title={t('O-UI-SUP-WORK-ORDER-DONE')}
+                    onClick={() => onDone(o.id)}
+                  >
+                    {action('O-UI-SUP-WORK-ORDER-DONE')}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
     </section>
   );
 }
