@@ -310,6 +310,7 @@ export const accountTermination = profileSchema.table('account_termination', {
   completedAt: timestamptz('completed_at'),
   purgeAt: timestamptz('purge_at').notNull(),
   purgedAt: timestamptz('purged_at'),
+  restore: jsonb('restore'),
 });
 
 /** T-060 ödeme webhook'u tekrar ayıklama: (sağlayıcı, olay kimliği) bir kez. */

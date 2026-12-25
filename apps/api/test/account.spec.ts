@@ -732,12 +732,68 @@ describe('hesabı kapatma', () => {
     expect(await code(billing.restart(ADMIN, p.id))).toBe('409 F-ERR-ACCOUNT-CLOSED');
   });
 
-  it('vazgeçme: silinmeden yeniden başlatılırsa silme işi iptal olur', async () => {
+  it('vazgeçme: silinmeden yeniden başlatılırsa silme işi iptal olur; kapatmanın kapattığı ayarlar geri açılır', async () => {
     const { p } = await setup();
+    const until = plus(10, new Date()).toISOString();
+    await profile.update(ALICE, p.id, { dailySummary: true, holdMode: { kind: 'HOSPITAL', until } });
+    const before = await profile.get(ALICE, p.id);
     await termination.terminate(ALICE, p.id, { reason: 'CARE_HOME' });
+    expect(await h.rows('SELECT enabled FROM profile.check_plan')).toEqual([{ enabled: false }]);
+    expect((await profile.get(ALICE, p.id)).holdMode).toBeNull();
     expect((await billing.restart(ALICE, p.id)).closed).toBeNull();
     expect(await termination.sweep(plus(31, new Date()))).toEqual({ completed: 0, purged: 0 });
-    expect((await profile.get(ALICE, p.id)).displayName).toBe('Ayşe Y.');
+    expect(await profile.get(ALICE, p.id)).toMatchObject({
+      displayName: 'Ayşe Y.',
+      dailySummary: true,
+      holdMode: { kind: 'HOSPITAL', until },
+      learningModeUntil: before.learningModeUntil,
+      setup: { address: true, contacts: true, device: false }, // saat yeniden eşleştirilir
+    });
+    expect(await h.rows('SELECT enabled FROM profile.check_plan')).toEqual([{ enabled: true }]);
+  });
+
+  it('kapalı duran ayarlar yeniden başlatınca açılmaz; geçmiş bekleme modu geri gelmez', async () => {
+    const { p } = await setup();
+    await h.pg.query(`UPDATE profile.check_plan SET enabled = false`);
+    await profile.update(ALICE, p.id, {
+      dailySummary: false,
+      holdMode: { kind: 'TRAVEL', until: plus(1, new Date()).toISOString() },
+    });
+    await termination.terminate(ALICE, p.id, { reason: 'OTHER' });
+    await billing.restart(ALICE, p.id, plus(14, new Date()));
+    expect(await profile.get(ALICE, p.id)).toMatchObject({ dailySummary: false, holdMode: null });
+    expect(await h.rows('SELECT enabled FROM profile.check_plan')).toEqual([{ enabled: false }]);
+  });
+
+  it('olay kapanmasını bekleyen kapatma: adres ve kapı notu düzeltilebilir, istekten vazgeçilebilir', async () => {
+    const { p, d, sub } = await setup();
+    const sos = await openEvent(p.id, 'SOS', 1);
+    await termination.terminate(ALICE, p.id, { reason: 'OTHER' });
+    const v = await profile.update(ALICE, p.id, {
+      address: { line: 'Lale Sk. 5', city: 'İstanbul' },
+      doorAccessNote: 'Kod 9999',
+    });
+    expect(v).toMatchObject({ address: { line: 'Lale Sk. 5' }, doorAccessNote: 'Kod 9999' });
+    await member(p.id, 'fam-eve');
+    expect(await code(billing.restart({ kind: 'FAMILY', id: 'fam-eve' }, p.id))).toBe('403 F-ERR-SUB-OWNER-ONLY');
+    // Vazgeçme: aynı abonelik sürer, olay kapanınca hiçbir şey kapanmaz.
+    expect(await billing.restart(ALICE, p.id)).toMatchObject({ id: sub, status: 'ACTIVE', closed: null });
+    await h.pg.query(`UPDATE event.event SET state = 'CLOSED', closed_at = now() WHERE id = $1`, [sos]);
+    expect(await termination.sweep()).toEqual({ completed: 0, purged: 0 });
+    expect(await h.rows('SELECT revoked_at FROM device.device WHERE id = $1', [d])).toEqual([{ revoked_at: null }]);
+    expect(await codes(p.id)).toEqual([]);
+    expect(await code(billing.restart(ALICE, p.id))).toBe('409 F-ERR-SUB-ACTIVE');
+  });
+
+  it('vefat isteği olay kapanmasını beklerken deneme biterse ödeme bildirimi gitmez', async () => {
+    const p = await add();
+    const sos = await openEvent(p.id, 'SOS', 1);
+    await termination.terminate(ALICE, p.id, { reason: 'DECEASED' });
+    await h.pg.query(`UPDATE event.event SET state = 'CLOSED', closed_at = $2 WHERE id = $1`, [sos, plus(20)]);
+    for (const d of [24, 31, 40]) await billing.sweep(plus(d));
+    expect(await codes(p.id)).toEqual([]);
+    expect(await termination.sweep()).toEqual({ completed: 1, purged: 0 });
+    expect(await codes(p.id)).toEqual([]);
   });
 });
 

@@ -76,7 +76,7 @@ import type { CheckoutSession, PaymentProvider, ProviderName, WebhookInput } fro
 import { SignatureError } from './providers/provider';
 import { issueSignupToken, verifySignupToken } from './signup-token';
 import { currentSubscription, effectiveNow, factsOf, hasOpenEvent, iso } from './subscription-protection';
-import { terminationOf, type TerminationReason } from './termination.service';
+import { terminationOf, type TerminationReason, withdrawTermination } from './termination.service';
 
 export const BILLING_CONFIG = Symbol('BILLING_CONFIG');
 export const PAYMENT_PROVIDERS = Symbol('PAYMENT_PROVIDERS');
@@ -823,39 +823,36 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
    * İptal edilmiş aboneliği yeniden başlat: aynı kişi, adres ve rehber; deneme yok. Koruma ödeme alınınca açılır
    * (askıda başlar): tekrarlanan iptal / başlatma bedelsiz süre kazandırmaz. Canlı kapısı kapalıyken ödeme yolu yoktur;
    * bu durumda ödeme bekleyerek, koruma açık başlar.
+   * Hesabı kapatma isteği süren acil olayı bekliyorsa (henüz hiçbir şey kapanmadı) yalnız istekten vazgeçilir.
    */
   async restart(actor: Actor, personId: string, now = new Date()): Promise<SubscriptionView> {
     await this.owner(actor, personId);
     const old = await currentSubscription(this.db, personId);
     if (!old) throw fail(NotFoundException, 'F-ERR-SUB-NOT-FOUND');
-    if (old.status !== 'CANCELED') throw fail(ConflictException, 'F-ERR-SUB-ACTIVE');
-    const id = uuidv7();
+    const fresh = uuidv7();
     const open = this.launchOpen();
-    await this.db.transaction(async (tx) => {
+    const id = await this.db.transaction(async (tx) => {
       await tx.select().from(protectedPerson).where(eq(protectedPerson.id, personId)).for('update');
       const [running] = await tx
         .select({ id: subscription.id })
         .from(subscription)
         .where(and(eq(subscription.protectedPersonId, personId), ne(subscription.status, 'CANCELED')));
-      if (running) throw fail(ConflictException, 'F-ERR-SUB-ACTIVE');
-      if (actor.kind === 'FAMILY') await this.profile.assertPersonLimit(tx, actor.id!);
       const [closed] = await tx
         .select()
         .from(accountTermination)
         .where(eq(accountTermination.protectedPersonId, personId))
         .for('update');
+      if (running) {
+        if (!closed || closed.completedAt) throw fail(ConflictException, 'F-ERR-SUB-ACTIVE');
+        await withdrawTermination(tx, closed, actor, now);
+        return running.id;
+      }
+      if (actor.kind === 'FAMILY') await this.profile.assertPersonLimit(tx, actor.id!);
       if (closed && (closed.reason === 'DECEASED' || closed.purgedAt))
         throw fail(ConflictException, 'F-ERR-ACCOUNT-CLOSED');
-      if (closed) {
-        // Vazgeçildi: silme işi iptal; kapatırken konan bekleme modu kalkar.
-        await tx.delete(accountTermination).where(eq(accountTermination.protectedPersonId, personId));
-        await tx
-          .update(protectedPerson)
-          .set({ holdMode: null, holdUntil: null })
-          .where(eq(protectedPerson.id, personId));
-      }
+      if (closed) await withdrawTermination(tx, closed, actor, now);
       await tx.insert(subscription).values({
-        id,
+        id: fresh,
         protectedPersonId: personId,
         plan: old.plan,
         status: 'PAST_DUE',
@@ -874,7 +871,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         .update(protectedPerson)
         .set({ status: 'PAST_DUE', updatedAt: now })
         .where(eq(protectedPerson.id, personId));
-      await this.audit(tx, actor, 'subscription.restarted', id, { previous: old.id });
+      await this.audit(tx, actor, 'subscription.restarted', fresh, { previous: old.id });
+      return fresh;
     });
     this.log.log(`Yeniden başlatma: abonelik=${id}`);
     return this.view(id, now, actor);

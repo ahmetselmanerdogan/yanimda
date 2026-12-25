@@ -384,8 +384,11 @@ export class ProfileService {
       locationSharing: row.locationSharing,
       hearingSpeechImpaired: row.hearingSpeechImpaired,
       holdMode:
-        // Kapatılmış hesapta susturma iç işarettir; "hastanede / seyahatte" diye gösterilmez.
-        row.holdMode && row.holdUntil && row.holdUntil > new Date() && !(await this.closed(id))
+        // Kapatılmış hesaptaki süresiz susturma iç işarettir; "hastanede / seyahatte" diye gösterilmez.
+        row.holdMode &&
+        row.holdUntil &&
+        row.holdUntil > new Date() &&
+        row.holdUntil.getTime() <= Date.now() + HOLD_MAX_DAYS * 86_400_000
           ? { kind: row.holdMode as HoldKind, until: row.holdUntil.toISOString() }
           : null,
       coverageToleranceMin: row.coverageToleranceMin,
@@ -454,8 +457,8 @@ export class ProfileService {
     const payable =
       role === 'OWNER' &&
       !launchBlockers().length &&
-      (['TRIAL', 'PAYMENT_PENDING', 'SUSPENDED'].includes(status) ||
-        (status === 'CANCELED' && !(await this.closed(id))));
+      ['TRIAL', 'PAYMENT_PENDING', 'SUSPENDED', 'CANCELED'].includes(status) &&
+      !(await this.termination(id));
     const web = (process.env.FAMILY_WEB_URL || 'http://localhost:5175').replace(/\/+$/, '');
     return {
       effectiveStatus: status,
@@ -465,12 +468,16 @@ export class ProfileService {
     };
   }
 
+  /** Hesap kapatıldı. Süren acil olayı bekleyen istek sayılmaz: olay sürerken adres ve kapı notu düzeltilebilir. */
   private async closed(id: string): Promise<boolean> {
+    return !!(await this.termination(id))?.completedAt;
+  }
+  private async termination(id: string) {
     const [r] = await this.db
-      .select({ id: accountTermination.protectedPersonId })
+      .select({ completedAt: accountTermination.completedAt })
       .from(accountTermination)
       .where(eq(accountTermination.protectedPersonId, id));
-    return !!r;
+    return r;
   }
 
   /** Kişi bilgisi (ad, adres, kapı notu, konum paylaşımı …) 112'ye okunur: yalnız OWNER (veya yönetici); MEMBER 403. */

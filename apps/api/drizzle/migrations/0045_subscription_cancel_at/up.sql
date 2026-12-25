@@ -69,6 +69,9 @@ CREATE TABLE profile.account_termination (
   requested_by text NOT NULL,
   completed_at timestamptz,
   purge_at timestamptz NOT NULL,
-  purged_at timestamptz
+  purged_at timestamptz,
+  -- Kapatmanın kapattığı ayarların önceki değerleri (düzenli arama, günlük özet, bekleme ve öğrenme modu); yeniden
+  -- başlatınca geri yüklenir. Kişiyi tanıtan bilgi yok.
+  restore jsonb
 );
 CREATE INDEX account_termination_open_idx ON profile.account_termination (purge_at) WHERE purged_at IS NULL;

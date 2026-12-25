@@ -47,6 +47,15 @@ const HOLD_FOREVER = new Date('9999-01-01T00:00:00Z');
 /** Purge sonrası zorunlu ad alanı: kişiyi tanıtmayan işaret. */
 const ANONYMOUS_NAME = '-';
 
+/** Kapatmanın değiştirdiği ayarlar (`account_termination.restore`); tarih ISO metin. */
+interface Restore {
+  checkPlan: boolean;
+  dailySummary: boolean;
+  holdMode: string | null;
+  holdUntil: string | null;
+  learningModeUntil: string | null;
+}
+
 export const purgeDays = (env: NodeJS.ProcessEnv = process.env): number => {
   const n = Number(env.ACCOUNT_PURGE_DAYS || 30);
   return Number.isInteger(n) && n >= 0 ? n : 30;
@@ -141,7 +150,7 @@ export class TerminationService {
     // Süren acil durumda koruma ve cihaz bağlantısı kesilmez; operatör işini bitirir.
     if (await hasOpenEvent(this.db, id, 2)) return false;
     const deceased = row.reason === 'DECEASED';
-    await this.db.transaction((tx) => this.shutDown(tx, id, row.requestedBy, deceased, now));
+    if (!(await this.db.transaction((tx) => this.shutDown(tx, id, row.requestedBy, deceased, now)))) return false;
     this.outbox.notifyCommitted();
 
     const devices = await this.db
@@ -169,8 +178,27 @@ export class TerminationService {
     return true;
   }
 
-  private async shutDown(tx: Tx, id: string, requestedBy: string, deceased: boolean, now: Date) {
+  /** false: kişi bu arada kapatmaktan vazgeçti (withdrawTermination). */
+  private async shutDown(tx: Tx, id: string, requestedBy: string, deceased: boolean, now: Date): Promise<boolean> {
     const [person] = await tx.select().from(protectedPerson).where(eq(protectedPerson.id, id)).for('update');
+    const [row] = await tx
+      .select()
+      .from(accountTermination)
+      .where(eq(accountTermination.protectedPersonId, id))
+      .for('update');
+    if (!row || row.completedAt) return false;
+    if (!row.restore && person) {
+      // Yarıda kalıp yinelenen kapatmada kapatılmış değerler saklananın üstüne yazılmasın.
+      const [plan] = await tx.select().from(checkPlan).where(eq(checkPlan.protectedPersonId, id));
+      const restore: Restore = {
+        checkPlan: !!plan?.enabled,
+        dailySummary: person.dailySummaryEnabled,
+        holdMode: person.holdMode,
+        holdUntil: person.holdUntil?.toISOString() ?? null,
+        learningModeUntil: person.learningModeUntil?.toISOString() ?? null,
+      };
+      await tx.update(accountTermination).set({ restore }).where(eq(accountTermination.protectedPersonId, id));
+    }
     const subs = await tx
       .select()
       .from(subscription)
@@ -239,6 +267,7 @@ export class TerminationService {
     await tx.delete(invite).where(and(eq(invite.protectedPersonId, id), isNull(invite.usedAt)));
     await tx.delete(memberInvite).where(and(eq(memberInvite.protectedPersonId, id), isNull(memberInvite.usedAt)));
     await tx.update(contact).set({ noticeDue: false }).where(eq(contact.protectedPersonId, id));
+    return true;
   }
 
   /** Vefat: olaya bağlı olmayan, henüz gönderilmemiş aile bildirimleri gitmez. */
@@ -316,6 +345,39 @@ export async function terminationOf(db: Pick<Db, 'select'>, personId: string) {
   return r
     ? { reason: r.reason as TerminationReason, pending: !r.completedAt, purgeAt: r.purgeAt.toISOString() }
     : null;
+}
+
+/**
+ * Kapatmaktan vazgeçildi: istek (ve silme işi) düşer, kapatmanın kapattığı ayarlar eski değerine döner. Cihazlar
+ * kaldırılmışsa yeniden eşleştirilir. Kişi satırı ve `row` çağıranda kilitlidir.
+ */
+export async function withdrawTermination(
+  tx: Tx,
+  row: typeof accountTermination.$inferSelect,
+  actor: { kind: string; id?: string | null },
+  now: Date,
+): Promise<void> {
+  const id = row.protectedPersonId;
+  await tx.delete(accountTermination).where(eq(accountTermination.protectedPersonId, id));
+  const r = row.restore as Restore | null;
+  if (r) {
+    // Süresi geçmiş bekleme / öğrenme modu geri konmaz.
+    const ahead = (v: string | null) => (v && new Date(v) > now ? new Date(v) : null);
+    const holdUntil = ahead(r.holdUntil);
+    await tx
+      .update(protectedPerson)
+      .set({
+        dailySummaryEnabled: r.dailySummary,
+        holdMode: holdUntil ? r.holdMode : null,
+        holdUntil,
+        learningModeUntil: ahead(r.learningModeUntil),
+        updatedAt: now,
+      })
+      .where(eq(protectedPerson.id, id));
+    if (r.checkPlan)
+      await tx.update(checkPlan).set({ enabled: true, updatedAt: now }).where(eq(checkPlan.protectedPersonId, id));
+  }
+  await audit(tx, actor.kind, actor.id ?? null, 'profile.termination_withdrawn', id, { completed: !!row.completedAt });
 }
 
 function audit(

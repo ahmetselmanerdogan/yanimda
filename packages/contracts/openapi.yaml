@@ -3101,7 +3101,11 @@ paths:
   /protected-persons/{id}/subscription/restart:
     post:
       summary: İptal edilmiş aboneliği aynı kişiyle yeniden başlat (yalnız OWNER). T-107
-      description: Deneme yok; koruma ödeme alınınca açılır. Vefat nedeniyle kapatılmış hesapta 409 F-ERR-ACCOUNT-CLOSED.
+      description: |
+        Deneme yok; koruma ödeme alınınca açılır. Hesap kapatılmışsa düzenli arama, günlük özet ve bekleme modu önceki
+        değerine döner; kaldırılan cihazlar yeniden eşleştirilmelidir (`PersonView.setup.device: false`). Kapatma isteği
+        süren acil olayı bekliyorsa yalnız istekten vazgeçilir ve abonelik aynen sürer. 409: F-ERR-SUB-ACTIVE |
+        F-ERR-PERSON-LIMIT | F-ERR-ACCOUNT-CLOSED (vefat nedeniyle kapatılmış ya da verisi silinmiş hesap).
       operationId: restartSubscription
       security: [{ userToken: [] }, { adminToken: [] }]
       parameters: [{ $ref: '#/components/parameters/PersonId' }]
