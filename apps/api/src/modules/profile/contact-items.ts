@@ -19,8 +19,8 @@ import {
  * Doğrulama ve yazma `contacts.ts` `replaceContacts` üzerindendir; burada kayıtların kimliği, "çıktı" durumu ve SMS
  * bilgisi numaraya göre korunur (eski uygulamanın liste yazan PUT'u da bu yoldan geçer).
  *
- * Çıkan kişi (`active=false`) silinmez, önceliği 101'den başlar: zincir 1–5'i arar, çıkan kişi aranmaz. Numara log'a ve
- * denetim kaydına yazılmaz.
+ * Çıkan kişi (`active=false`) silinmez, önceliği 101'den başlar ve anahtar sahibi sayılmaz: zincir 1–5'i ve anahtar
+ * sahibini arar, çıkan kişi aranmaz. Numara log'a ve denetim kaydına yazılmaz.
  */
 const INACTIVE_BASE = 100;
 const E164 = /^\+[1-9]\d{6,14}$/;
@@ -58,7 +58,12 @@ const inputOf = (r: Row): ContactInput & { relation: string | null } => ({
   relation: r.relation,
 });
 
-export const contactNoticeEnabled = (env: NodeJS.ProcessEnv = process.env) => env.CONTACT_NOTICE !== 'off';
+/**
+ * Üretimde yalnız açıkça `CONTACT_NOTICE=on` ile: SMS "çıkarsanız sizi aramayız" sözünü taşır; rehberi okuyan bütün
+ * sorgular (olay SMS'i dahil) `active` süzene kadar açılmaz. Üretim dışında varsayılan açık.
+ */
+export const contactNoticeEnabled = (env: NodeJS.ProcessEnv = process.env) =>
+  env.CONTACT_NOTICE ? env.CONTACT_NOTICE === 'on' : (env.NODE_ENV ?? process.env.NODE_ENV) !== 'production';
 
 const lock = (tx: Tx, personId: string) =>
   tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`contacts:${personId}`}))`);
@@ -304,9 +309,11 @@ export async function optOut(tx: Tx, contactId: string): Promise<OptOut | null> 
   const row = rows.find((r) => r.id === contactId);
   if (!row?.active) return null;
   const top = Math.max(INACTIVE_BASE, ...rows.filter((r) => !r.active).map((r) => r.priority));
+  // Anahtar sahibi önceliğe bakılmadan aranır: çıkan kişi o listeden de düşer.
+  const off = { active: false, noticeDue: false, hasKey: false, arrivalMin: null };
   await tx
     .update(contact)
-    .set({ active: false, priority: top + 1, noticeDue: false })
+    .set({ ...off, priority: top + 1 })
     .where(eq(contact.id, contactId));
   // Aynı numara başka rolde de kayıtlıysa (yakın + komşu) o da çıkar.
   const twins = rows.filter(
@@ -315,7 +322,7 @@ export async function optOut(tx: Tx, contactId: string): Promise<OptOut | null> 
   for (const [i, tw] of twins.entries())
     await tx
       .update(contact)
-      .set({ active: false, priority: top + 2 + i, noticeDue: false })
+      .set({ ...off, priority: top + 2 + i })
       .where(eq(contact.id, tw.id));
   // Kalan yakınlar 1'den sıralanır: zincir CALL_CONTACT:1'i boş bulmasın.
   const gone = new Set([row.id, ...twins.map((x) => x.id)]);

@@ -36,7 +36,7 @@ export function readOptOutCode(secret: string, code: unknown): string | null {
 
 /**
  * T-107 aranacak kişiye bilgi: rehbere yeni numara eklenince bir kez S-CONTACT-ADDED SMS'i (kim, kimin için ekledi ve
- * "Beni çıkar" bağlantısı). `CONTACT_NOTICE=off` kapatır. Numara ve ad log'a / denetime yazılmaz.
+ * "Beni çıkar" bağlantısı). `CONTACT_NOTICE`: üretimde varsayılan kapalı (contactNoticeEnabled). Numara ve ad log'a / denetime yazılmaz.
  */
 @Injectable()
 export class ContactNoticeService {

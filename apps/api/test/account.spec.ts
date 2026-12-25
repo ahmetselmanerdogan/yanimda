@@ -20,6 +20,7 @@ import { ProtectionService } from '../src/modules/event/protection.service';
 import { loadRulePack, staticRules } from '../src/modules/event/rules.loader';
 import { provinceServed } from '../src/modules/profile/address';
 import { ConsentController, DeviceConsentService } from '../src/modules/profile/consent.controller';
+import { contactNoticeEnabled } from '../src/modules/profile/contact-items';
 import type { Actor } from '../src/modules/profile/contacts';
 import { assertRecentLogin } from '../src/modules/profile/profile.controller';
 import { ProfileService } from '../src/modules/profile/profile.service';
@@ -464,6 +465,39 @@ describe('aranacak kişiler', () => {
     // Sahip onayını alıp eski kaydı silerse yeniden eklenebilir.
     await profile.deleteContact(ALICE, p.id, a.id);
     expect(await code(profile.addContact(ALICE, p.id, { name: 'M', phone: PHONES.a }))).toBe('ok');
+  });
+});
+
+describe('listeden çıkan anahtar sahibi', () => {
+  it('anahtar sahibi olarak da aranmaz; aynı numaranın diğer rolü de düşer', async () => {
+    const p = await add();
+    const a = await profile.addContact(ALICE, p.id, {
+      name: 'Komşu',
+      phone: PHONES.a,
+      role: 'NEIGHBOR',
+      hasKey: true,
+      arrivalMin: 5,
+    });
+    await profile.addContact(ALICE, p.id, { name: 'Komşu', phone: PHONES.a, hasKey: true, arrivalMin: 5 });
+    await profile.addContact(ALICE, p.id, { name: 'Kızı', phone: PHONES.b, hasKey: true, arrivalMin: 30 });
+    await notices.optOut(optOutCode(SIGNUP_SECRET, a.id));
+    // Zincirin ve telefoninin anahtar sahibi sorgusu (has_key, active'e bakmaz).
+    const keys = () =>
+      h.rows(`SELECT phone_e164 FROM profile.contact WHERE protected_person_id = $1 AND has_key`, [p.id]);
+    expect(await keys()).toEqual([{ phone_e164: PHONES.b }]);
+    // Eski uygulamanın liste yazması anahtarı geri getirmez.
+    await profile.setContacts(ALICE, p.id, [
+      { role: 'CONTACT', displayName: 'Kızı', phone: PHONES.b, hasKey: true },
+      { role: 'NEIGHBOR', displayName: 'Komşu', phone: PHONES.a, hasKey: true },
+    ]);
+    expect(await keys()).toEqual([{ phone_e164: PHONES.b }]);
+  });
+
+  it("bilgi SMS'i üretimde yalnız açıkça açılınca gider", () => {
+    expect(contactNoticeEnabled({ NODE_ENV: 'test' })).toBe(true);
+    expect(contactNoticeEnabled({ NODE_ENV: 'production' })).toBe(false);
+    expect(contactNoticeEnabled({ NODE_ENV: 'production', CONTACT_NOTICE: 'on' })).toBe(true);
+    expect(contactNoticeEnabled({ NODE_ENV: 'test', CONTACT_NOTICE: 'off' })).toBe(false);
   });
 });
 

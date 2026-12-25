@@ -1191,7 +1191,7 @@ paths:
       summary: Aranacak kişi ekle (yalnız OWNER veya ADMIN). C-03, T-107
       description: |
         Kişi yakınların sonuna eklenir. Yeni numaraya bir kez bilgi SMS'i gider (S-CONTACT-ADDED, "Beni çıkar"
-        bağlantısı; `CONTACT_NOTICE=off` kapatır). 409: F-ERR-CONTACT-EXISTS | F-ERR-CONTACT-OPTED-OUT.
+        bağlantısı; `CONTACT_NOTICE`, üretimde varsayılan kapalı). 409: F-ERR-CONTACT-EXISTS | F-ERR-CONTACT-OPTED-OUT.
       operationId: addContact
       security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
