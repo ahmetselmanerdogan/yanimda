@@ -97,14 +97,14 @@ describe('kapanışta "112 arandı mı" (sunucu her türde DISPATCH açar)', () 
 });
 
 describe('kapanış gerekçesi: sunucunun "kişiyle görüşüldü" sorgusu', () => {
-  const repo = readFileSync(join(API, 'event/event.repository.ts'), 'utf8').replace(/\s+/g, ' ');
+  const reached = readFileSync(join(API, 'event/reached.sql.ts'), 'utf8').replace(/\s+/g, ' ');
   const service = readFileSync(join(API, 'event/event.service.ts'), 'utf8').replace(/\s+/g, ' ');
   it('sunucu kuralı bu testin bildiği kural', () => {
-    expect(repo).toContain(
-      "s.result = 'REACHED' AND (s.target IN ('WATCH', 'ELDER_PHONE', 'VOICE_DEVICE') OR (s.with_person IS TRUE AND s.assessment = 'OK'))",
+    expect(reached).toContain(
+      "s.result = 'REACHED' AND ((s.target IN ('WATCH', 'ELDER_PHONE', 'VOICE_DEVICE') AND s.assessment IS NOT NULL) OR (s.with_person IS TRUE AND s.assessment = 'OK'))",
     );
-    expect(repo).toContain("d.answer = 'OK'");
-    expect(repo).toContain("i.answered_at IS NOT NULL AND i.caller_role = 'ELDER'");
+    expect(reached).toContain("d.answer = 'OK'");
+    expect(reached).toContain("i.answered_at IS NOT NULL AND i.caller_role = 'ELDER'");
     expect(service).toMatch(/const GOOD_OUTCOMES = new Set\(\['OK', 'FALSE_ALARM'\]\)/);
     expect(service).toContain(
       'GOOD_OUTCOMES.has(outcome) && !u.ev.isTest && u.ev.priority <= 2 && !(await this.repo.reachedPerson',
@@ -112,7 +112,8 @@ describe('kapanış gerekçesi: sunucunun "kişiyle görüşüldü" sorgusu', ()
   });
   it.each(STEPS.map((s) => [JSON.stringify(s), s] as const))('%s', (_, s) => {
     const device = s.target === 'WATCH' || s.target === 'ELDER_PHONE' || s.target === 'VOICE_DEVICE';
-    const want = s.result === 'REACHED' && (device || (s.withPerson === true && s.assessment === 'OK'));
+    const want =
+      s.result === 'REACHED' && ((device && !!s.assessment) || (s.withPerson === true && s.assessment === 'OK'));
     expect(personReached(view([s]))).toBe(want);
   });
   it('cihaz sorusuna "İyiyim" ve kişinin kendi gelen araması da görüşmedir; yakınınki değil', () => {
@@ -121,7 +122,7 @@ describe('kapanış gerekçesi: sunucunun "kişiyle görüşüldü" sorgusu', ()
     expect(personReached(answered('HELP'))).toBe(false);
     // Sunucunun söylediği esastır: gelen arama gibi görünümde olmayan bilgiyi de sayar. Yoksa adımlardan hesaplanır.
     expect(closeFacts({ ...view([]), personReached: true })).toMatchObject({ reached: true, okConfirmed: false });
-    const watch = view([{ target: 'WATCH', result: 'REACHED' }]);
+    const watch = view([{ target: 'WATCH', result: 'REACHED', assessment: 'OK' }]);
     expect(personReached({ ...watch, personReached: false })).toBe(false);
     expect(personReached(watch)).toBe(true);
   });

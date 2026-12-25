@@ -44,7 +44,7 @@ export interface QueueItem {
   familyUnreachableAt?: string | null;
   /** 0039 otomatik atama: `lockedBy` bu ana kadar kabul etmezse olay kuyruğa döner. */
   offerUntil?: string | null;
-  /** T-108: 112 son sınırı (kuyruk satırında geri sayım); eski API'de yok. */
+  /** T-108: 112 son sınırı (kuyruk satırında geri sayım); kişiye ulaşıldıysa null, eski API'de yok. */
   call112DeadlineAt?: string | null;
   /** T-108: alarmın cihazdaki anı; alım (createdAt) gecikmişse satırda gösterilir. */
   signalAt?: string | null;

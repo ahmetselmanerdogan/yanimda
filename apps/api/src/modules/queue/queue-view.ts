@@ -7,7 +7,10 @@ import { call112DeadlineSecOf, type RulePack } from '../event/rules.loader';
 import type { SyntheticService } from '../metrics/synthetic.service';
 
 export interface QueueRowView extends QueueItem {
-  /** 112 son sınırı; türün sınırı yoksa, test olayında, 112 bildirildikten ya da kişi "iyi" çıktıktan sonra null. */
+  /**
+   * 112 son sınırı; türün sınırı yoksa, test olayında, 112 bildirildikten, kişi "iyi" çıktıktan ya da kişiye ulaşıldıktan
+   * sonra null (acil teyidi varsa 112 bildirilene kadar sürer).
+   */
   call112DeadlineAt: string | null;
 }
 
@@ -15,10 +18,10 @@ const NO_DEADLINE = new Set<EventState>(['CONFIRMED_OK', 'DISPATCH']);
 
 /** Kuyruk satırının sıralama ve sayaç için gereken alanları (otomatik atama da aynı kuralı kullanır). */
 export function deadlineOf(
-  e: Pick<QueueItem, 'type' | 'priority' | 'state' | 'isTest' | 'escalatedAt'>,
+  e: Pick<QueueItem, 'type' | 'priority' | 'state' | 'isTest' | 'escalatedAt' | 'emergencyConfirmed' | 'personReached'>,
   pack: RulePack,
 ): string | null {
-  if (NO_DEADLINE.has(e.state)) return null;
+  if (NO_DEADLINE.has(e.state) || (e.personReached && !e.emergencyConfirmed)) return null;
   return call112Deadline(
     { isTest: e.isTest, ...(e.escalatedAt ? { escalatedAt: e.escalatedAt } : {}) },
     call112DeadlineSecOf(pack, e),

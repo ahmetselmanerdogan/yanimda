@@ -280,7 +280,7 @@ const GOOD_OUTCOMES = new Set(['OK', 'FALSE_ALARM']);
  * Acil teyidi verilmiş olay: kuyruğa dönüp yeniden üstlenilse de teyit geçerlidir (112 adımı kaybolmaz) ve sistem
  * olayı kendiliğinden kapatmaz (saat takıldı, kapsama döndü, hastane modu, pencere doldu).
  */
-const emergencyConfirmed = (ev: EventRecord) => ev.transitions.some((t) => t.to === 'CONFIRMED_EMERGENCY');
+export const emergencyConfirmed = (ev: EventRecord) => ev.transitions.some((t) => t.to === 'CONFIRMED_EMERGENCY');
 /** Kişi otomatik aramada yardım istedi (T-102): türü ne olursa olsun olay SOS gibi ele alınır. */
 const HELP_NOTE = 'O-NOTE-HELP-ASKED';
 const CLOCK_UNSURE_NOTE = 'O-NOTE-CLOCK-UNSURE';

@@ -1,5 +1,6 @@
 import { type SQL, sql } from 'drizzle-orm';
 
+import { alarmSince, personReachedSql } from '../event/reached.sql';
 import { unclaimedEvent } from '../metrics/operators';
 
 /** Taranan olayların bir satırı (LadderService.sweep). Zamanlar sürücüye göre Date ya da metin. */
@@ -16,10 +17,7 @@ export interface SweepRow {
   unclaimed: boolean;
   /** Son üstlenme (teklifse kabul) anı; bekleyen teklifte null. */
   claimed_at: Date | string | null;
-  /**
-   * Kişinin kendisine (saat, telefon, sesli cihaz) `since`'ten sonra ulaşıldı VE durumu değerlendirildi (iyi / acil).
-   * Değerlendirmesiz "ulaşıldı" (konuşamıyor, hat kesildi) 112 süresini durdurmaz.
-   */
+  /** Kişiye `since`'ten sonra ulaşıldı (event/reached.sql.ts, kapanış denetimiyle aynı tanım): 112 süresi durur. */
   reached: boolean;
   /** Bir adım arandı ya da operatör bu olayın gelen aramasını açtı. */
   called: boolean;
@@ -34,8 +32,7 @@ export const sweepRows = (now: Date, calling112Since: Date): SQL => sql`
   WITH ev AS (
     SELECT e.id, e.type, e.priority, e.state, e.protected_person_id, e.operator_id,
            ${unclaimedEvent(now)} AS unclaimed,
-           greatest((SELECT min(t.at) FROM event.transition t
-                     WHERE t.event_id = e.id AND t.to_state = 'OPERATOR_QUEUE'), e.escalated_at) AS since
+           ${alarmSince} AS since
     FROM event.event e
     WHERE e.state IN ('OPERATOR_QUEUE', 'OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_EMERGENCY') AND NOT e.is_test
       AND NOT EXISTS (SELECT 1 FROM event.dispatch d WHERE d.event_id = e.id)
@@ -52,8 +49,7 @@ export const sweepRows = (now: Date, calling112Since: Date): SQL => sql`
             WHERE a.event_id = ev.id AND a.operator_id = ev.operator_id AND a.outcome = 'ACCEPTED'),
            ev.since)
     END AS claimed_at,
-    EXISTS (SELECT 1 FROM step s WHERE s.event_id = ev.id AND s.target IN ('WATCH', 'ELDER_PHONE', 'VOICE_DEVICE')
-            AND s.result = 'REACHED' AND s.assessment IS NOT NULL AND s.completed_at >= ev.since) AS reached,
+    ${personReachedSql(sql`ev.id`, sql`ev.since`)} AS reached,
     (EXISTS (SELECT 1 FROM step s WHERE s.event_id = ev.id AND s.called_at >= ev.since)
      OR EXISTS (SELECT 1 FROM telephony.inbound_call i
                 WHERE i.event_id = ev.id AND i.answered_at IS NOT NULL)) AS called,
@@ -85,7 +81,6 @@ export const locateRows = (now: Date, maxMin: number): SQL => sql`
   FROM event.event e
   WHERE e.state IN ('OPERATOR_QUEUE', 'OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_EMERGENCY', 'DISPATCH')
     AND NOT e.is_test AND e.priority <= 2
-    AND coalesce(greatest((SELECT min(t.at) FROM event.transition t
-                           WHERE t.event_id = e.id AND t.to_state = 'OPERATOR_QUEUE'), e.escalated_at), e.created_at)
+    AND coalesce(${alarmSince}, e.created_at)
         > ${new Date(now.getTime() - maxMin * 60_000).toISOString()}::timestamptz
   ORDER BY e.priority, e.created_at`;

@@ -14,6 +14,7 @@ import { safeError } from '../../common/safe-error';
 import { DB, type Db, type Tx } from '../../db/client';
 import { assignment, auditLog } from '../../db/schema';
 import { EventService } from '../event/event.service';
+import { alarmSince, personReachedSql } from '../event/reached.sql';
 import { loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { availableOperator, openUrgentCount, respondingOperator } from '../metrics/operators';
 import { SyntheticService } from '../metrics/synthetic.service';
@@ -141,8 +142,13 @@ export class AssignmentService implements OnApplicationBootstrap, OnModuleDestro
       is_test: boolean;
       escalated_at: Date | string | null;
       left_by: string | null;
+      emergency: boolean;
+      reached: boolean;
     }>(sql`
       SELECT e.id::text AS id, e.type, e.priority, e.head_of_queue, e.is_test, e.escalated_at,
+             EXISTS (SELECT 1 FROM event.transition t WHERE t.event_id = e.id AND t.to_state = 'CONFIRMED_EMERGENCY')
+               AS emergency,
+             ${personReachedSql(sql`e.id`, sql`coalesce(${alarmSince}, e.created_at)`)} AS reached,
              (SELECT l.actor_id FROM audit.log l WHERE l.entity_id = e.id::text AND l.action = ${HANDOVER_ACTION}
                 AND l.at > ${new Date(now.getTime() - HANDOVER_COOLDOWN_SEC * 1000).toISOString()}::timestamptz
               ORDER BY l.id DESC LIMIT 1) AS left_by
@@ -163,6 +169,8 @@ export class AssignmentService implements OnApplicationBootstrap, OnModuleDestro
             state: 'OPERATOR_QUEUE',
             isTest: r.is_test,
             escalatedAt: r.escalated_at ? new Date(r.escalated_at).toISOString() : null,
+            emergencyConfirmed: r.emergency,
+            personReached: r.reached,
           },
           pack,
         ),
