@@ -7,7 +7,7 @@ import type {
   StepTarget,
   StepTriage,
 } from '@yanimda/contracts';
-import { and, asc, desc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import type { Db, Tx } from '../../db/client';
@@ -139,6 +139,29 @@ export class ChainRepository {
       .orderBy(desc(auditLog.id))
       .limit(1);
     return (a?.data as { reason?: DispatchReason } | undefined)?.reason;
+  }
+
+  /**
+   * T-113: kişinin yanlış numara çıkmış, kapanmış gerçek olaylarından geri araması yapılmamış olanlar için açılacak
+   * kaynak kimlikleri (eskisi önce). İş kaydı ayrıca tutulmaz, veritabanından türetilir: yeniden başlatmada kaybolmaz.
+   * Geri arama kuyruktayken SOS'a / yerinde kontrole dönüştüyse o olay kapanınca yeni kaynakla yeniden istenir.
+   */
+  async pendingWrongNumbers(personId: string, days: number): Promise<string[]> {
+    const r = (await this.db.execute(sql`
+      SELECT 'wrong-number:' || a.id || CASE WHEN c.id IS NULL THEN '' ELSE ':' || c.id END AS source
+      FROM event.event a
+      LEFT JOIN LATERAL (
+        SELECT u.id, u.type, u.state FROM event.event u
+        WHERE u.protected_person_id = a.protected_person_id
+          AND EXISTS (SELECT 1 FROM unnest(u.source_signal_ids) s WHERE starts_with(s, 'wrong-number:' || a.id))
+        ORDER BY u.created_at DESC LIMIT 1) c ON true
+      WHERE a.protected_person_id = ${personId} AND a.state = 'CLOSED' AND NOT a.is_test AND a.type <> 'CALLBACK'
+        AND a.closed_at > now() - make_interval(days => ${days})
+        AND EXISTS (SELECT 1 FROM chain.chain_step s JOIN chain.chain_run r ON r.id = s.run_id
+                    WHERE r.event_id = a.id AND s.result = 'WRONG_NUMBER' AND s.kind <> 'CALL_112')
+        AND (c.id IS NULL OR (c.state = 'CLOSED' AND c.type <> 'CALLBACK'))
+      ORDER BY a.closed_at, a.id`)) as unknown as { rows: { source: string }[] };
+    return r.rows.map((x) => x.source);
   }
 
   /** 112 betiğinin gösterdiği yer. Yer yoksa boş metin: "gösterildi ama yer yoktu", hiç gösterilmediyse NULL. */

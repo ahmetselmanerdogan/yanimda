@@ -109,6 +109,19 @@ const CLOCK_JITTER_MS = 2 * 60_000;
 /** Saat sapması için okunan en çok geçmiş satır (5 dk'da bir kalp atışıyla iki haftadan uzun). */
 const CLOCK_HISTORY_ROWS = 5000;
 
+/**
+ * Alım anına göre son 20 dakikanın her birinde alım anı ile cihaz saati arasındaki en küçük fark (ms). Kişi + zaman
+ * dizininden okunur; 50.000 sinyallik cihaz geçmişinde PGlite'ta 5–30 ms sürer (T-113 ölçümü).
+ */
+export const clockLagSql = (s: Pick<Signal, 'receivedAt' | 'protectedPersonId' | 'deviceId'>) => sql`
+  SELECT min(extract(epoch FROM received_at - time) * 1000)::float8 AS lag FROM (
+    SELECT time, received_at FROM signal.signal
+    WHERE protected_person_id = ${s.protectedPersonId} AND device_id = ${s.deviceId}
+      AND received_at < ${new Date(s.receivedAt ?? Date.now()).toISOString()}::timestamptz
+    ORDER BY time DESC LIMIT ${CLOCK_HISTORY_ROWS}) p
+  GROUP BY date_trunc('minute', received_at)
+  ORDER BY date_trunc('minute', received_at) DESC LIMIT 20`;
+
 interface QueueRow {
   id: string;
   type: string;
@@ -461,15 +474,7 @@ export class EventRepository {
    * dakikada aynı kalan fark saat hatası sayılır; tek seferde ya da azalarak boşalan tampon sayılmaz.
    */
   async clockLagMs(s: Signal): Promise<number | null> {
-    const received = new Date(s.receivedAt ?? Date.now()).toISOString();
-    const r = (await this.db.execute(sql`
-      SELECT min(extract(epoch FROM received_at - time) * 1000)::float8 AS lag FROM (
-        SELECT time, received_at FROM signal.signal
-        WHERE protected_person_id = ${s.protectedPersonId} AND device_id = ${s.deviceId}
-          AND received_at < ${received}::timestamptz
-        ORDER BY time DESC LIMIT ${CLOCK_HISTORY_ROWS}) p
-      GROUP BY date_trunc('minute', received_at)
-      ORDER BY date_trunc('minute', received_at) DESC LIMIT 20`)) as unknown as { rows: { lag: number }[] };
+    const r = (await this.db.execute(clockLagSql(s))) as unknown as { rows: { lag: number }[] };
     if (!r.rows.length) return null;
     const lags = r.rows.map((x) => Number(x.lag));
     const least = Math.min(...lags);
@@ -504,12 +509,12 @@ export class EventRepository {
     return !!r;
   }
 
-  /** Bu kaynağın bağlı olduğu olay (en yenisi). */
-  async idBySource(sourceId: string): Promise<string | null> {
+  /** Bu kaynağın kişide bağlı olduğu olay (en yenisi). Anahtar kişiye göredir (H13). */
+  async idBySource(sourceId: string, personId: string): Promise<string | null> {
     const [r] = await this.db
       .select({ id: event.id })
       .from(event)
-      .where(arrayContains(event.sourceSignalIds, [sourceId]))
+      .where(and(arrayContains(event.sourceSignalIds, [sourceId]), eq(event.protectedPersonId, personId)))
       .orderBy(desc(event.createdAt))
       .limit(1);
     return r?.id ?? null;

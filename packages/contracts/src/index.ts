@@ -464,6 +464,8 @@ export interface NotifyRequest {
   protectedPersonId: string;
   /** Tüketici tekrarı ayıklasın: aynı kaynak + kod bir kez gönderilir. */
   dedupeKey: string;
+  /** Aynı bildirimin önceki sürümdeki anahtarı: kişiye onunla planlandıysa ikinci kez planlanmaz (sürüm geçişi). */
+  legacyDedupeKey?: string;
   eventId?: string;
   vars?: Record<string, string | number>;
 }

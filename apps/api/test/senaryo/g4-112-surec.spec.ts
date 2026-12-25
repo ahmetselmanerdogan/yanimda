@@ -143,6 +143,32 @@ describe('S-B-062 ambulans gecikiyor', () => {
     expect((await reminders(id)).filter((c) => c === 'O-DISPATCH-ESCALATE')).toHaveLength(3);
   });
 
+  it.each([
+    ['kapandıysa', true, 2],
+    ['açıksa', false, 3],
+  ])('S-B-062: süreç açık unutuldu, olay %s → ilk uyarıdan 24 saat sonra yineleme', async (_ad, closed, count) => {
+    const id = await dispatched();
+    for (let i = 0; i < 3; i++) await fire(id);
+    if (closed) await w.closeEvent(id, { outcome: 'EMERGENCY' });
+    const t0 = Date.now();
+    const check = (min: number) =>
+      w.s.dispatch.check({ eventId: id, kind: 'dispatch-check' }, new Date(t0 + min * MIN));
+    await check(24 * 60 - 5); // süre dolmadan yinelenir
+    await w.s.timers.cancel(id, 'dispatch-check');
+    await check(24 * 60 + 30);
+    await w.drain();
+    expect((await reminders(id)).filter((c) => c === 'O-DISPATCH-ESCALATE')).toHaveLength(count);
+    expect(timer(id)).toBe(!closed);
+    // Kalıcı uyarı amir ekranında açık kalır, süreç güncellenince çözülür.
+    const open = () =>
+      w.h.rows('SELECT code FROM event.supervisor_alert WHERE event_id = $1 AND persistent AND resolved_at IS NULL', [
+        id,
+      ]);
+    expect(await open()).toEqual([{ code: 'O-DISPATCH-ESCALATE' }]);
+    await stage(id, 'COMPLETED');
+    expect(await open()).toEqual([]);
+  });
+
   it.each(['CANCELLED', 'COMPLETED'] as const)(
     'S-B-062: ESCALATE sonrası %s → uyarı çözülür, takip durur',
     async (to) => {

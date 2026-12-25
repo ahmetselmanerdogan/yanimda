@@ -41,7 +41,8 @@ import { measuredAt, personFacts } from './person';
  * T-105: operatörden beklenen dört aşama arandı, olay yerinde, hastanede, kapandı; kabul, yolda ve nakil isteğe bağlı.
  *  - Takip zamanlayıcısı (`dispatch-check`): ekip `DISPATCH_ARRIVAL_SLA_MIN` (15) içinde olay yerine ulaşmadıysa
  *    amire `O-DISPATCH-REMIND` (önce yakını ara, sonra 112'yi; en çok iki kez), ardından kalıcı `O-DISPATCH-ESCALATE`
- *    (T-113: `DISPATCH_ESCALATE_REPEAT_MIN` (30) aralıkla yinelenir; varışta, iptalde ve süreç kapanınca susar).
+ *    (T-113: `DISPATCH_ESCALATE_REPEAT_MIN` (30) aralıkla yinelenir; varışta, iptalde ve süreç kapanınca susar;
+ *    olay kapandıysa ilk uyarıdan 24 saat sonra).
  *    Ulaştıktan sonra süreç `DISPATCH_OPEN_REMIND_MIN` (60) aralıkla açık kalırsa `O-DISPATCH-OPEN`.
  *  - T-113: süreç iptal edilince amire hemen `O-DISPATCH-CANCELED` (olay acil teyitli, artık ekip gelmiyor).
  *  - Aile: ekip yola çıktı (F-112-EN-ROUTE), olay yerinde (F-112-ON-SCENE), nakil / hastanede (F-112-TRANSPORT,
@@ -97,6 +98,8 @@ export const escalateRepeatMin = () => {
   const n = Number(process.env.DISPATCH_ESCALATE_REPEAT_MIN ?? 30);
   return n >= 1 ? n : 30;
 };
+/** Olay kapandıktan sonra açık unutulan süreçte yineleme, ilk O-DISPATCH-ESCALATE'ten bu kadar saat sonra durur. */
+const FORGOTTEN_HOURS = 24;
 /** Açılışta takibi yeniden kurulan süreçlerin yaşı; daha eskisi unutulmuş kayıttır, amir panosunda durur. */
 const RECOVER_HOURS = 24;
 
@@ -224,6 +227,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         location: event.location,
         createdAt: event.createdAt,
         sourceSignalIds: event.sourceSignalIds,
+        sourceDeviceIds: event.sourceDeviceIds,
       })
       .from(event)
       .where(eq(event.id, eventId));
@@ -418,6 +422,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
    *  - Varış öncesi en çok NO_ARRIVAL_ALERTS uyarı, sonra kalıcı O-DISPATCH-ESCALATE ("112'yi tekrar arayın"); ekip
    *    varana ya da süreç kapanana kadar escalateRepeatMin aralıkla yenilenir. Kalıcı uyarı "Gördüm" ile kapanmaz;
    *    yenisi yazılırken öncekiler çözülür, listede tek satır kalır. İşin tekrar teslimi aralığı kısaltmaz.
+   *    Olay kapandıysa yineleme ilk uyarıdan FORGOTTEN_HOURS sonra durur; olay açıkken durmaz.
    *  - Varış sonrası açık süreç hatırlatması OPEN_REMINDERS ile sınırlı.
    */
   async check({ eventId }: TimerJob, now = new Date()): Promise<void> {
@@ -432,7 +437,11 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       const limit = arrived ? OPEN_REMINDERS : NO_ARRIVAL_ALERTS;
       // ESCALATE'in gittiği sayaçtan değil denetimden anlaşılır: sınır değişince yoldaki süreç sessizce takipsiz kalmasın.
       if (arrived && row.checks > limit) return null;
-      if (!arrived && row.lastCheckAt && (await this.escalated(tx, eventId))) {
+      const first = !arrived && row.lastCheckAt ? await this.firstEscalation(tx, eventId) : null;
+      if (first && row.lastCheckAt) {
+        // Olay kapanmış, süreç unutulmuş: yineleme biter, son kalıcı uyarı süreç güncellenene kadar amirde açık kalır.
+        if (now.getTime() - first.getTime() >= FORGOTTEN_HOURS * 3_600_000 && (await this.eventClosed(tx, eventId)))
+          return null;
         const left = row.lastCheckAt.getTime() + escalateRepeatMin() * 60_000 - now.getTime();
         // Bir dakikaya kadar erken gelen iş (zamanlayıcı ve sunucu saati farkı) zamanında sayılır.
         if (left > 60_000) return Math.ceil(left / 60_000);
@@ -542,7 +551,13 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   /** Betik hiç açılmadan 112 arandıysa söylenen yer: betikle aynı kural (location.ts). */
   private async placeOf(
     tx: Tx,
-    ev: { protectedPersonId: string; location: unknown; createdAt: Date; sourceSignalIds: string[] },
+    ev: {
+      protectedPersonId: string;
+      location: unknown;
+      createdAt: Date;
+      sourceSignalIds: string[];
+      sourceDeviceIds: string[];
+    },
     at: Date,
   ): Promise<string | null> {
     const person = await personFacts(tx, ev.protectedPersonId, at);
@@ -588,10 +603,15 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       );
   }
 
-  /** Bu süreçte O-DISPATCH-ESCALATE daha önce yayıldı mı. */
-  private async escalated(tx: Tx, eventId: string): Promise<boolean> {
+  private async eventClosed(tx: Tx, eventId: string): Promise<boolean> {
+    const [ev] = await tx.select({ state: event.state }).from(event).where(eq(event.id, eventId));
+    return ev?.state === 'CLOSED';
+  }
+
+  /** Bu süreçte O-DISPATCH-ESCALATE'in ilk yayıldığı an; hiç yayılmadıysa null. */
+  private async firstEscalation(tx: Tx, eventId: string): Promise<Date | null> {
     const [a] = await tx
-      .select({ id: auditLog.id })
+      .select({ at: auditLog.at })
       .from(auditLog)
       .where(
         and(
@@ -601,8 +621,9 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
           sql`${auditLog.data} ->> 'alert' = 'O-DISPATCH-ESCALATE'`,
         ),
       )
+      .orderBy(asc(auditLog.id))
       .limit(1);
-    return !!a;
+    return a?.at ?? null;
   }
 
   private view(row: Row, timeline: (typeof dispatchUpdate.$inferSelect)[], now: Date): DispatchView {

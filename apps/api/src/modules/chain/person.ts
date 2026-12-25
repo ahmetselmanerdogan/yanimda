@@ -64,11 +64,18 @@ export async function personFacts(q: Db | Tx, personId: string, now: Date): Prom
 
 /**
  * Olay konumunun ölçüm anı. Birleştirme (T-088) `at` yazar; olayı açan sinyalin konumunda `at` yoktur: sinyalin kendi
- * zamanı alınır (saat çevrimdışıyken biriken SOS dakikalar sonra gelebilir; konum o kadar eskidir).
+ * zamanı alınır (saat çevrimdışıyken biriken SOS dakikalar sonra gelebilir; konum o kadar eskidir). Sinyal anahtarı
+ * cihaza göre tekildir (H13): başka kişinin ya da cihazın aynı anahtarlı sinyali okunmaz.
  */
 export async function measuredAt(
   q: Db | Tx,
-  ev: { location?: unknown; createdAt: string; sourceSignalIds: string[] },
+  ev: {
+    protectedPersonId: string;
+    location?: unknown;
+    createdAt: string;
+    sourceSignalIds: string[];
+    sourceDeviceIds: string[];
+  },
 ): Promise<Date> {
   const at = (ev.location as (RawLocation & { at?: string }) | undefined)?.at;
   if (at) return new Date(at);
@@ -76,7 +83,9 @@ export async function measuredAt(
   const first = ev.sourceSignalIds[0];
   if (!first) return created;
   const r = (await q.execute(sql`
-    SELECT time FROM signal.signal WHERE idempotency_key = ${first} LIMIT 1`)) as unknown as {
+    SELECT time FROM signal.signal
+    WHERE idempotency_key = ${first} AND protected_person_id = ${ev.protectedPersonId}
+    ORDER BY device_id = ${ev.sourceDeviceIds[0] ?? ''} DESC, time LIMIT 1`)) as unknown as {
     rows: { time: Date | string }[];
   };
   const sent = r.rows[0] ? new Date(r.rows[0].time) : created;

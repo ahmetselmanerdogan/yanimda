@@ -240,6 +240,8 @@ export class LadderService implements OnModuleInit, OnModuleDestroy {
             location: r.location,
             createdAt: new Date(r.created_at).toISOString(),
             sourceSignalIds: r.source_signal_ids,
+            sourceDeviceIds: r.source_device_ids,
+            protectedPersonId: r.person,
           });
           // Saati ileri cihazın geleceğe yazdığı ölçüm taze sayılmaz.
           if (Math.abs(now.getTime() - at.getTime()) < p.staleSec * 1000) continue;

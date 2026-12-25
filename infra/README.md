@@ -198,6 +198,26 @@ SELECT count(*) FILTER (WHERE NOT satir AND son > now() - interval '7 days') AS 
 FROM d;
 ```
 
+**0048 ve 0050 (T-113)**: yalnız sütun ve dizin ekler, önceki sürümle birlikte çalışır. 0048 ödeme tablolarına
+toparlama alanlarını, 0050
+`event.event`'e alarm sayacını ekler ve yalnız açık alarm olaylarının satırını günceller. 0047 ve 0049 numaralı dosya
+yoktur; `migrate` çıktısında görünmemeleri hata değildir.
+
+**API'nin açılmadığı ayarlar**: `NODE_ENV` `development` ya da `test` değilse (staging ve tanımsız dahil) aşağıdakilerden
+biri API'yi açılışta durdurur; yeni sürümü dağıtmadan önce ortam dosyasını denetle.
+
+| Değişken              | API açılmaz                                                                    | Doğrusu                                      |
+| --------------------- | ------------------------------------------------------------------------------ | -------------------------------------------- |
+| `ADMIN_TOKEN`         | doluysa                                                                        | tanımlama; yönetici uçları yalnız OIDC ADMIN |
+| `SIGNUP_TOKEN_SECRET` | yoksa ya da 32 karakterden kısaysa                                             | bütün kopyalarda aynı, en az 32 karakter     |
+| `BILLING_SWEEP_MS`    | `0`, sayı değil ya da 1000–3600000 dışındaysa (sayı olmayan değer her ortamda) | `60000`                                      |
+
+Staging'de `PAYMENT_PROVIDER=fake` kullanılıyorsa `FAKE_PAYMENT_SECRET` de zorunludur (depodaki varsayılan kabul edilmez).
+
+**Üretici ortaklara duyuru**: `POST /v1/webhooks/partners/{ortak}` çağrısının her yeniden denemesinde zaman damgası,
+nonce ve imza yenilenir, üretici olay kimliği aynı kalır. Aynı imzayla yapılan deneme 5 dakikadan sonra 401 alır ve
+içindeki SOS işlenmez (docs/07 S2).
+
 **Helm ilk kurulum**: sırlar sürümün kendi ExternalSecret'larından geliyorsa düz `helm install` anında API Secret'ı
 henüz yoktur ve pre-install kancası bekler. İlk kurulumda kanca atlanır ve migration açılışta bir kez çalışır:
 

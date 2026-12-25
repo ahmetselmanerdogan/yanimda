@@ -343,6 +343,61 @@ describe('S-B-128 kapanış sonucu', () => {
     expect(cpaas.sms[2]!.body).toBe(t(code, 'tr', { name: NAME }, { channel: 'sms' }));
   });
 
+  describe('hareketsizlik iyi kapandı (T-113)', () => {
+    const inactive = async () => {
+      await bus.deliver<Signal>('signal.received', {
+        payload: sig('INACTIVITY', { protectedPersonId: PERSON }),
+      } as unknown as KafkaEnvelope<Signal>);
+      const id = (await events.all())[0]!.id;
+      await timers.fire(id, 'silent-ask-expire');
+      await flush();
+      return id;
+    };
+    const closeGood = async (id: string, outcome = 'OK') => {
+      await chain.claim(id, OP);
+      await chain.close(id, OP, { outcome, note: 'görüşme notu' });
+      await flush();
+    };
+    const codes = async () => (await rows()).map((r) => `${r.code}:${r.channel}:${r.urgency}`);
+
+    it.each([
+      ['OK', 'F-EVT-RESOLVED'],
+      ['FALSE_ALARM', 'F-EVT-FALSE'],
+    ])('S-B-128: aile "yanıt vermedi" haberini aldıysa %s kapanışı da sıradan bilgi olarak gider', async (o, code) => {
+      await contacts(2);
+      await pushTargets(1);
+      const id = await inactive();
+      expect(await codes()).toEqual(['F-EVT-INACTIVITY:PUSH:INFO']);
+      await closeGood(id, o);
+      expect(await codes()).toEqual(['F-EVT-INACTIVITY:PUSH:INFO', `${code}:PUSH:INFO`]);
+      expect(cpaas.tts).toEqual([]);
+    });
+
+    it('S-B-128: haberi SMS ile alan yakın sonucu da SMS ile alır', async () => {
+      await contacts(2);
+      await closeGood(await inactive()); // uygulama yok: yedek SMS ilk yakına
+      expect(cpaas.sms.map((s) => s.to)).toEqual([phone(0), phone(0)]);
+      expect(cpaas.sms[1]!.body).toBe(t('F-EVT-RESOLVED', 'tr', { name: NAME }, { channel: 'sms' }));
+    });
+
+    it('S-B-128: aileye haber hiç gitmediyse (alıcı yoktu) iyi sonuç da gitmez', async () => {
+      const id = await inactive();
+      expect(await rows()).toEqual([]);
+      await contacts(2);
+      await pushTargets(1);
+      await closeGood(id);
+      expect(await rows()).toEqual([]);
+    });
+
+    it('S-B-128: haber gönderilemediyse iyi sonuç da gitmez', async () => {
+      await contacts(1);
+      const id = await inactive();
+      await h.pg.exec("UPDATE notify.notification SET status = 'failed'");
+      await closeGood(id);
+      expect(await codes()).toEqual(['F-EVT-INACTIVITY:SMS:INFO']);
+    });
+  });
+
   it('S-B-128: 112 arandıysa kapanış yeni bildirim üretmez', async () => {
     await contacts(2);
     const id = await alarm('SOS');

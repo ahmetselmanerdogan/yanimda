@@ -211,6 +211,8 @@ const CANCELLED_FALL_WINDOW_MS = 5 * 60_000;
 const ANSWER_CLOCK_SLACK_MS = 2 * 60_000;
 /** Bundan büyük sabit sapma cihaz saatinin kaymasıdır (ağ gecikmesi değil). */
 const CLOCK_SKEW_MS = 2 * 60_000;
+/** Alarm, saat sapması sorgusunu en çok bu kadar bekler; sonra cihazın bildirdiği anla açılır. */
+const CLOCK_LAG_TIMEOUT_MS = 500;
 /** Gerçek alarm türleri: alarm olmayan açık olaya gelirse olayı yükseltir (attachToOpen). */
 const ALARM_TYPES = new Set<EventType>(['SOS', 'FALL', 'INACTIVITY']);
 /** T-102: yan iş hatası bu sinyalleri düşürmez (alarm ve alarmın cevabı). */
@@ -743,7 +745,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
 
   private async raiseDirect(type: 'SOS' | 'FALL', s: EventSource): Promise<RaisedEvent> {
     const created = await this.create(type, { ...s, direct: true });
-    const eventId = await this.repo.idBySource(s.sourceId);
+    const eventId = await this.repo.idBySource(s.sourceId, s.protectedPersonId);
     if (!eventId) throw new Error('Ham olay açılamadı');
     return { eventId, created };
   }
@@ -767,10 +769,18 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
    * (alarm beklemez); bu an belirgin eskiyse saat mi yanlış, alarm mı gecikti bilinmez (`clockUnsure`).
    */
   private async pressedAt(s: Signal): Promise<Pick<EventSource, 'signalAt' | 'clockUnsure'>> {
-    const lagMs = await this.repo.clockLagMs(s).catch((e) => {
-      this.log.warn(`Cihaz saati sapması okunamadı: ${safeError(e)}`);
-      return null;
-    });
+    let timer: NodeJS.Timeout | undefined;
+    const lagMs = await Promise.race([
+      this.repo.clockLagMs(s),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('clock-lag timeout')), CLOCK_LAG_TIMEOUT_MS);
+      }),
+    ])
+      .catch((e) => {
+        this.log.warn(`Cihaz saati sapması okunamadı: ${safeError(e)}`);
+        return null;
+      })
+      .finally(() => clearTimeout(timer));
     const signalAt = signalAtOf(s, lagMs);
     const late = signalAt !== undefined && receivedMs(s) - Date.parse(signalAt) > CLOCK_SKEW_MS;
     return { signalAt, clockUnsure: lagMs === null && late };
@@ -796,11 +806,16 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
 
   /**
    * T-071: kişiye "eşik görüşmesi" CALLBACK olayı (P4) açar. Aynı kaynak için bir kez; kişinin açık olayı varsa ona
-   * eklenir. Yeni olay açıldıysa true.
+   * eklenir. Yeni olay açıldıysa true. `exclusive`: açık olaya eklenmez, kaynak da yazılmaz. `passive`: düzenli arama
+   * (pasif hizmet), koruma kapalıyken açılmaz.
    */
-  raiseCallback(protectedPersonId: string, sourceId: string, note: string, exclusive = false): Promise<boolean> {
-    // `exclusive` yalnız düzenli aramadır (pasif hizmet): koruma kapalıyken açılmaz.
-    return this.create('CALLBACK', { protectedPersonId, sourceId, note, exclusive, passive: exclusive });
+  raiseCallback(
+    protectedPersonId: string,
+    sourceId: string,
+    note: string,
+    opts: { exclusive?: boolean; passive?: boolean } = {},
+  ): Promise<boolean> {
+    return this.create('CALLBACK', { protectedPersonId, sourceId, note, ...opts });
   }
 
   /**
@@ -820,10 +835,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     },
   ): Promise<string | null> {
     await this.create(type, { ...s });
-    const r = (await this.db.execute(sql`
-      SELECT id::text AS id FROM event.event WHERE ${s.sourceId} = ANY(source_signal_ids)
-      ORDER BY created_at DESC LIMIT 1`)) as unknown as { rows: { id: string }[] };
-    return r.rows[0]?.id ?? null;
+    return this.repo.idBySource(s.sourceId, s.protectedPersonId);
   }
 
   // ---- Taramalar ----
@@ -920,7 +932,12 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         break;
       case 'notify':
         await this.db.transaction((tx) =>
-          this.notify(tx, s.protectedPersonId, d.notices, { dedupeBase: `signal:${s.idempotencyKey}` }),
+          // H13: anahtar cihaza göredir; iki kişiye bakan yakın ikinci kişinin pil uyarısını da alır. Önceki sürümün
+          // (cihazsız) anahtarıyla planlanmış uyarı, dağıtım anında yeniden teslim edilirse tekrarlanmaz.
+          this.notify(tx, s.protectedPersonId, d.notices, {
+            dedupeBase: `signal:${s.idempotencyKey}:${s.deviceId}`,
+            legacyDedupeBase: `signal:${s.idempotencyKey}`,
+          }),
         );
         break;
       case 'ignore':
@@ -2187,7 +2204,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     tx: Tx,
     protectedPersonId: string,
     notices: Notice[],
-    opts: { dedupeBase: string; eventId?: string },
+    opts: { dedupeBase: string; legacyDedupeBase?: string; eventId?: string },
   ) {
     for (const n of notices) {
       const payload: NotifyRequest = {
@@ -2195,6 +2212,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         audience: n.audience,
         protectedPersonId,
         dedupeKey: `${opts.dedupeBase}:${n.code}`,
+        ...(opts.legacyDedupeBase ? { legacyDedupeKey: `${opts.legacyDedupeBase}:${n.code}` } : {}),
         ...(opts.eventId ? { eventId: opts.eventId } : {}),
       };
       await this.outbox.publish(

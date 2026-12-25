@@ -111,7 +111,8 @@ export class SyntheticService implements OnModuleInit, OnApplicationShutdown {
              (SELECT min(t.at) FROM event.transition t WHERE t.event_id = e.id AND t.to_state = 'OPERATOR_QUEUE') AS queued_at
       FROM event.event e
       WHERE e.is_test AND ${key} = ANY(e.source_signal_ids)
-        AND EXISTS (SELECT 1 FROM signal.signal s WHERE s.idempotency_key = ${key} AND s.device_id = ${deviceId})
+        AND EXISTS (SELECT 1 FROM signal.signal s WHERE s.idempotency_key = ${key} AND s.device_id = ${deviceId}
+                      AND s.protected_person_id = e.protected_person_id)
       LIMIT 1`)) as unknown as {
       rows: { id: string; closed_at: Date | string | null; queued_at: Date | string | null }[];
     };

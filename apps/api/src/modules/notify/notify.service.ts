@@ -151,7 +151,11 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       .leftJoin(voiceScreening, eq(voiceScreening.eventId, event.id))
       .where(eq(event.id, eventId));
     if (!ev) return;
-    const facts = { ...ev, helpAsked: ev.screening === 'HELP' } as Parameters<typeof familyNoticeFor>[0];
+    const facts = {
+      ...ev,
+      helpAsked: ev.screening === 'HELP',
+      inactivityTold: to === 'CLOSED' && ev.type === 'INACTIVITY' && (await this.told(ev.id, 'F-EVT-INACTIVITY')),
+    } as Parameters<typeof familyNoticeFor>[0];
     const code = familyNoticeFor(facts, { from, to, actorKind });
     if (!code) return;
     await this.plan({
@@ -164,9 +168,36 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  /** Bu olayın `code` bildirimi aileden birine gitti ya da gidiyor (gönderilemeyen ve atlanan sayılmaz). */
+  private async told(eventId: string, code: string): Promise<boolean> {
+    const [r] = await this.db
+      .select({ id: notification.id })
+      .from(notification)
+      .where(
+        and(
+          eq(notification.eventId, eventId),
+          eq(notification.code, code),
+          eq(notification.audience, 'FAMILY'),
+          notInArray(notification.status, ['failed', 'skipped']),
+        ),
+      )
+      .limit(1);
+    return !!r;
+  }
+
+  private async plannedAs(dedupeKey: string, personId: string): Promise<boolean> {
+    const [r] = await this.db
+      .select({ id: notification.id })
+      .from(notification)
+      .where(and(eq(notification.dedupeKey, dedupeKey), eq(notification.protectedPersonId, personId)))
+      .limit(1);
+    return !!r;
+  }
+
   /** Alıcıları çözüp satırları yazar (idempotent). Kaç satır yazıldığını döner. */
   async plan(req: NotifyRequest, now = new Date()): Promise<number> {
     const code = notifyCode(req.code);
+    if (req.legacyDedupeKey && (await this.plannedAs(req.legacyDedupeKey, req.protectedPersonId))) return 0;
     const d = deliveryFor(code);
     const base = {
       dedupeKey: req.dedupeKey,

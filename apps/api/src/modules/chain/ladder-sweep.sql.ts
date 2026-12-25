@@ -72,6 +72,7 @@ export interface LocateRow {
   location: unknown;
   created_at: Date | string;
   source_signal_ids: string[];
+  source_device_ids: string[];
 }
 
 /**
@@ -79,7 +80,8 @@ export interface LocateRow {
  * (yükseltmede yükseltme anından) sonra en çok `maxMin` dk. "İyi" teyidi verilen olayda konum istenmez.
  */
 export const locateRows = (now: Date, maxMin: number): SQL => sql`
-  SELECT e.id::text AS id, e.protected_person_id AS person, e.location, e.created_at, e.source_signal_ids
+  SELECT e.id::text AS id, e.protected_person_id AS person, e.location, e.created_at, e.source_signal_ids,
+         e.source_device_ids
   FROM event.event e
   WHERE e.state IN ('OPERATOR_QUEUE', 'OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_EMERGENCY', 'DISPATCH')
     AND NOT e.is_test AND e.priority <= 2

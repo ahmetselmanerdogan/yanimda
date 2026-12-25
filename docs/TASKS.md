@@ -102,6 +102,7 @@ Claude Code'a görev verirken 06'daki istem şablonunu kullan.
 - [x] T-110 Android telefon (yanimda-android) — ulaşmayan istekte geri sayımla merkez araması, uykuda süren arka plan işi, yedek sunucu adresi, onay ve konum göstergesi
 - [x] T-111 iPhone (yanimda-ios) — SOS bekleyen rutin sinyallerin önüne geçer, "ulaşmadı" ekranı ve 112 düğmesi, yedek sunucu adresi, iletilmemiş istek geri çekilebilir
 - [x] T-112 Aile uygulaması (yanimda-family) — olay ekranında 112 ekibi, operatör özeti ve "Yoldayım"; aranacak kişiler tek tek; yarım kurulum görünür; hassas ekranlar cihaz kilidiyle; hizmeti sonlandırma
+- [x] T-113 Senaryo testlerinin bulduğu kusurlar (59 kayıt) — eski "iyiyim" ve tek bozuk sinyal alarmı düşürmez, sinyal anahtarı cihaza göre tekil, kapanışta gelen yeni alarm kapanışı durdurur; 112, üstlenilmeyen P2 ve yanlış numara takibi; kapanış sonucu aileye; ödeme toparlama. Kural paketi sürüm 12, göçler 0048 ve 0050
 
 ## İlk Claude Code oturumu için önerilen sıra
 1. `pnpm install && pnpm test` yeşil olsun.
