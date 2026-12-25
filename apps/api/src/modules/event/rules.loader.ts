@@ -81,6 +81,16 @@ export interface CoverageParams {
   onlineMin: { A: number; B: number };
   /** T-103: cihazın canlılık (HEARTBEAT) sıklığı ve en çok bekletme süresi (sn); cihaz yapılandırmasıyla gider. */
   heartbeat?: HeartbeatParams;
+  /** T-103 (E5): sessiz telefonu uyandırma süreleri (dk). */
+  phoneWake?: PhoneWakeParams;
+}
+export interface PhoneWakeParams {
+  iosStaleMin: number;
+  androidStaleMin: number;
+  /** Yanıt vermeyen telefona iki deneme arası. */
+  retryMin: number;
+  /** Yanıt veren telefonda da iki uyandırma arası en az süre. */
+  minGapMin: number;
 }
 export interface HeartbeatParams {
   everySec: number;
@@ -255,6 +265,7 @@ export const fusionOf = (pack: RulePack): FusionParams => ({ ...DEFAULT_FUSION, 
 export const call112DeadlineSecOf = (pack: RulePack, type: EventType): number | null =>
   pack.call112DeadlineSec?.[type] ?? null;
 export const DEFAULT_HEARTBEAT: HeartbeatParams = { everySec: 300, maxHoldSec: 300 };
+export const DEFAULT_PHONE_WAKE: PhoneWakeParams = { iosStaleMin: 7, androidStaleMin: 15, retryMin: 15, minGapMin: 7 };
 export const DEFAULT_COVERAGE: CoverageParams = { onlineMin: { A: 15, B: 30 }, heartbeat: DEFAULT_HEARTBEAT };
 export const DEFAULT_BATTERY: BatteryParams = {
   warnPct: 20,
@@ -297,6 +308,10 @@ export const chargeLearnOf = (pack: RulePack): ChargeLearnParams => ({
 });
 export const chronicGapOf = (pack: RulePack): ChronicGapParams => ({ ...DEFAULT_CHRONIC_GAP, ...pack.chronicGap });
 export const coverageOf = (pack: RulePack): CoverageParams => pack.coverage ?? DEFAULT_COVERAGE;
+export const phoneWakeOf = (pack: RulePack): PhoneWakeParams => ({
+  ...DEFAULT_PHONE_WAKE,
+  ...coverageOf(pack).phoneWake,
+});
 export const heartbeatOf = (pack: RulePack): HeartbeatParams => coverageOf(pack).heartbeat ?? DEFAULT_HEARTBEAT;
 
 /** Canlılık ile çevrimdışı eşiği arasındaki en az pay (sn): ağ gecikmesi, yeniden deneme, geciken uyanma. */

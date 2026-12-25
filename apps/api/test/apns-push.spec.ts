@@ -14,7 +14,8 @@ import {
 } from '../src/modules/device/apns/apns-client';
 import { DevicePush } from '../src/modules/device/device-push';
 import { RecordingPush } from '../src/modules/device/push.port';
-import { DEFAULT_WAKE_MS, PushWakeService, WAKE_STALE_MS } from '../src/modules/device/push-wake.service';
+import { DEFAULT_WAKE_MS, PushWakeService } from '../src/modules/device/push-wake.service';
+import { DEFAULT_PHONE_WAKE, loadRulePack, phoneWakeOf, staticRules } from '../src/modules/event/rules.loader';
 import { createHarness, type Harness } from './support/harness';
 
 /**
@@ -372,7 +373,30 @@ describe('PushWakeService', () => {
       expect(await svc.wakeStale(at(47))).toBe(0);
       expect(await svc.wakeStale(at(49))).toBe(1);
     }
-    expect(DEFAULT_WAKE_MS + WAKE_STALE_MS).toBeLessThanOrEqual(9 * 60_000);
+    expect(DEFAULT_WAKE_MS + phoneWakeOf(loadRulePack()).iosStaleMin * 60_000).toBeLessThanOrEqual(9 * 60_000);
+  });
+
+  it('süreler kural paketinden: yanıt veren iPhone minGapMin dolmadan yeniden uyandırılmaz', async () => {
+    const pack = loadRulePack();
+    expect(phoneWakeOf(pack)).toEqual(DEFAULT_PHONE_WAKE); // tr.yaml = varsayılan
+    const slow = {
+      ...pack,
+      coverage: { ...pack.coverage!, phoneWake: { iosStaleMin: 7, androidStaleMin: 15, retryMin: 30, minGapMin: 20 } },
+    };
+    const at = (min: number) => new Date(T0.getTime() + min * 60_000);
+    const seen = (d: Date) => h.pg.query('UPDATE device.device SET last_seen_at = $1 WHERE id = $2', [d, IOS]);
+    await h.pg.exec(`UPDATE device.device SET revoked_at = now() WHERE id <> '${IOS}'`);
+    await h.redis.flushall();
+    const push = new RecordingPush();
+    const svc = new PushWakeService(h.db, push, h.redis as never, undefined, staticRules(slow));
+    await seen(at(-8));
+    expect(await svc.wakeStale(T0)).toBe(1);
+    expect(push.sent[0]!.ttlSec).toBe(1800);
+    await seen(at(1)); // yanıt verdi, sonra sustu
+    expect(await svc.wakeStale(at(19))).toBe(0);
+    expect(await svc.wakeStale(at(21))).toBe(1);
+    expect(await svc.wakeStale(at(50))).toBe(0); // yanıtsız: retryMin
+    expect(await svc.wakeStale(at(52))).toBe(1);
   });
 
   it('cihaz-10: 15 dk sessiz Android telefon FCM yüksek öncelikle uyandırılır; FCM yoksa sessizce atlanır', async () => {

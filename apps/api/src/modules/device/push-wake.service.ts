@@ -12,6 +12,7 @@ import type { Redis } from 'ioredis';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db } from '../../db/client';
 import { device } from '../../db/schema';
+import { DEFAULT_PHONE_WAKE, phoneWakeOf, RULES, type RulesProvider } from '../event/rules.loader';
 import { FCM } from '../notify/fcm-client';
 import { REDIS } from '../signal/idempotency.store';
 import { RESTORE_WINDOW_MS } from './device-lifecycle';
@@ -22,18 +23,15 @@ import { PUSH, type PushPort } from './push.port';
  * telefonu çevrimdışı sayar; 7 dk sessizlik + 2 dk tarama = uyandırma en geç 9. dakikada denenir ve yanıta 6 dk kalır.
  */
 export const DEFAULT_WAKE_MS = 2 * 60_000;
-/** Bu süre içinde sinyal göndermiş iPhone uyandırılmaz. */
-export const WAKE_STALE_MS = 7 * 60_000;
 /**
- * Android ön plan servisi kendi başına çalışır; 15 dk sessizlik üreticinin servisi durdurduğunu gösterir (cihaz-10).
- * Bu yüzden iPhone gibi önden değil, sessizlik kesinleşince yüksek öncelikli veri mesajı gider.
+ * Süreler kural paketindedir (`coverage.phoneWake`). iosStaleMin (7): bu süre içinde sinyal göndermiş iPhone uyandırılmaz.
+ * androidStaleMin (15): ön plan servisi kendi başına çalışır, sessizlik üreticinin servisi durdurduğunu gösterir
+ * (cihaz-10); önden değil, sessizlik kesinleşince yüksek öncelikli veri mesajı gider. retryMin (15): yanıt vermeyen
+ * telefon bu süre dolmadan yeniden denenmez. minGapMin (7): yanıt veren telefonda da iki uyandırma arası en az süre.
+ * Apple arka plan push'unu (saatte birkaç taneden fazlasını) ve Google yüksek öncelikli mesajı kısabilir; varsayılanlar
+ * gerçek cihazda ölçülmedi — kısılma görülürse iosStaleMin / minGapMin paketten büyütülür.
  */
-export const ANDROID_STALE_MS = 15 * 60_000;
-/**
- * Uyandırmaya yanıt vermeyen telefon bu süre dolmadan yeniden denenmez: Apple arka plan push'unu, Google yüksek öncelikli
- * mesajı kısar. Yanıt veren (son uyandırmadan sonra görülmüş) telefon yeniden sessizleşince beklemeden uyandırılır.
- */
-export const WAKE_RETRY_MS = 15 * 60_000;
+const MIN_MS = 60_000;
 
 /**
  * T-073/T-053: iOS uygulaması arka planda sürekli çalışamaz; Android'de üretici pil kısıtı servisi durdurabilir. Sunucu
@@ -53,7 +51,12 @@ export class PushWakeService implements OnApplicationBootstrap, OnModuleDestroy 
     @Inject(PUSH) private readonly push: PushPort,
     @Optional() @Inject(REDIS) private readonly redis?: Pick<Redis, 'set' | 'get'>,
     @Optional() @Inject(FCM) private readonly fcm?: unknown,
+    @Optional() @Inject(RULES) private readonly rules?: RulesProvider,
   ) {}
+
+  private get times() {
+    return this.rules ? phoneWakeOf(this.rules.current()) : DEFAULT_PHONE_WAKE;
+  }
 
   private get everyMs() {
     return Math.min(Number(process.env.PUSH_WAKE_MS ?? DEFAULT_WAKE_MS), DEFAULT_WAKE_MS);
@@ -97,6 +100,7 @@ export class PushWakeService implements OnApplicationBootstrap, OnModuleDestroy 
 
   /** Sessiz telefonları uyandırır; gönderilen sayısı. */
   async wakeStale(now = new Date()): Promise<number> {
+    const t = this.times;
     const stale = (kind: string, provider: string, ms: number) =>
       and(
         eq(device.kind, kind),
@@ -111,8 +115,8 @@ export class PushWakeService implements OnApplicationBootstrap, OnModuleDestroy 
           isNull(device.revokedAt),
           isNotNull(device.pushToken),
           or(
-            stale('IOS_PHONE', 'APNS', WAKE_STALE_MS),
-            this.fcm ? stale('ANDROID_PHONE', 'FCM', ANDROID_STALE_MS) : undefined,
+            stale('IOS_PHONE', 'APNS', t.iosStaleMin * MIN_MS),
+            this.fcm ? stale('ANDROID_PHONE', 'FCM', t.androidStaleMin * MIN_MS) : undefined,
           ),
         ),
       );
@@ -123,7 +127,7 @@ export class PushWakeService implements OnApplicationBootstrap, OnModuleDestroy 
         deviceId: r.id,
         priority: r.kind === 'ANDROID_PHONE' ? 'high' : 'normal',
         data: { type: 'WAKE' },
-        ttlSec: WAKE_RETRY_MS / 1000,
+        ttlSec: t.retryMin * 60,
       });
       sent++;
     }
@@ -131,7 +135,7 @@ export class PushWakeService implements OnApplicationBootstrap, OnModuleDestroy 
     return sent;
   }
 
-  /** Son uyandırmadan bu yana ya yanıt geldi ya da WAKE_RETRY_MS doldu; öyleyse bu anı kaydeder. */
+  /** Son uyandırmadan bu yana yeterince beklendi mi (yanıt geldiyse minGapMin, gelmediyse retryMin); öyleyse kaydeder. */
   private async due(id: string, lastSeenAt: Date | null, now: Date): Promise<boolean> {
     const key = `push:wake:${id}`;
     let last = this.local.get(id) ?? 0;
@@ -140,9 +144,13 @@ export class PushWakeService implements OnApplicationBootstrap, OnModuleDestroy 
     } catch {
       // yerel kayıt geçerli
     }
-    if (now.getTime() - last < WAKE_RETRY_MS && !(lastSeenAt && lastSeenAt.getTime() > last)) return false;
+    const { retryMin, minGapMin } = this.times;
+    const answered = !!lastSeenAt && lastSeenAt.getTime() > last;
+    if (now.getTime() - last < (answered ? minGapMin : retryMin) * MIN_MS) return false;
     this.local.set(id, now.getTime());
-    await this.redis?.set(key, String(now.getTime()), 'PX', WAKE_RETRY_MS).catch(() => undefined);
+    await this.redis
+      ?.set(key, String(now.getTime()), 'PX', Math.max(retryMin, minGapMin) * MIN_MS)
+      .catch(() => undefined);
     return true;
   }
 }

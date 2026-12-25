@@ -116,6 +116,18 @@
             "maxHoldSec": { "type": "integer", "minimum": 0, "maximum": 3600 }
           },
           "additionalProperties": false
+        },
+        "phoneWake": {
+          "description": "T-103: sessiz telefonu uyandırma (dk); retryMin yanıt vermeyen, minGapMin yanıt veren telefonda iki bildirim arası",
+          "type": "object",
+          "required": ["iosStaleMin", "androidStaleMin", "retryMin", "minGapMin"],
+          "properties": {
+            "iosStaleMin": { "type": "integer", "minimum": 3, "maximum": 240 },
+            "androidStaleMin": { "type": "integer", "minimum": 3, "maximum": 240 },
+            "retryMin": { "type": "integer", "minimum": 5, "maximum": 240 },
+            "minGapMin": { "type": "integer", "minimum": 0, "maximum": 240 }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false
