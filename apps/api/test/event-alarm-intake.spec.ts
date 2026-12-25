@@ -1,4 +1,5 @@
 import type { KafkaEnvelope, Signal } from '@yanimda/contracts';
+import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { signalSideEffectErrors } from '../src/common/alarm-metrics';
@@ -6,6 +7,7 @@ import { bus } from '../src/common/bus';
 import { InMemoryTimers } from '../src/common/timers/memory-timers';
 import { ChainService } from '../src/modules/chain/chain.service';
 import { loadProcedures } from '../src/modules/chain/procedures';
+import { clockLagSql } from '../src/modules/event/event.repository';
 import type { EventService } from '../src/modules/event/event.service';
 import { createHarness, type Harness, sig } from './support/harness';
 
@@ -310,6 +312,36 @@ describe('gecikmiş alarm ve geç cevap', () => {
     expect(await minutesLate('pp-ok', 40)).toBe(40);
     vi.spyOn(inner().repo, 'clockLagMs').mockImplementation(boom);
     expect(await minutesLate('pp-err', 40)).toBe(40);
+  });
+
+  it.each([
+    ['hiç yanıt vermiyor', () => new Promise<number | null>(() => undefined)],
+    ['hata veriyor', boom],
+  ])('saat sapması sorgusu %s → SOS yine hemen açılır, gecikmiş anın kuşkulu olduğu yazılır', async (_ad, lag) => {
+    vi.spyOn(inner().repo, 'clockLagMs').mockImplementation(lag);
+    const started = Date.now();
+    expect(await minutesLate('pp-1', 40)).toBe(40);
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect((await events.all())[0]).toMatchObject({
+      type: 'SOS',
+      state: 'OPERATOR_QUEUE',
+      priority: 1,
+      notes: [{ code: 'O-NOTE-CLOCK-UNSURE' }],
+    });
+  });
+
+  it('50.000 sinyallik cihaz geçmişinde sapma sorgusu dizinden okur', async () => {
+    await h.pg.exec(`
+      INSERT INTO signal.signal (time, device_id, protected_person_id, kind, payload, idempotency_key, received_at)
+      SELECT t, 'dev-1', 'pp-uzun', 'HEARTBEAT', '{}', 'uzun:' || i, t + interval '1 second'
+      FROM (SELECT i, now() - make_interval(mins => i) AS t FROM generate_series(1, 50000) i) x;
+      ANALYZE signal.signal;`);
+    const s = sig('SOS', { protectedPersonId: 'pp-uzun', receivedAt: new Date().toISOString() }) as unknown as Signal;
+    const r = (await h.db.execute(sql`EXPLAIN ${clockLagSql(s)}`)) as unknown as { rows: { 'QUERY PLAN': string }[] };
+    const plan = r.rows.map((x) => x['QUERY PLAN']).join('\n');
+    expect(plan).toContain('signal_person_time');
+    expect(plan).not.toContain('Seq Scan');
+    expect(await minutesLate('pp-uzun', 0)).toBe(0);
   });
 
   it('alarm olmayan olay SOS’a yükselince signalAt SOS’un basış anı olur', async () => {

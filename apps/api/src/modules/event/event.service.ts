@@ -211,6 +211,8 @@ const CANCELLED_FALL_WINDOW_MS = 5 * 60_000;
 const ANSWER_CLOCK_SLACK_MS = 2 * 60_000;
 /** Bundan büyük sabit sapma cihaz saatinin kaymasıdır (ağ gecikmesi değil). */
 const CLOCK_SKEW_MS = 2 * 60_000;
+/** Alarm, saat sapması sorgusunu en çok bu kadar bekler; sonra cihazın bildirdiği anla açılır. */
+const CLOCK_LAG_TIMEOUT_MS = 500;
 /** Gerçek alarm türleri: alarm olmayan açık olaya gelirse olayı yükseltir (attachToOpen). */
 const ALARM_TYPES = new Set<EventType>(['SOS', 'FALL', 'INACTIVITY']);
 /** T-102: yan iş hatası bu sinyalleri düşürmez (alarm ve alarmın cevabı). */
@@ -767,10 +769,18 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
    * (alarm beklemez); bu an belirgin eskiyse saat mi yanlış, alarm mı gecikti bilinmez (`clockUnsure`).
    */
   private async pressedAt(s: Signal): Promise<Pick<EventSource, 'signalAt' | 'clockUnsure'>> {
-    const lagMs = await this.repo.clockLagMs(s).catch((e) => {
-      this.log.warn(`Cihaz saati sapması okunamadı: ${safeError(e)}`);
-      return null;
-    });
+    let timer: NodeJS.Timeout | undefined;
+    const lagMs = await Promise.race([
+      this.repo.clockLagMs(s),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('clock-lag timeout')), CLOCK_LAG_TIMEOUT_MS);
+      }),
+    ])
+      .catch((e) => {
+        this.log.warn(`Cihaz saati sapması okunamadı: ${safeError(e)}`);
+        return null;
+      })
+      .finally(() => clearTimeout(timer));
     const signalAt = signalAtOf(s, lagMs);
     const late = signalAt !== undefined && receivedMs(s) - Date.parse(signalAt) > CLOCK_SKEW_MS;
     return { signalAt, clockUnsure: lagMs === null && late };
