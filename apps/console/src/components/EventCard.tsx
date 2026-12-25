@@ -1,15 +1,28 @@
-import type { ChainStep } from '@yanimda/contracts';
 import { type RefObject, useEffect, useRef } from 'react';
 
-import { CALL_ACTIVE, type CallView, type DispatchScript, type EventWithChain, type QueueItem } from '../lib/api';
+import {
+  type Api,
+  CALL_ACTIVE,
+  type CallView,
+  type DispatchScript,
+  type EventWithChain,
+  type QueueItem,
+  type StepView,
+} from '../lib/api';
+import { isOutOfHours, partyText } from '../lib/card';
 import { action, t } from '../lib/i18n';
 import { isEditing, type Mode } from '../lib/keys';
 import { deadline112LeftSec, isDeviceStep, resultCode, systemReason } from '../lib/ladder';
 import { canTakeOver, isOffered, offerFor, stateLabel } from '../lib/queue';
 import { clock, slaOf } from '../lib/sla';
+import { LocationRow, PersonBands, ReopenStep, RevealNumber, SubscriptionBadge, Timeline } from './CardFacts';
 import { ScriptPanel } from './Panels';
+import { delayedText } from './Queue';
 
-interface Props {
+export interface EventCardProps {
+  api: Pick<Api, 'revealNumber'>;
+  /** Telefon sistemi çalışmıyor (ops/status): "Numarayı göster" öne çıkar. */
+  cpaasDown?: boolean;
   item: QueueItem;
   detail: EventWithChain | null;
   me: string;
@@ -35,11 +48,13 @@ interface Props {
   onScriptRead(n: number): void;
   onClose(): void;
   onEscalate(): void;
+  /** Saat dışı diye atlanan adımı geri aç. */
+  onReopen(n: number, reason: string): void;
 }
 
 /** Operatörün girdiği arama sonuçları (SILENT: otomatik cevap, ses yok — T-087). */
 export type OperatorResult = 'REACHED' | 'NO_ANSWER' | 'BUSY' | 'WRONG_NUMBER' | 'SILENT';
-const stepLabel = (s: ChainStep) => t(s.label, { n: s.contactIndex });
+const stepLabel = (s: StepView) => t(s.label, { n: s.contactIndex });
 const KEY_OF: Record<string, string> = { REACHED: '1', NO_ANSWER: '2', BUSY: '3', WRONG_NUMBER: '4', SILENT: '6' };
 
 /** T-050: adımın son CPaaS araması — durum, süre, kayıt, sonuç önerisi (operatör onaylar). */
@@ -68,7 +83,7 @@ const RESULT_KEYS: [string, 'REACHED' | 'NO_ANSWER' | 'BUSY' | 'WRONG_NUMBER'][]
 ];
 
 /** E-03 olay kartı: başlık, SLA sayaçları, adım listesi (E-04), not, konuşma metni. */
-export function EventCard(p: Props) {
+export function EventCard(p: EventCardProps) {
   const { item, detail, me, now } = p;
   const ev = detail?.event ?? null;
   const chain = detail?.chain ?? null;
@@ -84,6 +99,7 @@ export function EventCard(p: Props) {
   const ladder = detail?.ladder;
   const left112 = deadline112LeftSec(ladder, state, now);
   const offered = offerFor(item, me, now);
+  const delayed = delayedText({ ...item, signalAt: ev?.signalAt ?? item.signalAt }, now);
   // 0039: teklif bandı çizilince odak "Kabul et"e. Enter kısayolu odaklı düğmede çalışmaz (düğmenin kendi Enter'ı);
   // moladan dönerken tıklanan "Müsait"te kalan odak Enter'ı ona verirdi. Operatör bir alana yazıyorsa odak alınmaz
   // (Enter yanlışlıkla kabul etmesin).
@@ -104,6 +120,15 @@ export function EventCard(p: Props) {
           {t(stateLabel({ state, offerUntil: item.offerUntil }, now))}
         </span>
       </header>
+
+      <PersonBands detail={detail} />
+      {(delayed || detail?.location || detail?.subscription) && (
+        <div className="card-facts">
+          {delayed && <strong className="row-delayed">{delayed}</strong>}
+          {detail?.location && <LocationRow location={detail.location} />}
+          <SubscriptionBadge subscription={detail?.subscription ?? null} />
+        </div>
+      )}
 
       {ladder && (ladder.corroborated || ladder.possibleEmergency || ladder.hearingSpeechImpaired) && (
         <div className="ladder-flags" role="status">
@@ -182,7 +207,13 @@ export function EventCard(p: Props) {
           <h2 id="steps-title">{t('O-UI-STEPS')}</h2>
           <ol className="steps">
             {chain.steps.map((s) => (
-              <StepRow key={s.n} step={s} current={s.n === chain.current} />
+              <StepRow
+                key={s.n}
+                step={s}
+                current={s.n === chain.current}
+                busy={p.busy}
+                {...(mine && open && isOutOfHours(s) ? { onReopen: (r: string) => p.onReopen(s.n, r) } : {})}
+              />
             ))}
           </ol>
           {chain.current === null && open && <p className="muted">{t('O-UI-CHAIN-DONE')}</p>}
@@ -214,6 +245,13 @@ export function EventCard(p: Props) {
               {t('O-RES-SKIPPED')} <kbd>5</kbd>
             </button>
           </div>
+          <RevealNumber
+            key={`${item.eventId}:${current.n}`}
+            api={p.api}
+            eventId={item.eventId}
+            step={current.n}
+            urgent={!!p.cpaasDown}
+          />
           {call && <CallStatusLine call={call} onApply={(r) => r && p.onResult(r)} />}
           {current.kind === 'CALL_112' && (
             <div className="desk-112" role="note" data-testid="desk-112">
@@ -284,6 +322,8 @@ export function EventCard(p: Props) {
         </section>
       )}
 
+      <Timeline items={detail?.timeline} me={me} />
+
       {mine && open && (
         <div className="row end">
           <button type="button" className="danger" onClick={p.onEscalate} disabled={p.busy}>
@@ -298,7 +338,18 @@ export function EventCard(p: Props) {
   );
 }
 
-function StepRow({ step, current }: { step: ChainStep; current: boolean }) {
+function StepRow({
+  step,
+  current,
+  busy,
+  onReopen,
+}: {
+  step: StepView;
+  current: boolean;
+  busy: boolean;
+  onReopen?(reason: string): void;
+}) {
+  const party = partyText(step.party);
   return (
     <li
       className={`step${current ? ' current' : ''}${step.result ? ' done' : ''}`}
@@ -308,6 +359,13 @@ function StepRow({ step, current }: { step: ChainStep; current: boolean }) {
       <span className="step-label">
         {stepLabel(step)}
         {step.kind === 'CALL_112' && <span className="badge-manual">{t('O-CALL-112-BADGE')}</span>}
+        {party && (
+          <span className="step-party small" data-testid="step-party">
+            {party}
+          </span>
+        )}
+        {step.note && <span className="step-note muted small">{step.note}</span>}
+        {onReopen && <ReopenStep busy={busy} onSubmit={onReopen} />}
       </span>
       <span className="step-result small">
         {step.result ? t(resultCode(step.result)) : current && step.calledAt ? t('O-UI-CALLING') : ''}

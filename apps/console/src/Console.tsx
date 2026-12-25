@@ -570,6 +570,8 @@ export function Console({
         )}
         {item ? (
           <EventCard
+            api={api}
+            cpaasDown={ops?.cpaas === 'down'}
             item={item}
             detail={detail && detail.event.id === selected ? detail : null}
             me={me}
@@ -594,6 +596,7 @@ export function Console({
             onScriptRead={(n) => void run(() => api.scriptRead(selected!, n))}
             onClose={() => setMode('close')}
             onEscalate={() => setMode('escalate')}
+            onReopen={(n, reason) => void run(() => api.reopenStep(selected!, n, reason))}
           />
         ) : (
           <p className="muted pad">{t('O-UI-NO-SELECTION')}</p>

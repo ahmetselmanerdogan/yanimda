@@ -1,0 +1,204 @@
+import { createElement, createRef } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+
+import type { EventWithChain, QueueItem, StepView } from '../lib/api';
+import { flagTexts, isOutOfHours, locationText, mapUrl, partyText, personReached, timelineRows } from '../lib/card';
+import { t } from '../lib/i18n';
+import { LocationRow } from './CardFacts';
+import { EventCard, type EventCardProps } from './EventCard';
+
+/** T-108 olay kartı: adımdaki kişi, konum, kişi bantları, abonelik, zaman çizelgesi; eski API'de kart aynı. */
+const now = Date.parse('2026-12-01T10:05:00Z');
+const item: QueueItem = {
+  eventId: 'e1',
+  type: 'SOS',
+  priority: 1,
+  state: 'CONTACT_CHAIN',
+  createdAt: '2026-12-01T10:04:00Z',
+  escalatedAt: null,
+  lockedBy: 'me',
+  lockUntil: null,
+  isTest: false,
+  person: { displayName: 'Ayşe K.', age: 80 },
+};
+const step = (n: number, x: Partial<StepView> = {}): StepView => ({
+  n,
+  kind: 'CALL_CONTACT',
+  target: 'CONTACT',
+  contactIndex: 1,
+  label: 'O-STEP-CONTACT',
+  script: 'O-SCRIPT-CONTACT',
+  timeoutSec: 25,
+  required: true,
+  ...x,
+});
+const detail = (x: Partial<EventWithChain> = {}, steps: StepView[] = [step(1)]): EventWithChain => ({
+  event: {
+    id: 'e1',
+    protectedPersonId: 'p1',
+    type: 'SOS',
+    priority: 1,
+    state: 'CONTACT_CHAIN',
+    createdAt: item.createdAt,
+    operatorId: 'me',
+    isTest: false,
+    transitions: [],
+  },
+  chain: { procedureVersion: 1, steps, current: steps.find((s) => !s.result)?.n ?? null },
+  ...x,
+});
+const noop = () => undefined;
+const render = (d: EventWithChain | null, x: Partial<EventCardProps> = {}) =>
+  renderToStaticMarkup(
+    createElement(EventCard, {
+      api: { revealNumber: async () => ({ number: '', expiresInSec: 60 }) },
+      item,
+      detail: d,
+      me: 'me',
+      now,
+      mode: 'normal',
+      busy: false,
+      note: '',
+      skipReason: '',
+      scriptVars: {},
+      dispatch: null,
+      noteRef: createRef<HTMLTextAreaElement>(),
+      skipRef: createRef<HTMLInputElement>(),
+      onNote: noop,
+      onSkipReason: noop,
+      onClaim: noop,
+      onCall: noop,
+      onResult: noop,
+      onAssess: noop,
+      onSkip: noop,
+      onSkipSubmit: noop,
+      onScriptRead: noop,
+      onClose: noop,
+      onEscalate: noop,
+      onReopen: noop,
+      ...x,
+    } as EventCardProps),
+  );
+
+describe('eski API yanıtı', () => {
+  it('yeni alanlar olmadan kart açılır, yeni bölümler çizilmez', () => {
+    const html = render(detail());
+    expect(html).toContain(t('O-STEP-CONTACT', { n: 1 }));
+    for (const id of ['step-party', 'person-flag', 'hold', 'location', 'subscription', 'timeline', 'event-note'])
+      expect(html, id).not.toContain(`data-testid="${id}"`);
+    expect(render(null)).toContain(t('O-TYPE-SOS'));
+  });
+});
+
+describe('adımdaki kişi ve notlar', () => {
+  it('yakınlık, ad, anahtar, varış süresi; eksik olan atlanır', () => {
+    const p = { name: 'Zeynep', relation: 'Kızı', hasKey: true, arrivalMin: 10 };
+    expect(partyText(p)).toBe('Kızı Zeynep · anahtarı var · 10 dk');
+    expect(partyText({ ...p, name: null, hasKey: false, arrivalMin: null })).toBe('Kızı');
+    expect(partyText({ name: null, relation: null, hasKey: false, arrivalMin: null })).toBeNull();
+    expect(partyText(undefined)).toBeNull();
+    const html = render(detail({}, [step(1, { party: p, note: 'eşi açtı', result: 'NO_ANSWER' }), step(2)]));
+    expect(html).toContain('Kızı Zeynep · anahtarı var · 10 dk');
+    expect(html).toContain('eşi açtı');
+  });
+  it('"Adımı geri aç" yalnız saat dışı diye atlanan adımda ve olay bendeyken', () => {
+    const skipped = step(1, { target: 'KEY_HOLDER', result: 'SKIPPED', reason: 'O-SKIP-OUT-OF-HOURS' });
+    expect(isOutOfHours(skipped)).toBe(true);
+    expect(isOutOfHours({ ...skipped, reason: 'O-SKIP-AWAY' })).toBe(false);
+    expect(render(detail({}, [skipped, step(2)]))).toContain(t('O-UI-STEP-REOPEN'));
+    expect(render(detail({}, [{ ...skipped, reason: 'O-SKIP-AWAY' }, step(2)]))).not.toContain(t('O-UI-STEP-REOPEN'));
+    expect(render(detail({}, [skipped, step(2)]), { me: 'other' })).not.toContain(t('O-UI-STEP-REOPEN'));
+  });
+  it('"Numarayı göster" sıradaki adımda; telefon sistemi çalışmıyorsa öne çıkar', () => {
+    expect(render(detail())).toMatch(new RegExp(`class=""[^>]*>${t('O-UI-REVEAL')}`));
+    expect(render(detail(), { cpaasDown: true })).toMatch(new RegExp(`class="primary"[^>]*>${t('O-UI-REVEAL')}`));
+    expect(render(detail(), { me: 'other' })).not.toContain(t('O-UI-REVEAL'));
+  });
+});
+
+describe('konum', () => {
+  const l = { state: 'AWAY' as const, distanceM: 1240, accuracyM: 15, ageMin: 4, lat: 41.01234, lon: 29.05678 };
+  it('evde / uzakta / belirsiz, doğruluk ve yaş', () => {
+    expect(locationText(l)).toBe('Evden 1,2 km uzakta · ±15 m · 4 dk önce');
+    expect(locationText({ ...l, distanceM: 350, ageMin: 0 })).toBe('Evden 350 m uzakta · ±15 m · az önce');
+    expect(locationText({ ...l, state: 'HOME', accuracyM: null, ageMin: 125 })).toBe('Evde · 2 sa önce');
+    expect(locationText({ ...l, state: 'UNKNOWN', ageMin: null })).toBe('Yeri belirsiz · ±15 m');
+  });
+  it('koordinat sayfada yok; yalnız "Haritada aç" tıklanınca adrese konur', () => {
+    const html = renderToStaticMarkup(createElement(LocationRow, { location: l }));
+    expect(html).toContain(t('O-UI-LOC-MAP'));
+    expect(html).not.toMatch(/41\.01234|29\.05678|href/);
+    expect(mapUrl(l)).toContain('41.01234%2C29.05678');
+  });
+});
+
+describe('kişi bantları, abonelik, bekletme, notlar', () => {
+  const flags = {
+    noAddress: true,
+    noContacts: true,
+    outOfProvince: true,
+    city: 'Bursa',
+    directNumber: '0224 000 0112',
+  };
+  it('ADRES YOK, YAKIN YOK, İL DIŞI + o ilin numarası', () => {
+    expect(flagTexts(flags)).toEqual([
+      'ADRES YOK',
+      'YAKIN YOK',
+      `İL DIŞI: Bursa · ${t('O-UI-FLAG-DIRECT', { number: '0224 000 0112' })}`,
+    ]);
+    expect(flagTexts({ ...flags, noAddress: false, noContacts: false, outOfProvince: false })).toEqual([]);
+  });
+  it('kartta: bantlar, "hastanede", koruma kapalı, sunucu notu (bilinmeyen kod atlanır)', () => {
+    const d = detail({
+      personFlags: flags,
+      hold: { reason: 'HOSPITAL', until: '2026-12-05T09:00:00Z' },
+      subscription: { status: 'SUSPENDED', protectionActive: false },
+    });
+    d.event.notes = [
+      { code: 'O-UI-TEST', at: item.createdAt },
+      { code: 'O-NOTE-YOK', at: item.createdAt },
+    ];
+    const html = render(d);
+    expect(html).toContain('ADRES YOK');
+    expect(html).toContain('Kişi hastanede (5 Aralık tarihine kadar)');
+    expect(html).toContain(t('O-UI-SUB-UNPROTECTED'));
+    expect(html.match(/data-testid="event-note"/g)).toHaveLength(1);
+    expect(html).not.toContain('O-NOTE-YOK');
+    // Kurum kişisi (abonelik yok, koruma açık): rozet yok.
+    expect(render(detail({ subscription: { status: null, protectionActive: true } }))).not.toContain('badge-sub');
+  });
+});
+
+describe('zaman çizelgesi', () => {
+  it('geçişler, aile "yolda" notu; operatör kimliği ve ham kod gösterilmez', () => {
+    const at = '2026-12-01T10:00:00Z';
+    const rows = timelineRows(
+      [
+        { at, from: null, to: 'CREATED', actor: 'SYSTEM', note: 'CHARGING' },
+        { at, from: 'OPERATOR_QUEUE', to: 'OPERATOR_ASSIGNED', actor: 'me', note: null },
+        { at, from: 'OPERATOR_ASSIGNED', to: 'CONTACT_CHAIN', actor: 'op-77', note: 'eşi aradı' },
+        { at, from: 'CONTACT_CHAIN', to: 'CONTACT_CHAIN', actor: 'FAMILY', note: 'Zeynep yolda' },
+      ],
+      'me',
+    );
+    expect(rows.map((r) => [r.state, r.actor, r.note])).toEqual([
+      [t('O-STATE-CREATED'), 'Sistem', null],
+      [t('O-STATE-OPERATOR_ASSIGNED'), 'Siz', null],
+      [t('O-STATE-CONTACT_CHAIN'), 'Operatör', 'eşi aradı'],
+      [null, 'Aile', 'Zeynep yolda'],
+    ]);
+    const html = render(
+      detail({ timeline: [{ at, from: 'CONTACT_CHAIN', to: 'CONTACT_CHAIN', actor: 'FAMILY', note: 'Zeynep yolda' }] }),
+    );
+    expect(html).toContain('Aile · Zeynep yolda');
+  });
+});
+
+describe('kişiyle görüşüldü mü', () => {
+  it('cihaz adımı ulaşıldı ya da cihaz sorusuna "İyiyim"; yakını sayılmaz', () => {
+    expect(personReached(detail({}, [step(1, { result: 'REACHED' })]))).toBe(false);
+    expect(personReached(detail({}, [step(1, { target: 'WATCH', result: 'REACHED' })]))).toBe(true);
+    expect(personReached(null)).toBe(false);
+  });
+});

@@ -1,4 +1,3 @@
-import type { ChainStep } from '@yanimda/contracts';
 import { useEffect, useRef, useState } from 'react';
 
 import {
@@ -11,6 +10,7 @@ import {
   type QueueItem,
   SELF_STATUSES,
   type SelfStatus,
+  type StepView,
 } from '../lib/api';
 import { action, t } from '../lib/i18n';
 import { clock } from '../lib/sla';
@@ -223,7 +223,7 @@ export function PersonPanel({
  * kişi, yaş, konum, tıbbi alanlar); kopyala ve "okundu" zaman damgası adıma yazılır.
  */
 export function ScriptPanel(p: {
-  step: ChainStep;
+  step: StepView;
   vars: Record<string, string | number | null | undefined>;
   dispatch?: DispatchScript | null;
   onRead(): void;

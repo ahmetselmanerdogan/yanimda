@@ -367,6 +367,72 @@ h3 {
 .step-n {
   font-weight: 700;
 }
+/* T-108: adımda kim var, adım notu; kişi bantları, konum, abonelik, numara, zaman çizelgesi */
+.step-party,
+.step-note {
+  display: block;
+}
+.person-bands {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+.flag {
+  background: var(--help);
+  color: #fff;
+  border-radius: 4px;
+  padding: 4px 10px;
+}
+.flag.hold,
+.flag.note {
+  background: var(--attention);
+  color: #1a1a1a;
+}
+.card-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  align-items: center;
+  margin: 0 0 8px;
+}
+.location-row {
+  margin: 0;
+}
+.badge-sub {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.badge-sub.off {
+  border-color: var(--attention);
+  color: var(--attention);
+  font-weight: 700;
+}
+.reveal {
+  margin: 8px 0;
+}
+.reveal select {
+  background: var(--surface-2);
+  color: inherit;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.reveal-number {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.timeline ol {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.timeline time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
 .step-actions {
   background: var(--surface);
   border: 1px solid var(--line);

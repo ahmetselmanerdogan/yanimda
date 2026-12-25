@@ -880,6 +880,127 @@
     "channel": "console",
     "text": "Tüm adımlar tamamlandı. Olayı kapatın."
   },
+  "O-UI-PARTY-KEY": {
+    "channel": "console",
+    "text": "anahtarı var"
+  },
+  "O-UI-STEP-REOPEN": {
+    "channel": "console",
+    "text": "Adımı geri aç"
+  },
+  "O-UI-STEP-REOPEN-REASON": {
+    "channel": "console",
+    "text": "Neden geri açıyorsunuz? (zorunlu)"
+  },
+  "O-UI-REVEAL": {
+    "channel": "console",
+    "text": "Numarayı göster",
+    "action": "Göster"
+  },
+  "O-UI-REVEAL-REASON": {
+    "channel": "console",
+    "text": "Numarayı neden açıyorsunuz?"
+  },
+  "O-UI-REVEAL-CPAAS_DOWN": {
+    "channel": "console",
+    "text": "Telefon sistemi çalışmıyor"
+  },
+  "O-UI-REVEAL-ASKED_BY_112": {
+    "channel": "console",
+    "text": "112 numarayı istedi"
+  },
+  "O-UI-REVEAL-CALL_FAILED": {
+    "channel": "console",
+    "text": "Arama bağlanmadı"
+  },
+  "O-UI-REVEAL-OTHER": {
+    "channel": "console",
+    "text": "Diğer"
+  },
+  "O-UI-REVEAL-NOTE": {
+    "channel": "console",
+    "text": "Açıklama (isteğe bağlı)"
+  },
+  "O-UI-REVEAL-LEFT": {
+    "channel": "console",
+    "text": "{n} sn sonra gizlenir"
+  },
+  "O-UI-REVEAL-HIDE": {
+    "channel": "console",
+    "text": "Gizle"
+  },
+  "O-UI-FLAG-NO-ADDRESS": {
+    "channel": "console",
+    "text": "ADRES YOK"
+  },
+  "O-UI-FLAG-NO-CONTACTS": {
+    "channel": "console",
+    "text": "YAKIN YOK"
+  },
+  "O-UI-FLAG-OUT-OF-PROVINCE": {
+    "channel": "console",
+    "text": "İL DIŞI: {city}"
+  },
+  "O-UI-FLAG-DIRECT": {
+    "channel": "console",
+    "text": "O ilin 112 merkezi: {number}"
+  },
+  "O-UI-HOLD-TRAVEL": {
+    "channel": "console",
+    "text": "Kişi seyahatte ({until} tarihine kadar)"
+  },
+  "O-UI-HOLD-HOSPITAL": {
+    "channel": "console",
+    "text": "Kişi hastanede ({until} tarihine kadar)"
+  },
+  "O-UI-SUB-TRIAL": {
+    "channel": "console",
+    "text": "Abonelik: deneme"
+  },
+  "O-UI-SUB-ACTIVE": {
+    "channel": "console",
+    "text": "Abonelik: etkin"
+  },
+  "O-UI-SUB-PAYMENT_PENDING": {
+    "channel": "console",
+    "text": "Abonelik: ödeme bekleniyor"
+  },
+  "O-UI-SUB-SUSPENDED": {
+    "channel": "console",
+    "text": "Abonelik: askıda"
+  },
+  "O-UI-SUB-CANCELED": {
+    "channel": "console",
+    "text": "Abonelik: iptal edildi"
+  },
+  "O-UI-SUB-UNPROTECTED": {
+    "channel": "console",
+    "text": "Koruma kapalı. Olayı yine yürütün."
+  },
+  "O-UI-TIMELINE": {
+    "channel": "console",
+    "text": "Zaman çizelgesi"
+  },
+  "O-UI-ACTOR-SYSTEM": {
+    "channel": "console",
+    "text": "Sistem"
+  },
+  "O-UI-ACTOR-USER": {
+    "channel": "console",
+    "text": "Kişi"
+  },
+  "O-UI-ACTOR-FAMILY": {
+    "channel": "console",
+    "text": "Aile"
+  },
+  "O-UI-ACTOR-ME": {
+    "channel": "console",
+    "text": "Siz"
+  },
+  "O-UI-ACTOR-OPERATOR": {
+    "channel": "console",
+    "text": "Operatör"
+  },
   "O-UI-SCRIPT": {
     "channel": "console",
     "text": "Konuşma metni"
@@ -4537,6 +4658,30 @@
   "O-UI-LOC-SRC-UNKNOWN": {
     "channel": "console",
     "text": "kaynak bilinmiyor"
+  },
+  "O-UI-LOC-HOME": {
+    "channel": "console",
+    "text": "Evde"
+  },
+  "O-UI-LOC-AWAY": {
+    "channel": "console",
+    "text": "Evden {m} m uzakta"
+  },
+  "O-UI-LOC-AWAY-KM": {
+    "channel": "console",
+    "text": "Evden {km} km uzakta"
+  },
+  "O-UI-LOC-UNSURE": {
+    "channel": "console",
+    "text": "Yeri belirsiz"
+  },
+  "O-UI-LOC-ACCURACY": {
+    "channel": "console",
+    "text": "±{m} m"
+  },
+  "O-UI-LOC-MAP": {
+    "channel": "console",
+    "text": "Haritada aç"
   },
   "O-UI-SAME-ADDRESS": {
     "channel": "console",
