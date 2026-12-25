@@ -355,6 +355,13 @@ describe('S-B-078 "iyi" teyitli olay kapatılmadan bırakılır', () => {
     expect(await w.s.events.raiseWelfare(person, 'ALL_SILENT', `g4:${randomUUID()}`, once)).not.toBeNull();
     expect((await w.eventsOf(person)).at(-1)).toMatchObject({ type: 'WELFARE_CHECK' });
   });
+  it('S-B-078: "iyi" teyidi boşluktan sonra verilmiş, olay henüz kapatılmamış → yerinde kontrol açılmaz, operatörün olayı kapanmaz', async () => {
+    const once = new Date(Date.now() - 3 * HOUR);
+    const { id, person } = await w.inState('SOS', 'CONFIRMED_OK');
+    expect(await w.s.events.raiseWelfare(person, 'ALL_SILENT', `g4:${randomUUID()}`, once)).toBe(false);
+    expect((await w.eventsOf(person)).map((e) => [e.id, e.state])).toEqual([[id, 'CONFIRMED_OK']]);
+    expect((await w.closeEvent(id, { outcome: 'OK' })).status).toBe(204);
+  });
   it('S-B-078: bırakılmış olay varken OFF_BODY bekleme olayı açar', async () => {
     const { person } = await w.inState('SOS', 'CONFIRMED_OK');
     await w.s.events.releaseExpiredLocks(new Date(Date.now() + 8 * HOUR));

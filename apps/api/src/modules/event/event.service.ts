@@ -1111,19 +1111,24 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
   /**
    * T-087 (S4.7, S5.4) YERİNDE KONTROL (P2). "Kimse cevap vermiyorsa": `since`'ten (boşluğun / kaçırılan aramanın
    * başı) beri kişiye ulaşılıp "iyi" denmişse (operatör OK teyidi, sesli ön eleme "iyiyim") açılmaz. Teyit anı sayılır,
-   * kapanış anı değil: sistemin sonradan kapattığı bırakılmış olay yeni bir "iyi" değildir. Aynı kaynak bir
+   * kapanış anı değil: sistemin sonradan kapattığı bırakılmış olay yeni bir "iyi" değildir. Teyidi `since`'ten sonra
+   * verilmiş, operatörün henüz kapatmadığı olay da aynı "iyi"dir (yerinde kontrol onu kapatıp yenisini açmaz). Aynı kaynak bir
    * kez; kişinin açık olayı varsa ona eklenir (kapsama boşluğu / bekleme olayı YERİNDE KONTROL'e yükseltilir).
    * Yeni olay açıldıysa true.
    */
   async raiseWelfare(protectedPersonId: string, reason: WelfareReason, sourceId: string, since: Date) {
     const r = (await this.db.execute(sql`
       SELECT 1 FROM event.event e
-      WHERE e.protected_person_id = ${protectedPersonId} AND e.state = 'CLOSED' AND e.confirmed_outcome = 'OK'
-        AND e.closed_at >= ${since.toISOString()}::timestamptz
-        AND e.close_reason IS DISTINCT FROM ${COVERAGE_BACK}
-        AND coalesce((SELECT max(t.at) FROM event.transition t WHERE t.event_id = e.id
-                      AND t.to_state IN ('CONFIRMED_OK', 'CANCELLED_BY_USER')), e.closed_at)
-            >= ${since.toISOString()}::timestamptz
+      WHERE e.protected_person_id = ${protectedPersonId}
+        AND ((e.state = 'CLOSED' AND e.confirmed_outcome = 'OK'
+              AND e.closed_at >= ${since.toISOString()}::timestamptz
+              AND e.close_reason IS DISTINCT FROM ${COVERAGE_BACK}
+              AND coalesce((SELECT max(t.at) FROM event.transition t WHERE t.event_id = e.id
+                            AND t.to_state IN ('CONFIRMED_OK', 'CANCELLED_BY_USER')), e.closed_at)
+                  >= ${since.toISOString()}::timestamptz)
+          OR (e.state = 'CONFIRMED_OK'
+              AND (SELECT max(t.at) FROM event.transition t WHERE t.event_id = e.id AND t.to_state = 'CONFIRMED_OK')
+                  >= ${since.toISOString()}::timestamptz))
       LIMIT 1`)) as unknown as { rows: unknown[] };
     if (r.rows.length) return false;
     return this.create('WELFARE_CHECK', { protectedPersonId, sourceId, note: reason, welfareReason: reason });
