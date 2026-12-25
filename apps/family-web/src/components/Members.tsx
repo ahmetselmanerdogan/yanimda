@@ -16,6 +16,10 @@ import {
   transferable,
 } from '@/lib/members';
 import { login } from '@/lib/oidc';
+import { memberLines, splitLabel } from '@/lib/present';
+
+import { Field } from './Field';
+import { Notice } from './Notice';
 
 /**
  * T-040 "Aile üyeleri" (C-02, C-04): liste; hesap sahibi davet kodu üretir ve üye çıkarır; üye kendi üyeliğinden
@@ -43,6 +47,7 @@ export function Members({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [relation, setRelation] = useState('');
   const [invite, setInvite] = useState<{ code: string; expiresAt: string } | null>(null);
 
@@ -66,7 +71,15 @@ export function Members({
     void load();
   }, [load]);
 
+  /** Pano izni yoksa düğme değişmez; kod ekranda durur. */
+  const copy = (code: string) =>
+    navigator.clipboard.writeText(code).then(
+      () => setCopied(true),
+      () => undefined,
+    );
+
   async function createInvite() {
+    setCopied(false);
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -118,66 +131,79 @@ export function Members({
   }
 
   const who = (m: MemberView) => memberLabel(m, t(roleCode(m)));
-  const relationId = `member-relation-${personId}`;
 
+  const code = splitLabel(invite ? t('F-WEB-MEMBERS-CODE', { code: invite.code }) : '');
   return (
-    <section aria-labelledby={`members-${personId}`}>
+    <section className="group" aria-labelledby={`members-${personId}`}>
       <h3 id={`members-${personId}`}>{t('F-WEB-MEMBERS')}</h3>
-      <p className="muted">{t('F-WEB-MEMBERS-HINT')}</p>
+      <p className="hint">{t('F-WEB-MEMBERS-HINT')}</p>
       {error && (
-        <p className="alert" role="alert">
-          {t(error)}
-        </p>
-      )}
-      {error === 'F-ERR-REAUTH' && (
-        <div className="row">
-          <button type="button" onClick={() => void login('/hesap', { reauth: true, personId })}>
-            {t('F-WEB-REAUTH')}
-          </button>
-        </div>
+        <Notice tone="warn" role="alert">
+          <p>{t(error)}</p>
+          {error === 'F-ERR-REAUTH' && (
+            <button
+              type="button"
+              className="secondary small"
+              onClick={() => void login('/hesap', { reauth: true, personId })}
+            >
+              {t('F-WEB-REAUTH')}
+            </button>
+          )}
+        </Notice>
       )}
       {notice && (
-        <p className="alert ok" role="status">
+        <Notice tone="ok" role="status">
           {t(notice)}
-        </p>
+        </Notice>
       )}
       {items && (
         <ul className="members">
           {items.map((m) => {
             const action = memberAction(m, items, myRole);
+            const { title, detail } = memberLines(m, t(roleCode(m)));
             return (
               <li key={m.id}>
-                <div>
-                  <strong>{who(m)}</strong>
-                  {m.isMe && <span className="badge">{t('F-WEB-MEMBERS-ME')}</span>}
-                  <div className="muted">{t('F-WEB-MEMBERS-SINCE', { date: formatDate(m.createdAt) })}</div>
+                <span className="avatar" aria-hidden="true">
+                  {title.charAt(0).toLocaleUpperCase('tr-TR')}
+                </span>
+                <div className="who">
+                  <p>
+                    <strong>{title}</strong>
+                    {m.isMe && <span className="badge">{t('F-WEB-MEMBERS-ME')}</span>}
+                  </p>
+                  {detail && <p>{detail}</p>}
+                  <p className="muted">{t('F-WEB-MEMBERS-SINCE', { date: formatDate(m.createdAt) })}</p>
                 </div>
-                {transferable(m, myRole) && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    // Ad görünen metinle başlar (WCAG 2.5.3), kimin olduğu eklenir.
-                    aria-label={`${t('F-WEB-MEMBERS-TRANSFER')} — ${who(m)}`}
-                    onClick={() => void transfer(m)}
-                  >
-                    {t('F-WEB-MEMBERS-TRANSFER')}
-                  </button>
-                )}
-                {action && (
-                  <button
-                    type="button"
-                    className="secondary"
-                    disabled={busy}
-                    aria-label={
-                      action === 'leave'
-                        ? undefined
-                        : `${t('F-WEB-MEMBERS-REMOVE')} — ${t('F-WEB-MEMBERS-REMOVE-LABEL', { who: who(m) })}`
-                    }
-                    onClick={() => void remove(m)}
-                  >
-                    {t(action === 'leave' ? 'F-WEB-MEMBERS-LEAVE' : 'F-WEB-MEMBERS-REMOVE')}
-                  </button>
+                {(transferable(m, myRole) || action) && (
+                  <div className="member-actions">
+                    {transferable(m, myRole) && (
+                      <button
+                        type="button"
+                        className="secondary small"
+                        disabled={busy}
+                        // Ad görünen metinle başlar (WCAG 2.5.3), kimin olduğu eklenir.
+                        aria-label={`${t('F-WEB-MEMBERS-TRANSFER')} — ${who(m)}`}
+                        onClick={() => void transfer(m)}
+                      >
+                        {t('F-WEB-MEMBERS-TRANSFER')}
+                      </button>
+                    )}
+                    {action && (
+                      <button
+                        type="button"
+                        className="secondary small"
+                        disabled={busy}
+                        aria-label={
+                          action === 'leave'
+                            ? undefined
+                            : `${t('F-WEB-MEMBERS-REMOVE')} — ${t('F-WEB-MEMBERS-REMOVE-LABEL', { who: who(m) })}`
+                        }
+                        onClick={() => void remove(m)}
+                      >
+                        {t(action === 'leave' ? 'F-WEB-MEMBERS-LEAVE' : 'F-WEB-MEMBERS-REMOVE')}
+                      </button>
+                    )}
+                  </div>
                 )}
               </li>
             );
@@ -186,23 +212,28 @@ export function Members({
       )}
       {myRole === 'OWNER' && (
         <>
-          <label htmlFor={relationId}>{t('F-WEB-MEMBERS-RELATION')}</label>
-          <input
-            id={relationId}
-            type="text"
-            maxLength={50}
-            value={relation}
-            onChange={(e) => setRelation(e.target.value)}
-          />
-          <div className="row">
-            <button type="button" disabled={busy} onClick={() => void createInvite()}>
+          <div className="invite-row">
+            <Field
+              id={`member-relation-${personId}`}
+              label={t('F-WEB-MEMBERS-RELATION')}
+              type="text"
+              maxLength={50}
+              value={relation}
+              onChange={(e) => setRelation(e.target.value)}
+            />
+            <button type="button" className="secondary" disabled={busy} onClick={() => void createInvite()}>
               {t('F-WEB-MEMBERS-INVITE')}
             </button>
           </div>
           {invite && (
-            <div className="alert ok" role="status">
-              <p className="code">{t('F-WEB-MEMBERS-CODE', { code: invite.code })}</p>
+            <div className="invite-code" role="status">
+              <p>
+                {code.label} <strong className="code">{code.value}</strong>
+              </p>
               <p>{t('F-WEB-MEMBERS-CODE-HINT', { date: formatDateTime(invite.expiresAt) })}</p>
+              <button type="button" className="small" onClick={() => void copy(invite.code)}>
+                {t(copied ? 'F-UI-COPIED' : 'F-UI-COPY')}
+              </button>
             </div>
           )}
         </>

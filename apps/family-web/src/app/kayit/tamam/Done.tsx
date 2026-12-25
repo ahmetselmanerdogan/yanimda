@@ -3,6 +3,8 @@
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
+import { Icon } from '@/components/Icon';
+import { Notice } from '@/components/Notice';
 import { Steps } from '@/components/Steps';
 import { api } from '@/lib/api';
 import { formatDate, type SubscriptionView } from '@/lib/flow';
@@ -49,35 +51,49 @@ export function Done() {
     <>
       <h1>{t('F-WEB-DONE')}</h1>
       <Steps current={3} />
-      {waiting && (
-        <p className="alert" role="status">
-          {t('F-WEB-PAY-WAITING')}
-        </p>
-      )}
-      {view?.status === 'ACTIVE' && (
-        <p className="alert ok" role="status">
-          {t('F-WEB-DONE-ACTIVE')}
-        </p>
-      )}
-      {view?.status === 'TRIAL' && !waiting && (
-        <p className="alert ok" role="status">
-          {t('F-WEB-DONE-TRIAL', { date: formatDate(view.trialEndsAt) })}
-        </p>
-      )}
-      <p>{t('F-WEB-EMAIL-SENT')}</p>
-      <h2>{t('F-WEB-STEP-3')}</h2>
-      <p>{t('F-WEB-DOWNLOAD')}</p>
-      <div className="row">
-        {APP_STORE && (
-          <a className="button" href={APP_STORE} rel="noopener">
-            {t('F-WEB-STORE-IOS')}
-          </a>
+      <div className="narrow">
+        {waiting && (
+          <Notice tone="warn" role="status" icon="calendar">
+            {t('F-WEB-PAY-WAITING')}
+          </Notice>
         )}
-        {PLAY_STORE && (
-          <a className="button" href={PLAY_STORE} rel="noopener">
-            {t('F-WEB-STORE-ANDROID')}
-          </a>
+        {view?.status === 'ACTIVE' && (
+          <Notice tone="ok" role="status" icon="shield">
+            {t('F-WEB-DONE-ACTIVE')}
+          </Notice>
         )}
+        {view?.status === 'TRIAL' && !waiting && (
+          <Notice tone="ok" role="status" icon="shield">
+            {t('F-WEB-DONE-TRIAL', { date: formatDate(view.trialEndsAt) })}
+          </Notice>
+        )}
+        <section className="card next">
+          <h2>{t('F-WEB-STEP-3')}</h2>
+          <ol>
+            <li>
+              <Icon name="mail" />
+              <p>{t('F-WEB-EMAIL-SENT')}</p>
+            </li>
+            <li>
+              <Icon name="download" />
+              <p>{t('F-WEB-DOWNLOAD')}</p>
+            </li>
+          </ol>
+          {(APP_STORE || PLAY_STORE) && (
+            <div className="actions">
+              {APP_STORE && (
+                <a className="button" href={APP_STORE} rel="noopener">
+                  {t('F-WEB-STORE-IOS')}
+                </a>
+              )}
+              {PLAY_STORE && (
+                <a className="button" href={PLAY_STORE} rel="noopener">
+                  {t('F-WEB-STORE-ANDROID')}
+                </a>
+              )}
+            </div>
+          )}
+        </section>
       </div>
     </>
   );

@@ -17,6 +17,9 @@ export function t(code: string, vars: Record<string, string | number> = {}): str
   return m.text.replace(/\{(\w+)\}/g, (_, k: string) => (k in vars ? String(vars[k]) : `{${k}}`));
 }
 
+/** Metnin düğme etiketi (katalogdaki `action`). */
+export const action = (code: string): string => messages[code]?.action ?? '';
+
 export const has = (code: string) => code in messages;
 
 /** Hukuk onayı bekleyen metin işareti: sunucu da aynı işarete bakar, varken üretimde kayıt ve ödeme kapalıdır. */

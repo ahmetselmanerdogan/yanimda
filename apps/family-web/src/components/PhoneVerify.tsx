@@ -7,6 +7,7 @@ import { api, ApiError } from '@/lib/api';
 import { t } from '@/lib/i18n';
 
 import { Field } from './Field';
+import { Notice } from './Notice';
 
 /** Hesap sayfasında "Telefonu doğrula": kayıtta doğrulanmayan numara ödemeden önce burada doğrulanır. */
 export function PhoneVerify({
@@ -53,13 +54,13 @@ export function PhoneVerify({
     });
 
   return (
-    <section aria-labelledby={`phone-${personId}`}>
+    <section className="group" aria-labelledby={`phone-${personId}`}>
       <h3 id={`phone-${personId}`}>{t('F-WEB-PHONE-VERIFY-TITLE')}</h3>
       <p>{t('F-WEB-PHONE-VERIFY-HINT')}</p>
       {error && (
-        <p className="alert" role="alert">
+        <Notice tone="warn" role="alert">
           {t(error)}
-        </p>
+        </Notice>
       )}
       {sent && (
         <>
@@ -69,6 +70,7 @@ export function PhoneVerify({
             id={`phone-code-${personId}`}
             label={t('F-WEB-PHONE-CODE')}
             type="text"
+            className="code-input"
             inputMode="numeric"
             autoComplete="one-time-code"
             maxLength={6}
@@ -77,7 +79,7 @@ export function PhoneVerify({
           />
         </>
       )}
-      <div className="row">
+      <div className="actions">
         {sent && (
           <button type="button" disabled={busy || code.length !== 6} onClick={() => void verify()}>
             {t('F-WEB-PHONE-VERIFY')}

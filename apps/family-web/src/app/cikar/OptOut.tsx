@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 
+import { Notice } from '@/components/Notice';
 import { api, ApiError } from '@/lib/api';
 import { errorCode } from '@/lib/flow';
 import { t } from '@/lib/i18n';
@@ -38,27 +39,29 @@ export function OptOut() {
   }
 
   return (
-    <>
+    <div className="card narrow center">
       <h1>{t('F-WEB-OPTOUT-TITLE')}</h1>
       {error && (
-        <p className="alert" role="alert">
+        <Notice tone="warn" role="alert">
           {t(error)}
-        </p>
+        </Notice>
       )}
-      {done ? (
-        <p className="alert ok" role="status">
+      {done && (
+        <Notice tone="ok" role="status">
           {t('F-WEB-OPTOUT-DONE')}
-        </p>
-      ) : (
+        </Notice>
+      )}
+      {/* Kodsuz bağlantıda yapılacak iş yok: basılamayan düğme gösterilmez. */}
+      {!done && code && (
         <>
           <p>{t('F-WEB-OPTOUT-HINT')}</p>
-          <div className="row">
-            <button type="button" disabled={busy || !code} onClick={() => void submit()}>
+          <div className="actions">
+            <button type="button" disabled={busy} onClick={() => void submit()}>
               {t('F-WEB-OPTOUT')}
             </button>
           </div>
         </>
       )}
-    </>
+    </div>
   );
 }

@@ -7,6 +7,8 @@ export interface SignupSession {
   token: string;
   trialEndsAt: string;
   country: Country;
+  /** Seçilen paketin kodu: ödeme sayfasından dönüşte de fiyat gösterilir. */
+  plan?: string;
   phoneVerified: boolean;
   /** Doğrulama kodu gönderilemedi (SMS kapalı): telefon sonra, hesap sayfasından doğrulanır. */
   phoneLater?: boolean;

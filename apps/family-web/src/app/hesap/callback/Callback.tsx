@@ -1,8 +1,10 @@
 'use client';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
+import { Notice } from '@/components/Notice';
 import { t } from '@/lib/i18n';
 import { completeLogin, takeReturnPath } from '@/lib/oidc';
 
@@ -17,8 +19,13 @@ export function Callback() {
     );
   }, [router]);
   return failed ? (
-    <p className="alert" role="alert">
-      {t('F-WEB-ERROR')}
-    </p>
+    <div className="narrow center">
+      <Notice tone="warn" role="alert">
+        <p>{t('F-WEB-ERROR')}</p>
+        <Link href="/hesap" className="button secondary small">
+          {t('F-WEB-MEMBERS-TO-ACCOUNT')}
+        </Link>
+      </Notice>
+    </div>
   ) : null;
 }
