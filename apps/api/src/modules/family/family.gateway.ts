@@ -15,6 +15,7 @@ import type { Redis } from 'ioredis';
 import { WebSocket, WebSocketServer } from 'ws';
 
 import { bus as globalBus, type LocalBus } from '../../common/bus';
+import { withTimeout } from '../../common/redis';
 import { safeError } from '../../common/safe-error';
 import { OidcVerifier, type UserPrincipal } from '../identity/oidc-verifier';
 import { REDIS } from '../signal/idempotency.store';
@@ -24,6 +25,8 @@ export const FAMILY_WS_PATH = '/v1/ws/family';
 const CHANNEL = 'yanimda:family';
 const AUTH_TIMEOUT_MS = 5_000;
 const PING_MS = 30_000;
+/** Yayın çekirdek teslimin içindedir: Redis susarsa SOS'un olayı bunu beklemesin, yerel istemcilere geçilir. */
+const PUBLISH_TIMEOUT_MS = 500;
 
 /** Sunucu → aile uygulaması. */
 export type FamilyMessage = { type: 'ready'; persons: string[] } | { type: 'event'; event: FamilyEventView };
@@ -142,7 +145,7 @@ export class FamilyGateway implements OnApplicationBootstrap, OnApplicationShutd
     if (!eventId) return;
     if (this.redis && this.redis.status === 'ready') {
       try {
-        await this.redis.publish(CHANNEL, eventId);
+        await withTimeout(this.redis.publish(CHANNEL, eventId), PUBLISH_TIMEOUT_MS);
         return;
       } catch (e) {
         this.log.warn(`Redis yayını başarısız, yalnız yerel: ${safeError(e)}`);
@@ -187,6 +190,8 @@ export class FamilyGateway implements OnApplicationBootstrap, OnApplicationShutd
   }
 
   private heartbeat() {
+    // Abone bağlantısı komut göndermez: yarı açık kalırsa yalnız bu yoklama fark eder (cevap yoksa soket yenilenir).
+    if (this.sub?.status === 'ready') void this.sub.ping().catch(() => undefined);
     for (const c of this.clients) {
       if (!c.alive) {
         c.ws.terminate();
