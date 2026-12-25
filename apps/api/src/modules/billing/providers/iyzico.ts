@@ -81,6 +81,8 @@ const TYPES: Record<string, PaymentEventType> = {
  */
 export class IyzicoProvider implements PaymentProvider {
   readonly name = 'IYZICO' as const;
+  /** Yanıt biçimi (`subscriptionStatus`, `orders[].endPeriod`) sandbox'ta doğrulanınca kaldırılır. */
+  readonly reconcileLogOnly = true;
   private readonly base: string;
 
   constructor(

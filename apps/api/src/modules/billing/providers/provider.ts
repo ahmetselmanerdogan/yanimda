@@ -58,6 +58,11 @@ export interface PaymentProvider {
   undoCancel?(providerSubscriptionRef: string): Promise<void>;
   /** Aboneliğin sağlayıcıdaki durumu (haber gelmeyen yenilemede sorulur). */
   fetchSubscription?(providerSubscriptionRef: string): Promise<RemoteSubscription>;
+  /**
+   * `fetchSubscription` yanıt biçimi gerçek sandbox'ta doğrulanmadı: mutabakat sonucu yalnız günlüğe yazar, abonelik
+   * değişmez (yanlış okunan yanıt koruma kapatmasın ya da ödenmemiş dönemi ödenmiş saymasın).
+   */
+  readonly reconcileLogOnly?: boolean;
   /** Tarayıcı dönüşü (iyzico callback token'ı) → tamamlanma olayı. Yalnız iyzico. */
   completeCheckout?(checkoutRef: string): Promise<PaymentEvent>;
 }

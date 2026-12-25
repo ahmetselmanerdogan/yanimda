@@ -1136,7 +1136,9 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Yenileme tarihi 3 günden fazla geçmiş ama ne ödeme ne hata bildirimi gelmiş abonelik (kaçan webhook) sağlayıcıya
-   * sorulur (aynı abonelik en sık 6 saatte bir): ödenmişse tarih ilerler, ödenmemişse / bitmişse bekleme başlar.
+   * sorulur (aynı abonelik en sık 6 saatte bir): yeni dönem ödenmişse tarih ilerler, tahsilat başarısız ya da abonelik
+   * bitmişse bekleme başlar. Sağlayıcı "etkin" dese de ödenmiş dönem gelecekte bitmiyorsa durum değişmez: tahsil
+   * edilmemiş dönem ödenmiş sayılmaz. Sağlayıcı referansı olmayan (elle etkinleştirilmiş) aboneliğe bakılmaz.
    */
   private async reconcile(now: Date): Promise<void> {
     const rows = await this.db
@@ -1145,6 +1147,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       .where(
         and(
           eq(subscription.status, 'ACTIVE'),
+          isNotNull(subscription.provider),
+          isNotNull(subscription.providerSubscriptionRef),
           sql`${subscription.cancelAt} IS NULL`,
           sql`${subscription.renewsAt} < ${new Date(now.getTime() - RECONCILE_AFTER_DAYS * DAY)}`,
           sql`(${subscription.reconciledAt} IS NULL OR ${subscription.reconciledAt} < ${new Date(now.getTime() - RECONCILE_EVERY_MS)})`,
@@ -1153,29 +1157,34 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       .limit(50);
     for (const sub of rows) {
       await this.db.update(subscription).set({ reconciledAt: now }).where(eq(subscription.id, sub.id));
-      const name = (sub.provider ?? 'FAKE') as ProviderName;
-      const provider = this.providers.byName(name);
-      const ref = sub.providerSubscriptionRef;
+      const name = sub.provider as ProviderName;
+      const ref = sub.providerSubscriptionRef!;
       try {
-        if (ref && !provider?.fetchSubscription) throw new Error('sağlayıcı sorulamıyor');
-        const remote = ref
-          ? await provider!.fetchSubscription!(ref)
-          : { state: 'ENDED' as const, periodEnd: undefined };
-        const type = (
-          { ACTIVE: 'PAYMENT_SUCCEEDED', UNPAID: 'PAYMENT_FAILED', ENDED: 'SUBSCRIPTION_CANCELED' } as const
-        )[remote.state as 'ACTIVE' | 'UNPAID' | 'ENDED'];
-        if (!type) throw new Error('sağlayıcı durumu bilinmiyor');
-        const paidUntil = remote.periodEnd && remote.periodEnd > now ? remote.periodEnd : this.paidUntil(sub, now);
+        const provider = this.providers.byName(name);
+        if (!provider?.fetchSubscription) throw new Error('sağlayıcı sorulamıyor');
+        const { state, periodEnd } = await provider.fetchSubscription(ref);
+        if (
+          state === 'UNKNOWN' ||
+          provider.reconcileLogOnly ||
+          (state === 'ACTIVE' && !(periodEnd && periodEnd > now))
+        ) {
+          this.log.error(
+            `Yenileme doğrulanamadı, elle bakılmalı (abonelik=${sub.id}, ${name}): durum=${state} dönem sonu=${iso(periodEnd) ?? '-'}`,
+          );
+          continue;
+        }
         await this.apply(
           {
             provider: name,
-            eventId: `reconcile:${sub.id}:${sub.renewsAt!.getTime()}:${remote.state}`,
-            type,
+            eventId: `reconcile:${sub.id}:${sub.renewsAt!.getTime()}:${state}`,
+            type: ({ ACTIVE: 'PAYMENT_SUCCEEDED', UNPAID: 'PAYMENT_FAILED', ENDED: 'SUBSCRIPTION_CANCELED' } as const)[
+              state
+            ],
             occurredAt: now,
             subscriptionId: sub.id,
-            ...(ref ? { providerSubscriptionRef: ref } : {}),
-            ...(type === 'PAYMENT_SUCCEEDED' ? { periodEnd: paidUntil } : {}),
-            rawType: `reconcile.${remote.state.toLowerCase()}`,
+            providerSubscriptionRef: ref,
+            ...(state === 'ACTIVE' ? { periodEnd } : {}),
+            rawType: `reconcile.${state.toLowerCase()}`,
           },
           now,
         );

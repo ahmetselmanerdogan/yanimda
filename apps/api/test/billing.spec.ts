@@ -680,7 +680,14 @@ describe('ödeme ve webhook', () => {
     await billing.sweep(plus(4, renews));
     expect((await billing.view(r.subscriptionId)).status).toBe('ACTIVE');
     fake.down = false;
-    await billing.sweep(plus(5, renews));
+    // Sağlayıcı "etkin" diyor ama ödenmiş dönem geçmişte: tahsilat hâlâ deneniyor, dönem ödenmiş sayılmaz.
+    fake.remote.set(ref, { state: 'ACTIVE', periodEnd: plus(-1, renews) });
+    await billing.sweep(plus(4.5, renews));
+    fake.remote.set(ref, { state: 'ACTIVE' });
+    await billing.sweep(plus(4.8, renews));
+    expect((await billing.view(r.subscriptionId)).renewsAt).toBe(renews.toISOString());
+    fake.remote.set(ref, { state: 'ACTIVE', periodEnd: plus(30, renews) });
+    await billing.sweep(plus(5.1, renews));
     expect(new Date((await billing.view(r.subscriptionId)).renewsAt!).getTime()).toBeGreaterThan(
       plus(25, renews).getTime(),
     );
@@ -693,6 +700,23 @@ describe('ödeme ve webhook', () => {
       paymentMethodOnFile: false,
     });
     expect(await outboxCodes()).toEqual(['F-SUB-PROVIDER-ENDED']);
+  });
+
+  it('sağlayıcı referansı olmayan abonelik mutabakata girmez; yanıtı doğrulanmamış sağlayıcıda durum değişmez', async () => {
+    const r = await signupAndVerify();
+    const s = await billing.checkoutWithToken(r.subscriptionId, r.signupToken, PAY);
+    await billing.fakePay(s.checkoutRef, {});
+    const renews = new Date((await billing.view(r.subscriptionId)).renewsAt!);
+    const ref = `fake_sub_${s.checkoutRef.replace('fake_cs_', '')}`;
+    fake.remote.set(ref, { state: 'ENDED' });
+    Object.defineProperty(fake, 'reconcileLogOnly', { value: true, configurable: true });
+    await billing.sweep(plus(4, renews));
+    Object.defineProperty(fake, 'reconcileLogOnly', { value: false });
+    await h.pg.query(`UPDATE profile.subscription SET provider_subscription_ref = NULL, reconciled_at = NULL`);
+    await billing.sweep(plus(5, renews));
+    expect(await billing.view(r.subscriptionId)).toMatchObject({ status: 'ACTIVE', renewsAt: renews.toISOString() });
+    expect(await outboxCodes()).toEqual([]);
+    expect(new IyzicoProvider(IYZ).reconcileLogOnly).toBe(true);
   });
 
   it('kapalı kapı: üretimde taslak metin varken kayıt ve ödeme 503; durum okuma sürer', async () => {

@@ -108,6 +108,7 @@ export class FakePaymentProvider implements PaymentProvider {
 
   async fetchSubscription(ref: string): Promise<RemoteSubscription> {
     if (this.down) throw new Error('fake erişilemiyor');
-    return this.remote.get(ref) ?? { state: this.canceled.includes(ref) ? 'ENDED' : 'ACTIVE' };
+    if (this.canceled.includes(ref)) return this.remote.get(ref) ?? { state: 'ENDED' };
+    return this.remote.get(ref) ?? { state: 'ACTIVE', periodEnd: new Date(Date.now() + 30 * 86_400_000) };
   }
 }
