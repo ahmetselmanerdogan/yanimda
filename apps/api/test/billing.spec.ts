@@ -963,6 +963,37 @@ describe('deneme, bekleme, askı', () => {
     expect(await outboxCodes()).toEqual(['F-SUB-TRIAL-7D', 'F-SUB-TRIAL-1D']);
   });
 
+  it('canlı kapısı kapalı: ödeme yolu yokken deneme ve bekleme işlemez, koruma kapanmaz; kapı açılınca süre başlar', async () => {
+    const trial = await billing.signup(signupBody(), 'i', T0);
+    const due = await billing.signup(signupBody(), 'i', T0);
+    const env = (billing as unknown as { cfg: BillingConfig }).cfg.env;
+    expect(await billing.sweep(plus(30))).toBe(2);
+    await h.pg.query(`UPDATE profile.subscription SET status = 'TRIAL', trial_ends_at = $2 WHERE id = $1`, [
+      trial.subscriptionId,
+      plus(30),
+    ]);
+    await h.pg.query(`DELETE FROM event.outbox`);
+    env.NODE_ENV = 'production';
+    // Taramalar bir süre durmuş olsa da ilk tarama korumayı geri açar.
+    for (const d of [40, 41, 47, 60, 90]) {
+      expect(await billing.sweep(plus(d))).toBe(0);
+      for (const r of [trial, due]) {
+        expect((await billing.view(r.subscriptionId, plus(d))).protectionActive).toBe(true);
+        expect((await deviceConfig(r.protectedPersonId, 'WEAROS_WATCH', plus(d))).subscription.protectionActive).toBe(
+          true,
+        );
+      }
+    }
+    expect(await outboxCodes()).toEqual([]);
+    delete env.NODE_ENV;
+    // Kapı açıldı: ön bildirimler gider, süreler en az 7 gün sürer.
+    expect(await billing.sweep(plus(91))).toBe(0);
+    expect(await billing.sweep(plus(97))).toBe(0);
+    expect(await outboxCodes()).toEqual(['F-SUB-TRIAL-7D', 'F-SUB-TRIAL-1D']);
+    expect(await billing.sweep(plus(98))).toBe(2);
+    expect((await outboxCodes()).slice(2).sort()).toEqual(['F-SUB-SUSPENDED', 'F-SUB-TRIAL-ENDED']);
+  });
+
   it('olay olmazsa 30. gün PAST_DUE', async () => {
     const r = await billing.signup(signupBody(), 'i', T0);
     expect(await billing.sweep(plus(29))).toBe(0);
@@ -1087,6 +1118,19 @@ describe('tek tık iptal', () => {
     await billing.fakePay(s.checkoutRef, {});
     expect(await billing.status(owner(), r.protectedPersonId)).toMatchObject({ id: v.id, effectiveStatus: 'ACTIVE' });
     expect(await h.rows(`SELECT id FROM profile.protected_person`)).toHaveLength(1);
+  });
+
+  it('canlı kapısı kapalıyken yeniden başlatma: ödeme yolu yok, koruma açık başlar', async () => {
+    const r = await signupAndVerify();
+    await billing.cancel(owner(), r.protectedPersonId);
+    (billing as unknown as { cfg: BillingConfig }).cfg.env.NODE_ENV = 'production';
+    expect(await billing.restart(owner(), r.protectedPersonId)).toMatchObject({
+      effectiveStatus: 'PAYMENT_PENDING',
+      protectionActive: true,
+    });
+    const later = plus(40, new Date());
+    expect(await billing.sweep(later)).toBe(0);
+    expect((await billing.status(owner(), r.protectedPersonId, later)).protectionActive).toBe(true);
   });
 
   it('yalnız sahip iptal eder: MEMBER 403, başka aile 404; deneme (ödemesiz) iptal sağlayıcıya gitmez', async () => {

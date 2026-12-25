@@ -21,6 +21,8 @@ export interface LegalTexts {
 
 export const DRAFT_VERSION = 'taslak-2026-11';
 export const kvkkNoticeVersionOf = (env: NodeJS.ProcessEnv = process.env) => env.KVKK_NOTICE_VERSION || DRAFT_VERSION;
+/** Ön bilgilendirme formu ve sözleşmenin sürümü. */
+export const contractVersionOf = (env: NodeJS.ProcessEnv = process.env) => env.CONTRACT_TEXT_VERSION || DRAFT_VERSION;
 
 export const textHash = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
 
@@ -29,7 +31,7 @@ export function legalTexts(
   kvkkVersion = kvkkNoticeVersionOf(env),
   text: (code: string) => string = t,
 ): LegalTexts {
-  const contractVersion = env.CONTRACT_TEXT_VERSION || DRAFT_VERSION;
+  const contractVersion = contractVersionOf(env);
   const of = (code: string, version: string): LegalText => ({ code, version, hash: textHash(text(code)) });
   return {
     kvkkNotice: of('F-WEB-KVKK-BODY', kvkkVersion),

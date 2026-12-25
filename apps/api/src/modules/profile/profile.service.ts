@@ -25,7 +25,7 @@ import {
   protectedPerson,
   subscription,
 } from '../../db/schema';
-import { assertLaunchOpen } from '../billing/launch-gate';
+import { assertLaunchOpen, launchBlockers } from '../billing/launch-gate';
 import { kvkkNoticeVersionOf, legalTexts } from '../billing/legal-texts';
 import { type EffectiveStatus, GRACE_DAYS } from '../billing/lifecycle';
 import { currentSubscription, effectiveNow, iso } from '../billing/subscription-protection';
@@ -420,8 +420,10 @@ export class ProfileService {
     const sub = await currentSubscription(this.db, id);
     const e = await effectiveNow(this.db, sub, new Date());
     const status = e.status ?? 'NONE';
+    // Kapı kapalıyken ödeme 503 döner: çalışmayan ödeme adımı gösterilmez.
     const payable =
       role === 'OWNER' &&
+      !launchBlockers().length &&
       (['TRIAL', 'PAYMENT_PENDING', 'SUSPENDED'].includes(status) ||
         (status === 'CANCELED' && !(await this.closed(id))));
     const web = (process.env.FAMILY_WEB_URL || 'http://localhost:5175').replace(/\/+$/, '');

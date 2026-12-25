@@ -151,9 +151,12 @@ describe('canlı kapısı', () => {
   it('yalnız üretimde; taslak sürüm, yer tutucu metin ve taslak fiyat ayrı ayrı kapatır', () => {
     const production = { NODE_ENV: 'production' };
     expect(launchBlockers({ env: { NODE_ENV: 'test' } })).toEqual([]);
-    expect(launchBlockers({ env: production, kvkkNoticeVersion: '2027-01', ...ok })).toEqual([]);
-    expect(launchBlockers({ env: production, ...ok })).toEqual(['KVKK_VERSION']);
-    expect(launchBlockers({ env: production, kvkkNoticeVersion: '2027-01' })).toEqual(['LEGAL_TEXT', 'PLAN_PRICE']);
+    const approved = { ...production, CONTRACT_TEXT_VERSION: '2027-01' };
+    expect(launchBlockers({ env: approved, kvkkNoticeVersion: '2027-01', ...ok })).toEqual([]);
+    expect(launchBlockers({ env: approved, ...ok })).toEqual(['KVKK_VERSION']);
+    // Sözleşme sürümü unutulursa onaylı metin "taslak" etiketiyle kaydedilirdi.
+    expect(launchBlockers({ env: production, kvkkNoticeVersion: '2027-01', ...ok })).toEqual(['CONTRACT_VERSION']);
+    expect(launchBlockers({ env: approved, kvkkNoticeVersion: '2027-01' })).toEqual(['LEGAL_TEXT', 'PLAN_PRICE']);
   });
 
   it('üretimde uygulamadan kişi ekleme ve üye kaydı 503; yönetici ve kayıtlı kişi etkilenmez', async () => {
@@ -165,7 +168,8 @@ describe('canlı kapısı', () => {
     expect(await code(members.signup({}))).toMatch(/^503/);
     expect(await code(profile.create(ADMIN, { displayName: 'Kurum' }))).toBe('ok');
     expect(await code(profile.update(ALICE, p.id, { birthYear: 1944 }))).toBe('ok');
-    expect(await code(profile.get(ALICE, p.id))).toBe('ok');
+    // Ödeme alınamıyorken ödeme adımı gösterilmez.
+    expect((await profile.get(ALICE, p.id)).subscription.payUrl).toBeNull();
     // Alarm hattı kapıdan etkilenmez: SOS üretimde taslak metin varken de kuyrukta.
     const sos = await openEvent(p.id);
     const page = await h.events().queuePage({ limit: 50, offset: 0 });

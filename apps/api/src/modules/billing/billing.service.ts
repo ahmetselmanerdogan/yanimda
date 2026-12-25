@@ -41,11 +41,12 @@ import type { ProfileService } from '../profile/profile.service';
 import { REDIS } from '../signal/idempotency.store';
 import type { CpaasProvider } from '../telephony/cpaas';
 import type { ConsumerAccounts } from './consumer-accounts';
-import { assertLaunchOpen, signupCountries } from './launch-gate';
+import { assertLaunchOpen, launchBlockers, signupCountries } from './launch-gate';
 import { legalTexts } from './legal-texts';
 import {
   dueReminder,
   type EffectiveStatus,
+  GRACE_DAYS,
   onAlarmClosed,
   onPaymentEvent,
   onSweep,
@@ -814,7 +815,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * İptal edilmiş aboneliği yeniden başlat: aynı kişi, adres ve rehber; deneme yok. Koruma ödeme alınınca açılır
-   * (askıda başlar): tekrarlanan iptal / başlatma bedelsiz süre kazandırmaz.
+   * (askıda başlar): tekrarlanan iptal / başlatma bedelsiz süre kazandırmaz. Canlı kapısı kapalıyken ödeme yolu yoktur;
+   * bu durumda ödeme bekleyerek, koruma açık başlar.
    */
   async restart(actor: Actor, personId: string, now = new Date()): Promise<SubscriptionView> {
     await this.owner(actor, personId);
@@ -822,13 +824,14 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     if (!old) throw fail(NotFoundException, 'F-ERR-SUB-NOT-FOUND');
     if (old.status !== 'CANCELED') throw fail(ConflictException, 'F-ERR-SUB-ACTIVE');
     const id = uuidv7();
+    const open = this.launchOpen();
     await this.db.transaction(async (tx) => {
       await tx.select().from(protectedPerson).where(eq(protectedPerson.id, personId)).for('update');
-      const [open] = await tx
+      const [running] = await tx
         .select({ id: subscription.id })
         .from(subscription)
         .where(and(eq(subscription.protectedPersonId, personId), ne(subscription.status, 'CANCELED')));
-      if (open) throw fail(ConflictException, 'F-ERR-SUB-ACTIVE');
+      if (running) throw fail(ConflictException, 'F-ERR-SUB-ACTIVE');
       const [closed] = await tx
         .select()
         .from(accountTermination)
@@ -855,8 +858,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         explicitConsentAt: old.explicitConsentAt,
         trialUsed: true,
         pastDueSince: now,
-        graceUntil: now,
-        suspendedAt: now,
+        graceUntil: open ? now : new Date(now.getTime() + GRACE_DAYS * DAY),
+        suspendedAt: open ? now : null,
         updatedAt: now,
       });
       await tx
@@ -997,9 +1000,11 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
    * Zaman taraması: deneme bitti → PAST_DUE (F-SUB-TRIAL-ENDED); bekleme bitti → askıda (F-SUB-SUSPENDED); iptal
    * tarihi geldi → CANCELED; ön bildirimler; haber gelmeyen yenileme; bekleyen sağlayıcı iptalleri. Durum değişen
    * abonelik sayısını döner. Kişinin süren (test olmayan) olayı varken durum değişmez: acil durumun ortasında ödeme
-   * mesajı gitmez, koruma kapanmaz; olay kapanınca sonraki taramada işlenir.
+   * mesajı gitmez, koruma kapanmaz; olay kapanınca sonraki taramada işlenir. Canlı kapısı kapalıyken deneme ve bekleme
+   * süreleri ilerlemez (`holdDeadlines`).
    */
   async sweep(now = new Date()): Promise<number> {
+    if (!this.launchOpen()) await this.holdDeadlines(now);
     const due = (await this.db.execute(sql`
       SELECT s.id FROM profile.subscription s
       WHERE s.status <> 'CANCELED'
@@ -1042,6 +1047,28 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     await this.reconcile(now);
     await this.drainCancels(now);
     return n;
+  }
+
+  /**
+   * Kapı kapalıyken müşteri ödeyemez: süresi dolmak üzere olan deneme ve ödeme beklemesi, kapı açıldığında en az
+   * `GRACE_DAYS` gün kalacak biçimde ileri alınır. Koruma kapanmaz, "ödemeyi tamamlayın" bildirimi gitmez; kapı
+   * açılınca süre buradan işler. Bir gün pay bırakılır ki satır her taramada değil günde bir yazılsın.
+   */
+  private async holdDeadlines(now: Date): Promise<void> {
+    const min = new Date(now.getTime() + GRACE_DAYS * DAY);
+    const until = new Date(min.getTime() + DAY);
+    const r = (await this.db.execute(sql`
+      UPDATE profile.subscription SET
+        trial_ends_at = CASE WHEN status = 'TRIAL' THEN ${until}::timestamptz ELSE trial_ends_at END,
+        grace_until = CASE WHEN status = 'PAST_DUE' THEN ${until}::timestamptz ELSE grace_until END,
+        updated_at = ${now}
+      WHERE cancel_at IS NULL AND (
+        (status = 'TRIAL'
+          AND COALESCE(trial_ends_at, started_at + interval '${sql.raw(String(TRIAL_DAYS))} days') <= ${min})
+        OR (status = 'PAST_DUE' AND suspended_at IS NULL
+          AND COALESCE(grace_until, past_due_since, started_at) <= ${min}))
+      RETURNING id`)) as unknown as Rows<{ id: string }>;
+    if (r.rows.length) this.log.warn(`Canlı kapısı kapalı: ${r.rows.length} aboneliğin süresi ileri alındı`);
   }
 
   /** Deneme sonu (7 / 1 gün) ve yıllık yenileme (30 / 7 gün) ön bildirimleri; kişinin saatinde 09–20 arası. */
@@ -1182,8 +1209,10 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
 
   /** Canlı kapısı (launch-gate.ts): üretimde taslak metin ya da fiyat varken yeni müşteri ve ödeme alınmaz. */
   assertOpen() {
-    assertLaunchOpen({ env: this.cfg.env, kvkkNoticeVersion: this.cfg.kvkkNoticeVersion });
+    assertLaunchOpen(this.gate());
   }
+  private launchOpen = () => !launchBlockers(this.gate()).length;
+  private gate = () => ({ env: this.cfg.env, kvkkNoticeVersion: this.cfg.kvkkNoticeVersion });
 
   private async audit(
     tx: Pick<Db, 'insert'>,
