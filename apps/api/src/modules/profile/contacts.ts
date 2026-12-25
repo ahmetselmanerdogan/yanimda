@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { ChainStep, StepTarget } from '@yanimda/contracts';
-import { and, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { fail } from '../../common/catalog-error';
@@ -88,6 +88,7 @@ export function parseContacts(input: unknown): Omit<typeof contact.$inferInsert,
   return rows;
 }
 
+/** Ham yazım: çıkmış kişi, ilişki ve SMS durumu burada korunmaz. Çağıranlar contact-items.ts `replaceAll` kullanır. */
 export async function replaceContacts(db: Db, personId: string, input: unknown, actor: Actor) {
   const rows = parseContacts(input).map((r) => ({ ...r, id: uuidv7(), protectedPersonId: personId }));
   await db.transaction(async (tx) => {
@@ -156,21 +157,15 @@ export function pickKeyHolder<T extends { hasKey: boolean; arrivalMin: number | 
   return ok[0] ?? null;
 }
 
-/** T-105 zincirin aradığı kayıt: rehber satırı + (varsa) ilişki. Listeden çıkmış (active = false) kayıt gelmez. */
-export type ChainContact = typeof contact.$inferSelect & { relation: string | null };
+/** T-105 zincirin aradığı kayıt. Listeden çıkmış (active = false) kayıt gelmez. */
+export type ChainContact = typeof contact.$inferSelect;
 
-/**
- * Kişinin zincirde kullanılabilir rehberi. `active` ve `relation` sütunlarını profil modülü ekler; sütun henüz yoksa da
- * çalışsın diye satırın JSON karşılığından okunur (yok → etkin, ilişki bilinmiyor).
- */
+/** Kişinin zincirde kullanılabilir rehberi. */
 export async function chainContacts(q: Pick<Db, 'select'>, personId: string): Promise<ChainContact[]> {
-  const rows = await q
-    .select({ row: contact, relation: sql<string | null>`to_jsonb(contact) ->> 'relation'` })
+  return q
+    .select()
     .from(contact)
-    .where(
-      and(eq(contact.protectedPersonId, personId), sql`coalesce((to_jsonb(contact) ->> 'active')::boolean, true)`),
-    );
-  return rows.map((r) => ({ ...r.row, relation: r.relation }));
+    .where(and(eq(contact.protectedPersonId, personId), eq(contact.active, true)));
 }
 
 const ROLE_OF_TARGET: Partial<Record<StepTarget, ContactRole>> = {

@@ -260,6 +260,11 @@ const GOOD_OUTCOMES = new Set(['OK', 'FALSE_ALARM']);
  * olayı kendiliğinden kapatmaz (saat takıldı, kapsama döndü, hastane modu, pencere doldu).
  */
 const emergencyConfirmed = (ev: EventRecord) => ev.transitions.some((t) => t.to === 'CONFIRMED_EMERGENCY');
+/** Kişi otomatik aramada yardım istedi (T-102): türü ne olursa olsun olay SOS gibi ele alınır. */
+const HELP_NOTE = 'O-NOTE-HELP-ASKED';
+const helpAsked = (ev: EventRecord) => ev.notes.some((n) => n.code === HELP_NOTE);
+/** Sistemin kendiliğinden kapatamayacağı olay: karar operatörün. */
+const operatorOnly = (ev: EventRecord) => emergencyConfirmed(ev) || helpAsked(ev);
 /**
  * D-04 operatör kilidi süresi; her operatör isteği ve konsolun kalp atışı (15 sn) uzatır. P1/P2'de kısa (90 sn):
  * bilgisayarı çöken operatörün SOS'u, 112 son sınırından (180 sn) önce kuyruğa dönmeli (T-101). Diğerleri 300 sn.
@@ -363,6 +368,11 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
   }
 
   // ---- Okuma ----
+  /** Kişiyle görüşüldü mü (kapanış denetimiyle aynı sorgu). */
+  personReached(id: string, q: Db | Tx = this.db): Promise<boolean> {
+    return this.repo.reachedPerson(q, id);
+  }
+
   async get(id: string): Promise<EventRecord> {
     const ev = await this.repo.get(id);
     if (!ev) throw fail(NotFoundException, 'O-ERR-EVENT-NOT-FOUND');
@@ -560,7 +570,10 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         rate > 0 &&
         randomInt(1_000_000) < rate * 1_000_000 && // örnekleme (güvenlik değil); proje kuralı Math.random'ı yasaklar
         (await this.inLearningMode(u.tx, u.ev.protectedPersonId, new Date()));
-      if (!(await screener.finish(u.tx, eventId, r, sampled))) return false;
+      const first = await screener.finish(u.tx, eventId, r, sampled);
+      // Süre dolduktan ya da olay başka yoldan ilerledikten sonra gelse de "yardım" kaybolmaz.
+      if (r.status === 'HELP' && (first || !live)) await this.markHelpAsked(u);
+      if (!first) return false;
       u.after.push(() => this.timers.cancel(eventId, 'voice-screen-expire'));
       if (opts.hangup) u.after.push(() => screener.hangup(eventId));
       if (!live) return true; // olay başka yoldan ilerledi; sonuç yalnız kayıtlı
@@ -606,6 +619,31 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     return !!applied;
   }
 
+  /**
+   * T-102: kişi otomatik aramada yardım istedi. Tür değişmez (aramanın nedeni görünür kalsın), öncelik P1 olur, olay
+   * kuyruğun başına geçer ve 112 süresi SOS'unki gibi işler (rules.loader call112DeadlineSecOf). Olay cihaz
+   * sorusundaysa çağıran yükseltir ve saat o an başlar; kuyruktaysa ya da operatördeyse saat şimdi başlar ve aileye acil
+   * bildirim burada planlanır (kuyruğa girişteki bildirim yardım istendiğini bilmiyordu).
+   */
+  private async markHelpAsked(u: Uow) {
+    if (u.ev.isTest || helpAsked(u.ev) || u.ev.state === 'CLOSED') return;
+    this.note(u, HELP_NOTE);
+    u.ev.headOfQueue = true;
+    if (u.ev.priority <= 1) return; // SOS / düşme saati zaten işliyor, aile haberdar
+    await this.raisePriority(u, 1, 'HELP_ASKED');
+    if (u.ev.state === 'DEVICE_PROMPT') return;
+    u.ev.escalatedAt = new Date().toISOString();
+    const code = familyNoticeFor(
+      { id: u.ev.id, type: u.ev.type, isTest: false, confirmedOutcome: null, helpAsked: true },
+      { to: 'OPERATOR_QUEUE' },
+    );
+    if (code)
+      await this.notify(u.tx, u.ev.protectedPersonId, [{ code, audience: 'FAMILY' }], {
+        dedupeBase: `event:${u.ev.id}`,
+        eventId: u.ev.id,
+      });
+  }
+
   private async inLearningMode(tx: Tx, protectedPersonId: string, now: Date): Promise<boolean> {
     const until = (await this.protection.settingsOf(protectedPersonId, tx)).learningModeUntil;
     return !!until && until > now;
@@ -614,11 +652,11 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
   /**
    * Sistem geri çekmesi (denetim bulgu 7a): henüz operatöre geçmemiş (CREATED / DEVICE_PROMPT / OPERATOR_QUEUE) ALARM
    * OLMAYAN olayı kapatır — ör. penceresi dolan düzenli arama geri araması kuyrukta kalıp sonraki tespitleri yutmasın.
-   * Gerçek alarma yükseltilmiş, operatördeki veya acil teyidi verilmiş olaya dokunmaz (false).
+   * Gerçek alarma yükseltilmiş, operatördeki, acil teyidi verilmiş ya da kişinin yardım istediği olaya dokunmaz (false).
    */
   async closeBySystem(id: string, outcome: string, reason: string): Promise<boolean> {
     const r = await this.withEvent(id, async (u) => {
-      if (ALARM_TYPES.has(u.ev.type) || emergencyConfirmed(u.ev)) return false;
+      if (ALARM_TYPES.has(u.ev.type) || operatorOnly(u.ev)) return false;
       if (u.ev.state === 'DEVICE_PROMPT') this.transition(u, 'CANCELLED_BY_USER', 'SYSTEM', undefined, reason);
       else if (u.ev.state !== 'CREATED' && u.ev.state !== 'OPERATOR_QUEUE') return false;
       this.close(u, outcome, reason, 'SYSTEM');
@@ -1497,11 +1535,12 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     // M-20 (sahip kararı): alarm olmayan olay (TEST, geri arama …) gerçek alarma döndüyse SLA saatleri (üstlenme,
     // 112 son sınırı, karar süresi metriği) alarm anından başlar; eski zaman denetimde kalır. Henüz kuyruğa
     // girmemiş olayda escalate() zaten şimdiyi yazar. Alarm → alarm (hareketsizlik → düşme) ve alarm olmayan türe
-    // yükseltme (KAPSAMA BOŞLUĞU → YERİNDE KONTROL) saati değiştirmez. Kuyruk taramaları (O-QUEUE-UNCLAIMED,
-    // O-P1-UNCLAIMED) max(kuyruğa giriş, escalated_at) kullanır.
+    // yükseltme (KAPSAMA BOŞLUĞU → YERİNDE KONTROL) saati değiştirmez; kişi yardım istediyse saat o an başlamıştır.
+    // Kuyruk taramaları (O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED) max(kuyruğa giriş, escalated_at) kullanır.
     const restart =
       ALARM_TYPES.has(type) &&
       !ALARM_TYPES.has(from.type) &&
+      !helpAsked(u.ev) &&
       u.ev.state !== 'CREATED' &&
       u.ev.state !== 'DEVICE_PROMPT';
     const previousEscalatedAt = u.ev.escalatedAt ?? null;
@@ -1659,11 +1698,11 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
 
   /**
    * Saat takıldı (ON_BODY) veya şarja takıldı (CHARGE_START, T-086): bekleyen / kuyruktaki WATCH_OFF kapanır. Acil
-   * teyidinden sonra kuyruğa dönmüş olay kapanmaz: 112 kararı operatörün (T-102).
+   * teyidinden sonra kuyruğa dönmüş ya da kişinin yardım istediği olay kapanmaz: karar operatörün (T-102).
    */
   private async autoCloseWatchOff(subject: string, note: string) {
     await this.withOpenEvent(subject, async (u) => {
-      if (u.ev.type !== 'WATCH_OFF' || emergencyConfirmed(u.ev)) return;
+      if (u.ev.type !== 'WATCH_OFF' || operatorOnly(u.ev)) return;
       if (u.ev.state !== 'DEVICE_PROMPT' && u.ev.state !== 'OPERATOR_QUEUE') return;
       if (u.ev.state === 'DEVICE_PROMPT') this.transition(u, 'CANCELLED_BY_USER', 'USER', undefined, note);
       else {
@@ -1853,14 +1892,16 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       throw fail(BadRequestException, 'O-ERR-FOLLOW-UP-RANGE', { max: MAX_FOLLOW_UP_HOURS });
     const op = (to: EventState, n?: string) => this.transition(u, to, 'OPERATOR', operatorId, n);
     const emergency = outcome === 'EMERGENCY';
-    // Denetim bulgu 4: ulaşılamayan gerçek SOS / düşme. 112 arandıysa acil yolu (DISPATCH, ambulans takibi); aranmadıysa
-    // kapanır ama audit + amir uyarısı (sessiz kapanış olmasın).
-    const unreachableAlarm = outcome === 'UNREACHABLE' && !u.ev.isTest && (u.ev.type === 'SOS' || u.ev.type === 'FALL');
+    // Denetim bulgu 4: ulaşılamayan gerçek olay. 112 arandıysa türü ne olursa olsun acil yolu (DISPATCH, ambulans
+    // takibi). Aranmadıysa 112 sınırı işleyen olay (SOS, düşme, hareketsizlik, yardım istenen) kapanır ama audit +
+    // amir uyarısı: sessiz kapanış olmasın.
+    const unreachable = outcome === 'UNREACHABLE' && !u.ev.isTest;
+    const unreachableAlarm = unreachable && (ALARM_TYPES.has(u.ev.type) || helpAsked(u.ev));
     switch (u.ev.state) {
       case 'OPERATOR_ASSIGNED':
       case 'CONTACT_CHAIN':
         if (emergency) op('CONFIRMED_EMERGENCY', note);
-        else if (unreachableAlarm && notified112) op('CONFIRMED_EMERGENCY', 'ulaşılamadı; 112 arandı');
+        else if (unreachable && notified112) op('CONFIRMED_EMERGENCY', 'ulaşılamadı; 112 arandı');
         else if (outcome === 'UNREACHABLE') {
           if (u.ev.state === 'OPERATOR_ASSIGNED') op('CONTACT_CHAIN');
         } else op('CONFIRMED_OK', note);

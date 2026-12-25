@@ -6,7 +6,7 @@ import { DB, type Db } from '../../db/client';
 import { auditLog, operator, supervisorFlag } from '../../db/schema';
 import { falseAlarmOf, loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { type FalseAlarmStats, falseAlarmStats } from '../false-alarm/stats';
-import { ONLINE_WINDOW_SEC, openUrgentCount } from './operators';
+import { notRespondingOperator, ONLINE_WINDOW_SEC, openUrgentCount } from './operators';
 import { CLAIM_SLA_BY_PRIORITY, CLAIM_SLA_SEC, claimSlaSec, FIRST_CALL_SLA_SEC } from './sla';
 
 type Rows<T> = { rows: T[] };
@@ -31,6 +31,8 @@ export interface OperatorCard {
   status: OperatorStatus;
   online: boolean;
   lastSeenAt: string | null;
+  /** İki teklifi kaçırdı: Müsait görünür ama müsait sayılmaz (`notRespondingOperator`). */
+  notResponding: boolean;
   open: {
     eventId: string;
     type: string;
@@ -387,6 +389,9 @@ export class SupervisorService {
   private async operators(now: Date, claims: { actor_id: string | null; s: number }[]): Promise<OperatorCard[]> {
     const nowIso = now.toISOString();
     const known = await this.db.select().from(operator);
+    const silent = await this.q<{ subject: string }>(
+      sql`SELECT o.subject FROM identity.operator o WHERE ${notRespondingOperator(now)}`,
+    );
     const open = await this.q<{
       id: string;
       operator_id: string;
@@ -422,6 +427,7 @@ export class SupervisorService {
         status: (k?.status as OperatorStatus | undefined) ?? 'AVAILABLE',
         online: !!lastSeen && now.getTime() - lastSeen.getTime() <= ONLINE_WINDOW_SEC * 1000,
         lastSeenAt: iso(lastSeen),
+        notResponding: silent.some((x) => x.subject === subject),
         open: open
           .filter((o) => o.operator_id === subject)
           .map((o) => ({

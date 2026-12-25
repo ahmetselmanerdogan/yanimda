@@ -192,6 +192,24 @@ describe('plan ve dönemler', () => {
     expect((await wellness.checks({ personId: id, status: ['DONE_OK'] })).length).toBe(1);
   });
 
+  it('hiç olay açılmadan kaçan arama: uyarının eventId alanı null (arama kaydının kimliği değil)', async () => {
+    const id = await person();
+    await wellness.setPlan(
+      OWNER,
+      id,
+      { frequency: 'DAILY', localTime: '11:00', windowMin: 60 },
+      new Date('2026-11-11T05:00:00Z'),
+    );
+    await h.rows("UPDATE event.check_call SET status = 'IN_PROGRESS'"); // başlatma yarıda kaldı, olay açılmadı
+    await wellness.sweep(new Date('2026-11-11T12:00:00Z'));
+    expect((await wellness.checks({ personId: id, status: ['MISSED'] })).map((c) => c.eventId)).toEqual([null]);
+    const sent = await h.rows<{ e: string | null }>(
+      `SELECT envelope->'payload'->>'eventId' AS e FROM event.outbox
+       WHERE envelope->'payload'->>'code' = 'O-WELLNESS-MISSED'`,
+    );
+    expect(sent).toEqual([{ e: null }]);
+  });
+
   it('ulaşılamadı → 30 dk sonra bir kez daha; yine ulaşılamazsa KAÇIRILDI + aileye F-WELLNESS-MISSED', async () => {
     const id = await person();
     await wellness.setPlan(

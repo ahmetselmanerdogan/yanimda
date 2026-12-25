@@ -11,6 +11,8 @@ import { createDb, createPool, pgExecutor } from '../src/db/client';
 import { migrate } from '../src/db/migrate';
 import { EventService } from '../src/modules/event/event.service';
 import { AssignmentService } from '../src/modules/queue/assignment.service';
+import { InboundService } from '../src/modules/telephony/inbound.service';
+import { TelephonyService } from '../src/modules/telephony/telephony.service';
 import { sig } from './support/harness';
 
 /**
@@ -25,7 +27,7 @@ describe.skipIf(!URL_)('iki API sunucusu, gerçek Postgres', () => {
   const name = `race_${randomUUID().replaceAll('-', '')}`;
   let admin: Pool;
   const pools: Pool[] = [];
-  let servers: { events: EventService; assign: AssignmentService }[];
+  let servers: { events: EventService; assign: AssignmentService; inbound: InboundService }[];
 
   beforeAll(async () => {
     admin = new Pool({ connectionString: URL_, max: 1 });
@@ -42,7 +44,11 @@ describe.skipIf(!URL_)('iki API sunucusu, gerçek Postgres', () => {
       const db = createDb(p);
       const outbox = new OutboxBus(db);
       const events = new EventService(db, outbox, new InMemoryTimers());
-      return { events, assign: new AssignmentService(db, events, { acceptSec: 20 }, undefined, outbox) };
+      return {
+        events,
+        assign: new AssignmentService(db, events, { acceptSec: 20 }, undefined, outbox),
+        inbound: new InboundService(db, outbox, new TelephonyService(db, outbox, null, null, {}), null, null, {}),
+      };
     });
     servers[0]!.events.onModuleInit();
   });
@@ -84,6 +90,50 @@ describe.skipIf(!URL_)('iki API sunucusu, gerçek Postgres', () => {
 
   it('iki operatör aynı anda kaçırır: her turda tam biri müsait kalır, kilitlenme yok', async () => {
     for (let i = 0; i < ROUNDS; i++) expect((await round(false)).sort()).toEqual(['AVAILABLE', 'BREAK']);
+  }, 120_000);
+
+  /** İki müsait operatör; op-1'e giden teklif düşmek üzere. */
+  async function pair() {
+    await q('TRUNCATE event.assignment, event.transition, event.event, identity.operator CASCADE');
+    for (const s of ['op-1', 'op-2'])
+      await q(
+        `INSERT INTO identity.operator (subject, kind, status, status_at, last_seen_at)
+         VALUES ($1, 'OPERATOR', 'AVAILABLE', now() - interval '1 hour', now() + interval '1 minute')`,
+        [s],
+      );
+  }
+  const available = async () =>
+    (await q<{ subject: string }>("SELECT subject FROM identity.operator WHERE status = 'AVAILABLE'")).length;
+
+  it('iki operatör aynı anda molaya basar: her turda tam biri kalır, kilitlenme yok', async () => {
+    for (let i = 0; i < ROUNDS; i++) {
+      await pair();
+      const r = await Promise.allSettled(
+        servers.map((s, n) => s.inbound.takeBreak(`op-${n + 1}`, undefined, later(0))),
+      );
+      expect(r.map((x) => x.status).sort()).toEqual(['fulfilled', 'rejected']);
+      expect(await available()).toBe(1);
+    }
+  }, 120_000);
+
+  it('biri molaya basarken öteki teklifi kaçırır: biri müsait kalır, kilitlenme yok', async () => {
+    for (let i = 0; i < ROUNDS; i++) {
+      await pair();
+      await q("UPDATE identity.operator SET status = 'BREAK' WHERE subject = 'op-2'");
+      await bus.deliver<Signal>('signal.received', {
+        payload: sig('SOS', { protectedPersonId: 'pp-1' }),
+      } as unknown as KafkaEnvelope<Signal>);
+      expect((await servers[0]!.assign.run(later(0))).assigned).toBe(1);
+      await q("UPDATE identity.operator SET status = 'AVAILABLE' WHERE subject = 'op-2'");
+      await q("UPDATE event.supervisor_flag SET enabled = false WHERE key = 'auto_assign'");
+      const r = await Promise.allSettled([
+        servers[0]!.assign.run(later(21)),
+        servers[1]!.inbound.takeBreak('op-2', undefined, later(21)),
+      ]);
+      await q("UPDATE event.supervisor_flag SET enabled = true WHERE key = 'auto_assign'");
+      expect(r[0]).toMatchObject({ status: 'fulfilled', value: { missed: 1 } });
+      expect(await available()).toBe(1);
+    }
   }, 120_000);
 
   it('üçüncü operatör müsaitse ikisi de molaya alınır', async () => {

@@ -206,6 +206,50 @@ describe('T-105 aileye bırakılan özet', () => {
   });
 });
 
+describe('konsola açık alanlar: emergencyConfirmed, personReached', () => {
+  it('kuyruk satırında emergencyConfirmed: teyitten sonra true, kuyruğa dönse de sürer', async () => {
+    const id = await claimed('pp-q1');
+    const other = await claimed('pp-q2');
+    const flag = async () => {
+      const { items } = await events.queuePage({ limit: 50, offset: 0 });
+      expect(items.find((i) => i.eventId === other)!.emergencyConfirmed).toBe(false);
+      expect((await events.queueItem(id))!.emergencyConfirmed).toBe(
+        items.find((i) => i.eventId === id)!.emergencyConfirmed,
+      );
+      return items.find((i) => i.eventId === id)!.emergencyConfirmed;
+    };
+    expect(await flag()).toBe(false);
+    const n = (await chain.get(id)).chain!.current!;
+    await chain.stepResult(id, n, 'op-1', { result: 'REACHED', assessment: 'EMERGENCY' });
+    expect(await flag()).toBe(true);
+    await events.unclaim(id, 'op-1', 'vardiya bitti');
+    expect((await events.get(id)).state).toBe('OPERATOR_QUEUE');
+    expect(await flag()).toBe(true);
+  });
+
+  it('personReached kapanış denetimiyle aynı: kişi cevap verdi ya da kendisi aradı; eşleşmemiş arayan sayılmaz', async () => {
+    const id = await claimed('pp-r1');
+    expect((await chain.get(id)).personReached).toBe(false);
+    const call = (role: string | null) =>
+      h.rows(
+        `INSERT INTO telephony.inbound_call (id, provider, provider_call_id, event_id, caller_role, status, answered_at)
+         VALUES (gen_random_uuid(), 'fake', gen_random_uuid()::text, $1, $2, 'completed', now())`,
+        [id, role],
+      );
+    await call(null);
+    expect((await chain.get(id)).personReached).toBe(false);
+    expect(await status(chain.close(id, 'op-1', { outcome: 'OK' }))).not.toBe('ok'); // gerekçe ister
+    await call('ELDER');
+    expect((await chain.get(id)).personReached).toBe(true);
+    expect(await status(chain.close(id, 'op-1', { outcome: 'OK' }))).toBe('ok');
+
+    const other = await claimed('pp-r2');
+    const n = (await chain.get(other)).chain!.current!;
+    const res = await chain.stepResult(other, n, 'op-1', { result: 'REACHED', assessment: 'OK' });
+    expect(res.personReached).toBe(true); // işlemin kendi cevabında da
+  });
+});
+
 describe('ulaşılamayan alarm ve 112 (denetim bulgu 4)', () => {
   const alerts = async () =>
     (
@@ -230,6 +274,27 @@ describe('ulaşılamayan alarm ve 112 (denetim bulgu 4)', () => {
     expect(audit!.data).toMatchObject({ type: 'SOS', outcome: 'UNREACHABLE' });
     expect(await alerts()).toContainEqual(expect.objectContaining({ code: 'O-CLOSE-UNREACHABLE-NO-112', eventId: id }));
     expect(await states(id)).not.toContain('DISPATCH');
+  });
+
+  it('112 sınırı olan hareketsizlik de uyarısız kapanmaz; sınırı olmayan P3’te uyarı yok', async () => {
+    const quiet = await claimed('pp-u5', 'SOS');
+    await h.rows("UPDATE event.event SET type = 'INACTIVITY', priority = 2 WHERE id = $1", [quiet]);
+    await chain.close(quiet, 'op-1', { outcome: 'UNREACHABLE' });
+    expect(await alerts()).toContainEqual(
+      expect.objectContaining({ code: 'O-CLOSE-UNREACHABLE-NO-112', eventId: quiet }),
+    );
+
+    const low = await claimed('pp-u7', 'SOS');
+    await h.rows("UPDATE event.event SET type = 'WATCH_OFF', priority = 3 WHERE id = $1", [low]);
+    await chain.close(low, 'op-1', { outcome: 'UNREACHABLE' });
+    expect((await alerts()).filter((a) => a.eventId === low)).toEqual([]);
+  });
+
+  it('tür ne olursa olsun 112 arandıysa süreç açılır: hareketsizlik ulaşılamadı + notified112 → DISPATCH', async () => {
+    const id = await claimed('pp-u8', 'SOS');
+    await h.rows("UPDATE event.event SET type = 'INACTIVITY', priority = 2 WHERE id = $1", [id]);
+    await chain.close(id, 'op-1', { outcome: 'UNREACHABLE', notified112: true, familySummary: { code: 'F-SUM-112' } });
+    expect(await states(id)).toEqual(expect.arrayContaining(['CONFIRMED_EMERGENCY', 'DISPATCH', 'CLOSED']));
   });
 
   it('FALL ulaşılamadı, 112 zincir dışında arandı → DISPATCH (ambulans takibi), sonuç UNREACHABLE, amir uyarısı yok', async () => {

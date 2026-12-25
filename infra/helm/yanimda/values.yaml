@@ -86,7 +86,7 @@ api:
     # T-107: sürüm "taslak-" iken, yasal metinlerde "[YER TUTUCU]" varken ya da fiyat taslakken kayıt ve ödeme 503
     CONTRACT_TEXT_VERSION: taslak-2026-11
     SIGNUP_COUNTRIES: TR
-    # Aranacak kişiye bilgi SMS'i: olay SMS'i ve anahtar sahibi sorguları listeden çıkanı atlayana kadar açılmaz
+    # Aranacak kişiye bilgi SMS'i. Sorgular listeden çıkanı atlıyor (T-107); üretimde açmak ('on') sahibin kararıdır
     CONTACT_NOTICE: 'off'
     # Web alt bilgisi ve KVKK sayfası (GET /v1/public/support); boş alan gösterilmez
     SUPPORT_PHONE: ''

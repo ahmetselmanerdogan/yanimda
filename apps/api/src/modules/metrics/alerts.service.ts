@@ -9,7 +9,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { type EventType, type KafkaEnvelope, type SupervisorAlert, TOPICS } from '@yanimda/contracts';
-import { and, desc, eq, isNull, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7, validate as isUuid } from 'uuid';
 
 import { bus as globalBus, type LocalBus } from '../../common/bus';
@@ -17,7 +17,7 @@ import { fail } from '../../common/catalog-error';
 import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db } from '../../db/client';
-import { auditLog, supervisorAlert } from '../../db/schema';
+import { auditLog, protectedPerson, supervisorAlert } from '../../db/schema';
 import { loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { raiseAlert, resolveAlerts } from './alert-writer';
 import { ONLINE_WINDOW_SEC, respondingOperator, unclaimedEvent, unresponsiveSince } from './operators';
@@ -45,6 +45,8 @@ export interface AlertView {
   operatorId: string | null;
   /** 0043: olayı olmayan alarm uyarısında aranacak kişi (O-ALARM-NO-EVENT). */
   protectedPersonId: string | null;
+  /** `protectedPersonId`'nin görünen adı; yalnız amirin listesinde (canlı yayın ve web push ad taşımaz). */
+  personName: string | null;
   at: string;
   ackedAt: string | null;
   ackedBy: string | null;
@@ -53,6 +55,7 @@ export interface AlertView {
   resolvedAt: string | null;
 }
 type Rows<T> = { rows: T[] };
+type AlertRow = typeof supervisorAlert.$inferSelect;
 
 @Injectable()
 export class AlertsService implements OnModuleInit, OnModuleDestroy {
@@ -246,7 +249,8 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
       )
       .orderBy(desc(supervisorAlert.at))
       .limit(Math.min(opts.limit ?? 200, 1000));
-    return rows.map(toView);
+    const names = await this.names(rows);
+    return rows.map((r) => toView(r, names));
   }
 
   /** "Gördüm" (amir/yönetici): kim, ne zaman; audit. Zaten görülmüşse 409. */
@@ -276,11 +280,23 @@ export class AlertsService implements OnModuleInit, OnModuleDestroy {
         .where(eq(supervisorAlert.id, id));
       throw exists ? fail(ConflictException, 'O-ERR-ALERT-ACKED') : fail(NotFoundException, 'O-ERR-ALERT-NOT-FOUND');
     }
-    return toView(done);
+    return toView(done, await this.names([done]));
+  }
+
+  private async names(rows: AlertRow[]): Promise<Map<string, string>> {
+    const ids = [...new Set(rows.flatMap((r) => (r.protectedPersonId ? [r.protectedPersonId] : [])))].filter((x) =>
+      isUuid(x),
+    );
+    if (!ids.length) return new Map();
+    const found = await this.db
+      .select({ id: protectedPerson.id, name: protectedPerson.displayName })
+      .from(protectedPerson)
+      .where(inArray(protectedPerson.id, ids));
+    return new Map(found.map((p) => [p.id, p.name]));
   }
 }
 
-const toView = (r: typeof supervisorAlert.$inferSelect): AlertView => ({
+const toView = (r: AlertRow, names: Map<string, string>): AlertView => ({
   id: r.id,
   code: r.code,
   // Konsol bunu "Olayı aç" bağlantısında kullanır: olay olmayan kimlik (`partner:<kod>`) verilmez.
@@ -288,6 +304,7 @@ const toView = (r: typeof supervisorAlert.$inferSelect): AlertView => ({
   eventType: r.eventType,
   operatorId: r.operatorId,
   protectedPersonId: r.protectedPersonId,
+  personName: names.get(r.protectedPersonId ?? '') ?? null,
   at: r.at.toISOString(),
   ackedAt: r.ackedAt?.toISOString() ?? null,
   ackedBy: r.ackedBy,

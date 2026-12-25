@@ -15,28 +15,29 @@ const NO_DEADLINE = new Set<EventState>(['CONFIRMED_OK', 'DISPATCH']);
 
 /** Kuyruk satırının sıralama ve sayaç için gereken alanları (otomatik atama da aynı kuralı kullanır). */
 export function deadlineOf(
-  e: Pick<QueueItem, 'type' | 'state' | 'isTest' | 'escalatedAt'>,
+  e: Pick<QueueItem, 'type' | 'priority' | 'state' | 'isTest' | 'escalatedAt'>,
   pack: RulePack,
 ): string | null {
   if (NO_DEADLINE.has(e.state)) return null;
   return call112Deadline(
     { isTest: e.isTest, ...(e.escalatedAt ? { escalatedAt: e.escalatedAt } : {}) },
-    call112DeadlineSecOf(pack, e.type),
+    call112DeadlineSecOf(pack, e),
   );
 }
 
 /**
  * operasyon-1 (T-104): P1'ler kendi aralarında 112 sınırına kalan süreye göre (sınırı olmayan sonda); öteki öncelikler
  * geldiği sırada (kuyruk başı bayrağı, yaş). SOS'un 3 dakikası, daha önce açılmış düşmenin 5 dakikasından önce dolabilir.
+ * Kuyruğun başına alınan P1 (T-102: acil teyidi verilip bırakılan, otomatik aramada yardım istenen) hepsinden öncedir.
  */
-export function byDeadline<T extends { priority: number; call112DeadlineAt: string | null }>(rows: T[]): T[] {
+export function byDeadline<T extends { priority: number; headOfQueue: boolean; call112DeadlineAt: string | null }>(
+  rows: T[],
+): T[] {
   const at = (r: T) => (r.call112DeadlineAt ? Date.parse(r.call112DeadlineAt) : Infinity);
+  const p1 = (a: T, b: T) => Number(b.headOfQueue) - Number(a.headOfQueue) || (at(a) === at(b) ? 0 : at(a) - at(b));
   return rows
     .map((r, i) => ({ r, i }))
-    .sort(
-      (a, b) =>
-        a.r.priority - b.r.priority || (a.r.priority === 1 && at(a.r) !== at(b.r) ? at(a.r) - at(b.r) : 0) || a.i - b.i,
-    )
+    .sort((a, b) => a.r.priority - b.r.priority || (a.r.priority === 1 ? p1(a.r, b.r) : 0) || a.i - b.i)
     .map((x) => x.r);
 }
 

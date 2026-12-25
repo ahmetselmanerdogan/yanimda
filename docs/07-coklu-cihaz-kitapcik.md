@@ -234,10 +234,11 @@ Kişiye yönelik denemeler en fazla \~75 sn sürer; ardından yakınlar ve anaht
 
 | Olay | Merdiven | 112 |
 | --- | --- | --- |
-| Hareketsizlik (P2) | Sessiz soru 120 sn → sesli ön eleme 120 sn → cihaz/telefon → yakınlar → anahtar sahibine "gidip bakar mısınız" | Kuyruğa düşüşten 20 dk sonra kimseye ulaşılamadıysa ve 30 dk içinde kimse yanına varamayacaksa operatör 112'yi arar. Konum fark etmez; evde değilse GPS konumu verilir. Amir bilgilendirilir, onay beklenmez |
+| Hareketsizlik (P2) | 1 sn tonla başlayan soru, 120 sn → sesli ön eleme 120 sn → cihaz/telefon → yakınlar → anahtar sahibine "gidip bakar mısınız" | Kuyruğa düşüşten 20 dk sonra kimseye ulaşılamadıysa ve 30 dk içinde kimse yanına varamayacaksa operatör 112'yi arar. Konum fark etmez; evde değilse GPS konumu verilir. Amir bilgilendirilir, onay beklenmez |
 | Kapsama boşluğu (P3) | Sesli ön eleme → telefon → 1. yakın | Hayır; S4.7'deki koşullarda YERİNDE KONTROL (P2) olur |
 | Yerinde kontrol (P2) | Telefon → yakınlar → anahtar sahibi ziyareti | Ziyaret 30 dk içinde mümkün değilse operatör kararıyla |
 | Anormal değer (P2/P3) | Cihaz → telefon → 1. yakın | Kişiye ulaşılıp belirti anlatırsa. Ulaşılamaz ve 10 dk hareket yoksa P2 hareketsizlik merdivenine geçer |
+| Sesli ön elemede yardım istendi (her tür) | Olay P1 olur, kuyruğun başına geçer (T-102); türün kendi merdiveni + 112 adımı | SOS gibi: kuyruğa düşüşten 3 dk sonra |
 | Yanınızdayız araması (P4) | 30 dk ve 2 sa sonra yeniden → aileye F-WELLNESS-MISSED | Hayır; 24 sa hiçbir cihaz hareketi de yoksa YERİNDE KONTROL (P2) |
 
 **S5.5 — Kişi evden uzaktaysa?** Evden 200 m'den uzaktaysa komşu ve anahtar sahibi adımları atlanır; 112'ye canlı GPS konumu ve son konum komutunun sonucu okunur. "Evden uzakta" demek için konum en çok 10 dk'lık ve en çok 100 m isabetli olmalı, uzaklık isabet payı düşüldükten sonra da 200 m'yi geçmelidir (T-105). Değilse durum "bilinmiyor"dur: adımlar atlanmaz. 112'ye okunan yerin sırası ayrı karardır: evden uzaktaysa önce konum, sonra "Kayıtlı ev adresi" okunur; konum isabetli ve uzak ama 10 dk'dan eskiyse de sıra aynıdır, yalnız "bilinen son konumu" denir ve kaç dakika önce olduğu söylenir (cihaz sustu diye ekip boş eve gitmesin). Konum kabaysa ya da eve yakınsa önce ev adresi, ardından bilinen son konum okunur. Adres konumdan tahmin edilmez. 112 kaydına, betiğin operatöre gösterdiği yer yazılır.

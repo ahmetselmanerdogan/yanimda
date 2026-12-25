@@ -617,7 +617,9 @@ export class EnrollmentService {
     const [c] = await this.db
       .select({ displayName: contact.displayName, phone: contact.phoneE164 })
       .from(contact)
-      .where(and(eq(contact.protectedPersonId, protectedPersonId), eq(contact.role, 'CONTACT')))
+      .where(
+        and(eq(contact.protectedPersonId, protectedPersonId), eq(contact.role, 'CONTACT'), eq(contact.active, true)),
+      )
       .orderBy(contact.priority)
       .limit(1);
     return c ? { displayName: c.displayName ?? null, phone: c.phone } : null;
