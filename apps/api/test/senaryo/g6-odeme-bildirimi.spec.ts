@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { configureHttpSecurity } from '../../src/common/http-security';
 import { configureServerTimeouts } from '../../src/common/http-server';
@@ -12,7 +12,7 @@ import { BillingService } from '../../src/modules/billing/billing.service';
 import { ContactNoticeService } from '../../src/modules/billing/contact-notice.service';
 import { effective, onPaymentEvent, type SubscriptionFacts } from '../../src/modules/billing/lifecycle';
 import { MemberSignupService } from '../../src/modules/billing/member-signup.service';
-import { FakePaymentProvider, signFake } from '../../src/modules/billing/providers/fake';
+import { FAKE_PAYMENT_SECRET, FakePaymentProvider, signFake } from '../../src/modules/billing/providers/fake';
 import { IyzicoProvider } from '../../src/modules/billing/providers/iyzico';
 import type { WebhookInput } from '../../src/modules/billing/providers/provider';
 import { providersFromEnv, registryOf } from '../../src/modules/billing/providers/registry';
@@ -106,6 +106,14 @@ const FAIL_URL = (id: string) => `http://web/kayit?adim=odeme&sub=${id}&hata=1`;
 
 const fakeHook = (id: string, type: string, created: Date, subscriptionId?: string, extra: object = {}) =>
   w.fake.webhook({ id, type, created: created.getTime(), subscriptionId, ...extra } as never);
+/** Amire giden ödeme uyarıları (olay ve kişi taşımaz: konsol "SOS olayı aç" önermesin). */
+const reviews = async () => {
+  const xs = await h.rows<{ event_id: string; protected_person_id: string | null; persistent: boolean }>(
+    "SELECT event_id, protected_person_id, persistent FROM event.supervisor_alert WHERE code = 'O-PAYMENT-REVIEW' ORDER BY at",
+  );
+  expect(xs.every((x) => !x.protected_person_id && !x.persistent)).toBe(true);
+  return xs.map((x) => x.event_id);
+};
 /** Sahte sağlayıcıyla ödenmiş abonelik; son sağlayıcı olayı `at`. */
 const active = async (at = new Date()) => {
   const r = await signup(w);
@@ -242,15 +250,56 @@ describe('Stripe ödeme sayfası', () => {
     },
   );
 
-  // S-C-030 HATA: iade / ters ibraz olayında müşteri kimliği okunmuyor; "eşleşmedi" diye kaydediliyor ve parası geri
-  // alınan aboneliğin hangisi olduğu görünmüyor (stripe.ts parseWebhook son satır, billing.service.ts locate).
-  it.fails('S-C-030: iade olayı müşterinin aboneliğine bağlanır', async () => {
+  it('S-C-030: iade olayı müşterinin aboneliğine bağlanır', async () => {
     stripeWorld();
     const r = await signup(w, { country: 'US' });
     await w.billing.webhook(stripeHook('checkout.session.completed', session(r.subscriptionId, 'paid'), new Date()));
     await w.billing.webhook(stripeHook('charge.refunded', { id: 'ch_1', customer: 'cus_1' }, ahead(5000)));
     const [last] = (await hooks(w)).filter((x) => x.type === 'charge.refunded');
     expect(last!.subscription_id).toBe(r.subscriptionId);
+    expect(await audits(w, r, 'subscription.charge_reversed')).toBe(1);
+  });
+
+  it.each([
+    { govde: 'charge', object: { id: 'dp_1', charge: 'ch_1', payment_intent: 'pi_1' }, yol: '/charges/ch_1' },
+    { govde: 'payment_intent', object: { id: 'dp_1', payment_intent: 'pi_1' }, yol: '/payment_intents/pi_1' },
+  ])('S-C-030: müşterisiz ters ibraz → $govde üzerinden aboneliğe bağlanır', async ({ object, yol }) => {
+    const x = stripeWorld({ [yol]: [[200, { customer: 'cus_1' }]] });
+    const r = await signup(w, { country: 'US' });
+    await w.billing.webhook(stripeHook('checkout.session.completed', session(r.subscriptionId, 'paid'), new Date()));
+    const before = await row(w, r);
+    await w.billing.webhook(stripeHook('charge.dispute.created', object, ahead(5000)));
+    expect(x.calls.at(-1)!.url).toContain(yol);
+    const [last] = (await hooks(w)).filter((y) => y.type === 'charge.dispute.created');
+    expect(last!.subscription_id).toBe(r.subscriptionId);
+    expect(await row(w, r)).toMatchObject({ status: 'ACTIVE', provider_customer_ref: before.provider_customer_ref });
+  });
+
+  it('S-C-030: ters ibrazın müşterisi okunamazsa bildirim yine 200 ve kayıtlı (Stripe ucu kapatmasın)', async () => {
+    stripeWorld({ '/charges/ch_1': [NET] });
+    const res = await w.billing.webhook(
+      stripeHook('charge.dispute.created', { id: 'dp_1', charge: 'ch_1' }, new Date()),
+    );
+    expect(res).toMatchObject({ received: true, outcome: 'unmatched' });
+    expect(await hooks(w)).toHaveLength(1);
+    expect(await reviews()).toEqual([]);
+  });
+
+  it('S-C-030: çift tahsilatın iadesi (başka müşteri kimliği) aynı aboneliğe bağlanır, aboneliğin müşterisi değişmez', async () => {
+    stripeWorld({ '/subscriptions/sub_2': [[200, { status: 'canceled' }]] });
+    const r = await signup(w, { country: 'US' });
+    const t = new Date();
+    for (const n of [1, 2])
+      await w.billing.webhook(
+        stripeHook(
+          'checkout.session.completed',
+          { ...session(r.subscriptionId, 'paid', `cs_${n}`), subscription: `sub_${n}`, customer: `cus_${n}` },
+          ahead(n * 1000, t),
+        ),
+      );
+    await w.billing.webhook(stripeHook('charge.refunded', { id: 'ch_2', customer: 'cus_2' }, ahead(5000)));
+    expect((await hooks(w)).find((x) => x.type === 'charge.refunded')!.subscription_id).toBe(r.subscriptionId);
+    expect(await row(w, r)).toMatchObject({ status: 'ACTIVE', provider_customer_ref: 'cus_1' });
   });
 
   it.each([
@@ -270,15 +319,33 @@ describe('Stripe ödeme sayfası', () => {
     expect((await config(w, r.protectedPersonId)).body.subscription.protectionActive).toBe(true);
   });
 
-  // S-C-037 HATA: sağlayıcı çağrılarında zaman aşımı yok; yanıt vermeyen sağlayıcı isteği dakikalarca açık tutar.
-  it.fails('S-C-037: sağlayıcı çağrısı zaman aşımıyla yapılır', async () => {
-    let signal: unknown;
-    const p = new StripeProvider(STRIPE, (async (_: string, init: RequestInit) => {
-      signal = init.signal;
-      return Response.json({ status: 'active' });
-    }) as typeof fetch);
-    await p.fetchSubscription('sub_1');
-    expect(signal).toBeInstanceOf(AbortSignal);
+  it('S-C-037: iki sağlayıcının her çağrısı zaman aşımıyla yapılır', async () => {
+    const signals: unknown[] = [];
+    const fake = (async (_: string, init: RequestInit) => {
+      signals.push(init.signal);
+      return Response.json({
+        status: 'success',
+        id: 'cs_1',
+        url: 'https://x',
+        token: 'tok',
+        checkoutFormContent: '<i>',
+      });
+    }) as typeof fetch;
+    const req = {
+      subscriptionId: randomUUID(),
+      plan: { code: 'STANDARD', providerPriceRef: 'p' },
+      customer: { email: 'a@example.com', phone: '+905551112233', firstName: 'A', lastName: 'B' },
+      successUrl: 'http://web/ok',
+      cancelUrl: 'http://web/iptal',
+      callbackUrl: 'http://api/cb',
+    };
+    for (const p of [new StripeProvider(STRIPE, fake), new IyzicoProvider(IYZ, fake)]) {
+      await p.createCheckout(req);
+      await p.fetchSubscription('sub_1');
+      await p.cancel('sub_1');
+    }
+    expect(signals).toHaveLength(6);
+    expect(signals.every((s) => s instanceof AbortSignal)).toBe(true);
   });
 });
 
@@ -347,6 +414,44 @@ describe('iki sekmede ödeme (S-C-020)', () => {
     await w.billing.sweep(ahead(HOUR));
     expect(await h.rows('SELECT 1 FROM profile.provider_cancel WHERE done_at IS NOT NULL')).toHaveLength(1);
     expect((await w.billing.view(r.subscriptionId)).effectiveStatus).toBe('ACTIVE');
+  });
+
+  // Denetçi eksiği: ikinci ödeme ve eşleşmeyen ödeme yalnız günlükte kalıyordu, iade unutulabilirdi.
+  it('S-C-020: çift tahsilat → amire bir uyarı; aynı ödemenin öbür bildirimi ikincisini üretmez', async () => {
+    iyzicoWorld({
+      '/checkoutform/initialize': [form('tok-1'), form('tok-2')],
+      '/checkoutform/tok-1': [result('ACTIVE', 'isub-1')],
+      '/checkoutform/tok-2': [result('ACTIVE', 'isub-2')],
+      '/subscriptions/isub-2': [[200, { status: 'success' }]],
+    });
+    const r = await signup(w);
+    for (let i = 0; i < 2; i++) await w.billing.checkoutWithToken(r.subscriptionId, r.signupToken, PAY);
+    await w.billing.iyzicoCallback('tok-1');
+    expect(await reviews()).toEqual([]);
+    await w.billing.iyzicoCallback('tok-2');
+    expect(await reviews()).toEqual([`subscription:${r.subscriptionId}`]);
+    await w.billing.iyzicoCallback('tok-2');
+    expect((await w.billing.webhook(iyzicoHook('success', 'isub-2', 'ord-2'))).outcome).toBe('double_charge');
+    expect(await reviews()).toHaveLength(1);
+    // Kapatılamayan ikinci abonelik ertesi ay yine tahsil ederse yeni uyarı.
+    const next = ahead(30 * DAY);
+    const ev = new IyzicoProvider(IYZ, fetch, () => next).parseWebhook(iyzicoHook('success', 'isub-2', 'ord-3', next));
+    await w.billing.apply(ev, next);
+    expect(await reviews()).toHaveLength(2);
+  });
+
+  it('S-C-020: eşleşmeyen ödeme → 30 dakika sonra amire bir uyarı (iki API kopyasında da)', async () => {
+    const other = world(h, registryOf({ TR: w.fake }));
+    const hook = fakeHook('evt-sahipsiz', 'payment.succeeded', new Date(), undefined, { subscriptionRef: 'ref-yok' });
+    expect((await w.billing.webhook(hook)).outcome).toBe('unmatched');
+    await w.billing.webhook(
+      fakeHook('evt-ret', 'payment.failed', new Date(), undefined, { subscriptionRef: 'ref-yok' }),
+    );
+    await w.billing.sweep(ahead(29 * MIN));
+    expect(await reviews()).toEqual([]);
+    await Promise.all([w, other].map((x) => x.billing.sweep(ahead(31 * MIN))));
+    await w.billing.sweep(ahead(DAY));
+    expect(await reviews()).toEqual(['payment:FAKE:evt-sahipsiz']); // tahsil edilmemiş ödeme uyarı değildir
   });
 
   it('S-C-020: Stripe client_reference_id ile eşleşir, sayfa kaydı olmasa da', async () => {
@@ -579,26 +684,97 @@ describe('iyzico dönüşü', () => {
     expect((await row(w, r)).status).toBe('ACTIVE');
   });
 
-  // S-C-031 HATA: sonuç okunamayınca açık ödeme sayfası bir daha sorulmuyor; müşteri sayfayı yenilemezse para
-  // alınmış, abonelik açılmamış kalır (billing.service.ts iyzicoCallback; reconcile yalnız ACTIVE satırlara bakar).
-  it.fails('S-C-031: sonucu okunamayan ödeme sayfası taramada yeniden sorulur', async () => {
+  it('S-C-031: sonucu okunamayan ödeme sayfası taramada yeniden sorulur', async () => {
     const { r } = await open([NET, result('ACTIVE', 'isub-1')]);
     await w.billing.iyzicoCallback('tok-1');
     for (const m of [1, 10, 60, 24 * 60]) await w.billing.sweep(ahead(m * MIN));
     expect((await row(w, r)).status).toBe('ACTIVE');
   });
 
-  // S-C-031 HATA (aynı kök): tarayıcı hiç dönmezse iyzico'nun ödeme bildirimi de eşleşmez.
-  it.fails('S-C-031: tarayıcı dönmeden gelen ödeme bildirimi aboneliği açar', async () => {
+  it('S-C-031: tarayıcı dönmeden gelen ödeme bildirimi aboneliği açar', async () => {
     const { r } = await open([result('ACTIVE', 'isub-1')]);
     await w.billing.webhook(iyzicoHook('success', 'isub-1', 'ord-1'));
     for (const m of [1, 10, 60, 24 * 60]) await w.billing.sweep(ahead(m * MIN));
     expect((await row(w, r)).status).toBe('ACTIVE');
+    // Erken gelen bildirim sonradan bağlanır: amire "eşleşmeyen ödeme" gitmez.
+    expect((await hooks(w)).map((x) => x.subscription_id)).toEqual([r.subscriptionId, r.subscriptionId]);
+    expect(await reviews()).toEqual([]);
   });
 
-  // S-C-032 HATA: olay kimliği duruma bakmadan `checkout:<token>`; ilk okuma "PENDING" ise ikinci okumadaki
-  // "ACTIVE" tekrar sayılıp atılıyor (iyzico.ts completeCheckout).
-  it.fails('S-C-032: dönüş önce PENDING, yeniden gelince ACTIVE → abonelik açılır', async () => {
+  const asked = (x: Http) => x.calls.filter((c) => c.url.includes('/checkoutform/tok-1')).length;
+
+  it('S-C-031: eşleşmeyen bildirim bekleyen sayfayı hemen sordurur (artan aralık beklenmez)', async () => {
+    const { r, x } = await open([[200, { status: 'failure' }]]);
+    for (const m of [2, 4, 8, 16, 32, 64]) await w.billing.sweep(ahead(m * MIN));
+    const n = asked(x);
+    x.replies['/checkoutform/tok-1'] = [result('ACTIVE', 'isub-1')];
+    await w.billing.sweep(ahead(65 * MIN));
+    expect(asked(x)).toBe(n);
+    await w.billing.webhook(iyzicoHook('success', 'isub-1', 'ord-1'));
+    await w.billing.sweep(ahead(66 * MIN));
+    expect((await row(w, r)).status).toBe('ACTIVE');
+  });
+
+  it('S-C-031: ödenmeyen sayfa artan aralıkla en çok 48 saat sorulur; durum değişmez', async () => {
+    const { r, x } = await open([[200, { status: 'failure' }]]);
+    for (let m = 1; m <= 60; m++) await w.billing.sweep(ahead(m * MIN));
+    expect(asked(x)).toBe(5); // 2, 4, 8, 16, 32. dakika
+    await w.billing.sweep(ahead(2 * DAY + MIN));
+    expect(asked(x)).toBe(5);
+    expect(await row(w, r)).toMatchObject({ status: 'TRIAL', provider_subscription_ref: null });
+    expect(await hooks(w)).toEqual([]);
+  });
+
+  it('S-C-031: iki API kopyası aynı sayfayı bir kez sorar; işlenmiş sayfa yenilenince yeniden sorulmaz', async () => {
+    const { r, x } = await open([result('ACTIVE', 'isub-1')]);
+    const other = world(h, registryOf({ TR: new IyzicoProvider(IYZ, x.fetch) }));
+    await Promise.all([w, other].map((y) => y.billing.sweep(ahead(3 * MIN))));
+    expect(asked(x)).toBe(1);
+    expect((await row(w, r)).status).toBe('ACTIVE');
+    expect(await w.billing.iyzicoCallback('tok-1')).toBe(OK_URL(r.subscriptionId));
+    await w.billing.sweep(ahead(HOUR));
+    expect(asked(x)).toBe(1);
+  });
+
+  it('S-C-031: ödeme bildirimiyle açılıp iptal edilen abonelik, geç okunan sayfa sonucuyla geri açılmaz', async () => {
+    const { r, x } = await open([result('PENDING', 'isub-1'), result('ACTIVE', 'isub-1')]);
+    x.replies['/subscriptions/isub-1'] = [[200, { status: 'success' }]];
+    await w.billing.iyzicoCallback('tok-1');
+    await w.billing.webhook(iyzicoHook('success', 'isub-1', 'ord-1'));
+    const { cancelAt } = await w.billing.cancel(r.owner, r.protectedPersonId);
+    expect(cancelAt).toBeTruthy();
+    await w.billing.sweep(ahead(10 * MIN));
+    expect(asked(x)).toBe(2);
+    expect(await w.billing.view(r.subscriptionId)).toMatchObject({ effectiveStatus: 'CANCELING', cancelAt });
+  });
+
+  it('S-C-031: yanıt vermeyen sağlayıcı deneme sonu taramasını bekletmez', async () => {
+    const { r } = await open([result('ACTIVE', 'isub-1')]);
+    let release = () => {};
+    const slow = new IyzicoProvider(IYZ, (() => new Promise((_, no) => (release = () => no(NET)))) as typeof fetch);
+    const b = world(h, registryOf({ TR: slow })).billing;
+    const first = b.sweep(ahead(3 * MIN));
+    await expect.poll(() => String(release)).toContain('no(NET)');
+    await setSub(w, r, { trial_ends_at: ago(MIN) });
+    expect(await b.sweep(ahead(4 * MIN))).toBe(1);
+    expect(await subCodes(w)).toEqual(['F-SUB-TRIAL-ENDED']);
+    release();
+    await first;
+  });
+
+  it('taramanın bir sağlayıcı adımı hata verirse bekleyen sağlayıcı iptali yine işlenir', async () => {
+    iyzicoWorld({ '/subscriptions/isub-2': [[200, { status: 'success' }]] });
+    await h.pg.query(
+      `INSERT INTO profile.provider_cancel (provider, provider_subscription_ref, reason) VALUES ('IYZICO', 'isub-2', 'DOUBLE_CHARGE')`,
+    );
+    const steps = w.billing as unknown as { recheckCheckouts(): Promise<void> };
+    vi.spyOn(steps, 'recheckCheckouts').mockRejectedValue(new Error('veritabanı koptu'));
+    await w.billing.sweep(ahead(MIN));
+    expect(await h.rows('SELECT 1 FROM profile.provider_cancel WHERE done_at IS NULL')).toEqual([]);
+    expect(await h.rows('SELECT 1 FROM profile.provider_cancel')).toHaveLength(1);
+  });
+
+  it('S-C-032: dönüş önce PENDING, yeniden gelince ACTIVE → abonelik açılır', async () => {
     const { r } = await open([result('PENDING', 'isub-1'), result('ACTIVE', 'isub-1')]);
     expect(await w.billing.iyzicoCallback('tok-1')).toBe(FAIL_URL(r.subscriptionId));
     expect(await w.billing.iyzicoCallback('tok-1')).toBe(OK_URL(r.subscriptionId));
@@ -715,10 +891,13 @@ describe('sağlayıcı seçimi', () => {
     expect((await row(w, r)).status).toBe('TRIAL');
   });
 
-  // S-C-036 HATA: staging'de sır verilmezse depodaki sabit sır sessizce kullanılıyor; abonelik kimliğini bilen
-  // herkes ödemeden etkinleştirir (registry.ts providersFromEnv).
-  it.fails('S-C-036: staging’de sırsız sahte sağlayıcı açılmaz', () => {
-    expect(() => providersFromEnv({ NODE_ENV: 'staging' })).toThrow(/FAKE_PAYMENT_SECRET/);
+  it.each([
+    { durum: 'staging, sır yok', env: { NODE_ENV: 'staging' } },
+    { durum: 'staging, boş sır', env: { NODE_ENV: 'staging', FAKE_PAYMENT_SECRET: '' } },
+    { durum: 'staging, depodaki sır', env: { NODE_ENV: 'staging', FAKE_PAYMENT_SECRET } },
+    { durum: 'NODE_ENV unutulmuş', env: { PAYMENT_PROVIDER: 'fake' } },
+  ])('S-C-036: $durum → sahte sağlayıcı açılmaz', ({ env }) => {
+    expect(() => providersFromEnv(env)).toThrow(/FAKE_PAYMENT_SECRET/);
   });
 
   it.each([
@@ -759,8 +938,9 @@ describe('deneme sonu sınırı (saf)', () => {
     { an: 'bitiş', at: end, status: 'PAYMENT_PENDING', on: true },
     { an: 'bitiş + 1 ms', at: ahead(1, end), status: 'PAYMENT_PENDING', on: true },
     { an: '+7 gün − 1 ms', at: ahead(7 * DAY - 1, end), status: 'PAYMENT_PENDING', on: true },
-    { an: '+7 gün', at: ahead(7 * DAY, end), status: 'SUSPENDED', on: false },
-    { an: '+7 gün + 1 ms', at: ahead(7 * DAY + 1, end), status: 'SUSPENDED', on: false },
+    // S-C-042 kararı: denemesi biten satırda 7 gün, taramanın gönderdiği bildirimden başlar; bildirimsiz askı yok.
+    { an: '+7 gün', at: ahead(7 * DAY, end), status: 'PAYMENT_PENDING', on: true },
+    { an: '+60 gün', at: ahead(60 * DAY, end), status: 'PAYMENT_PENDING', on: true },
   ])('S-C-043: $an → $status, koruma $on', ({ at, status, on }) => {
     expect(effective(f, at)).toMatchObject({ status, protectionActive: on });
     // Trial sonu boş (eski satır) aynı sonucu verir; süren olay korumayı kapattırmaz.

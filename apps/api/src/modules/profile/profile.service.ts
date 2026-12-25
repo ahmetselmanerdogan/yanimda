@@ -633,7 +633,8 @@ export class ProfileService {
 
   /** POST /v1/family/members/accept — davet kodunu giren aile hesabı MEMBER olur. */
   acceptMemberInvite(actor: Actor, body: unknown, now = new Date()) {
-    // Metin sürümünü göndermeyen eski uygulamada rıza kaydı yazılmaz: gösterilmeyen metin onaylanmış sayılmaz.
+    // Metin sürümünü göndermeyen eski uygulamada rıza kaydı yazılmaz: gösterilmeyen metin onaylanmış sayılmaz. Yanıttaki
+    // `consentPending` ile uygulama aydınlatma metnini göstermesi gerektiğini öğrenir.
     const version = (body as Record<string, unknown> | null)?.kvkkVersion;
     if (version === undefined || version === null) return acceptMemberInvite(this.db, actor, body, now);
     if (version !== kvkkNoticeVersionOf()) throw fail(BadRequestException, 'F-ERR-KVKK-VERSION');

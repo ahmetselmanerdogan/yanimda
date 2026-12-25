@@ -581,9 +581,15 @@ describe('üyeler', () => {
   it('hesaplı davetli adını ve gördüğü aydınlatma sürümünü gönderir; eski uygulama göndermezse kayıt yazılmaz', async () => {
     const p = await add();
     const c1 = await profile.createMemberInvite(ALICE, p.id, {});
-    await profile.acceptMemberInvite(BOB, { code: c1.code, displayName: ' Bora ', kvkkVersion: VERSION });
+    const shown = await profile.acceptMemberInvite(BOB, {
+      code: c1.code,
+      displayName: ' Bora ',
+      kvkkVersion: VERSION,
+    });
+    expect(shown).toMatchObject({ role: 'MEMBER', consentPending: false });
     const c2 = await profile.createMemberInvite(ALICE, p.id, {});
-    await profile.acceptMemberInvite({ kind: 'FAMILY', id: 'fam-carol' }, { code: c2.code });
+    const old = await profile.acceptMemberInvite({ kind: 'FAMILY', id: 'fam-carol' }, { code: c2.code });
+    expect(old).toMatchObject({ role: 'MEMBER', consentPending: true }); // uygulama metni sonradan gösterir
     expect((await profile.members(ALICE, p.id)).items.map((m) => m.displayName)).toEqual([null, 'Bora', null]);
     expect(await h.rows(`SELECT subject_id FROM profile.consent WHERE subject_kind = 'MEMBER'`)).toEqual([
       { subject_id: 'fam-bob' },

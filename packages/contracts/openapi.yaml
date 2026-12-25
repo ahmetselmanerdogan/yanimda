@@ -1922,6 +1922,8 @@ paths:
         O-DISPATCH-ESCALATE (30 dk'da bir yenisi yazılır, önceki çözülür).
         "Gördüm" bunları kapatmaz; koşul bitince resolvedAt dolar ve açık listeden çıkar. O-OPERATOR-OVERLOAD: bir
         operatörde ladder.maxOpenPerOperator (2) üstünde açık P1/P2.
+        O-PAYMENT-REVIEW (T-107, eventId null, eventType SYSTEM, `paymentRef`): çift tahsilat (iade elle yapılır) ya da
+        30 dakikada hiçbir abonelikle eşleşmeyen ödeme. Acil değildir; yalnız SUPERVISOR/ADMIN görür.
         WS `alert` SUPERVISOR/ADMIN'e; sahipsiz iş ve servis durumu (O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED, O-NO-OPERATOR …)
         herkese; kalıcı olay uyarıları olayın operatörüne de.
       operationId: listSupervisorAlerts
@@ -2829,11 +2831,15 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [protectedPersonId, memberId, role]
+                required: [protectedPersonId, memberId, role, consentPending]
                 properties:
                   protectedPersonId: { type: string, format: uuid }
                   memberId: { type: string, format: uuid }
                   role: { const: MEMBER }
+                  consentPending:
+                    type: boolean
+                    description: >-
+                      `kvkkVersion` gönderilmedi: üyelik açıldı, rıza kaydı yazılmadı. Uygulama aydınlatma metnini gösterir
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
@@ -3647,7 +3653,10 @@ paths:
         '503': { $ref: '#/components/responses/Problem' }
   /signup/{id}/phone/code:
     post:
-      summary: Telefon doğrulama kodunu yeniden gönder (saatte 5). T-060
+      summary: Telefon doğrulama kodunu yeniden gönder. T-060
+      description: |
+        Saatte toplam 5 SMS (kayıttaki ilk gönderim dahil, yani 4 yeniden gönderim); aşılırsa 429 F-WEB-ERROR-TOO-MANY.
+        SMS sağlayıcısı yoksa ya da göndermezse 503 F-ERR-SMS-DOWN; gitmeyen SMS hakkı tüketmez.
       operationId: resendSignupCode
       security: [{ signupToken: [] }]
       parameters: [{ $ref: '#/components/parameters/SubscriptionId' }]
@@ -3669,6 +3678,7 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '429': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
   /signup/{id}/phone/verify:
     post:
       summary: Telefonu doğrula → Keycloak `phone_number_verified=true`. T-060
@@ -3844,7 +3854,8 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
   /protected-persons/{id}/subscription/phone/code:
     post:
-      summary: Giriş yapmış hesap sahibinin telefonuna doğrulama kodu (saatte 5). T-107
+      summary: Giriş yapmış hesap sahibinin telefonuna doğrulama kodu. T-107
+      description: Sınır ve hatalar `/signup/{id}/phone/code` ile aynı ve ortaktır (saatte toplam 5 SMS; 503 F-ERR-SMS-DOWN).
       operationId: sendSubscriptionPhoneCode
       security: [{ userToken: [] }]
       parameters: [{ $ref: '#/components/parameters/PersonId' }]
@@ -3899,6 +3910,7 @@ paths:
         '200': { $ref: '#/components/responses/CheckoutSession' }
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '502': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
@@ -5864,6 +5876,7 @@ components:
           ackedBy,
           persistent,
           resolvedAt,
+          paymentRef,
         ]
       properties:
         id: { type: string, format: uuid }
@@ -5881,6 +5894,11 @@ components:
         ackedBy: { type: [string, 'null'] }
         persistent: { type: boolean, description: '"Gördüm" kapatmaz' }
         resolvedAt: { type: [string, 'null'], format: date-time }
+        paymentRef:
+          type: [string, 'null']
+          description: >-
+            O-PAYMENT-REVIEW uyarısında bakılacak kayıt: `subscription:<abonelikId>` ya da
+            `payment:<sağlayıcı>:<olay kimliği>`; diğer uyarılarda null
     NotResponding:
       type: boolean
       description: |

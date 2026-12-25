@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { billingConfigFromEnv } from '../../src/modules/billing/billing.module';
+import { billingSweepAt } from '../../src/modules/billing/billing-metrics';
 import { type FakePaymentProvider } from '../../src/modules/billing/providers/fake';
 import { issueSignupToken, signupSecret, verifySignupToken } from '../../src/modules/billing/signup-token';
 import { signDeviceToken } from '../../src/modules/device/device-token';
@@ -123,8 +124,8 @@ describe('kayıt token’ı sırrı', () => {
     const { token } = issueSignupToken(signupSecret(env), 'abc');
     expect(verifySignupToken(signupSecret(env), token)).toBe('abc');
   });
-  // Ürün hatası: signup-token.ts yalnız NODE_ENV=production'da zorunlu tutar (cihaz sırrında bu T-103 ile düzeldi).
-  it.fails.each(['staging', undefined])('S-C-112: NODE_ENV=%s, sır yok → açılmaz', (NODE_ENV) => {
+  // Cihaz sırrındaki kural (T-103): rastgele sır yalnız açıkça geliştirme / testte.
+  it.each(['staging', undefined])('S-C-112: NODE_ENV=%s, sır yok → açılmaz', (NODE_ENV) => {
     expect(() => signupSecret({ NODE_ENV } as NodeJS.ProcessEnv)).toThrow(/SIGNUP_TOKEN_SECRET/);
   });
 });
@@ -346,15 +347,42 @@ describe('deneme sonu ve tarama', () => {
     await d.billing.sweep(new Date(son.getTime() + gecikme + DK));
     expect(await bildirimler(u.h, 'F-SUB-TRIAL-ENDED')).toHaveLength(1);
   });
-  it('S-C-121: tarama hiç çalışmazsa koruma 7 gün sonra bildirimsiz kapanmış görünür (bilinen risk)', async () => {
+  // Beklenti S-C-042 kararıyla değişti: aileye bildirim gitmeden koruma kapanmaz. Duran taramayı metrik yakalar.
+  it('S-C-121: tarama hiç çalışmazsa koruma bildirimsiz kapanmaz, ödeme bekliyor görünür', async () => {
     const r = await kaydol();
-    const v = await d.billing.view(r.subscriptionId, new Date(Date.parse(r.trialEndsAt) + 7 * GUN));
-    expect([v.status, v.effectiveStatus]).toEqual(['TRIAL', 'SUSPENDED']);
+    const v = await d.billing.view(r.subscriptionId, new Date(Date.parse(r.trialEndsAt) + 30 * GUN));
+    expect([v.status, v.effectiveStatus, v.protectionActive]).toEqual(['TRIAL', 'PAYMENT_PENDING', true]);
     for (const k of ['F-SUB-TRIAL-ENDED', 'F-SUB-SUSPENDED']) expect(await bildirimler(u.h, k)).toHaveLength(0);
   });
-  // Ürün hatası: billing.module.ts:50 değeri denetlemez; 0 ya da sayı olmayan değer taramayı sessizce kapatır.
-  it.fails.each(['0', 'kapali', '60s'])('S-C-121: üretimde BILLING_SWEEP_MS=%s ile API açılmaz', (BILLING_SWEEP_MS) => {
-    const env = { NODE_ENV: 'production', SIGNUP_TOKEN_SECRET: 'x'.repeat(40), BILLING_SWEEP_MS };
-    expect(() => billingConfigFromEnv(env as NodeJS.ProcessEnv)).toThrow(/BILLING_SWEEP_MS/);
+  it.each(['0', 'kapali', '60s', '-1', '1.5', '10', '99999999999'])(
+    'S-C-121: üretimde BILLING_SWEEP_MS=%s ile API açılmaz',
+    (BILLING_SWEEP_MS) => {
+      const env = { NODE_ENV: 'production', SIGNUP_TOKEN_SECRET: 'x'.repeat(40), BILLING_SWEEP_MS };
+      expect(() => billingConfigFromEnv(env as NodeJS.ProcessEnv)).toThrow(/BILLING_SWEEP_MS/);
+    },
+  );
+  it.each([
+    ['production', undefined, 60_000],
+    ['production', '', 60_000],
+    ['production', '30000', 30_000],
+    ['test', '0', 0],
+    ['test', '500', 500],
+  ])('S-C-121: NODE_ENV=%s, BILLING_SWEEP_MS=%s → %i ms', (NODE_ENV, BILLING_SWEEP_MS, ms) => {
+    const env = { NODE_ENV, SIGNUP_TOKEN_SECRET: 'x'.repeat(40), BILLING_SWEEP_MS } as NodeJS.ProcessEnv;
+    expect(billingConfigFromEnv(env).sweepMs).toBe(ms);
+  });
+  it('S-C-121: geliştirmede de bozuk değer sessizce kapatmaz; NODE_ENV unutulmuşsa 0 kabul edilmez', () => {
+    expect(() => billingConfigFromEnv({ NODE_ENV: 'development', BILLING_SWEEP_MS: '60s' })).toThrow(/BILLING_SWEEP/);
+    const env = { SIGNUP_TOKEN_SECRET: 'x'.repeat(40), BILLING_SWEEP_MS: '0' } as unknown as NodeJS.ProcessEnv;
+    expect(() => billingConfigFromEnv(env)).toThrow(/BILLING_SWEEP_MS/);
+  });
+  it('S-C-121: başarılı tarama zamanı ölçümde görünür, hatalı tarama ilerletmez', async () => {
+    const son = async () => (await billingSweepAt.get()).values[0]!.value;
+    billingSweepAt.set(1);
+    vi.spyOn(u.h.db, 'execute').mockRejectedValueOnce(new Error('veritabanı yok'));
+    await expect(d.billing.sweep()).rejects.toThrow();
+    expect(await son()).toBe(1);
+    await d.billing.sweep();
+    expect(await son()).toBeGreaterThan(Date.now() / 1000 - 60);
   });
 });

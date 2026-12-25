@@ -151,7 +151,25 @@ describe('kalıcı amir uyarıları', () => {
       eventId: 'env-1',
       payload: { code: 'O-OEM-LATENCY', eventId: 'partner:acme', eventType: 'PARTNER', at: new Date().toISOString() },
     } as never);
-    expect(await alerts.list()).toMatchObject([{ code: 'O-OEM-LATENCY', eventId: null, resolvedAt: null }]);
+    expect(await alerts.list()).toMatchObject([
+      { code: 'O-OEM-LATENCY', eventId: null, resolvedAt: null, paymentRef: null },
+    ]);
+  });
+
+  it('ödeme uyarısı: bakılacak kayıt paymentRef’te, olay ve kişi null; "Gördüm" kapatır', async () => {
+    const at = new Date().toISOString();
+    const alert = { code: 'O-PAYMENT-REVIEW', dedupeKey: 'k', eventId: 'payment:FAKE:evt-1', eventType: 'SYSTEM', at };
+    await h.db.transaction((tx) => raiseSupervisorAlert(tx, h.outbox, alert as never));
+    const [a] = await alerts.list({ open: true });
+    expect(a).toMatchObject({
+      code: 'O-PAYMENT-REVIEW',
+      eventId: null,
+      protectedPersonId: null,
+      persistent: false,
+      paymentRef: 'payment:FAKE:evt-1',
+    });
+    await alerts.ack(a!.id, 'sup-1');
+    expect(await alerts.list({ open: true })).toEqual([]);
   });
 });
 

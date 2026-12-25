@@ -1252,6 +1252,10 @@
     "channel": "console",
     "text": "Telefon sistemi çalışmıyor. Masa hattından arayın."
   },
+  "O-PAYMENT-REVIEW": {
+    "channel": "console",
+    "text": "Ödeme elle incelenmeli: iki kez alınmış ya da hiçbir aboneliğe bağlanamamış."
+  },
   "O-NOTE-LATE-OK": {
     "channel": "console",
     "text": "Olay kuyruğa düştükten sonra kişi cihazdan \"İyiyim\" dedi. Yine de arayın."
@@ -7227,6 +7231,10 @@
   "F-ERR-CODE-WRONG": {
     "channel": "family",
     "text": "Kod hatalı"
+  },
+  "F-ERR-SMS-DOWN": {
+    "channel": "family",
+    "text": "Doğrulama SMS'i şu an gönderilemiyor. Birkaç dakika sonra yeniden deneyin."
   },
   "F-ERR-SUB-CANCELED": {
     "channel": "family",

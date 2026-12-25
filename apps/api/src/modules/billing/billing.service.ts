@@ -17,7 +17,7 @@ import {
 } from '@nestjs/common';
 import { type EventState, TOPICS } from '@yanimda/contracts';
 import { t } from '@yanimda/messages';
-import { and, eq, isNotNull, ne, sql } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, lte, ne, sql } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import { v7 as uuidv7 } from 'uuid';
 
@@ -25,6 +25,7 @@ import { bus as globalBus, type LocalBus } from '../../common/bus';
 import { fail } from '../../common/catalog-error';
 import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
+import { raiseSupervisorAlert } from '../../common/supervisor-alert';
 import { DB, type Db, type Tx } from '../../db/client';
 import {
   accountTermination,
@@ -40,6 +41,7 @@ import type { Actor } from '../profile/contacts';
 import type { ProfileService } from '../profile/profile.service';
 import { REDIS } from '../signal/idempotency.store';
 import type { CpaasProvider } from '../telephony/cpaas';
+import { billingSweepAt } from './billing-metrics';
 import type { ConsumerAccounts } from './consumer-accounts';
 import { assertLaunchOpen, launchBlockers, signupCountries } from './launch-gate';
 import { type LegalText, legalTexts } from './legal-texts';
@@ -158,6 +160,10 @@ export interface WebhookResult {
 
 type Row = typeof subscription.$inferSelect;
 type Rows<T> = { rows: T[] };
+type PaymentRefs = Pick<
+  PaymentEvent,
+  'subscriptionId' | 'providerSubscriptionRef' | 'providerCustomerRef' | 'checkoutRef'
+>;
 interface ClosedAlarm {
   personId: string;
   closedAt: Date;
@@ -167,6 +173,7 @@ interface ClosedAlarm {
 const completed = (ev: PaymentEvent, tr: Transition, now: Date) => ({
   completedAt: now,
   providerSubscriptionRef: ev.providerSubscriptionRef ?? null,
+  providerCustomerRef: ev.providerCustomerRef ?? null,
   doubleCharge: tr.outcome === 'double_charge',
 });
 
@@ -177,6 +184,10 @@ export const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
 const versionAndHash = ({ version, hash }: LegalText) => ({ version, hash });
 
 const RECONCILE_EVERY_MS = 6 * 3_600_000;
+/** Sonucu bilinmeyen ödeme sayfası bu süre boyunca sağlayıcıya sorulur (sonra bildirim eşleşmezse amir bakar). */
+const CHECKOUT_RECHECK_MS = 48 * 3_600_000;
+/** Eşleşmeyen ödeme bu kadar bekler: iyzico bildirimi, sayfanın sonucu okunmadan gelebilir. */
+const UNMATCHED_REVIEW_MS = 30 * 60_000;
 const OTP_TTL_SEC = 600;
 const OTP_MAX_FAIL = 5;
 const OTP_MAX_SENDS = 5;
@@ -203,11 +214,13 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Billing');
   private unsub?: () => void;
   private timer?: NodeJS.Timeout;
+  /** Sağlayıcı yavaşken üst üste binen taramalar yalnız kendi işlerini (süreler, bildirimler) yapar. */
+  private askingProviders = false;
 
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(OutboxBus) private readonly outbox: OutboxBus,
-    @Inject(REDIS) private readonly redis: Pick<Redis, 'set' | 'get' | 'del' | 'incr' | 'expire'>,
+    @Inject(REDIS) private readonly redis: Pick<Redis, 'set' | 'get' | 'del' | 'incr' | 'decr' | 'expire'>,
     @Inject(BILLING_PROFILE)
     private readonly profile: Pick<ProfileService, 'create' | 'authorize' | 'assertPersonLimit'>,
     @Inject(CONSUMER_ACCOUNTS) private readonly accounts: ConsumerAccounts,
@@ -219,6 +232,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   onModuleInit() {
     this.subscribe();
     if (this.cfg.sweepMs > 0) {
+      billingSweepAt.setToCurrentTime();
       this.timer = setInterval(
         () => void this.sweep().catch((e) => this.log.warn(`Tarama: ${safeError(e)}`)),
         this.cfg.sweepMs,
@@ -357,7 +371,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  /** Doğrulama kodunu yeniden gönder (abonelik başına saatte 5). */
+  /** Doğrulama kodunu yeniden gönder (abonelik başına saatte toplam 5 SMS, kayıttaki ilk SMS dahil). */
   async resendPhoneCode(subscriptionId: string, token: unknown): Promise<PhoneCodeSent> {
     const sub = await this.bySignupToken(subscriptionId, token);
     return this.sendCodeTo(sub.id, await this.ownerOf(sub.protectedPersonId));
@@ -526,18 +540,30 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       throw e;
     }
     if (!ev.eventId) throw fail(BadRequestException, 'A-ERR-FIELD-REQUIRED', { field: 'eventId' });
+    if (ev.type === 'CHARGE_REVERSED' && !ev.providerCustomerRef && ev.chargeRef && provider.customerOf)
+      try {
+        ev = { ...ev, providerCustomerRef: await provider.customerOf(ev.chargeRef) };
+      } catch (e) {
+        // Bildirim yine kaydedilir: sürekli 5xx sağlayıcının bu ucu (ödeme bildirimleriyle birlikte) kapatmasına yol açar.
+        this.log.error(`İade / ters ibrazın müşterisi okunamadı (${ev.chargeRef}): ${safeError(e)}`);
+      }
     return this.apply(ev, now);
   }
 
-  /** iyzico tarayıcı dönüşü: token → sonuç iyzico'dan okunur → aynı uygulama yolu. Web'e dönülecek adres. */
+  /**
+   * iyzico tarayıcı dönüşü: token → sonuç iyzico'dan okunur → aynı uygulama yolu. Web'e dönülecek adres. Okunamazsa
+   * ya da müşteri hiç dönmezse sonucu tarama sorar (`recheckCheckouts`).
+   */
   async iyzicoCallback(token: unknown): Promise<string> {
     const provider = this.providers.byName('IYZICO');
     if (!provider?.completeCheckout || typeof token !== 'string' || !token || token.length > 200)
       throw fail(BadRequestException, 'A-ERR-FIELD-INVALID', { field: 'token' });
-    const sub = await this.checkoutOf('IYZICO', token);
-    if (!sub) throw fail(NotFoundException, 'F-ERR-PAYMENT-NOT-FOUND');
+    const page = await this.checkoutOf('IYZICO', token);
+    if (!page) throw fail(NotFoundException, 'F-ERR-PAYMENT-NOT-FOUND');
+    const { sub } = page;
     try {
-      await this.apply({ ...(await provider.completeCheckout(token)), subscriptionId: sub.id });
+      // Sonucu işlenmiş sayfa yeniden sorulmaz (sayfa yenileme).
+      if (!page.completed) await this.apply({ ...(await provider.completeCheckout(token)), subscriptionId: sub.id });
     } catch (e) {
       if (e instanceof HttpException) throw e;
       this.log.warn(`iyzico sonuç (abonelik=${sub.id}): ${safeError(e)}`);
@@ -556,8 +582,9 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   async fakePay(checkoutRef: string, body: unknown): Promise<WebhookResult & { redirect: string }> {
     const fake = this.providers.byName('FAKE') as (PaymentProvider & { webhook?: (b: object) => WebhookInput }) | null;
     if (!fake?.webhook) throw fail(NotFoundException, 'F-ERR-FAKE-PROVIDER-OFF');
-    const sub = await this.checkoutOf('FAKE', checkoutRef);
-    if (!sub) throw fail(NotFoundException, 'F-ERR-PAYMENT-NOT-FOUND');
+    const page = await this.checkoutOf('FAKE', checkoutRef);
+    if (!page) throw fail(NotFoundException, 'F-ERR-PAYMENT-NOT-FOUND');
+    const { sub } = page;
     const ok = obj(body).outcome !== 'fail';
     const now = Date.now();
     const r = await this.webhook(
@@ -595,6 +622,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
           type: ev.rawType.slice(0, 100),
           outcome: 'pending',
           receivedAt: now,
+          providerSubscriptionRef: ev.providerSubscriptionRef ?? null,
         })
         .onConflictDoNothing()
         .returning({ id: paymentWebhook.providerEventId });
@@ -603,6 +631,20 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       let outcome: string = 'unmatched';
       let notified = false;
       let cancels = false;
+      let review = false;
+      const orphan = !sub && (ev.type === 'CHECKOUT_COMPLETED' || ev.type === 'PAYMENT_SUCCEEDED');
+      if (orphan)
+        // iyzico bildirimi abonelik kimliğimizi taşımaz: sonucu bekleyen sayfalar hemen sorulsun, ödeyen bulunsun.
+        await tx
+          .update(checkoutSession)
+          .set({ nextCheckAt: now })
+          .where(
+            and(
+              eq(checkoutSession.provider, ev.provider),
+              isNull(checkoutSession.completedAt),
+              gt(checkoutSession.createdAt, new Date(now.getTime() - CHECKOUT_RECHECK_MS)),
+            ),
+          );
       if (sub) {
         ev = this.withPeriodEnd(sub, ev);
         const tr = (await this.paidTwice(tx, sub, ev))
@@ -654,7 +696,14 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
             provider: ev.provider,
             providerEventId: ev.eventId.slice(0, 200),
           });
+          review = await this.paymentReview(tx, { ...ev, subscriptionId: sub.id }, now, sub.countryCode);
         }
+        if (ev.type === 'CHARGE_REVERSED')
+          await this.audit(tx, { kind: 'SYSTEM', id: ev.provider }, 'subscription.charge_reversed', sub.id, {
+            provider: ev.provider,
+            type: ev.rawType.slice(0, 100),
+            providerEventId: ev.eventId.slice(0, 200),
+          });
         await this.write(
           tx,
           sub,
@@ -664,11 +713,11 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
           `subscription.${ev.type.toLowerCase()}`,
         );
         outcome = tr.outcome;
-        notified = !!tr.notify;
+        notified = !!tr.notify || review;
       }
       await tx
         .update(paymentWebhook)
-        .set({ outcome, subscriptionId: sub?.id ?? null })
+        .set({ outcome, subscriptionId: sub?.id ?? null, needsReview: orphan })
         .where(and(eq(paymentWebhook.provider, ev.provider), eq(paymentWebhook.providerEventId, ev.eventId)));
       return { duplicate: false, outcome, notified, cancels, subId: sub?.id };
     });
@@ -701,16 +750,19 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     return done.some((d) => d.ref !== ev.checkoutRef);
   }
 
-  private async checkoutOf(provider: ProviderName, ref: string): Promise<Row | undefined> {
+  private async checkoutOf(provider: ProviderName, ref: string): Promise<{ sub: Row; completed: boolean } | undefined> {
     const [r] = await this.db
-      .select({ sub: subscription })
+      .select({ sub: subscription, completedAt: checkoutSession.completedAt })
       .from(checkoutSession)
       .innerJoin(subscription, eq(subscription.id, checkoutSession.subscriptionId))
       .where(and(eq(checkoutSession.provider, provider), eq(checkoutSession.ref, ref)));
-    return r?.sub;
+    return r && { sub: r.sub, completed: !!r.completedAt };
   }
 
-  private async locate(tx: Tx, ev: PaymentEvent): Promise<Row | undefined> {
+  private async locate(
+    tx: Tx,
+    ev: Pick<PaymentEvent, 'provider' | 'type' | keyof PaymentRefs>,
+  ): Promise<Row | undefined> {
     const lock = async (where: ReturnType<typeof eq>) =>
       (await tx.select().from(subscription).where(where).for('update').limit(1))[0];
     if (ev.subscriptionId && UUID.test(ev.subscriptionId)) {
@@ -726,10 +778,19 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       );
       if (r) return r;
     }
+    // Müşteri kimliğiyle yalnız iade / ters ibraz eşlenir: ödeme, abonelik ya da sayfa kimliği olmadan işlenmez.
+    const customer = ev.type === 'CHARGE_REVERSED' ? ev.providerCustomerRef : undefined;
+    if (customer) {
+      const r = await lock(
+        and(eq(subscription.provider, ev.provider), eq(subscription.providerCustomerRef, customer))!,
+      );
+      if (r) return r;
+    }
     // Açılmış herhangi bir ödeme sayfası ya da onunla başlayan sağlayıcı aboneliği.
     for (const where of [
       ev.checkoutRef && eq(checkoutSession.ref, ev.checkoutRef),
       ev.providerSubscriptionRef && eq(checkoutSession.providerSubscriptionRef, ev.providerSubscriptionRef),
+      customer && eq(checkoutSession.providerCustomerRef, customer),
     ]) {
       if (!where) continue;
       const [c] = await tx
@@ -740,6 +801,34 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       if (c) return lock(eq(subscription.id, c.id));
     }
     return undefined;
+  }
+
+  /**
+   * İade ya da elle eşleme bekleyen ödeme → amire O-PAYMENT-REVIEW (kalıcı kayıt; "Gördüm" diyen denetime yazılır).
+   * Aynı sağlayıcı aboneliğinin aynı günkü bildirimleri (sayfa sonucu + sipariş) tek uyarıdır; sonraki tahsilat yeni
+   * uyarıdır. Kişi kimliği verilmez: konsol olaysız uyarıda kişiyi görünce "SOS olayı aç" önerir.
+   */
+  private paymentReview(
+    tx: Tx,
+    ev: Pick<PaymentEvent, 'provider' | 'eventId' | 'providerSubscriptionRef' | 'subscriptionId'>,
+    now: Date,
+    countryCode?: string,
+  ): Promise<boolean> {
+    const what = ev.providerSubscriptionRef
+      ? `${ev.providerSubscriptionRef}:${now.toISOString().slice(0, 10)}`
+      : ev.eventId;
+    return raiseSupervisorAlert(
+      tx,
+      this.outbox,
+      {
+        code: 'O-PAYMENT-REVIEW',
+        dedupeKey: `O-PAYMENT-REVIEW:${ev.provider}:${what}`,
+        eventId: ev.subscriptionId ? `subscription:${ev.subscriptionId}` : `payment:${ev.provider}:${ev.eventId}`,
+        eventType: 'SYSTEM',
+        at: now.toISOString(),
+      },
+      countryCode,
+    );
   }
 
   // ---- iptal, yeniden başlatma, durum ----
@@ -758,7 +847,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       await this.atProvider(sub, 'İptal', (p) => p.cancel(sub.providerSubscriptionRef!, { atPeriodEnd: !!end }));
     const until = await this.db.transaction(async (tx) => {
       const [locked] = await tx.select().from(subscription).where(eq(subscription.id, sub.id)).for('update');
-      if (!locked || locked.status === 'CANCELED') return null;
+      // Çift tık: ilk istek bu arada iptali yazdı; ikincisi aynı görünümü döner, bildirim ve denetim yinelenmez.
+      if (!locked || locked.status === 'CANCELED' || locked.cancelAt) return null;
       const at = end ?? now;
       const wait = !!end || (await hasOpenEvent(tx, personId, 2));
       await this.write(
@@ -780,6 +870,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         wait ? 'subscription.cancel_scheduled' : 'subscription.canceled',
       );
       const vars = { date: dateText(at, await this.timezoneOf(tx, personId)) };
+      // Anahtar döneme değil bu iptale bağlı: "iptal → geri al → yeniden iptal" aynı dönemde de onaylanır.
       for (const code of ['F-CANCEL-CONFIRM', 'F-CANCEL-MEMBERS'])
         await this.notice(
           tx,
@@ -1058,9 +1149,116 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     const reminded = await this.remind(now);
     if (n || reminded) this.outbox.notifyCommitted();
     if (n) this.log.log(`Abonelik taraması: ${n} değişti`);
-    await this.reconcile(now);
-    await this.drainCancels(now);
+    billingSweepAt.setToCurrentTime();
+    await this.askProviders(now);
     return n;
+  }
+
+  /** Taramanın sağlayıcıya çıkan bölümü. Süreler ve bildirimler bundan önce biter, yavaş sağlayıcı onları bekletmez. */
+  private async askProviders(now: Date): Promise<void> {
+    if (this.askingProviders) return;
+    this.askingProviders = true;
+    try {
+      // Bir adımın hatası sonrakileri (bekleyen iptaller) durdurmasın; hepsi sonraki taramada yeniden denenir.
+      const steps: [string, () => Promise<unknown>][] = [
+        ['ödeme sayfası sonucu', () => this.recheckCheckouts(now)],
+        ['eşleşmeyen ödeme', () => this.reviewUnmatched(now)],
+        ['yenileme', () => this.reconcile(now)],
+        ['sağlayıcı iptali', () => this.drainCancels(now)],
+      ];
+      for (const [name, run] of steps)
+        await run().catch((e) => this.log.error(`Abonelik taraması, ${name} adımı tamamlanmadı: ${safeError(e)}`));
+    } finally {
+      this.askingProviders = false;
+    }
+  }
+
+  /**
+   * Sonucu bilinmeyen ödeme sayfaları (S-C-031): müşteri ödedikten sonra tarayıcıyı kapattı ya da dönüşte iyzico
+   * okunamadı. Açılıştan 2 dakika sonra başlayıp artan aralıkla (en çok saatte bir) 48 saat sorulur; sonuç tarayıcı
+   * dönüşüyle aynı yoldan işlenir. Satır sorulmadan önce sıradaki ana ertelenir: iki API kopyası aynı sayfayı sormaz.
+   * Ödenmemiş sayfada iyzico hata döner; bu beklenen durumdur.
+   */
+  private async recheckCheckouts(now: Date): Promise<void> {
+    const asked = this.providers.all().filter((p) => p.completeCheckout);
+    if (!asked.length) return;
+    const names = sql.join(
+      asked.map((p) => sql`${p.name}`),
+      sql`, `,
+    );
+    const due = (await this.db.execute(sql`
+      UPDATE profile.checkout_session c SET
+        check_attempts = c.check_attempts + 1,
+        next_check_at = ${now}::timestamptz + least(60, 2 ^ least(c.check_attempts + 1, 6)) * interval '1 minute'
+      FROM (
+        SELECT provider, ref FROM profile.checkout_session
+        WHERE completed_at IS NULL AND provider IN (${names})
+          AND created_at > ${new Date(now.getTime() - CHECKOUT_RECHECK_MS)}
+          AND COALESCE(next_check_at, created_at + interval '2 minutes') <= ${now}
+        ORDER BY COALESCE(next_check_at, created_at) LIMIT 10 FOR UPDATE SKIP LOCKED) d
+      WHERE c.provider = d.provider AND c.ref = d.ref
+      RETURNING c.provider, c.ref, c.subscription_id`)) as unknown as Rows<{
+      provider: ProviderName;
+      ref: string;
+      subscription_id: string;
+    }>;
+    for (const x of due.rows) {
+      const where = `(abonelik=${x.subscription_id}, ${x.provider})`;
+      const ev = await this.providers.byName(x.provider)!.completeCheckout!(x.ref).catch(
+        (e) => void this.log.debug(`Ödeme sayfası sonucu yok ${where}: ${safeError(e)}`),
+      );
+      if (!ev) continue;
+      await this.apply({ ...ev, subscriptionId: x.subscription_id }, now).catch((e) =>
+        this.log.error(`Ödeme sayfası sonucu işlenemedi, yeniden denenecek ${where}: ${safeError(e)}`),
+      );
+    }
+  }
+
+  /**
+   * Eşleşmeyen ödeme (S-C-020): para alındı, abonelik bulunamadı. Bu arada ödeme sayfası sonucuyla açılmış aboneliğe
+   * bağlanabiliyorsa bağlanır; yoksa amire uyarı gider.
+   */
+  private async reviewUnmatched(now: Date): Promise<void> {
+    const rows = await this.db
+      .select()
+      .from(paymentWebhook)
+      .where(
+        and(
+          eq(paymentWebhook.needsReview, true),
+          lte(paymentWebhook.receivedAt, new Date(now.getTime() - UNMATCHED_REVIEW_MS)),
+        ),
+      )
+      .limit(50);
+    let raised = false;
+    for (const w of rows) {
+      const provider = w.provider as ProviderName;
+      const alerted = await this.db.transaction(async (tx) => {
+        const key = and(eq(paymentWebhook.provider, w.provider), eq(paymentWebhook.providerEventId, w.providerEventId));
+        const [mine] = await tx
+          .update(paymentWebhook)
+          .set({ needsReview: false })
+          .where(and(key, eq(paymentWebhook.needsReview, true)))
+          .returning({ id: paymentWebhook.providerEventId });
+        if (!mine) return false; // öbür API kopyası aldı
+        const ref = w.providerSubscriptionRef ?? undefined;
+        const sub = ref && (await this.locate(tx, { provider, type: 'IGNORED', providerSubscriptionRef: ref }));
+        if (sub) await tx.update(paymentWebhook).set({ subscriptionId: sub.id }).where(key);
+        if (sub && sub.status === 'ACTIVE') return false;
+        return this.paymentReview(
+          tx,
+          {
+            provider,
+            eventId: w.providerEventId,
+            providerSubscriptionRef: ref,
+            ...(sub ? { subscriptionId: sub.id } : {}),
+          },
+          now,
+          sub ? sub.countryCode : undefined,
+        );
+      });
+      raised ||= alerted;
+    }
+    if (raised) this.outbox.notifyCommitted();
   }
 
   /**
@@ -1316,12 +1514,20 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async sendCode(subscriptionId: string, phone: string): Promise<string> {
-    if (!this.sms) throw new Error('SMS sağlayıcısı yok');
-    await this.limit(`signup:otp-sent:${subscriptionId}`, OTP_MAX_SENDS, 3600);
+    if (!this.sms) throw fail(HttpStatus.SERVICE_UNAVAILABLE, 'F-ERR-SMS-DOWN');
+    const sent = `signup:otp-sent:${subscriptionId}`;
+    await this.limit(sent, OTP_MAX_SENDS, 3600);
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     await this.redis.set(`signup:otp:${subscriptionId}`, this.otpHash(subscriptionId, code), 'EX', OTP_TTL_SEC);
     await this.redis.del(`signup:otp:${subscriptionId}:fail`);
-    await this.sms.sendSms(phone, t('S-SIGNUP-CODE', 'tr', { code }));
+    try {
+      await this.sms.sendSms(phone, t('S-SIGNUP-CODE', 'tr', { code }));
+    } catch (e) {
+      // Gitmeyen SMS hakkı tüketmez: sağlayıcı dönünce kullanıcı hemen yeniden isteyebilsin (S-C-007).
+      await this.redis.decr(sent).catch(() => 0);
+      this.log.warn(`Doğrulama SMS'i gönderilemedi (abonelik=${subscriptionId}): ${safeError(e)}`);
+      throw fail(HttpStatus.SERVICE_UNAVAILABLE, 'F-ERR-SMS-DOWN');
+    }
     return code;
   }
 

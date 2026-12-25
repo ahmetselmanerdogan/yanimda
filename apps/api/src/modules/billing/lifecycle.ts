@@ -50,7 +50,13 @@ export interface SubscriptionFacts {
 
 /** Sağlayıcıdan bağımsız ödeme olayı (providers/* webhook'u buna çevirir). */
 export type PaymentEventType =
-  'CHECKOUT_COMPLETED' | 'PAYMENT_SUCCEEDED' | 'PAYMENT_FAILED' | 'SUBSCRIPTION_CANCELED' | 'IGNORED';
+  | 'CHECKOUT_COMPLETED'
+  | 'PAYMENT_SUCCEEDED'
+  | 'PAYMENT_FAILED'
+  | 'SUBSCRIPTION_CANCELED'
+  /** İade ya da ters ibraz: durum değişmez, denetime yazılır (S-C-030). */
+  | 'CHARGE_REVERSED'
+  | 'IGNORED';
 
 export interface PaymentEvent {
   provider: 'IYZICO' | 'STRIPE' | 'FAKE';
@@ -63,6 +69,8 @@ export interface PaymentEvent {
   providerSubscriptionRef?: string;
   providerCustomerRef?: string;
   checkoutRef?: string;
+  /** İade / ters ibrazda tahsilat kimliği (müşteri gövdede yoksa buradan bulunur). */
+  chargeRef?: string;
   /** Ödenen dönemin sonu (yenileme tarihi). */
   periodEnd?: Date;
   /** Sağlayıcının ham olay türü (kayıt için; PII yok). */
@@ -105,7 +113,7 @@ export interface Effective {
 
 /**
  * Geçerli durum ve korumanın açık olup olmadığı. `openEvent`: kişinin süren (kapanmamış, test olmayan) olayı var mı —
- * varsa süresi dolmuş deneme / bekleme / iptal korumayı kapatmaz (tarama da aynı olayı bekler).
+ * varsa süresi dolmuş bekleme / iptal korumayı kapatmaz (tarama da aynı olayı bekler).
  */
 export function effective(f: SubscriptionFacts | null, now: Date, openEvent = false): Effective {
   if (!f) return { status: null, protectionActive: true, until: null }; // abonelik dışı (kurumsal / yönetici) kişi
@@ -125,8 +133,13 @@ export function effective(f: SubscriptionFacts | null, now: Date, openEvent = fa
     case 'TRIAL': {
       const end = trialEndOf(f);
       if (now < end) return { status: 'TRIAL', protectionActive: true, until: end };
-      // Tarama henüz PAST_DUE'ya çevirmediyse de aynı kural: deneme sonu + 7 gün.
-      return pending(new Date(end.getTime() + GRACE_DAYS * DAY));
+      // Denemesi biten satırı PAST_DUE'ya tarama çevirir; aileye bildirim o an gider ve 7 gün oradan başlar. O ana dek
+      // koruma, ne kadar gecikirse geciksin açıktır (S-C-042: olay yüzünden ertelenmiş geçiş, S-C-121: duran tarama).
+      return {
+        status: 'PAYMENT_PENDING',
+        protectionActive: true,
+        until: new Date(end.getTime() + GRACE_DAYS * DAY),
+      };
     }
     case 'PAST_DUE':
       // Askıya bir kez alındıysa (F-SUB-SUSPENDED gitti) yeni bir olay durumu geri çevirmez.
@@ -168,6 +181,8 @@ export function onPaymentEvent(
     !!ev.providerSubscriptionRef &&
     !!f.providerSubscriptionRef &&
     ev.providerSubscriptionRef !== f.providerSubscriptionRef;
+  // İadenin müşterisi / tahsilatı aboneliğinki olmayabilir (çift tahsilatın iadesi): referanslara da dokunulmaz.
+  if (ev.type === 'CHARGE_REVERSED') return { patch: {}, outcome: 'ignored' };
   const paid = ev.type === 'CHECKOUT_COMPLETED' || ev.type === 'PAYMENT_SUCCEEDED';
   if (f.status === 'CANCELED') {
     if (ev.type === 'IGNORED') return { patch: {}, outcome: 'ignored' };
@@ -192,6 +207,17 @@ export function onPaymentEvent(
     return { patch: refs, outcome: 'stale' };
   const seen: Patch = stale ? {} : { lastProviderEventAt: ev.occurredAt };
   const received = now > ev.occurredAt ? now : ev.occurredAt;
+  // Sayfanın sonucu saatler sonra da sorulur: zaten bağlı ve etkin ödemenin geç okunan sonucu, arada istenen (dönem
+  // sonuna yazılmış, ileri tarihli) iptali geri almaz. Etkin olmayan abonelikte ya da anı geçmiş iptalde (açık olay
+  // yüzünden bekleyen, ödemeden önceki iptal) ödeme iptali düşürür: kimlik önceden bağlanmış olabilir (iyzico PENDING,
+  // Stripe invoice.paid); iptal kalsaydı ödenmiş aboneliğin koruması olay kapanınca kapanırdı.
+  const lateResult =
+    !!ev.providerSubscriptionRef &&
+    ev.providerSubscriptionRef === f.providerSubscriptionRef &&
+    f.status === 'ACTIVE' &&
+    !!f.cancelAt &&
+    f.cancelAt > now;
+  const newPayment = !lateResult;
   switch (ev.type) {
     case 'CHECKOUT_COMPLETED':
     case 'PAYMENT_SUCCEEDED':
@@ -203,7 +229,7 @@ export function onPaymentEvent(
           pastDueSince: null,
           graceUntil: null,
           suspendedAt: null,
-          ...(ev.type === 'CHECKOUT_COMPLETED' ? { cancelAt: null, refundMinor: null } : {}),
+          ...(ev.type === 'CHECKOUT_COMPLETED' && newPayment ? { cancelAt: null, refundMinor: null } : {}),
           ...(ev.periodEnd ? { renewsAt: ev.periodEnd } : {}),
         },
         outcome: 'applied',

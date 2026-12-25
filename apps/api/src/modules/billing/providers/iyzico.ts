@@ -8,6 +8,7 @@ import {
   hmacHex,
   parseJson,
   type PaymentProvider,
+  PROVIDER_TIMEOUT_MS,
   type RemoteSubscription,
   safeEqualHex,
   SignatureError,
@@ -102,6 +103,7 @@ export class IyzicoProvider implements PaymentProvider {
     const rnd = `${Date.now()}${randomBytes(4).toString('hex')}`;
     const r = await this.http(`${this.base}${path}`, {
       method,
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
       headers: {
         authorization: iyzicoAuth(this.cfg, path, json, rnd),
         'x-iyzi-rnd': rnd,
@@ -152,16 +154,18 @@ export class IyzicoProvider implements PaymentProvider {
     const j = await this.call('GET', `/v2/subscription/checkoutform/${encodeURIComponent(token)}`);
     const d = o(j.data);
     const periodEnd = periodEndOf(d);
+    const status = str(d.subscriptionStatus) ?? 'unknown';
     return {
       ...(periodEnd ? { periodEnd } : {}),
       provider: this.name,
-      eventId: `checkout:${token}`,
+      // Durum kimliğin parçası: önce PENDING okunan sayfanın sonraki ACTIVE sonucu tekrar sayılmasın (S-C-032).
+      eventId: `checkout:${token}:${status.toLowerCase()}`,
       type: d.subscriptionStatus === 'ACTIVE' ? 'CHECKOUT_COMPLETED' : 'IGNORED',
       occurredAt: new Date(),
       checkoutRef: token,
       providerSubscriptionRef: str(d.referenceCode),
       providerCustomerRef: str(d.customerReferenceCode),
-      rawType: `checkoutform.${str(d.subscriptionStatus) ?? 'unknown'}`.toLowerCase(),
+      rawType: `checkoutform.${status}`.toLowerCase(),
     };
   }
 

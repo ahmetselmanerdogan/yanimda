@@ -112,6 +112,17 @@ groups:
         annotations:
           summary: '{{ $labels.channel }} bildirim hata oranı {{ $value | humanizePercentage }}'
 
+  - name: yanimda-billing
+    rules:
+      # T-107: abonelik taraması (varsayılan 60 sn). Durursa deneme sonu bildirimi, iptal ve yarım kalan ödeme işlenmez;
+      # koruma kapanmaz. Bir kopyanın çalışması yeter.
+      - alert: BillingSweepStalled
+        expr: time() - max(yanimda_billing_sweep_last_success_timestamp_seconds) > 7200
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: Abonelik taraması {{ $value | humanizeDuration }} boyunca başarıyla bitmedi
+
   # T-081 (ASVS 11.1.8, 7.2.x): 401/403/429 artışı → kimlik bilgisi deneme, tarama veya istemci hatası.
   - name: yanimda-security
     rules:

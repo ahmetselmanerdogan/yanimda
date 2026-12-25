@@ -241,9 +241,8 @@ describe('süren olay ve koruma', () => {
     },
   );
 
-  // S-C-042 HATA: olay kapanıp tarama çalışana dek (≤ 60 sn) aile hiç uyarılmadan "askıda" görünüyor; o an config
-  // çeken saat sonraki senkrona kadar "koruma kapalı" yazar (lifecycle.ts effective, TRIAL dalı).
-  it.fails('S-C-042: olay kapandı, tarama henüz çalışmadı → cihaz "koruma kapalı" göstermez', async () => {
+  // Aile uyarılmadan "askıda" görünmez: 7 gün taramanın gönderdiği bildirimden başlar (lifecycle.ts effective).
+  it('S-C-042: olay kapandı, tarama henüz çalışmadı → cihaz "koruma kapalı" göstermez', async () => {
     const r = await signup(w);
     const id = await insertEvent(r.protectedPersonId, 'FOLLOW_UP', 4);
     await setSub(w, r, { started_at: ago(38 * DAY), trial_ends_at: ago(8 * DAY) });
@@ -628,8 +627,7 @@ describe('iptal', () => {
     expect(await h.rows('SELECT 1 FROM profile.protected_person')).toHaveLength(1);
   });
 
-  // S-C-057 HATA: uç 404 (F-ERR-SUB-NONE-OPEN, kişi yok) dönüyor ama sözleşmede tanımlı değil.
-  it.fails('S-C-057: sözleşme sonradan ödeme ucunun 404 yanıtını tanımlar', () => {
+  it('S-C-057: sözleşme sonradan ödeme ucunun 404 yanıtını tanımlar', () => {
     const file = join(__dirname, '../../../../packages/contracts/openapi.yaml');
     const spec = parse(readFileSync(file, 'utf8')) as {
       paths: Record<string, { post: { responses: Record<string, unknown> } }>;
@@ -667,9 +665,8 @@ describe('iptal', () => {
     expect((await w.billing.view(r.subscriptionId)).effectiveStatus).toBe(status);
   });
 
-  // S-C-058 HATA: kilit alındıktan sonra `cancelAt` yeniden bakılmıyor; paralel ikinci istek bildirimleri ikinci kez
-  // yazıyor (tekrar anahtarı milisaniyeyi içeriyor; billing.service.ts cancel).
-  it.fails('S-C-058: paralel iki iptalde aileye tek onay bildirimi gider', async () => {
+  // Satır kilidi alındıktan sonra `cancelAt` yeniden okunur: paralel ikinci istek bir şey yazmaz.
+  it('S-C-058: paralel iki iptalde aileye tek onay bildirimi gider', async () => {
     const r = await signup(w);
     await pay(w, r);
     const now = new Date();
@@ -679,6 +676,22 @@ describe('iptal', () => {
        WHERE topic = 'notify.requested' AND envelope->'payload'->>'code' = 'F-CANCEL-CONFIRM'`,
     );
     expect(keys).toHaveLength(1);
+    expect(await subCodes(w)).toEqual(['F-CANCEL-CONFIRM', 'F-CANCEL-MEMBERS']);
+    expect(await audits(w, r, 'subscription.cancel_scheduled')).toBe(1);
+  });
+
+  it('S-C-058: iptal → geri al → yeniden iptal aynı dönemde de ayrı ayrı onaylanır', async () => {
+    const r = await signup(w);
+    await pay(w, r);
+    const now = new Date();
+    await w.billing.cancel(r.owner, r.protectedPersonId, now);
+    await w.billing.undoCancel(r.owner, r.protectedPersonId, ahead(1000, now));
+    await w.billing.cancel(r.owner, r.protectedPersonId, ahead(2000, now));
+    const keys = await h.rows<{ k: string }>(
+      `SELECT DISTINCT envelope->'payload'->>'dedupeKey' AS k FROM event.outbox
+       WHERE topic = 'notify.requested' AND envelope->'payload'->>'code' = 'F-CANCEL-CONFIRM'`,
+    );
+    expect(keys).toHaveLength(2);
   });
 
   it.each([

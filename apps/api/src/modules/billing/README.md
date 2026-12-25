@@ -14,7 +14,11 @@ Web abonelik: kayıt, ödeme sağlayıcısı, webhook, deneme / ödeme bekleme /
   sonra da), checkout (iki ayrı sözleşme onayı), webhook uygulama (tek transaction: `profile.payment_webhook` tekrar
   ayıklama + durum + outbox bildirim + audit), iptal / geri alma / yeniden başlatma, tarama (`BILLING_SWEEP_MS`).
   Her ödeme sayfası `profile.checkout_session`'da: iki sekmede iki ödeme çift tahsilat işaretlenir, ikincisi sağlayıcıda
-  kapatılır (iade elle). Yenileme haberi 3 gün gecikirse sağlayıcıya sorulur.
+  kapatılır (iade elle; amire O-PAYMENT-REVIEW). Sonucu bilinmeyen iyzico sayfası 48 saat boyunca taramada sorulur
+  (müşteri tarayıcıyı kapattı, sonuç okunamadı). 30 dakikada eşleşmeyen ödeme de O-PAYMENT-REVIEW olur. İade ve ters
+  ibraz durumu değiştirmez, denetime `subscription.charge_reversed` yazılır. Yenileme haberi 3 gün gecikirse
+  sağlayıcıya sorulur.
+- `billing-metrics.ts` — taramanın son başarılı bitişi (`BillingSweepStalled`).
 - `provider-cancel.ts` — sağlayıcı iptal kuyruğu (`profile.provider_cancel`; ulaşılamazsa artan aralıkla yeniden).
 - `termination.service.ts` — hesabı kapatma (vefat, bakım evi, diğer); süren acil olay beklenir, 30 gün sonra kişisel
   veri silinir. Vefatta aileye hiçbir bildirim gitmez.

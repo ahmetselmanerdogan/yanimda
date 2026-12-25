@@ -6,11 +6,16 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
  */
 export const SIGNUP_TOKEN_TTL_SEC = 2 * 3600;
 
+/** Rastgele / depodaki sır yalnız açıkça geliştirme ve testte (T-103 kuralı; NODE_ENV unutulmuşsa ya da staging'de yok). */
+export const devSecretAllowed = (env: NodeJS.ProcessEnv) => env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
+
 let devSecret: string | undefined;
+/** Sır süreçten sürece değişirse yeniden başlatmada ya da ikinci API kopyasında kayıt oturumu 403 olur (S-C-112). */
 export function signupSecret(env: NodeJS.ProcessEnv = process.env): string {
   const s = env.SIGNUP_TOKEN_SECRET;
   if (s && s.length >= 32) return s;
-  if (env.NODE_ENV === 'production') throw new Error('SIGNUP_TOKEN_SECRET gerekli (en az 32 karakter)');
+  if (!devSecretAllowed(env))
+    throw new Error('SIGNUP_TOKEN_SECRET (en az 32 karakter) zorunlu (yalnız NODE_ENV=development / test hariç)');
   return (devSecret ??= randomBytes(32).toString('hex'));
 }
 
