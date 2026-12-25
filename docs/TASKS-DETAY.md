@@ -92,8 +92,8 @@ Sağlamlık kuralları her görevde geçerlidir: olay kaybı sıfır (outbox), i
 - **Kabul:** Playwright: giriş → simülatör olayı → Enter → adım 1 "cevap yok" → adım 2 açılır → C ile kapat → kuyruktan düşer; erişilebilirlik: axe ciddi hata 0.
 
 ### T-024 Kapatma ve 112 şablonu (E-06, E-07)
-- **Adımlar:** (1) Kapatma formu: sonuç zorunlu, not ≤ 2000, takip aramasını planla (varsayılan 24 saat, EMERGENCY'de zorunlu). (2) 112 şablonu `GET /v1/events/{id}/script?kind=dispatch112` ülke paketinden doldurulur (adres, yaş, hastalık, ilaç, alerji, kapı notu); kopyala butonu; okundu zaman damgası chain_step'e. (3) FOLLOW_UP olayı T-013 zamanlayıcısıyla üretilir ve kuyruğa P4 düşer.
-- **Kabul:** EMERGENCY kapatınca 24 saat sonra FOLLOW_UP olayı oluşur (fake timers); şablon tüm alanları doldurur, boş alan "bilinmiyor".
+- **Adımlar:** (1) Kapatma formu: sonuç zorunlu, not ≤ 2000, takip aramasını planla (varsayılan 24 saat, EMERGENCY'de zorunlu). (2) 112 şablonu `GET /v1/events/{id}/script?kind=dispatch112` ülke paketinden doldurulur (adres, yaş, hastalık, ilaç, alerji, kapı notu); panoya kopyala düğmesi yoktur (kişisel veri panoda kalmasın, T-108); okundu zaman damgası chain_step'e. (3) FOLLOW_UP olayı T-013 zamanlayıcısıyla üretilir ve kuyruğa P4 düşer.
+- **Kabul:** EMERGENCY kapatınca 24 saat sonra FOLLOW_UP olayı oluşur (fake timers); şablon bilinen alanları 112'nin sorduğu sırayla yazar, bilinmeyenin satırı yoktur (T-105).
 
 ### T-025 SLA ve metrikler (E-09, D-11)
 - **Adımlar:** (1) Prometheus `prom-client`: `signal_to_screen_seconds` (histogram), `operator_claim_seconds`, `event_decision_seconds`, `queue_depth`, `false_alarm_ratio`. (2) Olay kartında sayaçlar: olay yaşı, üstlenmeye kalan (10 sn), ilk aramaya kalan (20 sn). (3) `GET /v1/supervisor/dashboard` özet; `/metrics` uç noktası (iç ağ).
@@ -117,7 +117,7 @@ Sağlamlık kuralları her görevde geçerlidir: olay kaybı sıfır (outbox), i
 - **Kabul:** 1 sn dokunma SOS üretmez; 3 sn üretir; sinyal 2 sn içinde telefona ulaşır (log zaman damgası).
 
 ### T-033 Hareketsizlik (A-04)
-- **Adımlar:** (1) `WorkManager` 5 dk periyodik: son 5 dk ivmeölçer varyansı + adım farkı; `core`'da `InactivityTracker` (son hareket zamanı). (2) Eşik `config`'ten (varsayılan 30 dk); bilekte değilse sayma. (3) Eşik aşımında sessiz soru ekranı (W-INACT-1, titreşim yok sadece ekran 120 sn); cevap → OK sinyali; cevapsız → INACTIVITY sinyali (value=dk).
+- **Adımlar:** (1) `WorkManager` 5 dk periyodik: son 5 dk ivmeölçer varyansı + adım farkı; `core`'da `InactivityTracker` (son hareket zamanı). (2) Eşik `config`'ten (varsayılan 30 dk); bilekte değilse sayma. (3) Eşik aşımında soru ekranı (W-INACT-1, 120 sn): 1 sn tonla başlar, konuşma ve titreşim yok; işitme güçlüğü işaretliyse bir kez titreşir (T-109); cevap → OK sinyali; cevapsız → INACTIVITY sinyali (value=dk).
 - **Kabul:** Emülatörde sensör sahteleme ile 30 dk hareketsizlik → sinyal; hareket gelince sayaç sıfırlanır.
 
 ### T-034 Bilek, pil, nabız, konum sinyalleri (A-05…A-08)

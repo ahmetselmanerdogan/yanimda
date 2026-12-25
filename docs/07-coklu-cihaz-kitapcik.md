@@ -234,7 +234,7 @@ Kişiye yönelik denemeler en fazla \~75 sn sürer; ardından yakınlar ve anaht
 
 | Olay | Merdiven | 112 |
 | --- | --- | --- |
-| Hareketsizlik (P2) | Sessiz soru 120 sn → sesli ön eleme 120 sn → cihaz/telefon → yakınlar → anahtar sahibine "gidip bakar mısınız" | Kuyruğa düşüşten 20 dk sonra kimseye ulaşılamadıysa ve 30 dk içinde kimse yanına varamayacaksa operatör 112'yi arar. Konum fark etmez; evde değilse GPS konumu verilir. Amir bilgilendirilir, onay beklenmez |
+| Hareketsizlik (P2) | 1 sn tonla başlayan soru, 120 sn → sesli ön eleme 120 sn → cihaz/telefon → yakınlar → anahtar sahibine "gidip bakar mısınız" | Kuyruğa düşüşten 20 dk sonra kimseye ulaşılamadıysa ve 30 dk içinde kimse yanına varamayacaksa operatör 112'yi arar. Konum fark etmez; evde değilse GPS konumu verilir. Amir bilgilendirilir, onay beklenmez |
 | Kapsama boşluğu (P3) | Sesli ön eleme → telefon → 1. yakın | Hayır; S4.7'deki koşullarda YERİNDE KONTROL (P2) olur |
 | Yerinde kontrol (P2) | Telefon → yakınlar → anahtar sahibi ziyareti | Ziyaret 30 dk içinde mümkün değilse operatör kararıyla |
 | Anormal değer (P2/P3) | Cihaz → telefon → 1. yakın | Kişiye ulaşılıp belirti anlatırsa. Ulaşılamaz ve 10 dk hareket yoksa P2 hareketsizlik merdivenine geçer |
