@@ -217,6 +217,11 @@
     "channel": "phone",
     "text": "Konumunuzu aileniz göremiyor."
   },
+  "P-LOC-ELDER-OFF": {
+    "channel": "phone",
+    "text": "Konumunuzu ailenizden gizlediniz.",
+    "action": "Aç"
+  },
   "P-SOS-HOLD": {
     "channel": "phone",
     "text": "Yardım için 3 saniye basılı tutun.",

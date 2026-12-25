@@ -127,6 +127,16 @@ export class ProtectionService {
     return { lat: x.lat, lng: x.lng, accuracyM: x.acc, at: new Date(x.time).toISOString() };
   }
 
+  /** T-103: konum aileden neden gizli — yaşlı kendisi kapattı (ELDER, öncelikli), aile ayarı kapalı (FAMILY), gizli değil. */
+  async locationHiddenBy(protectedPersonId: string): Promise<'ELDER' | 'FAMILY' | null> {
+    const r = (await this.db.execute(sql`
+      SELECT CASE WHEN elder_location_optout THEN 'ELDER' WHEN NOT location_sharing THEN 'FAMILY' END AS by
+      FROM profile.protected_person WHERE id::text = ${protectedPersonId}`)) as unknown as {
+      rows: { by: 'ELDER' | 'FAMILY' | null }[];
+    };
+    return r.rows[0]?.by ?? null;
+  }
+
   /** Sinyalin olgularını işler, kapsamayı (ve türetilen koruma durumunu) sinyal anına göre hesaplar. */
   applySignal(s: Signal): Promise<CoverageUpdate> {
     return this.coverage.applySignal(s);

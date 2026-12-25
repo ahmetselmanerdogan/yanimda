@@ -148,7 +148,8 @@ export interface DeviceConfig {
   /** T-103: abonelik koruması kapalıyken pasif veri toplanmaz; SOS, düşme ve HEARTBEAT her zaman gönderilir. */
   collect: { location: boolean; health: boolean; passive: boolean };
   /** T-103: aile son konumu şu an görebiliyor mu (aile ayarı ve yaşlının kendi kararı). */
-  locationSharing: { familyCanSee: boolean };
+  /** elderOptedOut: yaşlı kendisi kapattı ("Aç" eylemi anlamlı); değilse aile ayarı kapalıdır, telefondan açılamaz. */
+  locationSharing: { familyCanSee: boolean; elderOptedOut: boolean };
   flags: { hearingImpaired: boolean };
 }
 
@@ -622,7 +623,9 @@ export class EnrollmentService {
     return c ? { displayName: c.displayName ?? null, phone: c.phone } : null;
   }
 
-  private async personFlags(protectedPersonId: string): Promise<{ familyCanSee: boolean; hearingImpaired: boolean }> {
+  private async personFlags(
+    protectedPersonId: string,
+  ): Promise<{ familyCanSee: boolean; elderOptedOut: boolean; hearingImpaired: boolean }> {
     const [r] = await this.db
       .select({
         sharing: protectedPerson.locationSharing,
@@ -631,7 +634,11 @@ export class EnrollmentService {
       })
       .from(protectedPerson)
       .where(eq(protectedPerson.id, protectedPersonId));
-    return { familyCanSee: !!r && r.sharing && !r.optout, hearingImpaired: r?.hearing ?? false };
+    return {
+      familyCanSee: !!r && r.sharing && !r.optout,
+      elderOptedOut: r?.optout ?? false,
+      hearingImpaired: r?.hearing ?? false,
+    };
   }
 
   private async lastTestAt(deviceId: string): Promise<string | null> {
@@ -685,7 +692,7 @@ export class EnrollmentService {
       },
       heartbeat: heartbeatOf(pack),
       collect: { location: sub.protectionActive, health: sub.protectionActive, passive: sub.protectionActive },
-      locationSharing: { familyCanSee: person.familyCanSee },
+      locationSharing: { familyCanSee: person.familyCanSee, elderOptedOut: person.elderOptedOut },
       flags: { hearingImpaired: person.hearingImpaired },
     };
     const etag = `"${createHash('sha256').update(JSON.stringify(body)).digest('base64url').slice(0, 22)}"`;

@@ -1977,6 +1977,11 @@ paths:
                       lng: { type: number }
                       accuracyM: { type: [number, 'null'] }
                       at: { type: string, format: date-time }
+                  locationHiddenBy:
+                    description: |
+                      T-103 yalnız aile yanıtında: konumun gizlenme nedeni. ELDER yaşlı kendi telefonundan kapattı (aile
+                      açamaz; ikisi de kapalıysa bu döner), FAMILY aile ayarı kapalı, null gizli değil.
+                    enum: [ELDER, FAMILY, null]
                   openEvent:
                     type: [object, 'null']
                     properties:
@@ -2451,9 +2456,14 @@ paths:
                   locationSharing:
                     type: object
                     description: T-103 aile son konumu şu an görebiliyor mu (kapatma `PATCH /devices/{id}/location-sharing`)
-                    required: [familyCanSee]
+                    required: [familyCanSee, elderOptedOut]
                     properties:
                       familyCanSee: { type: boolean }
+                      elderOptedOut:
+                        type: boolean
+                        description: |
+                          Yaşlı bu telefondan kapattı: P-LOC-ELDER-OFF ("Aç" → `enabled=true`). false ve
+                          `familyCanSee=false` ise aile ayarı kapalıdır: P-LOC-FAMILY-OFF, eylem yok.
                   flags:
                     type: object
                     description: T-103 kişinin cihaz davranışını değiştiren özellikleri

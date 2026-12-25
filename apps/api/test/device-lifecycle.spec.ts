@@ -316,14 +316,18 @@ describe('hukuk-11: yaşlının konum kararı', () => {
     await ctl.set(OLD, r, { enabled: false });
     await ctl.set(OLD, r, { enabled: false });
     expect(await protection.locationOf(PERSON)).toBeNull();
-    expect((await enrollment.config((r as { device: DevicePrincipal }).device)).body.locationSharing).toEqual({
-      familyCanSee: false,
-    });
+    const shown = async () => (await enrollment.config((r as { device: DevicePrincipal }).device)).body.locationSharing;
+    expect(await shown()).toEqual({ familyCanSee: false, elderOptedOut: true });
+    expect(await protection.locationHiddenBy(PERSON)).toBe('ELDER');
     expect(await notices()).toEqual([{ code: 'F-LOC-OFF', vars: null }]);
     await ctl.set(OLD, r, { enabled: true });
     expect(await protection.locationOf(PERSON)).toMatchObject({ lat: 41 });
+    expect(await shown()).toEqual({ familyCanSee: true, elderOptedOut: false });
+    expect(await protection.locationHiddenBy(PERSON)).toBeNull();
     await h.pg.query('UPDATE profile.protected_person SET location_sharing = false WHERE id = $1', [PERSON]);
     expect(await protection.locationOf(PERSON)).toBeNull(); // yaşlının izni ailenin ayarını açmaz
+    expect(await shown()).toEqual({ familyCanSee: false, elderOptedOut: false }); // telefonda "Aç" gösterilmez
+    expect(await protection.locationHiddenBy(PERSON)).toBe('FAMILY');
     expect(await notices()).toHaveLength(1);
     expect(await code(ctl.set(NEW, r, { enabled: true }))).toBe('403:P-ERR-OTHER-DEVICE');
   });
