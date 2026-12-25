@@ -352,7 +352,8 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         if (due > now.getTime()) return Math.max(1, Math.ceil((due - now.getTime()) / 60_000));
       }
       const limit = arrived ? OPEN_REMINDERS : NO_ARRIVAL_ALERTS;
-      if (row.checks > limit) return null;
+      // ESCALATE'in gittiği sayaçtan değil denetimden anlaşılır: sınır değişince yoldaki süreç sessizce takipsiz kalmasın.
+      if (arrived ? row.checks > limit : await this.escalated(tx, eventId)) return null;
       const code = arrived ? 'O-DISPATCH-OPEN' : row.checks >= limit ? 'O-DISPATCH-ESCALATE' : 'O-DISPATCH-REMIND';
       const [ev] = await tx.select({ type: event.type }).from(event).where(eq(event.id, eventId));
       const alert: SupervisorAlert = {
@@ -463,6 +464,23 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         )
       : null;
     return spokenPlace(loc, locationFirst(loc, awayFromHomeM), person);
+  }
+
+  /** Bu süreçte O-DISPATCH-ESCALATE daha önce yayıldı mı. */
+  private async escalated(tx: Tx, eventId: string): Promise<boolean> {
+    const [a] = await tx
+      .select({ id: auditLog.id })
+      .from(auditLog)
+      .where(
+        and(
+          eq(auditLog.entityType, 'event'),
+          eq(auditLog.entityId, eventId),
+          eq(auditLog.action, 'dispatch.check'),
+          sql`${auditLog.data} ->> 'alert' = 'O-DISPATCH-ESCALATE'`,
+        ),
+      )
+      .limit(1);
+    return !!a;
   }
 
   private view(row: Row, timeline: (typeof dispatchUpdate.$inferSelect)[], now: Date): DispatchView {

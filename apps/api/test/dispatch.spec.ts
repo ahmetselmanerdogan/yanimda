@@ -212,6 +212,15 @@ describe('112 süreci', () => {
     ]);
   });
 
+  it('sınır 3 iken üç uyarısı gitmiş açık süreç (T-105 öncesi): sıradaki denetim ESCALATE yayar, bir kez', async () => {
+    const id = await dispatched();
+    await h.pg.query('UPDATE event.dispatch SET checks = 3 WHERE event_id = $1', [id]);
+    await timers.fire(id, 'dispatch-check');
+    await dispatch.check({ eventId: id, kind: 'dispatch-check' });
+    expect((await outbox('supervisor.alert')).map((p) => p.code)).toEqual(['O-DISPATCH-ESCALATE']);
+    expect(timers.pendingIds()).not.toContain(`${id}.dispatch-check`);
+  });
+
   it('nakil ve hastaneye ulaşma ayrı aile bildirimleri; test olayında süreç açılmaz', async () => {
     const id = await dispatched();
     await dispatch.update(id, op, { status: 'TRANSPORTING', hospital: 'Şehir Hastanesi' });

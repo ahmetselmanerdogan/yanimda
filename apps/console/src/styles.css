@@ -1150,6 +1150,7 @@ table.data td {
 .alert-item.a-O-DISPATCH-ESCALATE,
 .alert-item.a-O-QUEUE-UNCLAIMED,
 .alert-item.a-O-P1-UNCLAIMED,
+.alert-item.a-O-DISPATCH-REMIND,
 .alert-item.a-O-DISPATCH-NO-ARRIVAL {
   border-left-color: var(--help);
 }

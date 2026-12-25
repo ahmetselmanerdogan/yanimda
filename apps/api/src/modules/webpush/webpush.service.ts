@@ -41,7 +41,9 @@ export function vapidSenderFromEnv(env: NodeJS.ProcessEnv = process.env): (PushS
   };
 }
 
-const URGENT = new Set(['O-DISPATCH-NO-ARRIVAL', 'O-LOCK-LOST']);
+/** T-105 ekip varmadı: metin ne yapılacağını söyler, ne olduğunu (hangi olay, varış gecikti) başlık söyler. */
+const ARRIVAL_LATE = new Set(['O-DISPATCH-REMIND', 'O-DISPATCH-ESCALATE']);
+const URGENT = new Set(['O-DISPATCH-NO-ARRIVAL', 'O-LOCK-LOST', ...ARRIVAL_LATE]);
 const PATH: Record<string, string> = { 'O-WELLNESS-MISSED': '/yonetim' };
 
 @Injectable()
@@ -114,9 +116,12 @@ export class WebPushService implements OnModuleInit, OnModuleDestroy {
       .select()
       .from(webPushSubscription)
       .where(sql`'SUPERVISOR' = ANY(${webPushSubscription.roles})`);
+    const type = t(`O-TYPE-${a.eventType}`);
     const payload = JSON.stringify({
-      title: t('O-UI-SUP-TITLE'),
-      body: t(a.code, 'tr', { type: t(`O-TYPE-${a.eventType}`) }),
+      title: ARRIVAL_LATE.has(a.code)
+        ? `${t('O-UI-DISPATCH')}: ${t('O-UI-DISPATCH-LATE')} (${type})`
+        : t('O-UI-SUP-TITLE'),
+      body: t(a.code, 'tr', { type }),
       tag: `${a.code}:${a.eventId}`,
       url: PATH[a.code] ?? '/supervisor',
       urgent: URGENT.has(a.code),

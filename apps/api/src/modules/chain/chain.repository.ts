@@ -129,7 +129,13 @@ export class ChainRepository {
     const [a] = await tx
       .select({ data: auditLog.data })
       .from(auditLog)
-      .where(and(eq(auditLog.entityId, eventId), eq(auditLog.action, 'chain.escalate_112')))
+      .where(
+        and(
+          eq(auditLog.entityType, 'event'),
+          eq(auditLog.entityId, eventId),
+          eq(auditLog.action, 'chain.escalate_112'),
+        ),
+      )
       .orderBy(desc(auditLog.id))
       .limit(1);
     return (a?.data as { reason?: DispatchReason } | undefined)?.reason;
