@@ -5,7 +5,16 @@ import { describe, expect, it } from 'vitest';
 import { QueueList } from '../components/Queue';
 import type { QueueItem } from './api';
 import { t } from './i18n';
-import { byUrgency, deadlineLeftSec, order, overdueMine, queueReducer, releasesTo, waitingAlarms } from './queue';
+import {
+  arrivalText,
+  byUrgency,
+  deadlineLeftSec,
+  order,
+  overdueMine,
+  queueReducer,
+  releasesTo,
+  waitingAlarms,
+} from './queue';
 import { delayedMin } from './sla';
 
 /** T-108 (operasyon-1): kuyrukta 112 son sınırı, sınır geçince en üst + ses, geç gelen alarm etiketi. */
@@ -97,23 +106,40 @@ describe('bırakılan olay nereye gider (sunucu kuralı)', () => {
     ['DISPATCH', 'ownerless'],
   ] as const)('%s → %s', (state, to) => expect(releasesTo(state)).toBe(to));
 
-  it('kuyruktaki acil teyitli olay satırda yazar, çalar; teyit bilinmiyorsa "acil teyitli" denmez', () => {
-    const back = item('back', { headOfQueue: true });
-    const row = (confirmed: string[]) =>
-      renderToStaticMarkup(
-        createElement(QueueList, {
-          items: [back],
-          selected: null,
-          me: 'me',
-          now,
-          onSelect: () => undefined,
-          emergency: new Set(confirmed),
-        }),
-      );
-    expect(row(['back'])).toContain(t('O-UI-ROW-EMERGENCY'));
-    // Öne alınmış olmak yetmez: otomatik aramada yardım isteyen kişi de öne alınır.
-    expect(row([])).not.toContain(t('O-UI-ROW-EMERGENCY'));
+  it('acil teyitli olay kuyrukta ve teklifte satırda yazar; öne alınmış olmak yetmez, eski API’de yok', () => {
+    const label = t('O-UI-ROW-EMERGENCY');
+    const back = item('back', { headOfQueue: true, emergencyConfirmed: true });
+    expect(render([back])).toContain(label);
+    expect(render([{ ...back, state: 'OPERATOR_ASSIGNED', lockedBy: 'other' }])).toContain(label);
+    expect(render([{ ...back, state: 'CONFIRMED_EMERGENCY', lockedBy: 'other' }])).not.toContain(label); // durumu yazıyor
+    expect(render([{ ...back, state: 'DISPATCH', lockedBy: 'other' }])).not.toContain(label);
+    expect(render([{ ...back, emergencyConfirmed: false }])).not.toContain(label);
+    expect(render([item('eski', { headOfQueue: true })])).not.toContain(label);
     expect(waitingAlarms([back], 'me', now)).toHaveLength(1);
+  });
+});
+
+describe('geliş bildirimi', () => {
+  const type = t('O-TYPE-WATCH_OFF');
+  const off = (x: Partial<QueueItem> = {}) => item('w', { type: 'WATCH_OFF', ...x });
+  it.each([
+    ['yeni olay', off(), undefined, 'O-UI-NEW-EVENT', type],
+    ['yeni alarm', off({ state: 'CONTACT_CHAIN', lockedBy: 'me' }), 'FALL', 'O-UI-NEW-ALARM', t('O-TYPE-FALL')],
+    ['kişi yardım istedi', off({ headOfQueue: true }), 'HELP_ASKED', 'O-UI-HELP-ASKED', type],
+    ['yürütülürken yardım istedi', off({ state: 'CONTACT_CHAIN' }), 'HELP_ASKED', 'O-UI-HELP-ASKED', type],
+    ['acil teyitle bırakıldı', off({ emergencyConfirmed: true }), undefined, 'O-UI-EMERGENCY-BACK', type],
+    [
+      'teyitle önceliği yükseldi',
+      off({ emergencyConfirmed: true }),
+      'EMERGENCY_CONFIRMED',
+      'O-UI-EMERGENCY-BACK',
+      type,
+    ],
+    ['sahipsiz', off({ state: 'DISPATCH', emergencyConfirmed: true }), undefined, 'O-UI-ORPHAN', type],
+  ] as const)('%s', (_, i, alarm, code, label) => {
+    const text = arrivalText(i, alarm, 'me', now);
+    expect(text).toBe(t(code, { type: label }));
+    expect(text).not.toMatch(/HELP_ASKED|EMERGENCY_CONFIRMED|O-TYPE/);
   });
 });
 

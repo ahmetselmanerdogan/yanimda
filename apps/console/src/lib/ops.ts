@@ -61,7 +61,7 @@ export function useOpsStatus(api: Pick<Api, 'opsStatus'>): OpsStatus | null {
   return status;
 }
 
-export type BannerKind = 'no-operator' | 'cpaas' | 'auth' | 'waiting' | 'sound-off' | 'sound-check';
+export type BannerKind = 'not-responding' | 'no-operator' | 'cpaas' | 'auth' | 'waiting' | 'sound-off' | 'sound-check';
 export interface Banner {
   kind: BannerKind;
   code: string;
@@ -79,11 +79,14 @@ export function bannersOf(x: {
   authGrace?: boolean;
   holding?: boolean;
   sound?: SoundState;
+  /** İki teklifi kaçırdım: Müsait görünüyorum ama müsait sayılmıyorum. */
+  notResponding?: boolean;
   /** Hoparlör testi bekleniyor. */
   soundPending?: boolean;
 }): Banner[] {
   const s = x.status;
   const out: Banner[] = [];
+  if (x.notResponding) out.push({ kind: 'not-responding', code: 'O-UI-NOT-RESPONDING', tone: 'danger' });
   if (s?.operatorsAvailable === 0) out.push({ kind: 'no-operator', code: 'O-UI-NO-OPERATOR', tone: 'danger' });
   if (s && s.waitingP1 > 0 && x.holding)
     out.push({ kind: 'waiting', code: 'O-UI-WAITING-P1', tone: 'danger', n: s.waitingP1 });

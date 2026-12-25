@@ -5,29 +5,22 @@ import {
   errorText,
   type EventLocation,
   type EventWithChain,
+  type QueueItem,
   REVEAL_REASONS,
   type RevealReason,
 } from '../lib/api';
-import {
-  emergencyWaits,
-  eventNotes,
-  flagTexts,
-  holdText,
-  locationText,
-  mapUrl,
-  subscriptionBadge,
-  timelineRows,
-} from '../lib/card';
+import { eventNotes, flagTexts, holdText, locationText, mapUrl, subscriptionBadge, timelineRows } from '../lib/card';
 import { action, t } from '../lib/i18n';
+import { emergencyWaits } from '../lib/queue';
 
 /** T-108 olay kartının ek satırları: kişi bantları, konum, abonelik, zaman çizelgesi, numara gösterme. */
 
 /** Kuyruğa dönmüş acil teyidi, kırmızı kişi bantları, "seyahatte / hastanede" ve sunucu notları. */
-export function PersonBands({ detail }: { detail: EventWithChain | null }) {
+export function PersonBands({ item, detail }: { item: QueueItem; detail: EventWithChain | null }) {
   const flags = flagTexts(detail?.personFlags);
   const hold = holdText(detail?.hold ?? null);
   const notes = eventNotes(detail);
-  const waits = emergencyWaits(detail?.event);
+  const waits = emergencyWaits(item);
   if (!waits && !flags.length && !hold && !notes.length) return null;
   return (
     <div className="person-bands" role="status">

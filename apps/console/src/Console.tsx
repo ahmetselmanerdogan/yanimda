@@ -42,19 +42,19 @@ import {
   useLiveCall,
   watchGone,
 } from './lib/calls';
-import { assessBody, canSayOk, closeFacts, knowsWithPerson, NO_TRIAGE } from './lib/card';
+import { asks112For, assessBody, canSayOk, closeFacts, knowsWithPerson, NO_TRIAGE } from './lib/card';
 import { promptPending, welfareReasonCode } from './lib/devices';
-import { type HandoverTarget, handoverTargets, useEmergencyRows } from './lib/handover';
+import { type HandoverTarget, handoverTargets } from './lib/handover';
 import { t } from './lib/i18n';
 import { commandFor, isEditing, type Mode } from './lib/keys';
 import { isDeviceStep } from './lib/ladder';
 import { bannersOf, useMissedCalls, useOpsStatus } from './lib/ops';
 import {
+  arrivalText,
   byUrgency,
   canTakeOver,
   HELD,
   heldBy,
-  isOrphan,
   keepSelection,
   newOffer,
   offerFor,
@@ -80,8 +80,6 @@ import { type Pane, useViewport } from './lib/viewport';
 
 /** Kilit P1/P2'de 90 sn; arka plandaki sekme zamanlayıcıyı dakikada bire indirse de yetişir. */
 const HEARTBEAT_MS = 15_000;
-/** Canlı yayında olmayan ayrıntılar (aileye ulaşmayan bildirim) seçili açık olayda bu aralıkla yenilenir. */
-const DETAIL_MS = 15_000;
 
 /** T-023 operatör konsolu: düzen 04 "Operatör konsolu" (üst bar, kuyruk, olay kartı, kişi paneli, telefon barı). */
 export interface Operator {
@@ -145,7 +143,6 @@ export function Console({
 
   /** Ekrandaki sıra: 112 sınırı geçen olaylar en üstte (T-108). Ok tuşları da bu sırayı izler. */
   const rows = byUrgency(queue.items, now);
-  const emergency = useEmergencyRows(api, queue.items);
   const item = queue.items.find((i) => i.eventId === selected) ?? null;
   const ev = detail && detail.event.id === selected ? detail.event : null;
   const chain = detail && detail.event.id === selected ? detail.chain : null;
@@ -223,16 +220,7 @@ export function Console({
     const type = (queue.alarm ?? queue.arrived.type) as typeof queue.arrived.type;
     alertSound(type, queue.arrived.priority);
     ringer.heard(queue.arrived.eventId, Date.now());
-    // Önceki liste henüz eski (aşağıdaki efekt yeniler): acil teyitliyken bırakılmışsa "yeni olay" denmez.
-    const before = prevItems.current.find((i) => i.eventId === queue.arrived!.eventId);
-    const code = queue.alarm
-      ? 'O-UI-NEW-ALARM'
-      : before?.state === 'CONFIRMED_EMERGENCY' && queue.arrived.state === 'OPERATOR_QUEUE'
-        ? 'O-UI-EMERGENCY-BACK'
-        : isOrphan(queue.arrived, me, Date.now())
-          ? 'O-UI-ORPHAN'
-          : 'O-UI-NEW-EVENT';
-    setFlash(t(code, { type: t(`O-TYPE-${type}`) }));
+    setFlash(arrivalText(queue.arrived, queue.alarm, me, Date.now()));
   }, [queue.arrived, queue.alarm, ringer, me]);
 
   const [phoneState, setPhoneState] = useState<PhoneSnapshot>({
@@ -311,7 +299,10 @@ export function Console({
     },
     [api],
   );
-  const itemKey = item ? `${item.eventId}:${item.state}:${item.lockedBy ?? ''}` : '';
+  // Öncelik ve aile alanı: kişi otomatik aramada yardım istedi, aileye bildirim ulaşmadı ya da geç ulaştı.
+  const itemKey = item
+    ? [item.eventId, item.state, item.lockedBy, item.priority, item.headOfQueue, item.familyUnreachableAt].join('|')
+    : '';
   useEffect(() => {
     setMode('normal');
     setError(null);
@@ -331,21 +322,6 @@ export function Console({
     const id = setInterval(() => void load(selected), 1500);
     return () => clearInterval(id);
   }, [callActive, selected, load]);
-
-  // T-106: aileye bildirimin ulaşmaması ve geç ulaşması canlı yayına düşmez.
-  const openId = ev && ev.state !== 'CLOSED' ? ev.id : null;
-  useEffect(() => {
-    if (!openId) return;
-    const id = setInterval(
-      () =>
-        void api.event(openId).then(
-          (d) => openId === selectedRef.current && setDetail(d),
-          () => undefined,
-        ),
-      DETAIL_MS,
-    );
-    return () => clearInterval(id);
-  }, [openId, api]);
 
   // T-089: operatörün sorusu cevap bekliyorken (cihaz cevabı / süre dolması) ayrıntıyı yenile.
   const awaitingAnswer = promptPending(detail?.ladder?.prompts, now);
@@ -417,37 +393,30 @@ export function Console({
     setDialog('search');
   };
   const missed = useMissedCalls(api);
-  // Kişinin kendi araması bu konsolda cevaplandı: olay görünümünde yok, sunucu görüşme sayar (kapanış gerekçesi).
-  const [calledIn, setCalledIn] = useState<string | null>(null);
-  const caller = phoneState.connected && phoneState.inbound ? phoneState.caller : null;
-  const elderEvent = caller?.callerRole === 'ELDER' ? caller.eventId : null;
-  useEffect(() => {
-    if (elderEvent) setCalledIn(elderEvent);
-  }, [elderEvent]);
-
   // ---- operatörün kendi durumu (gelen SOS yönlendirmesi) ve telefoni yapılandırması (T-052 masa hattı) ----
   const [myStatus, setMyStatus] = useState<OperatorStatus | null>(null);
+  /** İki teklifi kaçırdım: müsait sayılmıyorum (sunucu söyler). */
+  const [silent, setSilent] = useState(false);
   const [telConfig, setTelConfig] = useState<TelephonyConfig | null>(null);
-  // Kendi durumum: sistem cevapsız atamada molaya alabilir (0039); 30 sn'de bir yenilenir.
+  // Kendi durumum: sistem cevapsız atamada molaya alabilir (0039) ya da müsait saymayı bırakır; 30 sn'de bir ve
+  // elimdeki olaylar değişince (teklif kabulü, işlem) yenilenir.
   useEffect(() => {
     const refresh = () =>
       void api
         .myStatus()
-        .then((s) =>
+        .then((s) => {
+          setSilent(!!s.notResponding);
           setMyStatus((prev) => {
             if (prev === 'AVAILABLE' && s.status === 'BREAK') setFlash(t('O-UI-STATUS-AUTO-BREAK'));
             return s.status;
-          }),
-        )
+          });
+        })
         .catch(() => undefined);
+    refresh();
     const id = setInterval(refresh, 30_000);
     return () => clearInterval(id);
-  }, [api]);
+  }, [api, heldKey]);
   useEffect(() => {
-    void api
-      .myStatus()
-      .then((s) => setMyStatus(s.status))
-      .catch(() => undefined);
     void api
       .telephonyConfig()
       .then(setTelConfig)
@@ -456,7 +425,10 @@ export function Console({
   const putMyStatus = (s: SelfStatus, reason?: BreakReason) =>
     api
       .setMyStatus(s, reason)
-      .then((r) => setMyStatus(r.status))
+      .then((r) => {
+        setMyStatus(r.status);
+        setSilent(!!r.notResponding);
+      })
       .catch((e: unknown) =>
         // 409 (son müsait operatör, elde açık acil olay): sunucunun metni ne yapılacağını söyler.
         setError(e instanceof ApiError && e.status === 409 ? errorText(e) : t('O-UI-ERROR', { detail: errorText(e) })),
@@ -516,6 +488,7 @@ export function Console({
     holding: !!heldKey,
     sound,
     soundPending: !soundOk && dialog !== 'sound',
+    notResponding: silent && myStatus === 'AVAILABLE',
   });
   // Elinde olay varken bekleyen acil olay: kuyruk alarmı zaten çalıyorsa ikinci ses yok (112 sınırı sesi saymaz).
   const waitingP1 = heldKey ? (ops?.waitingP1 ?? 0) : 0;
@@ -597,8 +570,6 @@ export function Console({
     setTimeout(() => skipRef.current?.focus(), 0);
   };
   const skipSubmit = () => skipReason.trim() && void send({ result: 'SKIPPED', reason: skipReason.trim() });
-  /** Gerçek SOS / düşme: ulaşılamadıysa da 112 sorulur (sunucu aranmadıysa amire uyarır). */
-  const alarm = !!ev && !ev.isTest && (ev.type === 'SOS' || ev.type === 'FALL');
   // Gerçek olay "test" diye kapatılamaz (sunucu da reddeder).
   const isTest = !!ev && (ev.isTest || ev.type === 'TEST');
   const testOutcome: CloseOutcome[] = isTest ? ['TEST'] : [];
@@ -633,6 +604,7 @@ export function Console({
   const openClose = () => {
     setCloseError(null);
     setMode('close');
+    if (selected) void load(selected); // görüşüldü mü: kişi bu arada kendisi aramış olabilir
   };
   const chain112 = detail?.chain?.steps.some((s) => s.kind === 'CALL_112' && s.result === 'REACHED');
   const phoneAction = (fn: (callId: string) => Promise<unknown>) => {
@@ -772,14 +744,22 @@ export function Console({
         {...(onSupervisor ? { onSupervisor } : {})}
         {...(onAdmin ? { onAdmin } : {})}
       />
-      <Banners items={banners} onAction={(k) => (k === 'sound-off' ? void unlockSound() : setDialog('sound'))} />
+      <Banners
+        items={banners}
+        onAction={(k) =>
+          k === 'sound-off'
+            ? void unlockSound()
+            : k === 'not-responding'
+              ? changeMyStatus('AVAILABLE')
+              : setDialog('sound')
+        }
+      />
       <QueueList
         items={rows}
         selected={selected}
         me={me}
         now={now}
         lockNow={offlineAt ?? now}
-        emergency={emergency}
         onSelect={(id) => {
           choose(id);
           setPane('event');
@@ -994,8 +974,8 @@ export function Console({
           allowed={allowedOutcomes()}
           initialNote={note}
           busy={busy}
-          ask112For={ev?.state === 'DISPATCH' ? [] : alarm ? ['EMERGENCY', 'UNREACHABLE'] : ['EMERGENCY']}
-          facts={closeFacts(detail, calledIn === selected)}
+          ask112For={ev ? asks112For(ev) : []}
+          facts={closeFacts(detail)}
           called112={ev?.state === 'DISPATCH' || !!chain112}
           priority={ev?.priority ?? item?.priority ?? 1}
           isTest={isTest}

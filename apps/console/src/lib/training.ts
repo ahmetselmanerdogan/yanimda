@@ -365,7 +365,6 @@ export class TrainingSim {
     },
     searchPersons: async () => ({ items: [] }),
     availableOperators: async () => ({ items: [] }),
-    personName: async () => null,
     manualEvent: async (_personId, type) => ({ eventId: this.spawn(type) }),
     missedCalls: async () => ({ items: [] }),
     callbackMissed: async () => {

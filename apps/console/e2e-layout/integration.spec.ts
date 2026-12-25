@@ -25,7 +25,7 @@ test('olayı açılamamış alarm: amir kişiyi görür, olayı açar ve konsold
   let manual: unknown;
   let acked = 0;
   const alert = { eventId: null, operatorId: null, at: NOW(), ackedAt: null, ackedBy: null };
-  const { push, errors } = await open(
+  const { calls, push, errors } = await open(
     page,
     '/supervisor',
     {
@@ -33,15 +33,19 @@ test('olayı açılamamış alarm: amir kişiyi görür, olayı açar ve konsold
       'GET /v1/supervisor/dashboard': () => ({ body: dashboard() }),
       'GET /v1/supervisor/alerts': () => ({
         body: [
-          { ...alert, id: 'a1', code: 'O-ALARM-NO-EVENT', eventType: 'FALL', protectedPersonId: 'p1' },
-          { ...alert, id: 'a2', code: 'O-ALARM-NO-EVENT', eventType: 'SOS', protectedPersonId: 'p2' },
+          {
+            ...alert,
+            id: 'a1',
+            code: 'O-ALARM-NO-EVENT',
+            eventType: 'FALL',
+            protectedPersonId: 'p1',
+            personName: 'Deneme Kişisi',
+          },
+          { ...alert, id: 'a2', code: 'O-ALARM-NO-EVENT', eventType: 'SOS', protectedPersonId: 'p2', personName: null },
           { ...alert, id: 'a3', code: 'O-INBOUND-AMBIGUOUS-LOST', eventType: 'SYSTEM' },
           { ...alert, id: 'a4', code: 'O-ENROLL-LIMIT', eventType: 'SYSTEM' },
         ],
       }),
-      'GET /v1/protected-persons/p1': () => ({ body: { displayName: 'Deneme Kişisi' } }),
-      // Yalnız amir rolü: kişi ucu kapalı.
-      'GET /v1/protected-persons/p2': () => ({ status: 403, body: { code: 'A-ERR-FORBIDDEN', detail: 'x' } }),
       'POST /v1/events/manual': (b) => {
         manual = b;
         return { status: 201, body: { eventId: 'e9' } };
@@ -59,6 +63,7 @@ test('olayı açılamamış alarm: amir kişiyi görür, olayı açar ve konsold
   await expect(row(0)).toContainText('Kişi: Deneme Kişisi');
   await expect(row(1)).toContainText('Kişinin adı ve aranacak numaralar olay açılınca görünür.');
   await expect(row(0).getByRole('button', { name: 'Olayı aç' })).toHaveCount(0);
+  expect(calls.filter((c) => c.includes('/protected-persons/'))).toEqual([]);
   await expect(row(3)).toHaveClass(/warn/);
   await axe(page);
 
@@ -138,14 +143,12 @@ test('acil teyitli olay: kuyruğun başına devredilir, satırda ve kartta yazar
 }) => {
   let handed: unknown;
   let state: Record<string, unknown> = { state: 'CONFIRMED_EMERGENCY', operatorId: 'op-1' };
-  const transitions = [{ from: 'CONTACT_CHAIN', to: 'CONFIRMED_EMERGENCY', at: NOW(), actorKind: 'OPERATOR' }];
-  const { push, errors } = await open(
+  const { calls, push, errors } = await open(
     page,
     '/',
     {
       ...AVAILABLE,
-      'GET /v1/events/e1': () => ({ body: withEvent('e1', { ...state, transitions }) }),
-      'GET /v1/events/e2': () => ({ body: withEvent('e2', { state: 'OPERATOR_QUEUE', operatorId: undefined }) }),
+      'GET /v1/events/e1': () => ({ body: withEvent('e1', state) }),
       'GET /v1/operators/available': () => ({
         body: {
           items: [{ subject: 'op-2', name: 'İkinci Operatör', openEvents: 0 }],
@@ -158,8 +161,9 @@ test('acil teyitli olay: kuyruğun başına devredilir, satırda ve kartta yazar
     },
     // Yardım istediği için öne alınan olay da kuyruğun başında: "acil teyitli" denmemeli.
     [
-      item('e1', { state: 'CONFIRMED_EMERGENCY' }),
+      item('e1', { state: 'CONFIRMED_EMERGENCY', emergencyConfirmed: true }),
       item('e2', { state: 'OPERATOR_QUEUE', lockedBy: null, lockUntil: null, headOfQueue: true }),
+      item('e3', { state: 'OPERATOR_QUEUE', lockedBy: null, lockUntil: null, headOfQueue: true }),
     ],
   );
   await passSound(page);
@@ -174,34 +178,115 @@ test('acil teyitli olay: kuyruğun başına devredilir, satırda ve kartta yazar
   await expect.poll(() => handed).toEqual({ toOperatorId: null, note: 'vardiya bitti' });
 
   state = { state: 'OPERATOR_QUEUE', operatorId: undefined };
-  push(item('e1', { state: 'OPERATOR_QUEUE', lockedBy: null, lockUntil: null, headOfQueue: true }));
+  push(
+    item('e1', {
+      state: 'OPERATOR_QUEUE',
+      lockedBy: null,
+      lockUntil: null,
+      headOfQueue: true,
+      emergencyConfirmed: true,
+    }),
+  );
   await expect(page.locator('.flash-text')).toHaveText('Acil teyitli olay kuyruğa döndü: SOS. Hemen üstlenin.');
   await expect(page.locator('.queue-row[data-event-id="e1"]')).toContainText('Acil teyitli');
   await expect(page.locator('.queue-row[data-event-id="e2"]')).not.toContainText('Acil teyitli');
+  expect(calls).not.toContain('GET /v1/events/e3'); // hiç seçilmedi: satır için ayrıntı çekilmez
   await expect(page.getByTestId('emergency-waits')).toHaveText('ACİL TEYİTLİ: 112 henüz aranmadı');
   await axe(page);
   expect(errors).toEqual([]);
 });
 
-test('aileye ulaşmayan bildirim notu kendiliğinden gelir, geç teslimde kalkar', async ({ page }) => {
-  await page.clock.install({ time: Date.now() });
-  let at: string | null = null;
-  await open(
+test('aileye ulaşmayan bildirim ve "yardım istedi" notu canlı gelir; geç teslimde kalkar', async ({ page }) => {
+  let ev: Record<string, unknown> = { type: 'WATCH_OFF', priority: 3, familyUnreachableAt: null };
+  const { calls, push } = await open(
     page,
     '/',
-    { ...AVAILABLE, 'GET /v1/events/e1': () => ({ body: withEvent('e1', { familyUnreachableAt: at }) }) },
-    [item('e1')],
+    { ...AVAILABLE, 'GET /v1/events/e1': () => ({ body: withEvent('e1', ev) }) },
+    [item('e1', ev)],
   );
   await passSound(page);
   const note = page.getByTestId('event-note');
   await expect(page.locator('.step.current')).toBeVisible();
   await expect(note).toHaveCount(0);
-  at = NOW();
-  await page.clock.runFor(16_000);
+  const change = (x: Record<string, unknown>, alarm?: string) => {
+    ev = { ...ev, ...x };
+    push(item('e1', ev), alarm);
+  };
+  change({ familyUnreachableAt: NOW() });
   await expect(note).toHaveText('Aileye bildirim ulaşmadı. Yakınları telefonla arayın.');
-  at = null;
-  await page.clock.runFor(16_000);
+  change({ familyUnreachableAt: null });
   await expect(note).toHaveCount(0);
+
+  change({ priority: 1, headOfQueue: true, notes: [{ code: 'O-NOTE-HELP-ASKED', at: NOW() }] }, 'HELP_ASKED');
+  await expect(page.locator('.flash-text')).toHaveText('Kişi otomatik aramada yardım istedi: Saat takılı değil');
+  await expect(note).toHaveText('Kişi otomatik aramada yardım istedi.');
+  const n = calls.filter((c) => c === 'GET /v1/events/e1').length;
+  await page.waitForTimeout(500);
+  expect(calls.filter((c) => c === 'GET /v1/events/e1')).toHaveLength(n); // değişiklik yoksa yenileme de yok
+});
+
+test('hareketsizlikte ulaşılamadı: "112 arandı mı" sorulur; görüşüldüyse gerekçe istenmez', async ({ page }) => {
+  let reached = false;
+  let closed: unknown;
+  const ev = { type: 'INACTIVITY', priority: 2 };
+  await open(
+    page,
+    '/',
+    {
+      ...AVAILABLE,
+      'GET /v1/events/e1': () => ({ body: withEvent('e1', ev, { personReached: reached }) }),
+      'POST /v1/events/e1/close': (b) => {
+        closed = b;
+        return { status: 204 };
+      },
+    },
+    [item('e1', ev)],
+  );
+  await passSound(page);
+  await expect(page.locator('.step.current')).toBeVisible();
+  reached = true; // kişi bu arada kendisi aradı: pencere açılınca yeniden okunur
+  await page.getByRole('button', { name: /^Kapat/ }).click();
+  const dlg = page.getByRole('dialog', { name: 'Olayı kapat' });
+  await dlg.getByRole('radio', { name: 'Yanlış alarm' }).check();
+  await expect(dlg.getByLabel('Gerekçe (zorunlu): kişinin kendisiyle görüşülmedi')).toHaveCount(0);
+  await expect(dlg.getByRole('button', { name: 'Kapat' })).toBeEnabled();
+  await dlg.getByRole('radio', { name: 'Ulaşılamadı' }).check();
+  await dlg.getByRole('checkbox', { name: /112 zincir dışında arandı/ }).check();
+  await dlg.getByRole('button', { name: 'Kapat' }).click();
+  await expect.poll(() => closed).toMatchObject({ outcome: 'UNREACHABLE', notified112: true });
+});
+
+test('iki teklif kaçıran operatör: bant ve çözümü; panoda işaret', async ({ page }) => {
+  let silent = true;
+  const { errors } = await open(
+    page,
+    '/',
+    {
+      'GET /v1/operators/me': () => ({ body: { subject: 'op-1', status: 'AVAILABLE', notResponding: silent } }),
+      'PUT /v1/operators/me/status': () => {
+        silent = false;
+        return { body: { subject: 'op-1', status: 'AVAILABLE', statusAt: NOW() } };
+      },
+      'GET /v1/supervisor/dashboard': () => {
+        const d = dashboard();
+        return { body: { ...d, operators: d.operators.map((o, i) => ({ ...o, notResponding: i === 1 })) } };
+      },
+    },
+    [],
+  );
+  await passSound(page);
+  const banner = page.getByTestId('banner-not-responding');
+  await expect(banner).toContainText('İki teklifi kaçırdınız; müsait sayılmıyorsunuz.');
+  await axe(page);
+  await banner.getByRole('button', { name: 'Müsait' }).click();
+  await expect(banner).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Amir panosu' }).click();
+  const card = (id: string) => page.locator(`[data-testid="operator-card"][data-subject="${id}"]`);
+  await expect(card('op-2')).toContainText('Yanıt vermiyor: iki teklif kaçırdı');
+  await expect(card('op-1').getByTestId('not-responding')).toHaveCount(0);
+  await axe(page);
+  expect(errors).toEqual([]);
 });
 
 test('409: açık acil olay varken mola ve süren aramada "geri aç" ne yapılacağını söyler', async ({ page }) => {

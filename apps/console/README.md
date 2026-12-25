@@ -23,6 +23,8 @@ Yakın adımında "ulaşıldı"dan sonra E / H: kişinin yanında mı.
 - **Hoparlör testi:** oturumda bir kez, "Müsait" olmadan önce; onay aynı oturumun sekmelerinde ortaktır. Yapılmazsa
   sekme 30 sn göründükten sonra mola. Son müsait operatörü sunucu Müsait tutar (409); 30 sn'de bir yeniden denenir.
   Tarayıcı sesi askıya aldıysa "Sesi aç" bandı; sayfadaki ilk dokunuş ya da tuş sesi açar.
+- **Yanıt vermeyen operatör:** iki teklifi kaçıran operatör müsait sayılmaz (`notResponding`); konsolda bant çıkar,
+  "Müsait" seçince ya da bir olayda işlem yapınca kalkar. Amir panosunda kartında yazar.
 - **Kimlik sunucusu yok:** ağ hatasında oturum 15 dk korunur (`lib/auth.ts`, API'nin `AUTH_GRACE_SEC` süresiyle aynı).
   Reddedilen yenileme (`invalid_grant`) uzatılmaz.
 - **`/konsol?event=<id>`:** olayı seçer; bildirim ve amir panosu bu adresi açar (`?missed=1` cevapsız aramaları). Açık sekmede sayfa yenilenmez: yenileme

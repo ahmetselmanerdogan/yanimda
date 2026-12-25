@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import type { OperatorCard, SupervisorAlertView, SupervisorDashboard } from '../lib/api';
 import { has, t } from '../lib/i18n';
@@ -66,7 +66,6 @@ export function AlertList({
   onOpen,
   onClaim,
   onAssign,
-  personName,
   onManual,
   onMissed,
 }: {
@@ -77,8 +76,6 @@ export function AlertList({
   onOpen(eventId: string): void;
   onClaim(eventId: string): void;
   onAssign(eventId: string, operatorId: string): void;
-  /** Kişinin adı; amire kapalıysa (403) hata verir. */
-  personName(personId: string): Promise<string | null>;
   /** Olayı olmayan alarm: olayı elle aç. */
   onManual(a: SupervisorAlertView, personId: string, type: 'SOS' | 'FALL'): void;
   /** Cevapsız aramalar listesine git. */
@@ -120,7 +117,11 @@ export function AlertList({
                 )}
                 {person && (
                   <>
-                    <PersonName id={person.personId} load={personName} />
+                    {a.personName ? (
+                      <strong>{t('O-UI-ALERT-PERSON', { name: a.personName })}</strong>
+                    ) : (
+                      <span className="muted small">{t('O-UI-ALERT-PERSON-HIDDEN')}</span>
+                    )}
                     <button
                       type="button"
                       className="danger"
@@ -152,26 +153,6 @@ export function AlertList({
   );
 }
 
-/** Ad ayrı uçtan gelir ve yalnız ekranda durur. Gelmezse kişi yine açılabilir: ne yapılacağı yazılır. */
-function PersonName({ id, load }: { id: string; load(id: string): Promise<string | null> }) {
-  const [name, setName] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    void load(id).then(
-      (n) => live && setName(n),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [id]); // `load` her çizimde yenilenir; ad yalnız kişi değişince sorulur
-  return name ? (
-    <strong>{t('O-UI-ALERT-PERSON', { name })}</strong>
-  ) : (
-    <span className="muted small">{t('O-UI-ALERT-PERSON-HIDDEN')}</span>
-  );
-}
-
 function AssignPicker({
   operators,
   busy,
@@ -191,6 +172,7 @@ function AssignPicker({
         {operators.map((o) => (
           <option key={o.subject} value={o.subject}>
             {o.name ?? o.subject}
+            {o.notResponding ? ` · ${t('O-UI-SUP-NOT-RESPONDING')}` : ''}
           </option>
         ))}
       </select>

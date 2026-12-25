@@ -41,7 +41,6 @@ const list = (alerts: SupervisorAlertView[], operators: OperatorCard[] = []) =>
       onOpen: noop,
       onClaim: noop,
       onAssign: noop,
-      personName: async () => null,
       onManual: noop,
       onMissed: noop,
     }),
@@ -77,6 +76,7 @@ describe('uyarı listesi', () => {
       eventId: null,
       eventType: 'FALL',
       protectedPersonId: 'p1',
+      personName: 'Deneme Kişisi',
     });
     expect(alarmPerson(a)).toEqual({ personId: 'p1', type: 'FALL' });
     expect(alarmPerson({ ...a, eventId: 'signal:k1', eventType: 'SOS' })).toEqual({ personId: 'p1', type: 'SOS' });
@@ -84,7 +84,9 @@ describe('uyarı listesi', () => {
     expect(alarmPerson({ ...a, protectedPersonId: null })).toBeNull(); // eski API
     const html = list([a]);
     expect(html).toContain(t('O-ALARM-NO-EVENT'));
-    expect(html).toContain(t('O-UI-ALERT-PERSON-HIDDEN')); // ad gelene kadar (ya da amire kapalıysa)
+    expect(html).toContain(t('O-UI-ALERT-PERSON', { name: 'Deneme Kişisi' }));
+    expect(html).not.toContain(t('O-UI-ALERT-PERSON-HIDDEN'));
+    expect(list([{ ...a, personName: null }])).toContain(t('O-UI-ALERT-PERSON-HIDDEN'));
     expect(html).toContain(t('O-UI-ALERT-MANUAL'));
     expect(html).not.toContain(`>${t('O-UI-ALERT-OPEN')}<`);
     expect(html).not.toContain('p1'); // kişi kimliği sayfaya yazılmaz
@@ -110,6 +112,9 @@ describe('uyarı listesi', () => {
     );
     expect([...html.matchAll(/<option value="(o\d)"/g)].map((m) => m[1])).toEqual(['o1', 'o4']);
     expect(list([alert('a')], [op('o2', { status: 'BREAK' })])).toContain(t('O-UI-ALERT-ASSIGN-NONE'));
+    const silent = list([alert('a')], [op('o1', { notResponding: true }), op('o2')]);
+    expect(silent).toContain(`>Ad o1 · ${t('O-UI-SUP-NOT-RESPONDING')}<`);
+    expect(silent).toContain('>Ad o2<');
   });
 });
 
