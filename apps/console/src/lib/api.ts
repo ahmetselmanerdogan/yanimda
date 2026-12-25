@@ -48,6 +48,8 @@ export interface QueueItem {
   call112DeadlineAt?: string | null;
   /** T-108: alarmın cihazdaki anı; alım (createdAt) gecikmişse satırda gösterilir. */
   signalAt?: string | null;
+  /** T-113: açık olaya sonradan eklenen alarm sayısı (yardım düğmesine yeniden basış); eski API'de yok. */
+  repeatCount?: number;
   person: { displayName: string; age: number | null } | null;
 }
 
@@ -378,6 +380,8 @@ export interface DispatchView {
   caseRef: string | null;
   etaMin: number | null;
   hospital: string | null;
+  /** T-113: kişi hastanede, "Hastanede" modu kapalı: ailesinden istenecek (bitiş önerisiyle). Listede ve eski API'de yok. */
+  hospitalModeSuggestion?: { kind: 'HOSPITAL'; until: string } | null;
   stages: Partial<Record<DispatchStage, string>>;
   arrivalMin: number | null;
   arrivalLate: boolean;
@@ -512,6 +516,8 @@ export interface SupervisorAlertView {
   at: string;
   ackedAt: string | null;
   ackedBy: string | null;
+  /** T-113: O-PAYMENT-REVIEW'da bakılacak kayıt (`subscription:<id>` / `payment:<sağlayıcı>:<olay>`); eski API'de yok. */
+  paymentRef?: string | null;
   /** T-108: neden düzelene kadar açık kalır, "Gördüm" ile kapanmaz. */
   persistent?: boolean;
   resolvedAt?: string | null;
@@ -674,6 +680,8 @@ export function createApi(token: TokenSource, base: string = runtimeConfig().api
       followUpAfterHours?: number,
       notified112?: boolean,
       familySummary?: FamilySummary,
+      /** T-113: karar verilirken ekrandaki kaynak sayısı; sunucuda yeni alarm varsa 409 O-ERR-NEW-ALARM-SINCE. */
+      seenSources?: number,
     ) =>
       req<void>('POST', `${ev(id)}/close`, {
         outcome,
@@ -681,6 +689,7 @@ export function createApi(token: TokenSource, base: string = runtimeConfig().api
         ...(followUpAfterHours ? { followUpAfterHours } : {}),
         ...(notified112 !== undefined ? { notified112 } : {}),
         ...(familySummary ? { familySummary } : {}),
+        ...(seenSources !== undefined ? { seenSources } : {}),
       }),
     // ---- T-108 ----
     opsStatus: () => req<OpsStatus>('GET', '/ops/status'),

@@ -1091,6 +1091,10 @@
     "text": "Acil olay ({type}) hâlâ üstlenilmedi. Amir: hemen üstlenin ya da bir operatöre verin.",
     "action": "Üstlen"
   },
+  "O-P2-UNCLAIMED": {
+    "channel": "console",
+    "text": "Olay ({type}) uzun süredir üstlenilmedi. Amir: üstlenin ya da bir operatöre verin."
+  },
   "O-112-DEADLINE": {
     "channel": "console",
     "text": "112 süresi doldu: kişiye ulaşılamadı. 112'yi arayın."
@@ -1114,6 +1118,18 @@
   "O-DISPATCH-ESCALATE": {
     "channel": "console",
     "text": "112 ekibi hâlâ ulaşmadı ({type}). 112'yi tekrar arayın, gecikmenin nedenini ve tahmini varışı girin."
+  },
+  "O-DISPATCH-CANCELED": {
+    "channel": "console",
+    "text": "112 süreci iptal edildi ({type}). Operatörle görüşün; ekip hâlâ gerekiyorsa 112'yi yeniden arayın."
+  },
+  "O-DISPATCH-HOSPITAL-MODE": {
+    "channel": "console",
+    "text": "Kişi hastanede. Aileye uygulamadan \"Hastanede\" modunu açmasını önerin (önerilen bitiş: {until})."
+  },
+  "O-112-UNREACHED": {
+    "channel": "console",
+    "text": "112'ye art arda ulaşılamadı ({type}). Operatöre başka bir hattan 112'yi aratın."
   },
   "O-DISPATCH-NOT-OWNER": {
     "channel": "console",
@@ -1170,6 +1186,10 @@
   "O-CPAAS-DOWN": {
     "channel": "console",
     "text": "Telefon sistemi çalışmıyor. Masa hattından arayın."
+  },
+  "O-PAYMENT-REVIEW": {
+    "channel": "console",
+    "text": "Ödeme elle incelenmeli: iki kez alınmış ya da hiçbir aboneliğe bağlanamamış."
   },
   "O-NOTE-LATE-OK": {
     "channel": "console",
@@ -1402,6 +1422,10 @@
     "channel": "console",
     "text": "{min} dk önce algılandı"
   },
+  "O-UI-REPEAT": {
+    "channel": "console",
+    "text": "Yinelenen alarm: {n}"
+  },
   "O-UI-TAKEOVER": {
     "channel": "console",
     "text": "Operatör kilidi doldu; olayı devralabilirsiniz.",
@@ -1518,6 +1542,15 @@
   "O-UI-STEP-REOPEN-REASON": {
     "channel": "console",
     "text": "Neden geri açıyorsunuz? (zorunlu)"
+  },
+  "O-UI-RETRY-BUSY": {
+    "channel": "console",
+    "text": "Hattı meşgul çıkan adım: {step}. 112'den önce yeniden arayın.",
+    "action": "Yeniden ara"
+  },
+  "O-UI-RETRY-BUSY-REASON": {
+    "channel": "console",
+    "text": "Meşguldü, yeniden arandı"
   },
   "O-UI-REVEAL": {
     "channel": "console",
@@ -1755,6 +1788,10 @@
   "O-UI-ALERT-PERSISTENT": {
     "channel": "console",
     "text": "Sorun sürüyor. Düzelince kendiliğinden kalkar."
+  },
+  "O-UI-ALERT-REF": {
+    "channel": "console",
+    "text": "Kayıt: {ref}"
   },
   "O-UI-ALERT-OPEN": {
     "channel": "console",
@@ -2637,6 +2674,18 @@
   "O-UI-CLOSE-REASON-HINT": {
     "channel": "console",
     "text": "Kişinin kendisiyle ya da yanındaki yakınıyla görüşülmedi. İyi olduğunu nereden bildiğinizi yazın; gerekçe amire gider."
+  },
+  "O-UI-CLOSE-NEW-ALARM": {
+    "channel": "console",
+    "text": "Bu pencere açıkken yeni alarm geldi: {type}. Sonucu yeniden seçin."
+  },
+  "O-UI-CLOSE-NEW-SOURCE": {
+    "channel": "console",
+    "text": "Bu pencere açıkken olaya yeni sinyal eklendi. Sonucu yeniden seçin."
+  },
+  "O-UI-ALARM-HELP": {
+    "channel": "console",
+    "text": "kişi yardım istedi"
   },
   "O-UI-SUM": {
     "channel": "console",
@@ -6550,6 +6599,10 @@
   "O-ERR-CLOSE-NOT-TEST": {
     "channel": "console",
     "text": "Bu gerçek bir olay, test olarak kapatılamaz."
+  },
+  "O-ERR-NEW-ALARM-SINCE": {
+    "channel": "console",
+    "text": "Bu sırada yeni alarm geldi, olay kapatılmadı. Yeni alarma bakın, sonra kapatın."
   },
   "O-ERR-CLOSE-REASON": {
     "channel": "console",

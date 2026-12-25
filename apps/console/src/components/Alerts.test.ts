@@ -105,6 +105,22 @@ describe('uyarı listesi', () => {
     expect(cls({ code: 'O-ENROLL-LIMIT', eventType: 'SYSTEM' })).toBe('warn');
     expect(cls({ code: 'O-OEM-LATENCY', persistent: true })).toBe('danger');
   });
+  it('T-113 ödeme uyarısı: bakılacak kayıt yazar, olay düğmesi yok, "Gördüm" ile kapanır; alan yoksa yazmaz', () => {
+    const pay = { code: 'O-PAYMENT-REVIEW', eventId: null, eventType: 'SYSTEM' };
+    const html = list([alert('a', { ...pay, paymentRef: 'subscription:s1' })]);
+    expect(html).toContain('Kayıt: subscription:s1');
+    expect(html).toContain(`>${t('O-UI-ALERT-ACK')}<`);
+    expect(html).not.toContain(`>${t('O-UI-ALERT-OPEN')}<`);
+    expect(list([alert('a', pay)])).not.toContain('Kayıt:');
+  });
+  it('T-113 yeni kodlar: metni katalogda; sahipsiz P2, ulaşılamayan ve iptal edilen 112 kırmızı', () => {
+    for (const code of ['O-P2-UNCLAIMED', 'O-112-UNREACHED', 'O-DISPATCH-CANCELED']) {
+      const html = list([alert('a', { code, eventType: 'FALL' })]);
+      expect(html, code).toContain('alert-item danger');
+      expect(html, code).toContain(`(${t('O-TYPE-FALL')})`);
+    }
+    expect(list([alert('a', { code: 'O-PAYMENT-REVIEW', eventId: null })])).toContain('alert-item warn');
+  });
   it('atama yalnız müsait ve çevrimiçi operatöre', () => {
     const html = list(
       [alert('a')],

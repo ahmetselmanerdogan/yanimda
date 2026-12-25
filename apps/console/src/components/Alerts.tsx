@@ -17,11 +17,13 @@ type Tone = 'danger' | 'warn';
 /** Uyarının rengi: kırmızı şimdi müdahale ister, sarı bugün bakılır. Sunucunun her kodu burada olmalı (alert-codes.test). */
 export const ALERT_TONE: Record<string, Tone> = {
   'O-112-DEADLINE': 'danger',
+  'O-112-UNREACHED': 'danger',
   'O-ALARM-DLQ': 'danger',
   'O-ALARM-NO-EVENT': 'danger',
   'O-CLOSE-NO-112': 'danger',
   'O-CLOSE-UNREACHABLE-NO-112': 'danger',
   'O-CPAAS-DOWN': 'danger',
+  'O-DISPATCH-CANCELED': 'danger',
   'O-DISPATCH-ESCALATE': 'danger',
   'O-DISPATCH-NO-ARRIVAL': 'danger',
   'O-DISPATCH-REMIND': 'danger',
@@ -32,6 +34,7 @@ export const ALERT_TONE: Record<string, Tone> = {
   'O-LOCK-LOST': 'danger',
   'O-NO-OPERATOR': 'danger',
   'O-P1-UNCLAIMED': 'danger',
+  'O-P2-UNCLAIMED': 'danger',
   'O-QUEUE-UNCLAIMED': 'danger',
   'O-ASSIGN-MISSED': 'warn',
   'O-CLOSE-UNVERIFIED': 'warn',
@@ -39,6 +42,7 @@ export const ALERT_TONE: Record<string, Tone> = {
   'O-ENROLL-LIMIT': 'warn',
   'O-OEM-LATENCY': 'warn',
   'O-OPERATOR-OVERLOAD': 'warn',
+  'O-PAYMENT-REVIEW': 'warn',
   'O-VITAL-UNCLAIMED': 'warn',
   'O-WELLNESS-MISSED': 'warn',
 };
@@ -104,6 +108,9 @@ export function AlertList({
               <li key={a.id} className={`alert-item ${a.persistent ? 'danger' : alertTone(a.code)}`} data-code={a.code}>
                 <time className="muted small">{hhmm(a.at)}</time>
                 <span>{alertText(a)}</span>
+                {a.paymentRef && (
+                  <span className="muted small alert-ref">{t('O-UI-ALERT-REF', { ref: a.paymentRef })}</span>
+                )}
                 {eventId && (
                   <>
                     <button type="button" onClick={() => onOpen(eventId)}>
