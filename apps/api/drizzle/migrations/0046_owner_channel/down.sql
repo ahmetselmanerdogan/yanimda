@@ -1,3 +1,4 @@
+DROP INDEX IF EXISTS notify.notification_event_idx;
 ALTER TABLE event.event DROP COLUMN IF EXISTS family_unreachable_at;
 UPDATE notify.notification SET status = 'failed' WHERE status = 'skipped';
 ALTER TABLE notify.notification DROP CONSTRAINT notification_status_check;

@@ -833,7 +833,7 @@ describe('T-106 E3: aileye ulaşılacak kanal yok', () => {
     ]);
   });
 
-  it('bütün kanallar başarısız olduysa da işaretlenir; biri ulaştıysa işaretlenmez', async () => {
+  it('bütün kanallar başarısız olduysa beklemeden işaretlenir; yoldaki bildirim için beklenir', async () => {
     await addEvent();
     await notify.plan({ ...req('F-EVT-SOS'), eventId: EV });
     await notify.settled();
@@ -846,18 +846,78 @@ describe('T-106 E3: aileye ulaşılacak kanal yok', () => {
     expect((await audits()).map((a) => a.data.code)).toEqual(['F-NO-OPERATOR']);
   });
 
-  it('SMS sonradan teslim edilemedi raporu gelirse de ulaşılamadı sayılır', async () => {
+  const t0 = new Date();
+  const at = (sec: number) => new Date(t0.getTime() + sec * 1000);
+  const idOf = async (channel: string) =>
+    (await h.rows<{ id: string }>('SELECT id FROM notify.notification WHERE channel = $1 ORDER BY id', [channel]))[0]!
+      .id;
+  const lateAudits = () =>
+    h.rows<{ data: unknown }>(
+      `SELECT data FROM audit.log WHERE action = 'notify.reached_late' AND entity_id = $1 AND id > ${auditFrom}`,
+      [EV],
+    );
+
+  it('"gönderildi" ulaştı değildir: eski telefondaki push, raporsuz SMS ve tuşsuz arama 60 sn sonra işaretlenir', async () => {
+    await addEvent();
+    await notify.plan({ ...req('F-EVT-SOS'), eventId: EV }, t0);
+    await notify.settled();
+    expect(new Set((await rows()).map((r) => r.status))).toEqual(new Set(['sent']));
+    await notify.drain(at(50));
+    expect(await unreachable()).toBeNull();
+    for (const s of [61, 63, 200]) await notify.drain(at(s));
+    expect(await unreachable()).not.toBeNull();
+    expect((await audits()).map((a) => a.data.code)).toEqual(['F-EVT-SOS']); // tek kayıt
+  });
+
+  it.each([
+    ['push onayı', async () => notify.ack('fam-1', await idOf('PUSH'))],
+    ['SMS teslim raporu', async () => notify.smsStatus(await idOf('SMS'), { MessageStatus: 'delivered' })],
+    ['aramada tuş', async () => void (await notify.voiceKey(await idOf('VOICE'), 1, { Digits: '1' }))],
+  ])('%s: süresinde gelirse işaret konmaz, geç gelirse kalkar ve yeniden konmaz', async (_n, reach) => {
+    await addEvent();
+    await notify.plan({ ...req('F-EVT-SOS'), eventId: EV }, t0);
+    await notify.settled();
+    await notify.drain(at(61));
+    expect(await unreachable()).not.toBeNull();
+    await reach();
+    expect(await unreachable()).toBeNull();
+    expect(await lateAudits()).toEqual([{ data: { code: 'F-EVT-SOS' } }]);
+    await notify.drain(at(200));
+    expect(await unreachable()).toBeNull();
+
+    await h.pg.exec('DELETE FROM notify.notification');
+    await notify.plan({ ...req('F-EVT-SOS'), eventId: EV }, t0);
+    await notify.settled();
+    await reach();
+    await notify.drain(at(61));
+    expect(await unreachable()).toBeNull();
+    expect(await audits()).toHaveLength(1);
+  });
+
+  it('kapanmış ya da üstlenildiği için gönderilmemiş bildirimde işaret konmaz', async () => {
+    await addEvent();
+    await h.pg.exec(`UPDATE event.event SET state = 'CONTACT_CHAIN' WHERE id = '${EV}'`);
+    await notify.plan({ ...req('F-NO-OPERATOR'), eventId: EV }, t0);
+    await notify.settled();
+    await notify.drain(at(61));
+    expect(new Set((await rows()).map((r) => r.error))).toEqual(new Set(['taken-over']));
+    expect(await unreachable()).toBeNull();
+    await notify.plan({ ...req('F-EVT-SOS'), eventId: EV }, t0);
+    await notify.settled();
+    await h.pg.exec(`UPDATE event.event SET state = 'CLOSED', closed_at = now() WHERE id = '${EV}'`);
+    await notify.drain(at(61));
+    expect(await unreachable()).toBeNull();
+    expect(await audits()).toEqual([]);
+  });
+
+  it('SMS teslim edilemedi raporu son umudu da bitirirse 60 sn beklenmez', async () => {
     await h.pg.exec("DELETE FROM notify.push_target; DELETE FROM profile.contact WHERE id::text LIKE '%c2'");
     await addEvent();
-    cpaas.ttsCall = async () => {
-      throw new Error('x');
-    };
     await notify.plan({ ...req('F-EVT-SOS'), eventId: EV });
     await notify.settled();
-    for (let i = 1; i < 7; i++) await notify.drain(new Date(Date.now() + i * 60_000));
-    expect(await unreachable()).toBeNull(); // SMS gönderildi
-    const [s] = await h.rows<{ id: string }>("SELECT id FROM notify.notification WHERE channel = 'SMS'");
-    await notify.smsStatus(s!.id, { MessageStatus: 'undelivered', ErrorCode: '30003' });
+    await notify.voiceStatus(await idOf('VOICE'), { CallStatus: 'no-answer' });
+    expect(await unreachable()).toBeNull(); // SMS yolda
+    await notify.smsStatus(await idOf('SMS'), { MessageStatus: 'undelivered', ErrorCode: '30003' });
     expect(await unreachable()).not.toBeNull();
   });
 });

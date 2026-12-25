@@ -713,7 +713,7 @@
   },
   "O-NOTE-FAMILY-UNREACHABLE": {
     "channel": "console",
-    "text": "Aileye ulaşılacak kanal yok."
+    "text": "Aileye bildirim ulaşmadı. Yakınları telefonla arayın."
   },
   "O-UI-QUEUE": {
     "channel": "console",

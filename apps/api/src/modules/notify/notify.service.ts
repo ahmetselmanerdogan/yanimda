@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { type EventState, type KafkaEnvelope, type NotifyRequest, TOPICS } from '@yanimda/contracts';
 import { catalogs, t } from '@yanimda/messages';
-import { and, asc, eq, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { bus as globalBus, type LocalBus } from '../../common/bus';
@@ -53,6 +53,10 @@ const MAX_ATTEMPTS = 5;
 const LEASE_MS = 30_000;
 const BATCH = 20;
 const PUSH_TTL_SEC = 3600;
+/** Acil bildirim bu sürede (sn) aileden kimseye ulaşmadıysa olay işaretlenir. */
+const UNREACHED_SEC = 60;
+/** Aileye giden acil bildirim satırları. */
+const urgentFamily = and(eq(notification.audience, 'FAMILY'), eq(notification.urgency, 'URGENT'));
 /** Mesaj telefonda tuşla en çok bu kadar kez yeniden okutulur. */
 const MAX_VOICE_REPEATS = 2;
 
@@ -63,7 +67,7 @@ const MAX_VOICE_REPEATS = 2;
  *  2. Dağıtım (arka plan): kira ile satır alınır, kanaldan gönderilir; geçici hata üstel geri çekilmeyle 5 deneme.
  *     INFO push teslim edilmezse (uygulama onayı yok / push başarısız / hedef yok) ilk yakına SMS (yedek);
  *     üstlenilmeyen acil durumda sesli aramayı bir insan dinlediğini tuşla onaylamazsa sıradaki yakın aranır.
- *  3. Hiçbir alıcıya ulaşılamadıysa (T-106) olay işaretlenir ve denetime yazılır: operatör aileye haber
+ *  3. Aileden kimseye ulaşılamadıysa (T-106; 60 sn'de teslim onayı yok) olay işaretlenir ve denetime yazılır: operatör aileye haber
  *     gittiğini sanmasın.
  * Hesap sahibinin doğrulanmış telefonu (OWNER satırı) rehberde olmasa da acil SMS alır; numara gönderimde okunur.
  * Metin gönderim anında katalogdan (`t()`); satırda metin ve numara yok. Log'da kişi adı, numara, token yok.
@@ -269,7 +273,10 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       n += batch.length;
       if (batch.length) continue;
       if (lane === 'main') {
-        if (!(await this.fallbacks(clock()))) break;
+        if (!(await this.fallbacks(clock()))) {
+          await this.sweepUnreached(clock());
+          break;
+        }
         this.run('owner'); // yedek sahibe planlanmış olabilir
       } else {
         if (n) this.run('main'); // ulaşılamayan sahibin yedeği (sıradaki arama)
@@ -490,7 +497,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     return planned;
   }
 
-  /** Bu bildirimin hiçbir satırı yolda ya da ulaşmış değilse ulaşılamadı sayılır (yalnız acil ve sahip kodları). */
+  /** Bu bildirimin bütün satırları sonuçsuz kaldıysa beklemeden ulaşılamadı sayılır (yalnız acil ve sahip kodları). */
   private async checkUnreached(row: Row, now: Date) {
     const d = deliveryFor(row.code);
     if (row.audience !== 'FAMILY' || !(d.parallelSmsVoice || d.ownerOnly)) return;
@@ -503,16 +510,81 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
           or(
             notInArray(notification.status, ['failed', 'skipped']),
             and(isNotNull(notification.fallbackAt), eq(notification.fallbackDone, false)),
+            eq(notification.error, 'taken-over'), // denenmedi: olay üstlenildi
           ),
         ),
       )
       .limit(1);
-    if (!alive) await this.reportUnreached(row, now);
+    if (alive || (d.parallelSmsVoice && row.eventId && (await this.familyReached(row.eventId)))) return;
+    await this.reportUnreached(row, now);
+  }
+
+  /** Bu olayın acil bildirimlerinden biri aileden birine gerçekten ulaştı mı (uygulama onayı, SMS raporu, tuş). */
+  private async familyReached(eventId: string): Promise<boolean> {
+    const [r] = await this.db
+      .select({ id: notification.id })
+      .from(notification)
+      .where(and(eq(notification.eventId, eventId), urgentFamily, eq(notification.status, 'delivered')))
+      .limit(1);
+    return !!r;
   }
 
   /**
-   * Hiçbir alıcıya ulaşılamadı. Acil bildirim: olaya "Aileye ulaşılacak kanal yok." (O-NOTE-FAMILY-UNREACHABLE) işareti
-   * konur, olay başına bir kez denetlenir. Hesap sahibi bildirimi: yalnız denetim. Denetimde numara ve ad yok.
+   * "Gönderildi" ulaştı demek değildir: FCM eski telefondaki token'ı da kabul eder, SMS raporu hiç gelmeyebilir. Açık
+   * olayda acil bildirim çıkalı UNREACHED_SEC olduysa ve hiçbiri teslim edilmediyse olay işaretlenir; teslim sonradan
+   * gelirse işaret kalkar (`reached`).
+   */
+  private async sweepUnreached(now: Date) {
+    const due = await this.db
+      .selectDistinctOn([notification.eventId], {
+        id: notification.id,
+        code: notification.code,
+        dedupeKey: notification.dedupeKey,
+        eventId: notification.eventId,
+        protectedPersonId: notification.protectedPersonId,
+      })
+      .from(notification)
+      .innerJoin(event, eq(event.id, notification.eventId))
+      .where(
+        and(
+          ne(event.state, 'CLOSED'),
+          isNull(event.familyUnreachableAt),
+          urgentFamily,
+          ne(notification.status, 'skipped'),
+          sql`${notification.createdAt} <= ${new Date(now.getTime() - UNREACHED_SEC * 1000)}`,
+          sql`NOT EXISTS (SELECT 1 FROM notify.notification d WHERE d.event_id = ${notification.eventId}
+            AND d.audience = 'FAMILY' AND d.urgency = 'URGENT' AND d.status = 'delivered')`,
+        ),
+      )
+      .orderBy(notification.eventId, asc(notification.createdAt));
+    for (const row of due) await this.reportUnreached(row, now);
+  }
+
+  /** Acil bildirim aileden birine ulaştı: olaydaki "ulaşılamadı" işareti kalkar (denetimde iki kayıt da durur). */
+  private async reached(row: Pick<Row, 'code' | 'eventId' | 'audience'>) {
+    if (!row.eventId || row.audience !== 'FAMILY' || !deliveryFor(row.code).parallelSmsVoice) return;
+    const eventId = row.eventId;
+    await this.db.transaction(async (tx) => {
+      const [cleared] = await tx
+        .update(event)
+        .set({ familyUnreachableAt: null })
+        .where(and(eq(event.id, eventId), isNotNull(event.familyUnreachableAt)))
+        .returning({ id: event.id });
+      if (!cleared) return;
+      await tx.insert(auditLog).values({
+        actorKind: 'SYSTEM',
+        actorId: 'notify',
+        action: 'notify.reached_late',
+        entityType: 'event',
+        entityId: eventId,
+        data: { code: row.code },
+      });
+    });
+  }
+
+  /**
+   * Hiçbir alıcıya ulaşılamadı. Acil bildirim: olaya "Aileye bildirim ulaşmadı" (O-NOTE-FAMILY-UNREACHABLE) işareti
+   * konur, işaret başına bir kez denetlenir. Hesap sahibi bildirimi: yalnız denetim. Denetimde numara ve ad yok.
    */
   private async reportUnreached(
     n: Pick<Row, 'code' | 'dedupeKey' | 'eventId' | 'protectedPersonId'> & { id: string },
@@ -830,8 +902,12 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       UPDATE notify.notification n SET status = 'delivered', delivered_at = ${now}
       FROM notify.push_target p
       WHERE n.id = ${id} AND n.recipient_kind = 'PUSH_TARGET' AND p.id::text = n.recipient_id AND p.subject = ${subject}
-      RETURNING n.id`)) as unknown as { rows: unknown[] };
-    if (!r.rows.length) throw new NotFoundException();
+      RETURNING n.code, n.audience, n.event_id AS "eventId"`)) as unknown as {
+      rows: Pick<Row, 'code' | 'audience' | 'eventId'>[];
+    };
+    const [row] = r.rows;
+    if (!row) throw new NotFoundException();
+    await this.reached(row);
   }
 
   /** CPaaS SMS teslim raporu (imza denetleyicide doğrulanır). Durum geri gitmez. */
@@ -856,6 +932,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       )
       .returning();
     if (row && status === 'failed') await this.checkUnreached(row, now);
+    else if (row) await this.reached(row);
   }
 
   /**
@@ -922,6 +999,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       .update(notification)
       .set({ status: 'delivered', deliveredAt: now, error: null })
       .where(and(eq(notification.id, id), inArray(notification.status, ['sent', 'sending', 'failed'])));
+    await this.reached(row);
     const taken = await this.takenOver(row);
     if (key === '2' && !taken) return ttsTwiml(await this.render(row), this.askOf(id, round + 1));
     return sayAndHangupTwiml(t(taken && taken !== 'CLOSED' ? 'V-NOTICE-TAKEN' : 'V-SCREEN-OK'));

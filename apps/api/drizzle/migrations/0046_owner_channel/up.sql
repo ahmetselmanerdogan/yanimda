@@ -7,6 +7,8 @@ ALTER TABLE notify.notification ADD CONSTRAINT notification_recipient_kind_check
 ALTER TABLE notify.notification DROP CONSTRAINT notification_status_check;
 ALTER TABLE notify.notification ADD CONSTRAINT notification_status_check
   CHECK (status IN ('queued', 'sending', 'sent', 'delivered', 'failed', 'skipped'));
--- Acil bildirim için hiçbir alıcıya ulaşılamadığı ilk an (O-NOTE-FAMILY-UNREACHABLE). Geçiş satırı yazılmaz: kuyruk
+-- Acil bildirimin aileden kimseye ulaşmadığı an; sonradan ulaşırsa boşalır (O-NOTE-FAMILY-UNREACHABLE). Geçiş satırı yazılmaz: kuyruk
 -- bekleme süreleri event.transition'dan hesaplanır, not satırı onları bozar.
 ALTER TABLE event.event ADD COLUMN family_unreachable_at timestamptz;
+-- Açık olayların teslim durumu 2 sn'de bir taranır.
+CREATE INDEX notification_event_idx ON notify.notification (event_id) WHERE event_id IS NOT NULL;

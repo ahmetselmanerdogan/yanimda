@@ -28,8 +28,11 @@ sıradaki yakın hemen, hiç sonuç gelmezse 60 sn'de aranır; açan kişiye mes
 üstlenilince ya da kapanınca F-NO-OPERATOR'ın bekleyen satırları gönderilmez (`skipped`, `taken-over`). Sonuçlar
 webhook'la gelir: `CPAAS_WEBHOOK_BASE` yoksa zincir kurulmaz, üretimde API açılmaz.
 
-Acil bildirim hiçbir alıcıya ulaşmadıysa `event.family_unreachable_at` yazılır (konsol metni O-NOTE-FAMILY-UNREACHABLE)
-ve denetime `notify.undeliverable` düşer; sahip bildiriminde yalnız denetim.
+**Aileye ulaşılamadı.** Acil bildirimde "ulaştı" yalnız kanıtla sayılır: push'ta uygulama onayı, SMS'te teslim raporu,
+aramada tuş. Alıcı yoksa ya da bütün kanallar başarısızsa hemen, "gönderildi" kalıp 60 sn'de hiçbiri teslim olmadıysa
+taramayla `event.family_unreachable_at` yazılır (konsol metni O-NOTE-FAMILY-UNREACHABLE) ve denetime
+`notify.undeliverable` düşer. Teslim sonradan gelirse işaret boşalır (`notify.reached_late`). Sahip bildiriminde yalnız
+denetim.
 
 Satırlarda metin ve telefon numarası yok; metin gönderim anında katalogdan, SMS ve ses için kanala özel metin
 (`sms`, `voice`). Adres hiçbir kanala yazılmaz (`docs/security/aktarim-envanteri.md`). Log'a kod ve kimlik dışında bir
