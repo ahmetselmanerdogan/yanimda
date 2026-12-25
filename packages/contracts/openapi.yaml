@@ -68,7 +68,8 @@ paths:
         T-092: telefon token'ı `POST /devices/bridged` ile bu telefona bağlanmış etkin BLE cihazların sinyallerini de
         cihazın kimliğiyle iletir; yalnız model profilindeki türler (diğerleri `UNSUPPORTED_SIGNAL`). SPO2 (value %)
         ve SKIN_TEMP_DEVIATION (value °C) yeni türlerdir; değer kuralları bayrakla kapalıyken (varsayılan) HEART_RATE,
-        STEPS, SPO2 ve SKIN_TEMP_DEVIATION yalnız kaydedilir.
+        STEPS, SPO2 ve SKIN_TEMP_DEVIATION olay açmaz; SPO2 ve SKIN_TEMP_DEVIATION'ın ölçüm değeri saklanmaz (T-103,
+        veri azaltma: yalnız sinyalin geldiği yazılır).
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '429': { $ref: '#/components/responses/TooManyRequests' }

@@ -95,7 +95,7 @@ pendant:
 chronicGap: { gaps: 5, days: 7, toleranceMaxMin: 240, protectedPct: 80 }
 # T-092 (docs/07 S6, S8.4) değer kuralları — BAYRAKLA KAPALI. Yazılı mevzuat görüşü (S6 giriş, S9, S10.2) alınmadan
 # `enabled: true` yapılmaz; ortam değişkeni VITALS_ENABLED (true/false) varsa paketin yerine geçer. Kapalıyken
-# davranış bugünküyle aynıdır: HEART_RATE / STEPS / SPO2 / SKIN_TEMP_DEVIATION yalnız kaydedilir, health şemasına
+# HEART_RATE / STEPS yalnız kaydedilir, SPO2 / SKIN_TEMP_DEVIATION ölçümü saklanmaz (T-103), health şemasına
 # örnek yazılmaz, olay ve bildirim yok. Anormal değer teşhis değil, "kişiyi arayalım" tetikleyicisidir.
 #  learnDays / minValidDays / baselineDays / validDaySamples: kişisel taban çizgisi (S6.3) — ilk örnekten sonra 14 gün
 #   öğrenme (bu sürede değer olayı yok), en az 7 geçerli gün; dilim (uyku / uyanık-dinlenme / uyanık-hareketli)

@@ -11,6 +11,7 @@ import { inArray, sql } from 'drizzle-orm';
 
 import { DB, type Db } from '../../db/client';
 import { device, deviceModel } from '../../db/schema';
+import { RULES, type RulesProvider, vitalsEnabled } from '../event/rules.loader';
 import { FakePendantAdapter } from '../partner/fake-pendant.adapter';
 import {
   isPartnerAdapter,
@@ -54,6 +55,19 @@ export function defaultRegistry(
 }
 
 /**
+ * T-103 (E5, veri azaltma): değer kuralları bayrakla kapalıyken bu ölçümleri okuyan hiçbir şey yok; değer saklanmaz.
+ * Sinyalin kendisi (tür, zaman, takılı, pil) canlılık için yazılır. HEART_RATE dışarıda: günlük özetin nabız ortalaması.
+ */
+const UNUSED_VITALS: ReadonlySet<Signal['kind']> = new Set(['SPO2', 'SKIN_TEMP_DEVIATION']);
+function withoutReading(s: Signal): Signal {
+  const rest = { ...s, payload: undefined };
+  delete rest.value;
+  delete rest.vital;
+  delete rest.payload;
+  return rest;
+}
+
+/**
  * T-015 device modülü: cihaz türünü bilir, sinyali türünün adaptöründen geçirir, cihaza komut gönderir.
  * Diğer modüller cihaz tablosunu okumaz; bu servisi kullanır.
  */
@@ -65,6 +79,8 @@ export class DeviceService {
     @Inject(DB) private readonly db: Db,
     @Optional() @Inject(ADAPTER_REGISTRY) registry?: AdapterRegistry,
     @Optional() @Inject(PUSH) push?: PushPort,
+    /** T-103 (E5): değer kuralları kapalıyken ham sağlık ölçümü atılır. Verilmezse (birim testi) ölçüm korunur. */
+    @Optional() @Inject(RULES) private readonly rules?: RulesProvider,
   ) {
     this.registry = registry ?? defaultRegistry(push);
   }
@@ -121,12 +137,14 @@ export class DeviceService {
    */
   async prepareEach(batch: Signal[]): Promise<(Signal | null)[]> {
     const profiles = await this.profilesOf(batch.map((s) => s.deviceId));
+    const dropVitals = !!this.rules && !vitalsEnabled(this.rules.current());
     return batch.map((raw) => {
       try {
         const p = profiles.get(raw.deviceId);
         const adapter = this.registry.for(p?.kind ?? null);
         const s = adapter.normalize(raw, { modelId: p?.modelId ?? null });
-        return { ...s, source: sourceOf(adapter, p) };
+        const kept = dropVitals && UNUSED_VITALS.has(s.kind) ? withoutReading(s) : s;
+        return { ...kept, source: sourceOf(adapter, p) };
       } catch (e) {
         if (e instanceof UnsupportedSignalError) return null;
         throw e;

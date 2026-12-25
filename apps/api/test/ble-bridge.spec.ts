@@ -6,6 +6,7 @@ import { InMemoryTimers } from '../src/common/timers/memory-timers';
 import { BRIDGED_PROFILES } from '../src/modules/device/adapters/ble-bridged.adapter';
 import { BridgedDeviceService, storedAddressHash } from '../src/modules/device/bridged.service';
 import { CompanionService } from '../src/modules/device/companion.service';
+import { DeviceService } from '../src/modules/device/device.service';
 import type { DevicePrincipal } from '../src/modules/device/enrollment.service';
 import type { EventService } from '../src/modules/event/event.service';
 import { ProtectionService } from '../src/modules/event/protection.service';
@@ -152,6 +153,29 @@ describe('POST /devices/bridged (S7.5)', () => {
     expect(await status(bridged.register(phone, { model: 'BLE_THERMO', addressHash: addr('MAC-6') }))).toBe(
       '409:F-DEVICE-LIMIT',
     );
+  });
+});
+
+describe('T-103 (E5): değer kuralları kapalıyken ham ölçüm saklanmaz', () => {
+  it.each([
+    [false, null],
+    [true, 96],
+  ])('vitals.enabled=%s → SPO2 değeri %s; sinyal canlılık için yine yazılır, nabız korunur', async (enabled, value) => {
+    const ox = (await bridged.register(phone, { model: 'BLE_PULSE_OX', addressHash: addr(MAC_B) })).view.deviceId;
+    const pack = loadRulePack();
+    const svc = new DeviceService(h.db, undefined, undefined, {
+      current: () => ({ ...pack, vitals: { ...pack.vitals!, enabled } }),
+    });
+    const s = (kind: string, extra: Record<string, unknown>) =>
+      sig(kind, { deviceId: ox, protectedPersonId: PERSON, device: { batteryPct: 70 }, ...extra }) as never;
+    const [spo2, hr] = await svc.prepareEach([
+      s('SPO2', { value: 96, vital: { quality: 'Q2' }, payload: { raw: [96, 95] } }),
+      s('HEART_RATE', { value: 72 }),
+    ]);
+    expect(spo2!.value ?? null).toBe(value);
+    expect(spo2!.vital === undefined && spo2!.payload === undefined).toBe(!enabled);
+    expect(spo2!.device).toMatchObject({ batteryPct: 70, connectivity: 'BLE' });
+    expect(hr!.value).toBe(72);
   });
 });
 
