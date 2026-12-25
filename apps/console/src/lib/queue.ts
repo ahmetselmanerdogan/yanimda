@@ -1,4 +1,5 @@
 import type { QueueItem } from './api';
+import { DEADLINE_STATES } from './ladder';
 
 /** Canlı kuyruk durumu (T-022 mesajlarından). Saf; test edilir. */
 export interface QueueState {
@@ -18,23 +19,53 @@ export type QueueAction =
   | { type: 'upsert'; item: QueueItem; alarm?: string }
   | { type: 'remove'; eventId: string };
 
-/** Öncelik → kuyruğun başı (T-092 P2 değer kombinasyonu) → yaş → kimlik (sunucuyla aynı sıra). */
+const deadlineMs = (i: QueueItem) => (i.call112DeadlineAt ? Date.parse(i.call112DeadlineAt) : Infinity);
+/** Sınırı olmayan iki satırda Infinity − Infinity = NaN olmasın. */
+const byDeadline = (a: QueueItem, b: QueueItem) => {
+  const [x, y] = [deadlineMs(a), deadlineMs(b)];
+  return x === y ? 0 : x < y ? -1 : 1;
+};
+
+/**
+ * Öncelik → P1'de 112 son sınırı (T-108) → kuyruğun başı (T-092 P2 değer kombinasyonu) → yaş → kimlik (sunucuyla aynı
+ * sıra).
+ */
 export const order = (a: QueueItem, b: QueueItem) =>
   a.priority - b.priority ||
+  (a.priority === 1 ? byDeadline(a, b) : 0) ||
   Number(!!b.headOfQueue) - Number(!!a.headOfQueue) ||
   a.createdAt.localeCompare(b.createdAt) ||
   a.eventId.localeCompare(b.eventId);
 
 const isWaiting = (i: { state: string }) => i.state === 'OPERATOR_QUEUE';
 
+/** T-108: 112 son sınırına kalan sn (negatif = geçti); sınır yok, 112 arandı ya da kişi iyi → undefined. */
+export function deadlineLeftSec(i: QueueItem, now: number): number | undefined {
+  if (!i.call112DeadlineAt || !DEADLINE_STATES.has(i.state)) return undefined;
+  return Math.floor((Date.parse(i.call112DeadlineAt) - now) / 1000);
+}
+export const deadlinePassed = (i: QueueItem, now: number) => (deadlineLeftSec(i, now) ?? 0) < 0;
+
+/** Ekran sırası: 112 sınırı geçen olaylar (en eski sınır önce) önceliğe bakılmadan en üstte; ötekiler yerinde. */
+export function byUrgency(items: QueueItem[], now: number): QueueItem[] {
+  const passed = items.filter((i) => deadlinePassed(i, now));
+  if (!passed.length) return items;
+  return [...passed.sort(byDeadline), ...items.filter((i) => !deadlinePassed(i, now))];
+}
+
 /**
  * T-101 tekrar çalan alarm: üstlenilmemiş en acil P1/P2 olay (test değil) veya bana teklif edilmiş, kabulümü bekleyen
- * olay. Biri üstlenene kadar susmaz; yoksa null.
+ * olay. Biri üstlenene kadar susmaz; yoksa null. T-108: 112 son sınırı geçince ses yeniden başlar: olay bendeyse ya da
+ * kilidi düşmüşse. Başka operatörün yürüttüğü olayda yalnız satır kırmızıdır (amire ayrıca uyarı gider).
  */
 export function ringing(items: QueueItem[], me: string, now: number): QueueItem | null {
   return (
-    items.find((i) => !i.isTest && i.priority <= 2 && (isWaiting(i) || (i.lockedBy === me && isOffered(i, now)))) ??
-    null
+    byUrgency(items, now).find(
+      (i) =>
+        !i.isTest &&
+        ((deadlinePassed(i, now) && (i.lockedBy === me || canTakeOver(i, me, now))) ||
+          (i.priority <= 2 && (isWaiting(i) || (i.lockedBy === me && isOffered(i, now))))),
+    ) ?? null
   );
 }
 

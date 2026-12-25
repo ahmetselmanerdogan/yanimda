@@ -736,6 +736,22 @@
     "channel": "console",
     "text": "Başka operatörde"
   },
+  "O-UI-ROW-112": {
+    "channel": "console",
+    "text": "112: {time}"
+  },
+  "O-UI-ROW-112-PASSED": {
+    "channel": "console",
+    "text": "112 süresi geçti"
+  },
+  "O-UI-DELAYED": {
+    "channel": "console",
+    "text": "{min} dk önce basıldı"
+  },
+  "O-UI-DELAYED-DETECTED": {
+    "channel": "console",
+    "text": "{min} dk önce algılandı"
+  },
   "O-UI-TAKEOVER": {
     "channel": "console",
     "text": "Operatör kilidi doldu; olayı devralabilirsiniz.",
@@ -1620,6 +1636,10 @@
   "O-UI-NETWORK": {
     "channel": "console",
     "text": "Sunucuya ulaşılamadı veya yanıt okunamadı. Bağlantıyı denetleyip tekrar deneyin."
+  },
+  "O-UI-UNSUPPORTED": {
+    "channel": "console",
+    "text": "Sunucu bu işlemi henüz desteklemiyor. Amire haber verin."
   },
   "O-UI-CONFLICT": {
     "channel": "console",

@@ -25,7 +25,7 @@ import { promptPending, welfareReasonCode } from './lib/devices';
 import { t } from './lib/i18n';
 import { commandFor, isEditing, type Mode } from './lib/keys';
 import { isDeviceStep } from './lib/ladder';
-import { canTakeOver, keepSelection, newOffer, offerFor, queueReducer, ringing } from './lib/queue';
+import { byUrgency, canTakeOver, keepSelection, newOffer, offerFor, queueReducer, ringing } from './lib/queue';
 import { type PhoneSnapshot, startSoftphone } from './lib/softphone';
 import { alertSound } from './lib/sound';
 import { type Pane, useViewport } from './lib/viewport';
@@ -87,6 +87,8 @@ export function Console({
   const skipRef = useRef<HTMLInputElement>(null);
   const prevItems = useRef(queue.items);
 
+  /** Ekrandaki sıra: 112 sınırı geçen olaylar en üstte (T-108). Ok tuşları da bu sırayı izler. */
+  const rows = byUrgency(queue.items, now);
   const item = queue.items.find((i) => i.eventId === selected) ?? null;
   const ev = detail && detail.event.id === selected ? detail.event : null;
   const chain = detail && detail.event.id === selected ? detail.chain : null;
@@ -150,10 +152,11 @@ export function Console({
     incoming: null,
     inbound: false,
   });
-  const talking = phoneState.connected;
+  // 112 masa hattından konuşulurken yazılım telefonu bağlı görünmez: "Sabit hattan aradım" işareti sayılır.
+  const talking = phoneState.connected || (mine && current?.kind === 'CALL_112' && !!current.calledAt);
 
-  // T-101: sahipsiz P1/P2 (veya bana bekleyen teklif) üstlenilene kadar alarm tekrar eder. Görüşme sürerken seyrek ve
-  // kısık: operatör 112 ile konuşuyor olabilir.
+  // T-101: sahipsiz P1/P2 (veya bana bekleyen teklif) üstlenilene kadar alarm tekrar eder; T-108: 112 sınırı geçince
+  // yeniden başlar. Görüşme sürerken seyrek ve kısık: operatör 112 ile konuşuyor olabilir.
   const ring = ringing(queue.items, me, now);
   const ringKey = ring ? `${ring.eventId}:${ring.priority}` : null;
   const ringRef = useRef(ring);
@@ -399,7 +402,7 @@ export function Console({
       mode,
     );
     if (!cmd) return;
-    const idx = queue.items.findIndex((i) => i.eventId === selected);
+    const idx = rows.findIndex((i) => i.eventId === selected);
     switch (cmd.kind) {
       case 'escape':
         if (isEditing(document.activeElement)) (document.activeElement as HTMLElement).blur();
@@ -407,7 +410,7 @@ export function Console({
         return;
       case 'up':
       case 'down': {
-        const next = queue.items[Math.min(Math.max(idx + (cmd.kind === 'up' ? -1 : 1), 0), queue.items.length - 1)];
+        const next = rows[Math.min(Math.max(idx + (cmd.kind === 'up' ? -1 : 1), 0), rows.length - 1)];
         if (next) setSelected(next.eventId);
         break;
       }
@@ -472,7 +475,7 @@ export function Console({
         {...(onAdmin ? { onAdmin } : {})}
       />
       <QueueList
-        items={queue.items}
+        items={rows}
         selected={selected}
         me={me}
         now={now}

@@ -198,6 +198,26 @@ h3 {
 .queue-row.overdue .queue-side time {
   color: #ff8a80;
 }
+/* T-108: 112 son sınırı geçti — satır kırmızı, en üstte. */
+.queue-row.deadline-passed {
+  background: #5c1f1f;
+  border-left-color: var(--help);
+}
+.queue-row.deadline-passed.active {
+  border-left-color: #8ab4ff;
+}
+.queue-row.deadline-passed .muted,
+.queue-row.deadline-passed .row-112 {
+  color: #fff;
+}
+.row-112 {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.row-delayed {
+  color: var(--attention);
+  font-weight: 600;
+}
 .queue-main {
   display: flex;
   flex-direction: column;

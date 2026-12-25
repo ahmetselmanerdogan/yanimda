@@ -7,7 +7,7 @@ import { has } from './i18n';
  */
 
 /** 112 son sınırı ekranda: kişiye/yakına ulaşılmamış olabilecek durumlarda (teyitli iyi, 112 arandı, kapalı hariç). */
-const DEADLINE_STATES = new Set<EventState>([
+export const DEADLINE_STATES: ReadonlySet<EventState> = new Set<EventState>([
   'OPERATOR_QUEUE',
   'OPERATOR_ASSIGNED',
   'CONTACT_CHAIN',
