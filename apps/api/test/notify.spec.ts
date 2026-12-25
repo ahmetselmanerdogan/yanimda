@@ -104,6 +104,8 @@ describe('kural tablosu (geçiş → aile bildirim kodu)', () => {
     ...extra,
   });
   const T = (from: EventState | undefined, to: EventState) => ({ from, to });
+  /** Operatörün kapattığı olay. */
+  const C = (from: EventState) => ({ from, to: 'CLOSED' as const, actorKind: 'OPERATOR' });
   it.each([
     ['FALL', T('ESCALATED', 'OPERATOR_QUEUE'), {}, 'F-EVT-FALL'],
     ['SOS', T('CREATED', 'OPERATOR_QUEUE'), {}, 'F-EVT-SOS'],
@@ -130,6 +132,27 @@ describe('kural tablosu (geçiş → aile bildirim kodu)', () => {
     ['FOLLOW_UP', T('CONTACT_CHAIN', 'CLOSED'), { confirmedOutcome: 'UNREACHABLE' }, null],
     ['FALL', T('CONFIRMED_OK', 'CLOSED'), { confirmedOutcome: 'OK' }, null],
     ['FALL', T('DEVICE_PROMPT', 'ESCALATED'), {}, null],
+    // Operatörün kapattığı alarmın sonucu (docs/07 S5.10).
+    ['SOS', C('CONFIRMED_OK'), { confirmedOutcome: 'OK' }, 'F-EVT-RESOLVED'],
+    ['FALL', C('CONFIRMED_OK'), { confirmedOutcome: 'FALSE_ALARM' }, 'F-EVT-FALSE'],
+    ['FALL', C('CONTACT_CHAIN'), { confirmedOutcome: 'UNREACHABLE' }, 'F-EVT-UNREACHABLE'],
+    ['SOS', C('CONFIRMED_EMERGENCY'), { confirmedOutcome: 'EMERGENCY' }, 'F-EVT-EMERGENCY'],
+    ['INACTIVITY', C('CONFIRMED_OK'), { helpAsked: true, confirmedOutcome: 'OK' }, 'F-EVT-RESOLVED'],
+    ['HEART_ANOMALY', C('CONTACT_CHAIN'), { helpAsked: true, confirmedOutcome: 'UNREACHABLE' }, 'F-EVT-UNREACHABLE'],
+    ['INACTIVITY', C('CONTACT_CHAIN'), { confirmedOutcome: 'UNREACHABLE' }, 'F-EVT-UNREACHABLE'],
+    ['WELFARE_CHECK', C('CONTACT_CHAIN'), { confirmedOutcome: 'UNREACHABLE' }, 'F-EVT-UNREACHABLE'],
+    ['WELFARE_CHECK', C('CONFIRMED_EMERGENCY'), { confirmedOutcome: 'EMERGENCY' }, 'F-EVT-EMERGENCY'],
+    ['INACTIVITY', C('CONFIRMED_OK'), { confirmedOutcome: 'OK' }, null],
+    ['WELFARE_CHECK', C('CONFIRMED_OK'), { confirmedOutcome: 'OK' }, null],
+    ['WATCH_OFF', C('CONTACT_CHAIN'), { confirmedOutcome: 'UNREACHABLE' }, null],
+    ['HEART_ANOMALY', C('CONTACT_CHAIN'), { confirmedOutcome: 'UNREACHABLE' }, 'F-VITAL-RESULT'],
+    // 112 süreci açıldı: F-EVT-112 ve F-112-* anlatır, yinelenmez.
+    ['SOS', C('DISPATCH'), { confirmedOutcome: 'EMERGENCY' }, null],
+    ['SOS', C('DISPATCH'), { confirmedOutcome: 'UNREACHABLE' }, null],
+    // Sistem kapattı (yeni alarm eskisinin yerine geçti): "durum iyi" denmez.
+    ['SOS', { ...C('CONFIRMED_OK'), actorKind: 'SYSTEM' }, { confirmedOutcome: 'OK' }, null],
+    ['TEST', C('CONTACT_CHAIN'), { isTest: true, confirmedOutcome: 'UNREACHABLE' }, 'F-TEST-FAILED'],
+    ['SOS', C('CONFIRMED_OK'), { isTest: true, confirmedOutcome: 'OK' }, 'F-TEST-DONE'],
     // T-063 test olayı: yalnız test kodları, acil bildirim yok
     ['TEST', T('CREATED', 'OPERATOR_QUEUE'), { isTest: true }, 'F-TEST-QUEUED'],
     ['TEST', T('OPERATOR_ASSIGNED', 'OPERATOR_QUEUE'), { isTest: true }, null],
@@ -155,6 +178,10 @@ describe('kural tablosu (geçiş → aile bildirim kodu)', () => {
       smsFallbackSec: 10,
     });
     expect(deliveryFor('F-DEVICE-REPLACED-MEMBER')).toMatchObject({ urgency: 'URGENT', smsFallbackSec: null });
+    for (const c of ['F-EVT-UNREACHABLE', 'F-EVT-EMERGENCY'])
+      expect(deliveryFor(c)).toMatchObject({ urgency: 'URGENT', parallelSmsVoice: true });
+    for (const c of ['F-EVT-RESOLVED', 'F-EVT-FALSE'])
+      expect(deliveryFor(c)).toMatchObject({ urgency: 'INFO', parallelSmsVoice: false, goodNews: true });
     expect(deliveryFor('F-EVT-INACTIVITY')).toMatchObject({ urgency: 'INFO', smsFallbackSec: 10 });
     expect(deliveryFor('F-CANCEL-MEMBERS')).toMatchObject({ urgency: 'INFO', smsFallbackSec: null });
     for (const c of ['F-NO-OPERATOR', 'V-NO-OPERATOR'])

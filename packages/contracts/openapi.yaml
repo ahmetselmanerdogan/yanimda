@@ -150,8 +150,10 @@ paths:
       description: |
         Sıklık DAILY / WEEKLY / BIWEEKLY (ISO hafta çift), gün 1–7, kişinin saat diliminde yerel saat, kanal
         CALL / NOTIFY / BOTH, tamamlanma penceresi 15–1440 dk. Zamanı gelince kişiye P-WELLNESS bildirimi ve/veya
-        operatör kuyruğunda P4 geri arama (kaynak `wellness:<id>`); olay kapanınca DONE_OK / DONE_HELP, ulaşılamadı veya
-        pencere doldu → MISSED + amire O-WELLNESS-MISSED.
+        operatör kuyruğunda P4 geri arama (kaynak `wellness:<id>`); olay kapanınca DONE_OK / DONE_HELP. Ulaşılamadıysa
+        ilk denemeden 30 dk ve 2 sa sonra, yalnız pencere içinde yeniden denenir. Ulaşılamadı (UNREACHABLE) ya da pencere
+        doldu (WINDOW) → MISSED + amire O-WELLNESS-MISSED + aileye F-WELLNESS-MISSED / F-WELLNESS-NOT-CALLED. Hastanede /
+        seyahatte modunda arama açılmaz (SKIPPED, ON_HOLD). Süren yeniden deneme plan değişince silinmez.
       operationId: setCheckPlan
       security: [{ operatorToken: [] }]
       parameters: [{ $ref: '#/components/parameters/PersonId' }]
@@ -5588,10 +5590,13 @@ components:
     PersonFlags:
       type: object
       description: T-105 operatör kartındaki kişi uyarıları
-      required: [noAddress, noContacts, outOfProvince, city, directNumber]
+      required: [noAddress, noContacts, neighborOnly, outOfProvince, city, directNumber]
       properties:
         noAddress: { type: boolean }
-        noContacts: { type: boolean }
+        noContacts: { type: boolean, description: Aranacak yakın da komşu da yok }
+        neighborOnly:
+          type: boolean
+          description: Komşu var, yakın yok. Komşuya aile bildirimi gitmez; konsol O-UI-FLAG-NEIGHBOR-ONLY gösterir
         outOfProvince: { type: boolean, description: Kişinin ili merkezin ilinden (kural paketi center.city) farklı }
         city: { type: [string, 'null'] }
         directNumber: { type: [string, 'null'], description: Kişinin ilindeki 112 merkezinin doğrudan numarası }
@@ -5628,7 +5633,7 @@ components:
             T-087 (docs/07 S4.7, S5.4) YERİNDE KONTROL (WELFARE_CHECK, P2) nedeni; diğer türlerde null. DEVICE_DROPPED:
             kapsama YOK iken takılı cihaz pili %20'nin üzerindeyken birden sustu (uyanık 2 sa); ALL_SILENT: telefon dahil
             tüm cihazlar sessiz ve boşluk başından beri kimseye "iyi" ile ulaşılamadı (uyanık 6 sa); NO_MOVEMENT:
-            yanınızdayız araması iki denemede cevapsız ve 24 sa cihaz hareketi yok. Konsol O-UI-WELFARE-<neden>.
+            yanınızdayız araması cevapsız ya da yapılamadı ve 24 sa cihaz hareketi yok. Konsol O-UI-WELFARE-<neden>.
             Merdiven: telefon → yakınlar → anahtar sahibi ziyareti; 112 son sınırı yok (operatör kararıyla, gerekçeli).
           oneOf: [{ enum: [DEVICE_DROPPED, ALL_SILENT, NO_MOVEMENT] }, { type: 'null' }]
         prompts:

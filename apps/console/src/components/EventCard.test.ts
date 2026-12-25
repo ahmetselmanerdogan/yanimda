@@ -164,6 +164,9 @@ describe('kişi bantları, abonelik, bekletme, notlar', () => {
       `İL DIŞI: Bursa · ${t('O-UI-FLAG-DIRECT', { number: '0224 000 0112' })}`,
     ]);
     expect(flagTexts({ ...flags, noAddress: false, noContacts: false, outOfProvince: false })).toEqual([]);
+    expect(
+      flagTexts({ ...flags, noAddress: false, noContacts: false, neighborOnly: true, outOfProvince: false }),
+    ).toEqual(['YAKIN YOK, KOMŞU VAR']);
   });
   it('kartta: bantlar, "hastanede", koruma kapalı, sunucu notu (bilinmeyen kod atlanır)', () => {
     const d = detail({

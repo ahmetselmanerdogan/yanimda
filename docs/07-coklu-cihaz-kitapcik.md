@@ -198,7 +198,7 @@ Aileye 60 dk yerine 90 dk'da gidilmesinin nedeni: normal 60–90 dk'lık şarjda
 
 **S4.9 — 12 ay pilli kolyede ne yapılır?** Yaşlı hiç rahatsız edilmez. Pil haftalık bildirilir; %20'nin altında veya tahmini bitimden 30 gün önce operasyon iş emri açılır (14 gün içinde yerinde değişim), aile bilgilendirilir. 30 gündür düğme testi yapılmadıysa aylık test hatırlatması. Üreticinin "3/5/7 gündür takılmadı" uyarısı KAPSAMA BOŞLUĞU P3 olur. Ev ünitesinin elektriği kesilirse veya hücresel kolyenin hattı düşerse bu da kapsama nedenidir.
 
-**S4.10 — Saati sürekli çıkaran kişi (örneğin demans)?** 7 günde 5 boşluktan sonra her seferinde P3 açmak yerine aileyle bir plan yapılır (kişiye özel tolerans, kolyeye geçiş, bakıcı hatırlatması). Aile "hastanede / seyahatte" modunu bitiş tarihiyle açabilir; bu sürede kapsama uyarıları durur, SOS ve düşme her zaman çalışır. 112 ekibi kişiyi hastaneye ulaştırınca (T-113) mod kendiliğinden açılmaz: hastane bilgisi yanlış ya da kişi aynı gün eve dönmüş olabilir. Bunun yerine aileye bir kez öneri gider (`F-112-HOSPITAL-MODE`) ve olayın operatörü 112 panelinde 3 günlük öneriyi görür (`hospitalModeSuggestion`). Mod açılmazsa yerinde kontrol kuralı (S4) her zamanki gibi işler.
+**S4.10 — Saati sürekli çıkaran kişi (örneğin demans)?** 7 günde 5 boşluktan sonra her seferinde P3 açmak yerine aileyle bir plan yapılır (kişiye özel tolerans, kolyeye geçiş, bakıcı hatırlatması). Aile "hastanede / seyahatte" modunu bitiş tarihiyle açabilir; bu sürede kapsama uyarıları durur, SOS ve düşme her zaman çalışır. Bu modda yanınızdayız araması da açılmaz, kuyrukta bekleyen geri çekilir (dönem "atlandı", neden ON_HOLD) ve uyum oranını düşürmez: hastanedeki kişinin açmadığı telefon aileyi boşuna korkutur. Mod bitince sıradaki dönem olağan akışıyla aranır. 112 ekibi kişiyi hastaneye ulaştırınca (T-113) mod kendiliğinden açılmaz: hastane bilgisi yanlış ya da kişi aynı gün eve dönmüş olabilir. Bunun yerine aileye bir kez öneri gider (`F-112-HOSPITAL-MODE`) ve olayın operatörü 112 panelinde 3 günlük öneriyi görür (`hospitalModeSuggestion`). Mod açılmazsa yerinde kontrol kuralı (S4) her zamanki gibi işler.
 
 **S4.11 — Akşam herkes aynı anda şarj ederse?** 19:00–21:00'de filonun büyük bölümü YALNIZ TELEFON seviyesine iner. Bu beklenen bir durumdur: amir panosu bunu "planlı şarj" olarak ayırır, operatör kapasitesi bu saatlere göre planlanır. P3 zamanlayıcıları canlıya almadan önce gerçek veriyle olay hacmi modellenir.
 
@@ -240,7 +240,9 @@ Kişiye yönelik denemeler en fazla \~75 sn sürer; ardından yakınlar ve anaht
 | Yerinde kontrol (P2) | Telefon → yakınlar → anahtar sahibi ziyareti | Ziyaret 30 dk içinde mümkün değilse operatör kararıyla |
 | Anormal değer (P2/P3) | Cihaz → telefon → 1. yakın | Kişiye ulaşılıp belirti anlatırsa. Ulaşılamaz ve 10 dk hareket yoksa P2 hareketsizlik merdivenine geçer |
 | Sesli ön elemede yardım istendi (her tür) | Olay P1 olur, kuyruğun başına geçer (T-102); türün kendi merdiveni + 112 adımı | SOS gibi: kuyruğa düşüşten 3 dk sonra |
-| Yanınızdayız araması (P4) | 30 dk ve 2 sa sonra yeniden → aileye F-WELLNESS-MISSED | Hayır; 24 sa hiçbir cihaz hareketi de yoksa YERİNDE KONTROL (P2) |
+| Yanınızdayız araması (P4) | İlk denemeden 30 dk ve 2 sa sonra yeniden, yalnız planın penceresi içinde → aileye F-WELLNESS-MISSED. Hiç aranamadan pencere dolarsa F-WELLNESS-NOT-CALLED | Hayır; 24 sa hiçbir cihaz hareketi de yoksa YERİNDE KONTROL (P2) |
+
+Yanınızdayız aramasında pencere (`windowMin`, varsayılan 120 dk) uzamaz: aile sonucu en geç pencere sonunda öğrenir. Arama saati pencerenin ilk yarısına yayıldığı için 2 sa sonraki deneme ancak pencere 4 saatten uzunsa her zaman sığar; sığmayan deneme yapılmaz, aileye hemen haber gider.
 
 **S5.5 — Kişi evden uzaktaysa?** Evden 200 m'den uzaktaysa komşu ve anahtar sahibi adımları atlanır; 112'ye canlı GPS konumu ve son konum komutunun sonucu okunur. "Evden uzakta" demek için konum en çok 10 dk'lık ve en çok 100 m isabetli olmalı, uzaklık isabet payı düşüldükten sonra da 200 m'yi geçmelidir (T-105). Değilse durum "bilinmiyor"dur: adımlar atlanmaz. 112'ye okunan yerin sırası ayrı karardır: evden uzaktaysa önce konum, sonra "Kayıtlı ev adresi" okunur; konum isabetli ve uzak ama 10 dk'dan eskiyse de sıra aynıdır, yalnız "bilinen son konumu" denir ve kaç dakika önce olduğu söylenir (cihaz sustu diye ekip boş eve gitmesin). Konum kabaysa ya da eve yakınsa önce ev adresi, ardından bilinen son konum okunur. Adres konumdan tahmin edilmez. 112 kaydına, betiğin operatöre gösterdiği yer yazılır.
 
@@ -251,6 +253,18 @@ Kişiye yönelik denemeler en fazla \~75 sn sürer; ardından yakınlar ve anaht
 **S5.8 — Sistem kendi başına neyi yapar, neyi asla yapmaz?** Yapar: cihazı çaldırmak, soru göstermek, sesli ön eleme, otomatik cevap (yalnız P1; yanınızdayız aramasında gizlilik nedeniyle asla), aile bildirimi, konum, çevrimdışı adımı atlamak, yeni kanıtla olayı yükseltmek. Yapmaz: 112'yi aramak, komşuyu veya anahtar sahibini aramak, P1 olayı kapatmak.
 
 **S5.9 — İşitme veya konuşma güçlüğü olan kişi?** Profilde işaretlenir. Otomatik cevapla bağlanılsa bile "ulaşılamadı" sayılır ve yakınlara daha erken geçilir; mümkünse cihaza yazılı "İyi misiniz? Evet / Yardım" sorusu gönderilir.
+
+**S5.10 — Aile sonucu nasıl öğrenir?** Operatörün kapattığı gerçek olayda aileye sonuç gider. Sistemin kapattığı olayda (yeni alarm eskisinin yerine geçti) ve test olayında bu bildirimler gitmez.
+
+| Sonuç | Hangi olay | Bildirim | Teslim |
+| --- | --- | --- | --- |
+| İyi | SOS, düşme, yardım istenen her tür | F-EVT-RESOLVED | Uygulama; alarmı SMS ya da aramayla öğrenene SMS |
+| Yanlış alarm | aynı | F-EVT-FALSE | aynı |
+| Ulaşılamadı, 112 yok | aynı + hareketsizlik, yerinde kontrol | F-EVT-UNREACHABLE: "hemen arayın ya da yanına gidin; ulaşamazsanız 112'yi arayın" | Acil: uygulama, bütün yakınlara SMS, 1. yakına arama |
+| Acil, 112 yok | aynı + hareketsizlik, yerinde kontrol | F-EVT-EMERGENCY | Acil |
+| 112 arandı | hepsi | Yeni bildirim yok | F-EVT-112 ve 112 süreci bildirimleri anlatır |
+
+İyi haber, kişinin yeni bir P1/P2 olayı açıkken gönderilmez: yeni alarmı gölgelemesin.
 
 ## 6. Değerlerde anormallik
 

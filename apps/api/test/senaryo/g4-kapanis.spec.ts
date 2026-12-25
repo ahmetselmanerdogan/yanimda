@@ -163,7 +163,7 @@ describe('S-B-074 P2 olay ulaşılamadı', () => {
     expect(await w.alertsOf(id)).toEqual([]);
   });
 
-  // Ürün hatası: aileye "ulaşamadık" haberi yok (değer olayı hariç; o F-VITAL-RESULT alır).
+  // Değer olayı F-VITAL-RESULT, diğerleri F-EVT-UNREACHABLE alır (docs/07 S5.10).
   const familyAfterClose = async (type: (typeof TYPES)[number]) => {
     w.withNotify();
     const id = await claimed(type, await w.familyPerson());
@@ -171,7 +171,7 @@ describe('S-B-074 P2 olay ulaşılamadı', () => {
     await w.closeEvent(id, { outcome: 'UNREACHABLE' });
     return (await w.planned(id)).length - before.length;
   };
-  it.fails.each(['INACTIVITY', 'WELFARE_CHECK'] as const)('S-B-074: %s ulaşılamadı → aileye haber', async (type) => {
+  it.each(['INACTIVITY', 'WELFARE_CHECK'] as const)('S-B-074: %s ulaşılamadı → aileye haber', async (type) => {
     expect(await familyAfterClose(type)).toBeGreaterThan(0);
   });
   it('S-B-074: HEART_ANOMALY ulaşılamadı → aileye haber (F-VITAL-RESULT)', async () => {

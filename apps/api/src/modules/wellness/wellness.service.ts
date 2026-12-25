@@ -18,6 +18,7 @@ import { safeError } from '../../common/safe-error';
 import { DB, type Db, type Tx } from '../../db/client';
 import { auditLog, checkCall, checkPlan, event, protectedPerson } from '../../db/schema';
 import { subscriptionProtection } from '../billing/subscription-protection';
+import { onHold } from '../event/coverage';
 import { EventService } from '../event/event.service';
 import { DEFAULT_TIMEZONE } from '../event/night';
 import { coverageNoneOf, loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
@@ -30,11 +31,14 @@ import { type Frequency, nextDue } from './schedule';
  *  - Plan (kişi başına): sıklık (günlük / haftalık / iki haftalık), gün, yerel saat, kanal (arama / bildirim / ikisi),
  *    tamamlanma penceresi. Aile sahibi (OWNER) veya operasyon (amir/yönetici) ayarlar.
  *  - Tarama (`WELLNESS_SWEEP_MS`, 60 sn): her plan için sıradaki dönem satırı; zamanı gelende kişiye P-WELLNESS
- *    bildirimi ve/veya operatör kuyruğunda P4 geri arama (CALLBACK, kaynak `wellness:<id>`); pencere dolunca
- *    KAÇIRILDI + amire O-WELLNESS-MISSED.
- *  - Sonuç: geri arama olayı kapanınca (yan şerit) iyi → DONE_OK, acil → DONE_HELP, ulaşılamadı → MISSED (+ uyarı).
- *  - T-087 (docs/07 S5.4): iki denemede ulaşılamayan (aileye F-WELLNESS-MISSED giden) aramadan sonra kural paketinin
- *    `coverageNone.welfareNoMovementH` (24 sa) süresince hiçbir cihaz hareketi yoksa YERİNDE KONTROL (P2).
+ *    bildirimi ve/veya operatör kuyruğunda P4 geri arama (CALLBACK, kaynak `wellness:<id>`).
+ *  - Sonuç: geri arama olayı kapanınca (yan şerit) iyi → DONE_OK, acil → DONE_HELP. Ulaşılamadıysa ilk denemeden 30 dk
+ *    ve 2 sa sonra yeniden (docs/07 S5.4), yalnız pencere içinde; sığmıyorsa ya da haklar bittiyse KAÇIRILDI.
+ *  - KAÇIRILDI: amire O-WELLNESS-MISSED; aileye, arandı da açılmadıysa (UNREACHABLE) F-WELLNESS-MISSED, hiç
+ *    aranamadan pencere dolduysa (WINDOW) F-WELLNESS-NOT-CALLED.
+ *  - T-087 (docs/07 S5.4): kaçırılan aramadan sonra kural paketinin `coverageNone.welfareNoMovementH` (24 sa)
+ *    süresince hiçbir cihaz hareketi yoksa YERİNDE KONTROL (P2).
+ *  - Hastanede / seyahatte modunda (docs/07 S4.10) arama açılmaz, kuyrukta bekleyen geri çekilir (SKIPPED, ON_HOLD).
  *  - Uyum: kişi ve merkez bazında planlanan / yapılan / kaçırılan (yönetim paneli).
  * Log'a yalnız kimlik; not ve ad yazılmaz.
  */
@@ -78,7 +82,8 @@ export interface Compliance {
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** Operatörde (görüşme sürüyor) durumlar: pencere dolsa da KAÇIRILDI yazılmaz. */
 const HANDLING = new Set(['OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH']);
-const RETRY_MIN = 30;
+/** Ulaşılamayan denemeden sonraki bekleme (dk): ilk denemeden 30 dk ve (30 + 90) 2 sa sonra. */
+const RETRY_MIN = [30, 90];
 const maxConcurrent = () => Number(process.env.WELLNESS_MAX_CONCURRENT ?? 5);
 /** Kişi kimliğinden sabit kaydırma (dk): pencerenin ilk yarısında, 0…windowMin/2. */
 export const spreadOffsetMin = (personId: string, windowMin: number) => {
@@ -89,6 +94,24 @@ export const spreadOffsetMin = (personId: string, windowMin: number) => {
 const OPEN: CheckStatus[] = ['SCHEDULED', 'IN_PROGRESS'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Rows<T> = { rows: T[] };
+type Check = typeof checkCall.$inferSelect;
+interface ClosedEvent {
+  id: string;
+  confirmedOutcome?: string;
+  operatorId?: string;
+  closedAt?: string;
+}
+const closedFacts = (e: {
+  id: string;
+  confirmedOutcome: string | null;
+  operatorId: string | null;
+  closedAt: Date | null;
+}): ClosedEvent => ({
+  id: e.id,
+  confirmedOutcome: e.confirmedOutcome ?? undefined,
+  operatorId: e.operatorId ?? undefined,
+  closedAt: e.closedAt?.toISOString(),
+});
 
 @Injectable()
 export class WellnessService implements OnModuleInit, OnModuleDestroy {
@@ -124,7 +147,7 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
   /** Geri arama olayı kapanınca sonuç (yan şerit: istatistik/takip, SOS'u bekletmez). Testler için ayrı bus. */
   subscribe(bus: LocalBus = globalBus) {
     this.unsub?.();
-    this.unsub = bus.subscribe<{ id: string; confirmedOutcome?: string; operatorId?: string; closedAt?: string }>(
+    this.unsub = bus.subscribe<ClosedEvent>(
       TOPICS.eventClosed,
       (e) => this.onEventClosed(e.payload).then(() => undefined),
       { lane: 'side', name: 'wellness.result' },
@@ -183,10 +206,17 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
           target: checkPlan.protectedPersonId,
           set: { ...set, updatedAt: now, updatedBy: actor.id ?? actor.kind },
         });
-      // Plan değişti: bekleyen (henüz başlamamış) dönem yeniden hesaplanır.
+      // Plan değişti: bekleyen (henüz başlamamış) dönem yeniden hesaplanır. Ulaşılamayan kişinin yeniden denemesi
+      // silinmez (plan kapatılmadıkça): yoksa ne aranır ne aileye haber gider.
       await tx
         .delete(checkCall)
-        .where(and(eq(checkCall.protectedPersonId, personId), eq(checkCall.status, 'SCHEDULED')));
+        .where(
+          and(
+            eq(checkCall.protectedPersonId, personId),
+            eq(checkCall.status, 'SCHEDULED'),
+            set.enabled === false ? undefined : eq(checkCall.attempts, 0),
+          ),
+        );
       await this.audit(tx, actor.kind, actor.id ?? null, 'wellness.plan_set', personId, { fields: Object.keys(set) });
     });
     await this.ensureNext(personId, now);
@@ -210,23 +240,31 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
       .where(and(eq(checkCall.status, 'SCHEDULED'), lte(checkCall.dueAt, now)));
     for (const c of due) if (await this.start(c, now)) n++;
 
+    const waiting = await this.db.select().from(checkCall).where(eq(checkCall.status, 'IN_PROGRESS'));
+    for (const c of waiting) {
+      const ev = await this.eventOf(c);
+      // Olay kapandı ama sonucu taşıyan ileti gecikti: görüşülmüş kişi için "arayamadık" yazılmasın.
+      if (ev?.state === 'CLOSED') await this.onEventClosed(closedFacts(ev));
+      else if (!(ev && HANDLING.has(ev.state)) && (await this.withdraw(c, now))) n++;
+    }
+
     const late = await this.db
       .select()
       .from(checkCall)
       .where(and(inArray(checkCall.status, OPEN), lte(checkCall.windowUntil, now)));
     for (const c of late) {
       // Operatör görüşüyorsa (olay operatörde) pencere dolsa da KAÇIRILDI yazılmaz; sonuç olay kapanınca gelir.
-      if (c.eventId) {
-        const [ev] = await this.db.select({ state: event.state }).from(event).where(eq(event.id, c.eventId));
-        if (ev && HANDLING.has(ev.state)) continue;
+      const ev = await this.eventOf(c);
+      if (ev && HANDLING.has(ev.state)) continue;
+      // Kişi bu arada alarm verdi: aileye alarm bildirimi gitti, "arayamadık" denmez.
+      if (ev && ev.type !== 'CALLBACK') {
+        if (await this.finishAs(c.id, 'SKIPPED', 'OPEN_EVENT', now, 'IN_PROGRESS')) n++;
+        continue;
       }
-      if (await this.miss(c.id, 'WINDOW', now)) {
+      // Önceki denemede arandı ve açmadıysa sonuç "arayamadık" değil, "ulaşılamadı"dır.
+      if (await this.miss(c.id, c.attempts > 0 ? 'UNREACHABLE' : 'WINDOW', now)) {
         n++;
-        // Kuyrukta bekleyen geri arama olayı kalmasın (denetim bulgu 7a); operatördeyse veya alarma döndüyse kalır.
-        if (c.eventId)
-          await this.events
-            .closeBySystem(c.eventId, 'SUPPRESSED', 'düzenli arama penceresi doldu')
-            .catch((e) => this.log.warn(`Geri arama kapatılamadı: ${safeError(e)}`));
+        await this.closeCallback(c, 'düzenli arama penceresi doldu');
       }
     }
     n += await this.welfareSweep(now);
@@ -234,10 +272,42 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
     return n;
   }
 
+  private async eventOf(c: Check) {
+    if (!c.eventId) return undefined;
+    const [ev] = await this.db
+      .select({
+        id: event.id,
+        type: event.type,
+        state: event.state,
+        confirmedOutcome: event.confirmedOutcome,
+        operatorId: event.operatorId,
+        closedAt: event.closedAt,
+      })
+      .from(event)
+      .where(eq(event.id, c.eventId));
+    return ev;
+  }
+
+  /** Kuyrukta bekleyen geri arama olayı kalmasın (denetim bulgu 7a); operatördeyse veya alarma döndüyse kalır. */
+  private async closeCallback(c: Check, reason: string) {
+    if (!c.eventId) return;
+    await this.events
+      .closeBySystem(c.eventId, 'SUPPRESSED', reason)
+      .catch((e) => this.log.warn(`Geri arama kapatılamadı: ${safeError(e)}`));
+  }
+
+  /** Arama kuyruktayken kişi hastaneye yattı ya da koruma durdu: aranmaz, "arayamadık" haberi de gitmez. */
+  private async withdraw(c: Check, now: Date): Promise<boolean> {
+    const reason = await this.restReason(c.protectedPersonId, now);
+    if (!reason || !(await this.finishAs(c.id, 'SKIPPED', reason, now, 'IN_PROGRESS'))) return false;
+    await this.closeCallback(c, 'düzenli arama geri çekildi');
+    return true;
+  }
+
   /**
-   * T-087 (S5.4): son `welfareNoMovementH` saatte iki denemede ulaşılamayan (MISSED / UNREACHABLE) arama ve aynı sürede
+   * T-087 (S5.4): son `welfareNoMovementH` saatte kaçırılan arama (ulaşılamadı ya da hiç aranamadı) ve aynı sürede
    * hiçbir cihaz hareketi (adım, takma/çıkarma, şarj, düğme, düşme, cevap) yoksa YERİNDE KONTROL. Kaynak
-   * `welfare-wellness:<dönem>`: dönem başına bir; açılan olay sayısı. Hastanede / seyahatte modunda olay motoru açmaz.
+   * `welfare-wellness:<dönem>`: dönem başına bir; açılan olay sayısı. Hastanede / seyahatte modunda açılmaz.
    */
   async welfareSweep(now = new Date()): Promise<number> {
     const hours = coverageNoneOf(this.rules.current()).welfareNoMovementH;
@@ -246,8 +316,11 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
       (await this.db.execute(sql`
         SELECT k.id::text AS id, k.protected_person_id::text AS person, k.completed_at
         FROM event.check_call k
-        WHERE k.status = 'MISSED' AND k.outcome = 'UNREACHABLE' AND k.completed_at > ${from}::timestamptz
-          AND k.completed_at <= ${now.toISOString()}::timestamptz
+        WHERE k.status = 'MISSED' AND k.outcome IN ('UNREACHABLE', 'WINDOW')
+          AND k.completed_at > ${from}::timestamptz AND k.completed_at <= ${now.toISOString()}::timestamptz
+          AND NOT EXISTS (
+            SELECT 1 FROM profile.protected_person p
+            WHERE p.id = k.protected_person_id AND p.hold_until > ${now.toISOString()}::timestamptz)
           AND NOT EXISTS (
             SELECT 1 FROM signal.signal s
             WHERE s.protected_person_id = k.protected_person_id::text AND s.time > ${from}::timestamptz
@@ -307,12 +380,13 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
    * tekrarsız, yalnız YENİ olay: kişinin süren olayına eklenmez) → aynı işlemde satır IN_PROGRESS + olay bağı.
    * Olay açılıp satır işaretlenmeden süreç ölürse sonraki tarama aynı kaynakla olayı bulup bağlar (kayıp yok).
    */
-  private async start(c: typeof checkCall.$inferSelect, now: Date): Promise<boolean> {
-    const skip = await this.skipReason(c.protectedPersonId, now);
+  private async start(c: Check, now: Date): Promise<boolean> {
+    const source = `wellness:${c.id}:${c.attempts}`;
+    const skip = await this.skipReason(c.protectedPersonId, source, now);
     if (skip) return this.finishAs(c.id, 'SKIPPED', skip, now);
     const call = c.channel !== 'NOTIFY';
+    if (call && c.windowUntil <= now) return false; // pencere doldu (kesinti): arama açılmaz, tarama KAÇIRILDI yazar
     if (call && (await this.busy(c, now))) return false; // kapasite: sonraki taramada yeniden dene
-    const source = `wellness:${c.id}:${c.attempts}`;
     let eventId: string | null = null;
     if (call) {
       await this.events.raiseCallback(c.protectedPersonId, source, 'düzenli arama (yanınızdayız)', true);
@@ -346,12 +420,17 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  /** Atlama: süren olay (operatör zaten temasta), son 6 saatte operatörle kapanmış gerçek olay, koruma kapalı. */
-  private async skipReason(personId: string, now: Date): Promise<string | null> {
+  /**
+   * Atlama: süren olay (operatör zaten temasta), son 6 saatte operatörle kapanmış gerçek olay, hastanede / seyahatte
+   * modu, koruma kapalı. Bu dönemin kendi geri araması (`source`) süren olay sayılmaz: öteki API örneği ya da satırı
+   * işaretlemeden ölen süreç açmış olabilir, satır ona bağlanır.
+   */
+  private async skipReason(personId: string, source: string, now: Date): Promise<string | null> {
     const [r] = (
       (await this.db.execute(sql`
         SELECT
-          EXISTS (SELECT 1 FROM event.event WHERE protected_person_id = ${personId} AND state <> 'CLOSED') AS open,
+          EXISTS (SELECT 1 FROM event.event WHERE protected_person_id = ${personId} AND state <> 'CLOSED'
+                  AND NOT source_signal_ids @> ARRAY[${source}]::text[]) AS open,
           EXISTS (SELECT 1 FROM event.event WHERE protected_person_id = ${personId} AND state = 'CLOSED' AND NOT is_test
                   AND operator_id IS NOT NULL AND confirmed_outcome IN ('OK', 'EMERGENCY')
                   AND closed_at > ${now}::timestamptz - interval '6 hours') AS recent`)) as unknown as Rows<{
@@ -361,6 +440,16 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
     ).rows;
     if (r?.open) return 'OPEN_EVENT';
     if (r?.recent) return 'RECENT_CONTACT';
+    return this.restReason(personId, now);
+  }
+
+  /** Kişi şu an düzenli olarak aranmaz: hastanede / seyahatte (docs/07 S4.10) ya da koruması kapalı. */
+  private async restReason(personId: string, now: Date): Promise<string | null> {
+    const [h] = await this.db
+      .select({ holdUntil: protectedPerson.holdUntil })
+      .from(protectedPerson)
+      .where(eq(protectedPerson.id, personId));
+    if (h && onHold(h, now)) return 'ON_HOLD';
     const p = await subscriptionProtection(this.db, personId, now);
     if (!p.protectionActive) return 'NOT_PROTECTED';
     return null;
@@ -368,7 +457,7 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
 
   /** Kapasite: kuyrukta P1–P2 bekliyorken ya da kuyruktaki düzenli arama sayısı sınırdayken başlatma (dönemin
    *  ikinci yarısına kadar; sonra yine başlat ki dönem boşa düşmesin). */
-  private async busy(c: typeof checkCall.$inferSelect, now: Date): Promise<boolean> {
+  private async busy(c: Check, now: Date): Promise<boolean> {
     const lateHalf = now.getTime() >= c.windowUntil.getTime() - (c.windowUntil.getTime() - c.dueAt.getTime()) / 2;
     if (lateHalf) return false;
     const [r] = (
@@ -384,21 +473,26 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
     return (r?.urgent ?? 0) > 0 || (r?.queued ?? 0) >= maxConcurrent();
   }
 
-  private async finishAs(id: string, status: CheckStatus, outcome: string, now: Date): Promise<boolean> {
+  private async finishAs(
+    id: string,
+    status: CheckStatus,
+    outcome: string,
+    now: Date,
+    from: CheckStatus = 'SCHEDULED',
+  ): Promise<boolean> {
     const r = await this.db
       .update(checkCall)
       .set({ status, outcome, completedAt: now })
-      .where(and(eq(checkCall.id, id), eq(checkCall.status, 'SCHEDULED')))
+      .where(and(eq(checkCall.id, id), eq(checkCall.status, from)))
       .returning({ id: checkCall.id });
     return r.length > 0;
   }
 
   private async miss(
     id: string,
-    reason: string,
+    reason: 'UNREACHABLE' | 'WINDOW',
     now: Date,
     operatorId?: string | null,
-    family = false,
   ): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       const [row] = await tx.select().from(checkCall).where(eq(checkCall.id, id)).for('update');
@@ -418,48 +512,57 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
         this.envelope(TOPICS.supervisorAlert, row.protectedPersonId, alert, now),
         tx,
       );
-      // İki denemede de ulaşılamadı: aileye haber (yaşlıya ulaşamadık, siz de arayın).
-      if (family) await this.notify(tx, row.protectedPersonId, 'F-WELLNESS-MISSED', 'FAMILY', `wellness:${id}`, now);
-      await this.audit(tx, 'SYSTEM', null, 'wellness.missed', row.protectedPersonId, { check: id, reason, family });
+      // Aile kendisi arasın. Hiç aranmamış kişi için "telefonu açmadı" denmez.
+      const code = reason === 'WINDOW' ? 'F-WELLNESS-NOT-CALLED' : 'F-WELLNESS-MISSED';
+      await this.notify(tx, row.protectedPersonId, code, 'FAMILY', `wellness:${id}`, now);
+      await this.audit(tx, 'SYSTEM', null, 'wellness.missed', row.protectedPersonId, { check: id, reason });
       return true;
     });
   }
 
   /** Geri arama olayı kapandı → dönem sonucu. */
-  async onEventClosed(ev: { id: string; confirmedOutcome?: string; operatorId?: string; closedAt?: string }) {
+  async onEventClosed(ev: ClosedEvent) {
     if (!UUID.test(ev.id)) return;
     const [row] = await this.db.select().from(checkCall).where(eq(checkCall.eventId, ev.id));
     if (!row || !OPEN.includes(row.status as CheckStatus)) return;
     const at = ev.closedAt ? new Date(ev.closedAt) : new Date();
     if (ev.confirmedOutcome === 'UNREACHABLE') {
-      if (row.attempts < 1) {
-        // Ulaşılamadı: 30 dk sonra bir kez daha (yeni geri arama olayı); pencere yeniden denemeyi kapsayacak kadar uzar.
-        const retryAt = new Date(at.getTime() + RETRY_MIN * 60_000);
+      // Yeniden deneme (yeni geri arama olayı) yalnız pencere içinde; pencere uzamaz, aile sonucu geç öğrenmez.
+      const wait = RETRY_MIN[row.attempts];
+      const retryAt = wait === undefined ? null : new Date(at.getTime() + wait * 60_000);
+      if (retryAt && retryAt < row.windowUntil) {
         await this.db
           .update(checkCall)
           .set({
             status: 'SCHEDULED',
             attempts: row.attempts + 1,
             dueAt: retryAt,
-            windowUntil: new Date(Math.max(row.windowUntil.getTime(), retryAt.getTime() + 60 * 60_000)),
             eventId: null,
             operatorId: ev.operatorId ?? null,
             outcome: 'UNREACHABLE',
           })
-          .where(and(eq(checkCall.id, row.id), inArray(checkCall.status, OPEN)));
+          // Olay bağı da aranır: yinelenen teslim, bu arada başlamış yeni denemeyi geri almasın.
+          .where(and(eq(checkCall.id, row.id), eq(checkCall.eventId, ev.id), inArray(checkCall.status, OPEN)));
         return;
       }
-      await this.miss(row.id, 'UNREACHABLE', at, ev.operatorId, true);
+      await this.miss(row.id, 'UNREACHABLE', at, ev.operatorId);
       this.outbox.notifyCommitted();
+      return;
+    }
+    // Sistem geri çekti (hesap kapandı): görüşme olmadı.
+    if (ev.confirmedOutcome === 'SUPPRESSED') {
+      await this.finishAs(row.id, 'SKIPPED', 'NOT_PROTECTED', at, 'IN_PROGRESS');
       return;
     }
     const status: CheckStatus = ev.confirmedOutcome === 'EMERGENCY' ? 'DONE_HELP' : 'DONE_OK';
     await this.db.transaction(async (tx) => {
-      await tx
+      const done = await tx
         .update(checkCall)
         .set({ status, completedAt: at, operatorId: ev.operatorId ?? null, outcome: ev.confirmedOutcome ?? null })
-        .where(and(eq(checkCall.id, row.id), inArray(checkCall.status, OPEN)));
-      await this.audit(tx, 'SYSTEM', null, 'wellness.done', row.protectedPersonId, { check: row.id, status });
+        .where(and(eq(checkCall.id, row.id), inArray(checkCall.status, OPEN)))
+        .returning({ id: checkCall.id });
+      if (done.length)
+        await this.audit(tx, 'SYSTEM', null, 'wellness.done', row.protectedPersonId, { check: row.id, status });
     });
   }
 
@@ -519,7 +622,7 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
       pending: number;
     }>;
     const x = r.rows[0] ?? { planned: 0, done: 0, help: 0, notified: 0, missed: 0, skipped: 0, pending: 0 };
-    // Atlanan dönem (süren olay / yakın temas / koruma kapalı) paydaya girmez.
+    // Atlanan dönem (süren olay / yakın temas / hastanede, seyahatte / koruma kapalı) paydaya girmez.
     const closed = x.planned - x.pending - x.skipped;
     return {
       days,

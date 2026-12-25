@@ -9,6 +9,10 @@ import type { EventState, EventType } from '@yanimda/contracts';
  *    Kişi otomatik aramada yardım istediyse (`helpAsked`) tür ne olursa olsun F-EVT-SOS (acil teslim)
  *  - DISPATCH (112'ye ulaşıldı) → F-EVT-112
  *  - Kişi saatten iptal etti (CANCELLED_BY_USER → CLOSED), FALL/SOS → F-EVT-OK
+ *  - Operatör kapattı (docs/07 S5.10): alarm (SOS, FALL ya da yardım istenen her tür) iyi → F-EVT-RESOLVED, yanlış alarm →
+ *    F-EVT-FALSE; alarm, hareketsizlik ya da yerinde kontrol ulaşılamadı → F-EVT-UNREACHABLE, 112'siz acil →
+ *    F-EVT-EMERGENCY. 112 süreci açıldıysa yinelenmez (F-EVT-112 ve F-112-* zaten anlatır). Sistemin kapattığı olayda
+ *    (yeni alarm eskisinin yerine geçti) sonuç gitmez: "durum iyi" yeni alarmı gölgelemesin.
  *  - Takip araması iyi kapandı (FOLLOW_UP, OK) → F-FOLLOWUP
  *  - T-092 (S6.8): değer olayı (HEART_ANOMALY / SPO2_LOW) "iyi" olmayan sonuçla kapandı (EMERGENCY, UNREACHABLE) →
  *    F-VITAL-RESULT. "İyi" sonuç aileye gitmez (değer kuralları bayrakla kapalıyken bu olaylar hiç açılmaz).
@@ -26,6 +30,8 @@ export interface EventFacts {
 export interface TransitionFacts {
   from?: EventState;
   to: EventState;
+  /** Geçişi yapan (OPERATOR, SYSTEM, USER). */
+  actorKind?: string;
 }
 
 const QUEUE_CODE: Partial<Record<EventType, string>> = {
@@ -39,6 +45,17 @@ const TEST_GOOD = new Set(['TEST', 'OK']);
 /** T-092 değer olayları ve "iyi" olmayan sonuçları (S6.8). */
 const VITAL_TYPES = new Set<EventType>(['HEART_ANOMALY', 'SPO2_LOW']);
 const NOT_GOOD = new Set(['EMERGENCY', 'UNREACHABLE']);
+/** Ailenin sonucunu beklediği olaylar: alarmın her sonucu; hareketsizlik ve yerinde kontrolün yalnız kötü sonucu. */
+const ALARM_TYPES = new Set<EventType>(['SOS', 'FALL']);
+const CHECK_TYPES = new Set<EventType>(['INACTIVITY', 'WELFARE_CHECK']);
+const RESULT_CODE: Record<string, string> = {
+  OK: 'F-EVT-RESOLVED',
+  FALSE_ALARM: 'F-EVT-FALSE',
+  UNREACHABLE: 'F-EVT-UNREACHABLE',
+  EMERGENCY: 'F-EVT-EMERGENCY',
+};
+/** 112 süreci açılmış: aile 112 bildirimlerini alır. */
+const DISPATCHED = new Set<EventState>(['DISPATCH', 'FOLLOW_UP']);
 /** Kuyruğa dönüş (ilk düşüş değil): aile zaten bilgilendirildi. */
 const REQUEUE_FROM = new Set<EventState>(['OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_EMERGENCY']);
 
@@ -53,9 +70,19 @@ export function familyNoticeFor(ev: EventFacts, t: TransitionFacts): string | nu
   if (t.to === 'DISPATCH') return 'F-EVT-112';
   if (t.to === 'CLOSED' && t.from === 'CANCELLED_BY_USER' && (ev.type === 'FALL' || ev.type === 'SOS'))
     return 'F-EVT-OK';
+  const result = resultCode(ev, t);
+  if (result) return result;
   if (t.to === 'CLOSED' && ev.type === 'FOLLOW_UP' && ev.confirmedOutcome === 'OK') return 'F-FOLLOWUP';
   if (t.to === 'CLOSED' && VITAL_TYPES.has(ev.type) && NOT_GOOD.has(ev.confirmedOutcome ?? '')) return 'F-VITAL-RESULT';
   return null;
+}
+
+/** Operatörün kapattığı alarmın aileye giden sonucu. */
+function resultCode(ev: EventFacts, t: TransitionFacts): string | null {
+  if (t.to !== 'CLOSED' || t.actorKind !== 'OPERATOR' || (t.from && DISPATCHED.has(t.from))) return null;
+  const outcome = ev.confirmedOutcome ?? '';
+  const told = ALARM_TYPES.has(ev.type) || ev.helpAsked || (CHECK_TYPES.has(ev.type) && NOT_GOOD.has(outcome));
+  return told ? (RESULT_CODE[outcome] ?? null) : null;
 }
 
 export type Urgency = 'URGENT' | 'INFO';
@@ -74,6 +101,11 @@ export interface Delivery {
   ownerOnly?: boolean;
   /** Yalnız yaşlının kendi numarasına sesli arama (rehberde ELDER, yoksa saat numarası) — S4.7 kapsama YOK 20. dk. */
   elderVoice?: boolean;
+  /**
+   * Alarmın iyi sonucu: bu olayı SMS ya da aramayla öğrenen herkese SMS de gider (uygulaması olmayan yakın merakta
+   * kalmasın); öyle biri yoksa bilgi yedeği (`smsFallbackSec`) işler. Kişinin yeni açık alarmı varsa hiç gönderilmez.
+   */
+  goodNews?: boolean;
 }
 
 const URGENT: Delivery = { urgency: 'URGENT', parallelSmsVoice: true, smsFallbackSec: null };
@@ -90,10 +122,17 @@ const HIGH: Delivery = { urgency: 'URGENT', parallelSmsVoice: false, smsFallback
 /** Akış bilgisi: yalnız push (aile o olaydan haberdar değildi; SMS gürültü olur). */
 const FEED: Delivery = { urgency: 'INFO', parallelSmsVoice: false, smsFallbackSec: null };
 
+/** Operatörün kapattığı alarmın iyi sonucu: sıradan bilgi, ama alarmın gittiği kanallardan. */
+const GOOD_NEWS: Delivery = { ...INFO, goodNews: true };
+
 const DELIVERY: Record<string, Delivery> = {
   'F-EVT-FALL': URGENT,
   'F-EVT-SOS': URGENT,
   'F-EVT-112': URGENT,
+  'F-EVT-UNREACHABLE': URGENT, // olay kapandı, kişiyle görüşülemedi: artık yalnız aile bakabilir
+  'F-EVT-EMERGENCY': URGENT, //   acil teyitli, 112 ekibi istenmeden kapandı
+  'F-EVT-RESOLVED': GOOD_NEWS,
+  'F-EVT-FALSE': GOOD_NEWS,
   'F-NO-OPERATOR': NO_OPERATOR,
   'V-NO-OPERATOR': NO_OPERATOR, // eski ad (notifyCode aynı metne çevirir)
   'F-EVT-INACTIVITY': INFO,
@@ -101,7 +140,8 @@ const DELIVERY: Record<string, Delivery> = {
   'F-112-ON-SCENE': INFO, // 112 süreci: ekip ulaştı
   'F-112-TRANSPORT': INFO, // 112 süreci: hastaneye nakil
   'F-112-HOSPITAL': INFO, // 112 süreci: hastaneye ulaştı
-  'F-WELLNESS-MISSED': INFO, // düzenli arama: iki denemede ulaşılamadı
+  'F-WELLNESS-MISSED': INFO, // düzenli arama: kişi telefonu açmadı
+  'F-WELLNESS-NOT-CALLED': INFO, // düzenli arama: pencere doldu, kişi hiç aranamadı
   'F-WATCH-OFF-4H': INFO,
   'F-BAT-10': INFO,
   'F-FOLLOWUP': INFO,

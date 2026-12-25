@@ -171,6 +171,8 @@ export interface EventLocation {
 export interface PersonFlags {
   noAddress: boolean;
   noContacts: boolean;
+  /** Komşu var, yakın yok (eski API'de alan yok). */
+  neighborOnly?: boolean;
   outOfProvince: boolean;
   city: string | null;
   directNumber: string | null;
