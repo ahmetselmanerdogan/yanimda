@@ -55,7 +55,7 @@ export function createDevice({
     } catch {
       /* boş gövde */
     }
-    return { status: res.status, retryAfter: Number(res.headers.get('retry-after') ?? 0), body };
+    return { status: res.status, retryAfter: Number(res.headers.get('retry-after')) || 0, body };
   }
 
   /** Tampondaki sinyalleri sırayla teslim eder; teslim edilemezse geri çekilip yeniden dener. */
@@ -92,7 +92,8 @@ export function createDevice({
           continue;
         }
         stats.retries++;
-        const wait = Math.max(backoff, r.retryAfter * 1000);
+        // Bağlantı hatasında retryAfter yok: NaN beklemeyi yok sayıp araçtan aralıksız istek çıkarırdı (H43).
+        const wait = Math.max(backoff, (r.retryAfter || 0) * 1000);
         log(
           `${s.kind} -> ${r.status || r.error} (tamponda ${queue.length}, ${Math.round(wait / 1000)} sn sonra yeniden)`,
         );
