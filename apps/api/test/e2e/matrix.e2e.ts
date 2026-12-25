@@ -23,7 +23,7 @@ import {
  */
 const FIRST = Number(process.env.MATRIX_SEED ?? 1);
 const RUNS = Number(process.env.MATRIX_RUNS ?? 60);
-/** Koşu sürerken kesilen parça: redis | db | api (kill -9). Boşsa kesinti yok. */
+/** Koşu sürerken kesilen parça: redis | db | api (kill -9), redis-sessiz (bağlı ama cevapsız). Boşsa kesinti yok. */
 const FAULT = process.env.MATRIX_FAULT ?? '';
 const PARALLEL = Number(process.env.MATRIX_PARALLEL ?? 40);
 
@@ -52,17 +52,20 @@ describe.skipIf(!hasRedisServer())('Senaryo matrisi', () => {
     const probe: string[] = []; // kesinti sırasında hazırlık ucunun cevabı: kesinti gerçekten yaşandı mı
     const outage = (async () => {
       if (!FAULT) return;
-      const part = { redis: st.redis, db: st.db, api: st.api }[FAULT];
+      const silent = FAULT === 'redis-sessiz';
+      const part = { redis: st.redis, 'redis-sessiz': st.redis, db: st.db, api: st.api }[FAULT];
       if (!part) throw new Error(`Bilinmeyen MATRIX_FAULT: ${FAULT}`);
       await new Promise((r) => setTimeout(r, 2_500));
-      await part.stop(FAULT === 'db' ? 'SIGTERM' : 'SIGKILL'); // PGlite kill -9 ile veri dizinini bozar
+      if (silent) part.freeze(true);
+      else await part.stop(FAULT === 'db' ? 'SIGTERM' : 'SIGKILL'); // PGlite kill -9 ile veri dizinini bozar
       for (let i = 0; i < 8; i++) {
         const res = await fetch(`${st.api.base}/ready`).catch(() => null);
         const body = (await res?.json().catch(() => null)) as { status?: string } | null | undefined;
         probe.push(`${res?.status ?? 0} ${body?.status ?? ''}`.trim());
         await new Promise((r) => setTimeout(r, 500));
       }
-      await part.start();
+      if (silent) part.freeze(false);
+      else await part.start();
     })();
     const queue = [...ps];
     const sent = new Map<number, Awaited<ReturnType<typeof play>>>();

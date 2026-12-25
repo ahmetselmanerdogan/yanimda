@@ -201,7 +201,11 @@ FROM d;
 **0048 ve 0050 (T-113)**: yalnız sütun ve dizin ekler, önceki sürümle birlikte çalışır. 0048 ödeme tablolarına
 toparlama alanlarını, 0050
 `event.event`'e alarm sayacını ekler ve yalnız açık alarm olaylarının satırını günceller. 0047 ve 0049 numaralı dosya
-yoktur; `migrate` çıktısında görünmemeleri hata değildir.
+yoktur; `migrate` çıktısında görünmemeleri hata değildir. 0051, kapanmış olaylar üzerinde kısmi bir dizin ekler (kaybolan
+takip aramasını telafi eden tarama için).
+
+**`DISPATCH_SWEEP_MS`** (isteğe bağlı, varsayılan 60000): 112'si aranmış ama takip süreci açılamamış olayları toparlayan
+tarama.
 
 **API'nin açılmadığı ayarlar**: `NODE_ENV` `development` ya da `test` değilse (staging ve tanımsız dahil) aşağıdakilerden
 biri API'yi açılışta durdurur; yeni sürümü dağıtmadan önce ortam dosyasını denetle.
