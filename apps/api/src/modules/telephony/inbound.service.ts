@@ -22,7 +22,7 @@ import { auditLog, type InboundAttempt, inboundCall, operator } from '../../db/s
 import { ChainService } from '../chain/chain.service';
 import { EventService } from '../event/event.service';
 import { loadRulePack, numbersOf, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
-import { ONLINE_WINDOW_SEC, openUrgentCount, respondingOperator } from '../metrics/operators';
+import { notRespondingOperator, ONLINE_WINDOW_SEC, openUrgentCount, respondingOperator } from '../metrics/operators';
 import type { OperatorStatus } from '../metrics/supervisor.service';
 import { type CpaasProvider, EMPTY_TWIML, xml } from './cpaas';
 import { formatTrNational, normalizePhone, trNumberKind } from './numbers';
@@ -73,6 +73,8 @@ export interface MyStatus {
   subject: string;
   status: OperatorStatus;
   statusAt: string | null;
+  /** İki teklifi kaçırdı: durumu Müsait ama müsait sayılmıyor (son müsait operatör, mola ve O-NO-OPERATOR kararı). */
+  notResponding: boolean;
 }
 
 const HANGUP = '<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>';
@@ -183,12 +185,19 @@ export class InboundService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** `GET /v1/operators/me`: kayıt yoksa varsayılan AVAILABLE. */
-  async operatorStatus(subject: string): Promise<MyStatus> {
-    const [r] = await this.db.select().from(operator).where(eq(operator.subject, subject));
+  async operatorStatus(subject: string, now = new Date()): Promise<MyStatus> {
+    const [r] = (
+      (await this.db.execute(sql`
+        SELECT o.status, o.status_at, ${notRespondingOperator(now)} AS not_responding
+        FROM identity.operator o WHERE o.subject = ${subject}`)) as unknown as {
+        rows: { status: OperatorStatus; status_at: Date | string; not_responding: boolean }[];
+      }
+    ).rows;
     return {
       subject,
-      status: (r?.status as OperatorStatus) ?? 'AVAILABLE',
-      statusAt: r ? r.statusAt.toISOString() : null,
+      status: r?.status ?? 'AVAILABLE',
+      statusAt: r ? new Date(r.status_at).toISOString() : null,
+      notResponding: r?.not_responding ?? false,
     };
   }
 

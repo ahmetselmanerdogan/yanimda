@@ -29,6 +29,13 @@ export const unresponsiveSince = sql`(
 export const respondingOperator = (now: Date) => sql`${availableOperator(now)} AND ${unresponsiveSince} IS NULL`;
 
 /**
+ * Müsait ve bağlı ama iki teklifi kaçırdığı için müsait sayılmayan operatör (`notResponding`: operatörün kendi ekranı ve
+ * amir panosu). Mola, çevrim dışı ve kopmuş bağlantı bu nedenle değildir (false).
+ */
+export const notRespondingOperator = (now: Date) =>
+  sql`coalesce(${availableOperator(now)} AND ${unresponsiveSince} IS NOT NULL, false)`;
+
+/**
  * Üstlenilmemiş olay (`e` = event.event): kuyrukta ya da kabul edilmemiş teklifte (OPERATOR_ASSIGNED). Teklif yinelenen
  * olay kuyrukta yalnız milisaniye kalır; duruma bakan tarama onu hiç görmezdi. Bir insanın elinden yeni çıkan olayın
  * (devir, amirin geri alması) ilk teklifi kabul süresi boyunca sayılmaz: olay sahipsiz değil, el değiştiriyor.

@@ -373,6 +373,32 @@ describe('operatörün kendi durumu (PUT /v1/operators/me/status)', () => {
     expect(await code(ctl.setMine({ status: 'BREAK' }, req('op-2')))).toBe('ok'); // op-1 yanıt veriyor
   });
 
+  it('notResponding: iki teklifi kaçıran müsait operatör; GET /operators/me ve pano kartı aynı; seçim yapınca kalkar', async () => {
+    const ctl = new OperatorsController(sup, inbound);
+    const seen = async (s: string) => {
+      const card = (await sup.dashboard()).operators.find((o) => o.subject === s);
+      return [(await ctl.mine(req(s))).notResponding, card?.notResponding];
+    };
+    const miss = (s: string, at: Date) =>
+      h.rows(
+        `INSERT INTO event.assignment (event_id, operator_id, offered_at, expires_at, outcome, decided_at)
+         VALUES (gen_random_uuid(), $1, $2, $2, 'MISSED', $2)`,
+        [s, at],
+      );
+    expect((await ctl.mine(req('op-yok'))).notResponding).toBe(false); // kayıt yok
+    await operator('op-1', 'AVAILABLE', ago(600));
+    await operator('op-2', 'AVAILABLE', ago(600));
+    await operator('op-uzak', 'AVAILABLE', ago(600), ago(300)); // neden bağlantı, cevapsızlık değil
+    for (const s of ['op-1', 'op-uzak']) await miss(s, ago(120));
+    expect(await seen('op-1')).toEqual([false, false]);
+    for (const s of ['op-1', 'op-uzak']) await miss(s, ago(60));
+    expect(await seen('op-1')).toEqual([true, true]);
+    expect(await seen('op-2')).toEqual([false, false]);
+    expect(await seen('op-uzak')).toEqual([false, false]);
+    await ctl.setMine({ status: 'AVAILABLE' }, req('op-1'));
+    expect(await seen('op-1')).toEqual([false, false]);
+  });
+
   it('mola nedeni yalnız denetimde; geçersiz neden 400; elinde açık acil olay varken 409', async () => {
     const ctl = new OperatorsController(sup, inbound);
     await operator('op-n', 'AVAILABLE', ago(60));

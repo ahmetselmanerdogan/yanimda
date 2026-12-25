@@ -89,6 +89,8 @@ export interface EventWithChain {
   hold: { reason: 'TRAVEL' | 'HOSPITAL'; until: string } | null;
   subscription: { status: string | null; protectionActive: boolean };
   timeline: EventTimelineItem[];
+  /** Kişiyle görüşüldü (kapanış denetiminin kuralı); false iken P1/P2 "iyi" kapanışı gerekçe ister. */
+  personReached: boolean;
 }
 
 /** Yakın adımları: "iyi" diyen kişinin kendisi değildir (T-105). */
@@ -577,6 +579,7 @@ export class ChainService {
       hold: person?.hold ?? null,
       subscription: { status: sub.status, protectionActive: sub.protectionActive },
       timeline: await timelineOf(q, ev),
+      personReached: await this.events.personReached(ev.id, q),
     };
   }
 

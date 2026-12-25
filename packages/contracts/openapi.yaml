@@ -1079,11 +1079,12 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [subject, status, statusAt]
+                required: [subject, status, statusAt, notResponding]
                 properties:
                   subject: { type: string }
                   status: { enum: [AVAILABLE, BREAK, OFFLINE] }
                   statusAt: { type: [string, 'null'], format: date-time }
+                  notResponding: { $ref: '#/components/schemas/NotResponding' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
   /operators/me/status:
@@ -1886,7 +1887,7 @@ paths:
       description: |
         Her supervisor.alert (O-LOCK-LOST, O-DISPATCH-REMIND / OPEN / ESCALATE, O-CLOSE-NO-112,
         O-CLOSE-UNREACHABLE-NO-112, O-QUEUE-UNCLAIMED, O-P1-UNCLAIMED,
-        O-WELLNESS-MISSED, T-102 O-ALARM-DLQ, O-ALARM-NO-EVENT (olay açılamadı: eventId `signal:<anahtar>`, aranacak kişi
+        O-WELLNESS-MISSED (arama hiç başlamadıysa eventId null), T-102 O-ALARM-DLQ, O-ALARM-NO-EVENT (olay açılamadı: eventId `signal:<anahtar>`, aranacak kişi
         `protectedPersonId`; olay açılana dek 5 dakikada bir), O-INBOUND-AMBIGUOUS-LOST, O-INBOUND-WAITING, O-CLOSE-UNVERIFIED, O-CPAAS-DOWN (eventId
         `partner:cpaas`, eventType PARTNER), T-085 O-OEM-LATENCY — eventId `partner:<kod>`, eventType PARTNER) çekirdek şeritten kaydedilir; tekrar teslim tekilleştirilir. O-QUEUE-UNCLAIMED: kuyrukta
         önceliğin üstlenme hedefi (P1 10 sn, P2 30 sn, P3 120 sn, P4 600 sn) aşılınca kuyruğa her girişte bir kez.
@@ -4263,6 +4264,12 @@ components:
                 properties:
                   status: { type: [string, 'null'] }
                   protectionActive: { type: boolean }
+              personReached:
+                type: boolean
+                description: |
+                  Kişiyle görüşüldü (kapanış denetiminin kuralı): kişinin cihazına adım REACHED, yanındaki yakını "iyi" dedi,
+                  cihaz sorusuna "iyiyim" ya da kişinin cevaplanmış gelen araması. false iken gerçek P1 / P2'nin OK /
+                  FALSE_ALARM kapanışı gerekçe ister (O-ERR-CLOSE-REASON).
               timeline:
                 description: T-105 geçişler ve aileden gelen "yolda" notları (from = to), eskiden yeniye
                 type: array
@@ -4442,6 +4449,7 @@ components:
         status: { enum: [AVAILABLE, BREAK, OFFLINE] }
         online: { type: boolean, description: Son 90 sn içinde WS'de görüldü }
         lastSeenAt: { type: [string, 'null'], format: date-time }
+        notResponding: { $ref: '#/components/schemas/NotResponding' }
         open:
           type: array
           items:
@@ -5791,18 +5799,43 @@ components:
         auth: { type: string, enum: [ok, grace] }
     SupervisorAlertView:
       type: object
-      required: [id, code, eventId, eventType, operatorId, at, ackedAt, ackedBy, persistent, resolvedAt]
+      required:
+        [
+          id,
+          code,
+          eventId,
+          eventType,
+          operatorId,
+          protectedPersonId,
+          personName,
+          at,
+          ackedAt,
+          ackedBy,
+          persistent,
+          resolvedAt,
+        ]
       properties:
         id: { type: string, format: uuid }
         code: { type: string }
         eventId: { type: [string, 'null'], format: uuid, description: Olaya bağlı olmayan uyarıda null }
         eventType: { type: string, description: Olay türü; PARTNER ya da SYSTEM (olaysız) }
         operatorId: { type: [string, 'null'] }
+        protectedPersonId:
+          { type: [string, 'null'], description: Olayı olmayan alarmda (O-ALARM-NO-EVENT) aranacak kişi }
+        personName:
+          type: [string, 'null']
+          description: protectedPersonId'nin görünen adı; kişi yoksa null. Canlı yayında (WS alert) ve web push'ta yoktur
         at: { type: string, format: date-time }
         ackedAt: { type: [string, 'null'], format: date-time }
         ackedBy: { type: [string, 'null'] }
         persistent: { type: boolean, description: '"Gördüm" kapatmaz' }
         resolvedAt: { type: [string, 'null'], format: date-time }
+    NotResponding:
+      type: boolean
+      description: |
+        Müsait ve bağlı ama son eyleminden beri iki teklifi kaçırdı: müsait sayılmaz (O-NO-OPERATOR, son müsait operatör ve
+        mola kararı), teklif almaya devam eder. Durum seçince, teklif kabul edince ya da bir olayda işlem yapınca kalkar.
+        Mola, çevrim dışı ve kopmuş bağlantıda false.
     AvailableOperator:
       type: object
       required: [subject, name, openEvents]
@@ -5816,10 +5849,11 @@ components:
       format: date-time
       description: |
         T-106: acil bildirimin ailede kimseye ulaşmadığı anlaşılan an; konsol O-NOTE-FAMILY-UNREACHABLE gösterir. Sonradan
-        ulaşırsa yine null.
+        ulaşırsa yine null. Her değişimde event.updated yayınlanır (reason FAMILY_UNREACHABLE / FAMILY_REACHED): kuyruk WS'i
+        satırı sessizce yeniler.
     QueueItem:
       type: object
-      required: [eventId, type, priority, state, createdAt, lockedBy, isTest, person]
+      required: [eventId, type, priority, state, createdAt, lockedBy, isTest, emergencyConfirmed, person]
       properties:
         eventId: { type: string, format: uuid }
         type: { $ref: '#/components/schemas/EventType' }
@@ -5848,6 +5882,9 @@ components:
           format: date-time
           description: 'T-102: alarmın cihazdaki anı (basış / algılama). createdAt sunucuya ulaştığı andır; arası açıksa alarm gecikmiştir'
         familyUnreachableAt: { $ref: '#/components/schemas/FamilyUnreachableAt' }
+        emergencyConfirmed:
+          type: boolean
+          description: Acil teyidi verildi; olay kuyruğa dönse de true kalır (üstlenen operatörde doğrudan CONFIRMED_EMERGENCY)
         person:
           oneOf:
             - type: 'null'

@@ -368,6 +368,11 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
   }
 
   // ---- Okuma ----
+  /** Kişiyle görüşüldü mü (kapanış denetimiyle aynı sorgu). */
+  personReached(id: string, q: Db | Tx = this.db): Promise<boolean> {
+    return this.repo.reachedPerson(q, id);
+  }
+
   async get(id: string): Promise<EventRecord> {
     const ev = await this.repo.get(id);
     if (!ev) throw fail(NotFoundException, 'O-ERR-EVENT-NOT-FOUND');
