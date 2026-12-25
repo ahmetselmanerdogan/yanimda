@@ -4334,7 +4334,7 @@ components:
       required: [version, hash]
       properties:
         version: { type: string }
-        hash: { type: string, description: Metnin (UTF-8) sha256 özeti, onaltılık }
+        hash: { type: string, description: 'Metnin (UTF-8) sha256 özeti, onaltılık' }
     Subscription:
       type: object
       required:
@@ -5369,7 +5369,7 @@ components:
               retiredAt: { type: [string, 'null'], format: date-time }
         events:
           type: array
-          description: En yeni önce, ≤ 1000; konum, operatör ve notlar yok
+          description: En yeni önce, ≤ 1000; konum, operatör ve operatör notları yok
           maxItems: 1000
           items:
             type: object
@@ -5382,6 +5382,13 @@ components:
               createdAt: { type: string, format: date-time }
               closedAt: { type: [string, 'null'], format: date-time }
               outcome: { type: [string, 'null'] }
+              familySummary:
+                type: [object, 'null']
+                description: Operatörün aileye bıraktığı kapanış özeti
+                required: [code, note]
+                properties:
+                  code: { type: string, description: Mesaj kataloğu kodu (F-SUM-…) }
+                  note: { type: [string, 'null'] }
         dailySummaries:
           type: array
           items:

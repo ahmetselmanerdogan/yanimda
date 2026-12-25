@@ -861,7 +861,7 @@ export interface DataExportPerson {
     revokedAt: string | null;
     retiredAt: string | null;
   }[];
-  /** Olay özeti (en yeni önce, en çok 1000): konum, operatör ve notlar yok. */
+  /** Olay özeti (en yeni önce, en çok 1000): konum, operatör ve operatör notları yok. */
   events: {
     id: string;
     type: EventType;
@@ -871,6 +871,8 @@ export interface DataExportPerson {
     createdAt: string;
     closedAt: string | null;
     outcome: string | null;
+    /** Operatörün aileye bıraktığı kapanış özeti (katalog kodu ve isteğe bağlı not). */
+    familySummary: { code: string; note: string | null } | null;
   }[];
   /** Günlük özet (saklama süresi içindeki günler). */
   dailySummaries: {
