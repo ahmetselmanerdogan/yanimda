@@ -53,6 +53,29 @@ describe('S-B-080 zincir sürerken yeni alarm', () => {
   });
 });
 
+describe('S-B-080 "yardım istedi" cevabı', () => {
+  /** Süren otomatik aramada "yardım" sonucu (ön eleme servisi benzetilir). */
+  const help = async (id: string) => {
+    w.s.events.useScreener({
+      prepare: async () => null,
+      dial: async () => undefined,
+      finish: async () => true,
+      abort: async () => undefined,
+      hangup: async () => undefined,
+    });
+    await w.s.events.resolveScreening(id, { status: 'HELP', input: 'DTMF' });
+  };
+  const helps = async (id: string) =>
+    (await w.outbox('event.updated')).filter((p) => p.eventId === id && p.reason === 'HELP_ASKED');
+  it.each(['SOS', 'INACTIVITY'])('S-B-080: %s olayında yardım istedi → konsola HELP_ASKED, P1', async (type) => {
+    const { id } = await w.claimed(type);
+    await help(id);
+    expect(await helps(id)).toMatchObject([{ eventId: id, priority: 1 }]);
+    await help(id);
+    expect(await helps(id)).toHaveLength(1); // yinelenen cevap yeniden çalmaz
+  });
+});
+
 describe('S-B-081 "iyi" teyitli olaya yeni alarm', () => {
   const FIRST: Record<(typeof ALARMS)[number], EventState> = {
     SOS: 'OPERATOR_QUEUE',
@@ -123,15 +146,46 @@ describe("S-B-082 kuyruktaki SOS'a yeniden basılır", () => {
     },
   );
 
-  // Ürün hatası: üstlenilmeyen SOS'a tekrar basış konsolda görünmez (ne satırda sayı, ne event.updated, ne uyarı).
-  it.fails.each(CASES)(
-    'S-B-082: %i basış, %i sn arayla → kuyrukta görünür işaret ya da canlı güncelleme',
-    async (n, gap) => {
-      const r = await repeated(n, gap);
-      const shape = (x: Record<string, unknown>) => Object.entries(x).filter(([k]) => !/At$|since|age|wait/i.test(k));
-      expect(r.updates > 0 || JSON.stringify(shape(r.after)) !== JSON.stringify(shape(r.before))).toBe(true);
-    },
-  );
+  it.each(CASES)('S-B-082: %i basış, %i sn arayla → satırda tekrar sayısı, her basışta NEW_ALARM', async (n, gap) => {
+    const r = await repeated(n, gap);
+    expect([r.before.repeatCount, r.after.repeatCount]).toEqual([0, n - 1]);
+    expect(await newAlarms(r.id)).toEqual(Array(n - 1).fill('SOS'));
+  });
+
+  it('S-B-082: aynı basışın yeniden teslimi ve alarm olmayan sinyal tekrar sayılmaz', async () => {
+    const person = randomUUID();
+    const s = await w.send('SOS', { protectedPersonId: person });
+    const { id } = await w.openEvent(person);
+    await w.redeliver(s);
+    await w.send('OFF_BODY', { protectedPersonId: person });
+    const { body } = await w.api<{ items: Record<string, unknown>[] }>('GET', '/queue');
+    expect(body.items.find((x) => x.eventId === id)).toMatchObject({ repeatCount: 0 });
+    expect(await newAlarms(id)).toEqual([]);
+  });
+
+  it('S-B-082: cihazın sorusu cevapsız kalan aynı düşmenin haberi tekrar sayılmaz', async () => {
+    const person = randomUUID();
+    const s = await w.send('FALL', { protectedPersonId: person });
+    await w.expirePrompts(person);
+    const { id } = await w.openEvent(person);
+    await w.send('FALL', {
+      protectedPersonId: person,
+      payload: { unconfirmed: true, sourceSignalId: s.idempotencyKey },
+    });
+    const satir = async () =>
+      (await w.api<{ items: Record<string, unknown>[] }>('GET', '/queue')).body.items.find((x) => x.eventId === id)!;
+    expect((await satir()).repeatCount).toBe(0);
+    expect(await newAlarms(id)).toEqual([]);
+    await w.send('FALL', { protectedPersonId: person }); // yeni düşme
+    expect((await satir()).repeatCount).toBe(1);
+    expect(await newAlarms(id)).toEqual(['FALL']);
+  });
+
+  it.each(CASES)('S-B-082: %i basış, %i sn arayla → kuyrukta görünür işaret ya da canlı güncelleme', async (n, gap) => {
+    const r = await repeated(n, gap);
+    const shape = (x: Record<string, unknown>) => Object.entries(x).filter(([k]) => !/At$|since|age|wait/i.test(k));
+    expect(r.updates > 0 || JSON.stringify(shape(r.after)) !== JSON.stringify(shape(r.before))).toBe(true);
+  });
 });
 
 describe('S-B-083 112 yolundayken yeni alarm', () => {
@@ -373,13 +427,49 @@ describe('S-B-090 kapanıştan hemen sonra yeni SOS', () => {
     },
   );
 
-  // Ürün hatası: teyitsiz olayda SOS kapanıştan bir an önce gelirse kapanan olaya eklenir ve onunla birlikte kapanır.
-  it.fails('S-B-090: teyitsiz olay kapatılırken bir an önce gelen SOS açık olay bırakır', async () => {
-    const { id, person } = await w.inState('SOS', 'CONTACT_CHAIN');
+  // Karar H22: konsol gördüğü kaynak sayısını (`seenSources`) yollar; sonrasında alarm eklendiyse kapanış 409.
+  const yanlislik = { outcome: 'FALSE_ALARM', note: 'yanlışlıkla' };
+  it.each([
+    ['CONTACT_CHAIN', yanlislik],
+    ['CONTACT_CHAIN', { outcome: 'UNREACHABLE' }],
+    ['OPERATOR_ASSIGNED', yanlislik],
+    ['CONFIRMED_EMERGENCY', { outcome: 'EMERGENCY', notified112: true }],
+    ['DISPATCH', { outcome: 'EMERGENCY' }],
+  ] as const)('S-B-090: %s, %j kapatılırken bir an önce gelen SOS → 409, olay açık kalır', async (state, govde) => {
+    const { id, person } = await w.inState('SOS', state);
+    const seenSources = (await w.event(id)).source_signal_ids.length;
     await w.send('SOS', { protectedPersonId: person }); // operatör uyarıyı görmeden kapatma isteği yola çıkmıştır
-    await w.closeEvent(id, { outcome: 'FALSE_ALARM', note: 'yanlışlıkla' });
-    expect((await w.eventsOf(person)).filter((e) => e.state !== 'CLOSED')).toHaveLength(1);
+    const r = await w.closeEvent(id, { ...govde, seenSources });
+    expect([r.status, r.body.code]).toEqual([409, 'O-ERR-NEW-ALARM-SINCE']);
+    expect(await w.eventsOf(person)).toMatchObject([{ id, state }]);
+    expect(await w.alertsOf(id)).toEqual([]);
+    // Operatör yeni alarmı gördü: kapanır.
+    expect((await w.closeEvent(id, { ...govde, seenSources: seenSources + 1 })).status).toBe(204);
   });
+
+  it('S-B-090: konsolun görmediği kaynak alarm değilse (saat çıkarıldı) kapanış engellenmez', async () => {
+    const { id, person } = await w.inState('SOS', 'CONTACT_CHAIN');
+    await w.send('OFF_BODY', { protectedPersonId: person });
+    await w.closeEvent(id, { ...yanlislik, seenSources: 1 });
+    expect((await w.event(id)).state).toBe('CLOSED');
+  });
+
+  it('S-B-090: alan yoksa (eski konsol) kapanır; amire O-CLOSE-UNVERIFIED gider', async () => {
+    const { id, person } = await w.inState('SOS', 'CONTACT_CHAIN');
+    await w.send('SOS', { protectedPersonId: person });
+    expect((await w.closeEvent(id, yanlislik)).status).toBe(204);
+    expect((await w.event(id)).state).toBe('CLOSED');
+    expect(await w.alertsOf(id)).toEqual(['O-CLOSE-UNVERIFIED']);
+  });
+
+  it.each([-1, 1.5, 'iki', {}, true])(
+    'S-B-090: geçersiz seenSources %j → 400, olay açık kalır',
+    async (seenSources) => {
+      const { id } = await w.inState('SOS', 'CONTACT_CHAIN');
+      expect((await w.closeEvent(id, { ...yanlislik, seenSources })).status).toBe(400);
+      expect((await w.event(id)).state).toBe('CONTACT_CHAIN');
+    },
+  );
 });
 
 describe('S-B-091 aynı adreste iki kişi', () => {

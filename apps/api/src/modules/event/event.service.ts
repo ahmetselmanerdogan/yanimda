@@ -656,7 +656,14 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     if (u.ev.isTest || helpAsked(u.ev) || u.ev.state === 'CLOSED') return;
     this.note(u, HELP_NOTE);
     u.ev.headOfQueue = true;
-    if (u.ev.priority <= 1) return; // SOS / düşme saati zaten işliyor, aile haberdar
+    if (u.ev.priority <= 1) {
+      // SOS / düşme saati zaten işliyor, aile haberdar; yalnız konsol uyarılır (öncelik değişmediği için ayrıca).
+      u.publishes.push({
+        topic: TOPICS.eventUpdated,
+        payload: { eventId: u.ev.id, priority: u.ev.priority, reason: 'HELP_ASKED' },
+      });
+      return;
+    }
     await this.raisePriority(u, 1, 'HELP_ASKED');
     if (u.ev.state === 'DEVICE_PROMPT') return;
     u.ev.escalatedAt = new Date().toISOString();
@@ -933,6 +940,7 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
           at: s.receivedAt ?? s.occurredAt,
           ...(await this.pressedAt(s)),
           asked: askedOnDevice(s),
+          continues: askedOnDevice(s) ? payloadText(s, 'sourceSignalId') : undefined,
           chargingDeviceIds: Object.values(facts as Record<string, DeviceFact>)
             .filter((x) => x.charging)
             .map((x) => x.id),
@@ -1397,8 +1405,14 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
    * hemen operatöre gider, kuyruğa daha önce girmişse aileye alarm bildirimi ayrıca planlanır.
    */
   private async attachToOpen(u: Uow, type: EventType, sourceId: string, src?: EventSource) {
+    const continued = src?.continues !== undefined && u.ev.sourceSignalIds.includes(src.continues);
     u.ev.sourceSignalIds.push(sourceId);
     u.dirty = true;
+    if (ALARM_TYPES.has(type)) {
+      u.ev.lastAlarmSource = u.ev.sourceSignalIds.length;
+      // En az 1: 0050 öncesinde ya da eski sürümün açtığı alarm olayında sayaç 0'dır.
+      if (!continued) u.ev.alarmCount = Math.max(u.ev.alarmCount, ALARM_TYPES.has(u.ev.type) ? 1 : 0) + 1;
+    }
     for (const code of src?.notes ?? []) this.note(u, code, true);
     // T-088 (S3.3): ikinci sinyal olaya kaynak olarak eklenir; farklı cihazdan pencere içinde düşme → doğrulanmış.
     if (src?.deviceId && !u.ev.sourceDeviceIds.includes(src.deviceId)) {
@@ -1448,8 +1462,13 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       // T-086: bekleyen "saat çıkarıldı" sürerken kapsama boşluğu süresi doldu → beklemeden operatöre.
       this.escalate(u, 'kapsama boşluğu');
       u.after.push(() => this.cancelWaitTimers(u.ev.id));
-    } else if (ALARM_TYPES.has(type) && !upgrade && OPERATOR_STATES.has(u.ev.state))
-      // Denetim bulgu 9: operatördeki olaya yeni alarm — olay aynı, konsol uyarır (ses + vurgu).
+    } else if (
+      ALARM_TYPES.has(type) &&
+      !upgrade &&
+      (OPERATOR_STATES.has(u.ev.state) || (u.ev.state === 'OPERATOR_QUEUE' && !continued))
+    )
+      // Denetim bulgu 9: operatördeki ya da kuyrukta bekleyen olaya yeni alarm — olay aynı, konsol uyarır (ses + vurgu).
+      // Kuyrukta, cihazın cevapsız sorusu (aynı alarmın devamı) yeniden çalmaz.
       u.publishes.push({
         topic: TOPICS.eventUpdated,
         payload: { eventId: u.ev.id, priority: u.ev.priority, reason: 'NEW_ALARM', alarm: type, sourceId },
@@ -2204,6 +2223,8 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       notes: [...(s.notes ?? []), ...(s.clockUnsure && ALARM_TYPES.has(type) ? [CLOCK_UNSURE_NOTE] : [])].map(
         (code) => ({ code, at: now.toISOString() }),
       ),
+      alarmCount: ALARM_TYPES.has(type) ? 1 : 0,
+      lastAlarmSource: ALARM_TYPES.has(type) ? 1 : 0,
       transitions: [],
     };
   }

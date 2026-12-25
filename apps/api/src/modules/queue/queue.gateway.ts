@@ -69,8 +69,8 @@ export type QueueMessage =
 type Fanout = { eventId: string; alarm?: string } | { alert: SupervisorAlert };
 
 /**
- * Denetim bulgu 9: mevcut olaya gelen yeni / yükselen alarm (operatördeki olaya NEW_ALARM, kuyruktaki olayın türü
- * yükseldi veya SOS ile öncelik yükseldi) → konsol ses ve uyarı verir. Diğer güncellemeler sessiz.
+ * Denetim bulgu 9: mevcut olaya gelen yeni / yükselen alarm (operatördeki ya da kuyruktaki olaya NEW_ALARM, kuyruktaki olayın türü
+ * yükseldi veya SOS ile öncelik yükseldi, kişi yardım istedi) → konsol ses ve uyarı verir. Diğer güncellemeler sessiz.
  */
 export function alarmOf(payload: unknown): string | undefined {
   const p = (payload ?? {}) as {
@@ -82,6 +82,7 @@ export function alarmOf(payload: unknown): string | undefined {
   };
   if (p.reason === 'NEW_ALARM') return p.alarm;
   if (p.reason === 'UPGRADED') return p.type;
+  if (p.reason === 'HELP_ASKED') return p.reason; // zaten P1 olan olayda öncelik değişmez, yine de uyarır
   if (typeof p.previousPriority === 'number' && typeof p.priority === 'number' && p.priority < p.previousPriority)
     return p.reason;
   return undefined;

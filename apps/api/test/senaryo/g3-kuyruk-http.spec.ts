@@ -353,6 +353,39 @@ describe('canlı kuyruk (WebSocket)', () => {
     }
   });
 
+  it.each(['OPERATOR_QUEUE', 'OPERATOR_ASSIGNED'])(
+    'S-B-080: %s olayına yeni alarm → konsola `alarm` alanlı upsert; tekrar sayısı satırda',
+    async (durum) => {
+      const id = await kuyrukta(k, 'SOS', 'pp-1');
+      if (durum === 'OPERATOR_ASSIGNED') await k.chain.claim(id, 'op-1');
+      await h.worker().drain();
+      const c = istemci(op('op-1'));
+      await c.bekle((m) => m.type === 'snapshot');
+      await ac(h, 'FALL', 'pp-1');
+      await h.worker().drain();
+      const { m } = await c.bekle((x) => kimlikli(id)(x) && 'alarm' in x);
+      expect(m).toMatchObject({ alarm: 'FALL', item: { state: durum, repeatCount: 1 } });
+    },
+  );
+
+  it('S-B-080: zaten P1 olan olayda kişi yardım istedi → `alarm: HELP_ASKED` upsert', async () => {
+    const id = await kuyrukta(k, 'SOS', 'pp-1');
+    await k.chain.claim(id, 'op-1');
+    await h.worker().drain();
+    const c = istemci(op('op-1'));
+    await c.bekle((m) => m.type === 'snapshot');
+    k.events.useScreener({
+      prepare: async () => null,
+      dial: async () => undefined,
+      finish: async () => true,
+      abort: async () => undefined,
+      hangup: async () => undefined,
+    });
+    await k.events.resolveScreening(id, { status: 'HELP', input: 'DTMF' });
+    await h.worker().drain();
+    expect((await c.bekle((x) => kimlikli(id)(x) && 'alarm' in x)).m).toMatchObject({ alarm: 'HELP_ASKED' });
+  });
+
   it('S-B-004: aynı anda 50 olay: her biri ekrana düşer, hiçbiri kaybolmaz', async () => {
     const c = istemci(op('op-1'));
     await c.bekle((m) => m.type === 'snapshot');

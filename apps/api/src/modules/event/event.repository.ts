@@ -57,6 +57,10 @@ export interface EventRecord {
   signalAt: string | null;
   /** 0043: operatöre gösterilecek sistem notları (katalog kodu + an). */
   notes: EventNote[];
+  /** 0050: olaya düşen alarm sayısı (aynı alarmın devamı sayılmaz; alarm olmayan olayda 0). */
+  alarmCount: number;
+  /** 0050: son alarm eklendiğinde `sourceSignalIds` uzunluğu; konsol daha azını gördüyse o alarmı görmemiştir. */
+  lastAlarmSource: number;
   /** 0045: acil bildirim ailede kimseye ulaşmadı; sonradan ulaşırsa null. Bildirim modülü yazar (`toRow`'da yok). */
   familyUnreachableAt?: string | null;
   transitions: TransitionRecord[];
@@ -83,6 +87,8 @@ export interface QueueItem {
   signalAt: string | null;
   /** Acil bildirim ailede kimseye ulaşmadı (O-NOTE-FAMILY-UNREACHABLE); sonradan ulaşırsa null. */
   familyUnreachableAt: string | null;
+  /** 0050: ilk alarmdan sonra kaç kez daha alarm geldi (yeniden basış, ikinci düşme). */
+  repeatCount: number;
   /** Acil teyidi verildi (kuyruğa dönse de sürer): 112 aranmadıysa önce o. EventService kuralının aynısı. */
   emergencyConfirmed: boolean;
   person: { displayName: string; age: number | null } | null;
@@ -117,6 +123,7 @@ interface QueueRow {
   offer_until: Date | string | null;
   signal_at?: Date | string | null;
   family_unreachable_at?: Date | string | null;
+  alarm_count?: number;
   emergency_confirmed?: boolean;
   display_name: string | null;
   birth_year: number | null;
@@ -139,6 +146,7 @@ function toQueueItem(r: QueueRow, now: Date): QueueItem {
     offerUntil: isoOrNull(r.offer_until ?? null),
     signalAt: isoOrNull(r.signal_at ?? null),
     familyUnreachableAt: isoOrNull(r.family_unreachable_at ?? null),
+    repeatCount: Math.max(0, (r.alarm_count ?? 0) - 1),
     emergencyConfirmed: r.emergency_confirmed === true,
     person:
       r.display_name === null
@@ -176,6 +184,8 @@ function toRecord(r: EventRow, transitions: TransitionRecord[] = []): EventRecor
     ...(r.headOfQueue ? { headOfQueue: true } : {}),
     signalAt: r.signalAt?.toISOString() ?? null,
     notes: r.notes,
+    alarmCount: r.alarmCount,
+    lastAlarmSource: r.lastAlarmSource,
     familyUnreachableAt: r.familyUnreachableAt?.toISOString() ?? null,
     transitions,
   };
@@ -204,6 +214,8 @@ function toRow(e: EventRecord) {
     headOfQueue: e.headOfQueue ?? false,
     signalAt: e.signalAt ? new Date(e.signalAt) : null,
     notes: e.notes,
+    alarmCount: e.alarmCount,
+    lastAlarmSource: e.lastAlarmSource,
   };
 }
 
@@ -316,7 +328,8 @@ export class EventRepository {
   private queueSql(where: ReturnType<typeof sql>, page?: { limit: number; offset: number }) {
     return sql`
       SELECT e.id::text AS id, e.type, e.priority, e.state, e.created_at, e.escalated_at, e.operator_id, e.lock_until,
-             e.is_test, e.head_of_queue, e.signal_at, e.family_unreachable_at, p.display_name, p.birth_year,
+             e.is_test, e.head_of_queue, e.signal_at, e.family_unreachable_at, e.alarm_count, p.display_name,
+             p.birth_year,
              count(*) OVER ()::int AS total,
              EXISTS (SELECT 1 FROM event.transition t WHERE t.event_id = e.id AND t.to_state = 'CONFIRMED_EMERGENCY')
                AS emergency_confirmed,

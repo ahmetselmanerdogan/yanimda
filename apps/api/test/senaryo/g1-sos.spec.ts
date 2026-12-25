@@ -118,7 +118,7 @@ describe('açık olaya ikinci alarm', () => {
   const TURLER = ['SOS', 'FALL', 'INACTIVITY'];
   it.each(
     ['OPERATOR_QUEUE', 'OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'DISPATCH'].flatMap((s) => TURLER.map((t) => [s, t])),
-  )('S-A-020: SOS %s iken %s → tek olay; operatördeyse NEW_ALARM', async (durum, tur) => {
+  )('S-A-020: SOS %s iken %s → tek olay; konsola NEW_ALARM', async (durum, tur) => {
     const k1 = await d.gonder('saat', 'SOS');
     const { id } = await d.olay();
     await getir(id, durum!);
@@ -127,9 +127,8 @@ describe('açık olaya ikinci alarm', () => {
     expect(ev).toMatchObject({ id, type: 'SOS', priority: 1, state: durum });
     expect(ev.sourceSignalIds).toEqual([k1.idempotencyKey, k2.idempotencyKey]);
     const yeni = (await d.guncellemeler()).filter((u) => u.reason === 'NEW_ALARM');
-    expect(yeni).toEqual(
-      durum === 'OPERATOR_QUEUE' ? [] : [expect.objectContaining({ eventId: id, alarm: tur, priority: 1 })],
-    );
+    // Karar H24: kuyrukta bekleyen olaya yeni alarm da duyurulur.
+    expect(yeni).toEqual([expect.objectContaining({ eventId: id, alarm: tur, priority: 1 })]);
   });
 
   it.each(['CONFIRMED_OK', 'CANCELLED_BY_USER'].flatMap((s) => TURLER.map((t) => [s, t])))(

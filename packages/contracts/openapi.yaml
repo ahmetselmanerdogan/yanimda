@@ -877,6 +877,13 @@ paths:
                     Test olmayan P1/P2 olay (türü ne olursa olsun; INACTIVITY ve yardım istenen her olay) UNREACHABLE ile
                     kapanırken de sorulur: true → her türde CONFIRMED_EMERGENCY → DISPATCH (sonuç UNREACHABLE kalır); false → CLOSED
                     + audit + amire O-CLOSE-UNREACHABLE-NO-112.
+                seenSources:
+                  type: integer
+                  minimum: 0
+                  description: |
+                    Konsolun kapatırken gösterdiği `event.sourceSignalIds` uzunluğu. Sonrasında olaya alarm eklendiyse olay
+                    kapanmaz: 409 O-ERR-NEW-ALARM-SINCE (konsol olayı yenileyip yeni alarmı gösterir). Alan yoksa
+                    denetlenmez.
                 familySummary:
                   description: |
                     T-105 aileye bırakılan özet (olay ekranında). Olayda olanla uyuşmazsa 400 (O-ERR-SUMMARY-MISMATCH):
@@ -4249,6 +4256,12 @@ components:
                       required: [code, at]
                       properties: { code: { type: string }, at: { type: string, format: date-time } }
                   familyUnreachableAt: { $ref: '#/components/schemas/FamilyUnreachableAt' }
+                  sourceSignalIds:
+                    type: array
+                    items: { type: string }
+                    description: 'Olayın kaynakları, geliş sırasıyla; uzunluğu kapanışta `seenSources` olarak gönderilir'
+                  alarmCount: { type: integer, description: 'Olaya düşen alarm sayısı (aynı alarmın devamı sayılmaz)' }
+                  lastAlarmSource: { type: integer, description: 'Son alarm eklendiğindeki kaynak sayısı' }
               chain: { oneOf: [{ $ref: '#/components/schemas/ChainView' }, { type: 'null' }] }
               calls: { type: array, items: { $ref: '#/components/schemas/CallView' } }
               ladder: { $ref: '#/components/schemas/LadderView' }
@@ -5884,6 +5897,12 @@ components:
           format: date-time
           description: 'T-102: alarmın cihazdaki anı (basış / algılama). createdAt sunucuya ulaştığı andır; arası açıksa alarm gecikmiştir'
         familyUnreachableAt: { $ref: '#/components/schemas/FamilyUnreachableAt' }
+        repeatCount:
+          type: integer
+          description: |
+            İlk alarmdan sonra kaç kez daha alarm geldi (yeniden basış, ikinci düşme). Her birinde kuyruk WS'i satırı
+            `alarm` alanıyla yeniler (olay kuyrukta beklerken de); kişi otomatik aramada yardım istediyse `alarm`
+            HELP_ASKED olur.
         emergencyConfirmed:
           type: boolean
           description: Acil teyidi verildi; olay kuyruğa dönse de true kalır (üstlenen operatörde doğrudan CONFIRMED_EMERGENCY)

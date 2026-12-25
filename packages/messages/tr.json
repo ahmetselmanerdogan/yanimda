@@ -6559,6 +6559,10 @@
     "channel": "console",
     "text": "Bu gerçek bir olay, test olarak kapatılamaz."
   },
+  "O-ERR-NEW-ALARM-SINCE": {
+    "channel": "console",
+    "text": "Bu sırada yeni alarm geldi, olay kapatılmadı. Yeni alarma bakın, sonra kapatın."
+  },
   "O-ERR-CLOSE-REASON": {
     "channel": "console",
     "text": "Kişinin kendisiyle konuşulmadı. İyi olduğunu nereden bildiğinizi yazın."
