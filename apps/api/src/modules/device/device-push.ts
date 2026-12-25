@@ -15,6 +15,8 @@ export type { PushOutcome } from './push.port';
 
 /** iOS uygulamasının "İyiyim" eylemli bildirim kategorisi (yanimda-ios ProtectionMonitor). */
 export const IOS_PROMPT_CATEGORY = 'yanimda.inactivity';
+/** "Telefonu çaldır" sesi: iPhone uygulamasının paketindeki dosya; yoksa iOS varsayılan sesi çalar. */
+export const IOS_RING_SOUND = 'yanimda-ring.caf';
 
 /** Kendi token'ı olmayan saate köprü telefon üzerinden aktarılan komutlar (NOTICE aktarımı notify modülünde). */
 const RELAYED = new Set(['PROMPT', 'RING', 'LOCATE', 'TEST']);
@@ -169,7 +171,8 @@ export class DevicePush implements PushPort {
    * PushMessage → APNs isteği. Başka cihaza aktarılan (forDeviceId), WAKE, LOCATE, TEST: sessiz arka plan (öncelik 5,
    * Apple kuralı). PROMPT: "İyiyim" eylemli uyarı, telefon metni (phoneTts), öncelik 10; özel alanlar FCM PROMPT'la
    * aynı (kind, tts, phoneTts, windowSec, until, silent). RING: P-RING uyarısı, öncelik
-   * 10. NOTICE: katalog metni.
+   * 10, uygulamayla gelen uzun zil sesi. NOTICE: katalog metni. T-103 (cihaz-9): PROMPT ve RING `time-sensitive` —
+   * Odak / Rahatsız Etme ve bildirim özeti acil soruyu ertelemez (uygulamada Time Sensitive yetkisi gerekir).
    */
   private toApns(msg: PushMessage, token: string, sandbox: boolean): ApnsRequest | null {
     const expiration = Math.floor(this.clock().getTime() / 1000) + msg.ttlSec;
@@ -183,14 +186,19 @@ export class DevicePush implements PushPort {
       ...(collapseId ? { collapseId } : {}),
       payload: { aps: { 'content-available': 1 }, ...payload },
     });
-    const alert = (body: string, payload: Record<string, unknown>, collapseId?: string, category?: string) => ({
+    const alert = (
+      body: string,
+      payload: Record<string, unknown>,
+      collapseId?: string,
+      aps: { category?: string; sound?: string; 'interruption-level'?: 'time-sensitive' } = {},
+    ) => ({
       token,
       sandbox,
       pushType: 'alert' as const,
       priority: 10 as const,
       expiration,
       ...(collapseId ? { collapseId } : {}),
-      payload: { aps: { alert: { body }, sound: 'default', ...(category ? { category } : {}) }, ...payload },
+      payload: { aps: { alert: { body }, sound: 'default', ...aps }, ...payload },
     });
     if (d.forDeviceId) return background({ ...d });
     switch (d.type) {
@@ -202,7 +210,10 @@ export class DevicePush implements PushPort {
       case 'NOTICE':
         return d.code ? alert(t(d.code), { type: 'NOTICE', code: d.code }, d.code) : null;
       case 'RING':
-        return alert(t('P-RING'), { type: 'RING', eventId: d.eventId }, d.eventId);
+        return alert(t('P-RING'), { type: 'RING', eventId: d.eventId }, d.eventId, {
+          sound: IOS_RING_SOUND,
+          'interruption-level': 'time-sensitive',
+        });
       case 'PROMPT': {
         if (!d.tts) return null;
         // FCM PROMPT'la aynı alanlar (yalnız katalog kodları ve süreler; PII yok): uygulama metni ve süreyi buradan alır.
@@ -220,7 +231,7 @@ export class DevicePush implements PushPort {
             silent: d.silent ?? 'false',
           },
           d.eventId,
-          IOS_PROMPT_CATEGORY,
+          { category: IOS_PROMPT_CATEGORY, 'interruption-level': 'time-sensitive' },
         );
       }
       default:

@@ -12,32 +12,50 @@ import type { Redis } from 'ioredis';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db } from '../../db/client';
 import { device } from '../../db/schema';
+import { FCM } from '../notify/fcm-client';
 import { REDIS } from '../signal/idempotency.store';
 import { PUSH, type PushPort } from './push.port';
 
-/** Uyandırma aralığı (PUSH_WAKE_MS, 0 = kapalı). Apple arka plan push'larını saatte birkaç taneyle sınırlar. */
-export const DEFAULT_WAKE_MS = 15 * 60_000;
-/** Bu süre içinde sinyal göndermiş telefon uyandırılmaz. */
-export const WAKE_STALE_MS = 10 * 60_000;
+/**
+ * Tarama aralığı (PUSH_WAKE_MS, 0 = kapalı); 2 dakikadan uzun ayar 2 dakika sayılır. T-103 (E5): kapsama 15 dk sessiz
+ * telefonu çevrimdışı sayar; 7 dk sessizlik + 2 dk tarama = uyandırma en geç 9. dakikada denenir ve yanıta 6 dk kalır.
+ */
+export const DEFAULT_WAKE_MS = 2 * 60_000;
+/** Bu süre içinde sinyal göndermiş iPhone uyandırılmaz. */
+export const WAKE_STALE_MS = 7 * 60_000;
+/**
+ * Android ön plan servisi kendi başına çalışır; 15 dk sessizlik üreticinin servisi durdurduğunu gösterir (cihaz-10).
+ * Bu yüzden iPhone gibi önden değil, sessizlik kesinleşince yüksek öncelikli veri mesajı gider.
+ */
+export const ANDROID_STALE_MS = 15 * 60_000;
+/**
+ * Uyandırmaya yanıt vermeyen telefon bu süre dolmadan yeniden denenmez: Apple arka plan push'unu, Google yüksek öncelikli
+ * mesajı kısar. Yanıt veren (son uyandırmadan sonra görülmüş) telefon yeniden sessizleşince beklemeden uyandırılır.
+ */
+export const WAKE_RETRY_MS = 15 * 60_000;
 
 /**
- * T-073/T-053: iOS uygulaması arka planda sürekli çalışamaz. Sunucu, bir süredir sessiz iPhone'lara sessiz push
- * (content-available) gönderir; uygulama uyanıp canlılık sinyali ve hareketsizlik denetimini yapar.
- * Birden çok API örneğinde tek örnek gönderir (Redis kilidi). Olay motoru cihaz bilmez; bu cihaz modülündedir.
+ * T-073/T-053: iOS uygulaması arka planda sürekli çalışamaz; Android'de üretici pil kısıtı servisi durdurabilir. Sunucu
+ * sessiz telefonlara uyandırma push'u gönderir; uygulama canlılık sinyali ve hareketsizlik denetimini yapar. FCM
+ * yapılandırılmamışsa Android sessizce atlanır. Birden çok API örneğinde tek örnek gönderir (Redis kilidi). Olay
+ * motoru cihaz bilmez; bu cihaz modülündedir.
  */
 @Injectable()
 export class PushWakeService implements OnApplicationBootstrap, OnModuleDestroy {
   private readonly log = new Logger('PushWake');
   private timer?: NodeJS.Timeout;
+  /** Redis yokken (tek süreç) son uyandırma anları. */
+  private readonly local = new Map<string, number>();
 
   constructor(
     @Inject(DB) private readonly db: Db,
     @Inject(PUSH) private readonly push: PushPort,
-    @Optional() @Inject(REDIS) private readonly redis?: Pick<Redis, 'set'>,
+    @Optional() @Inject(REDIS) private readonly redis?: Pick<Redis, 'set' | 'get'>,
+    @Optional() @Inject(FCM) private readonly fcm?: unknown,
   ) {}
 
   private get everyMs() {
-    return Number(process.env.PUSH_WAKE_MS ?? DEFAULT_WAKE_MS);
+    return Math.min(Number(process.env.PUSH_WAKE_MS ?? DEFAULT_WAKE_MS), DEFAULT_WAKE_MS);
   }
 
   onApplicationBootstrap() {
@@ -62,33 +80,57 @@ export class PushWakeService implements OnApplicationBootstrap, OnModuleDestroy 
         // Redis yoksa yine gönder: çift uyandırma zararsız, hiç uyandırmamak değil
       }
     }
-    await this.wakeStale(new Date(), every);
+    await this.wakeStale(new Date());
   }
 
-  /** Sessiz iPhone'ları uyandırır; gönderilen sayısı. */
-  async wakeStale(now = new Date(), ttlMs = DEFAULT_WAKE_MS, staleMs = WAKE_STALE_MS): Promise<number> {
-    const cutoff = new Date(now.getTime() - staleMs);
+  /** Sessiz telefonları uyandırır; gönderilen sayısı. */
+  async wakeStale(now = new Date()): Promise<number> {
+    const stale = (kind: string, provider: string, ms: number) =>
+      and(
+        eq(device.kind, kind),
+        eq(device.pushProvider, provider),
+        or(isNull(device.lastSeenAt), lt(device.lastSeenAt, new Date(now.getTime() - ms))),
+      );
     const rows = await this.db
-      .select({ id: sql<string>`${device.id}::text` })
+      .select({ id: sql<string>`${device.id}::text`, kind: device.kind, lastSeenAt: device.lastSeenAt })
       .from(device)
       .where(
         and(
-          eq(device.kind, 'IOS_PHONE'),
           isNull(device.revokedAt),
-          eq(device.pushProvider, 'APNS'),
           isNotNull(device.pushToken),
-          or(isNull(device.lastSeenAt), lt(device.lastSeenAt, cutoff)),
+          or(
+            stale('IOS_PHONE', 'APNS', WAKE_STALE_MS),
+            this.fcm ? stale('ANDROID_PHONE', 'FCM', ANDROID_STALE_MS) : undefined,
+          ),
         ),
       );
+    let sent = 0;
     for (const r of rows) {
+      if (!(await this.due(r.id, r.lastSeenAt, now))) continue;
       await this.push.send({
         deviceId: r.id,
-        priority: 'normal',
+        priority: r.kind === 'ANDROID_PHONE' ? 'high' : 'normal',
         data: { type: 'WAKE' },
-        ttlSec: Math.max(60, Math.floor(ttlMs / 1000)),
+        ttlSec: WAKE_RETRY_MS / 1000,
       });
+      sent++;
     }
-    if (rows.length) this.log.log(`Uyandırma: ${rows.length} iPhone`);
-    return rows.length;
+    if (sent) this.log.log(`Uyandırma: ${sent} telefon`);
+    return sent;
+  }
+
+  /** Son uyandırmadan bu yana ya yanıt geldi ya da WAKE_RETRY_MS doldu; öyleyse bu anı kaydeder. */
+  private async due(id: string, lastSeenAt: Date | null, now: Date): Promise<boolean> {
+    const key = `push:wake:${id}`;
+    let last = this.local.get(id) ?? 0;
+    try {
+      last = Math.max(last, Number((await this.redis?.get(key)) ?? 0));
+    } catch {
+      // yerel kayıt geçerli
+    }
+    if (now.getTime() - last < WAKE_RETRY_MS && !(lastSeenAt && lastSeenAt.getTime() > last)) return false;
+    this.local.set(id, now.getTime());
+    await this.redis?.set(key, String(now.getTime()), 'PX', WAKE_RETRY_MS).catch(() => undefined);
+    return true;
   }
 }
