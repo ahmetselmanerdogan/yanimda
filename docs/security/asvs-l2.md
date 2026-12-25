@@ -111,7 +111,7 @@ içinde `otp` denetimi (`oidc-verifier.ts:133-136`; üretimde kapatılamaz `:53-
 | 2.1.11 | Yapıştırma ve parola yöneticisi | ✅ | Keycloak giriş sayfası. |
 | 2.1.12 | Parolayı geçici gösterme | ✅ | Keycloak 26 teması. |
 | 2.2.1 | Kaba kuvvet koruması (kullanıcı girişi) | ✅ | `bruteForceProtected: true`, `failureFactor` 5 (operations) / 10 (consumers). |
-| 2.2.1 | Kaba kuvvet koruması (cihaz eşleştirme kodu) | ✅ | IP başına 10, tüm sistemde 100 hata / 15 dk (`enrollment.service.ts`, T-103; Redis yoksa süreç belleğinde) + `POST /devices/enroll` hız sınırı (IP, 20/10 dk, Redis, tüm kopyalar ortak); `TRUST_PROXY` ile gerçek istemci IP'si (T-081). |
+| 2.2.1 | Kaba kuvvet koruması (cihaz eşleştirme kodu) | ✅ | IP başına 10, tüm sistemde 100 hatadan sonra yavaşlatma (15 sn başına bir deneme) ve amire uyarı (`enrollment.service.ts`, T-103; Redis yoksa süreç belleğinde) + `POST /devices/enroll` hız sınırı (IP, 20/10 dk, Redis, tüm kopyalar ortak); `TRUST_PROXY` ile gerçek istemci IP'si (T-081). |
 | 2.2.2 | Zayıf doğrulayıcılar sınırlı | ✅ | Operatör TOTP; davet kodu tek kullanımlık, 15 dk, yalnız özeti saklanır (`enrollment.service.ts:30, 78, 109-127`). |
 | 2.2.3 | Kimlik bilgisi değişince bildirim | ✅ | Realm'lerde `eventsListeners: [email]` + SMTP: parola / OTP değişikliği ve hatalı giriş kullanıcıya e-postalanır (T-081). |
 | 2.3.1 | İlk parola/aktivasyon kodu rastgele, kısa ömürlü | ✅ | `randomInt` 6 hane, 15 dk (`enrollment.service.ts:115`); operatöre ilk girişte `UPDATE_PASSWORD`. |
