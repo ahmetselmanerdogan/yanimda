@@ -121,7 +121,7 @@ içinde `otp` denetimi (`oidc-verifier.ts:133-136`; üretimde kapatılamaz `:53-
 | 2.5.3 | Parola geri gönderilmez | ✅ | — |
 | 2.5.4 | Paylaşılan / varsayılan hesap yok | ✅ | Paylaşılan `ADMIN_TOKEN` üretimde tanımlanamaz (1.2.4). Keycloak `admin/admin` yalnız yerel compose. |
 | 2.5.5 | Doğrulama faktörü değişince bildirim | ✅ | Aynı (2.2.3): `UPDATE_TOTP` / `REMOVE_TOTP` e-postası. |
-| 2.5.6 | Unutulan parola akışı güvenli | ✅ | `hesap-kurtarma.md` §2.2 (operations: yönetici destekli, dört göz) ve §3 (consumers: destekli sıfırlama; self-servis açılması K-1). |
+| 2.5.6 | Unutulan parola akışı güvenli | ✅ | `hesap-kurtarma.md` §2.2 (operations: yönetici destekli, dört göz) ve §3 (consumers: self-servis "Parolamı unuttum" açık, bağlantı 15 dk; e-postaya erişim yoksa destekli sıfırlama). |
 | 2.5.7 | OTP kaybında güvenli kurtarma | ✅ | `hesap-kurtarma.md` §2.3 (operations OTP kaybı; consumers OTP kullanmaz). |
 | 2.7.x | Bant dışı doğrulayıcı (SMS OTP) | N/A | SMS OTP kullanılmıyor. |
 | 2.8.1 | Zaman tabanlı OTP ömrü | ✅ | `otpPolicyPeriod: 30`. |
@@ -148,7 +148,7 @@ API durumsuz Bearer token kullanır (çerez yok); konsol `oidc-client-ts` PKCE.
 | 3.2.4 | Onaylı algoritmayla üretim | ✅ | — |
 | 3.3.1 | Çıkış token'ı geçersiz kılar | ⚠️ | Konsol `signoutRedirect` (`apps/console/src/App.tsx:62`); erişim token'ı API'de süresi (5 dk) dolana kadar geçerli. Cihaz iptali anında (`enrollment.service.ts:247-265`). |
 | 3.3.2 | Boşta/mutlak süre (operations) | ✅ | `ssoSessionIdleTimeout: 3600`, `ssoSessionMaxLifespan: 43200`, `accessTokenLifespan: 300`. |
-| 3.3.2 | Boşta/mutlak süre (consumers) | ⚠️ | 14 gün boşta / 30 gün mutlak, çevrimdışı oturum 14 gün boşta / 30 gün mutlak (`realm-consumers.json`; `family-web` 30 dk / 12 sa): mobil aile uygulaması için risk kabulü R-2 (G-9). |
+| 3.3.2 | Boşta/mutlak süre (consumers) | ⚠️ | 14 gün boşta / 30 gün mutlak; mobil çevrimdışı oturum 180 gün boşta, mutlak sınır yok (T-107; `realm-consumers.json`; `family-web` 30 dk / 12 sa): mobil aile uygulaması için risk kabulü R-2 (G-9). |
 | 3.3.3 | Parola değişince diğer oturumları kapatma | ✅ | Keycloak "diğer cihazlardan çık". |
 | 3.3.4 | Etkin oturumları görme/kapatma | ⚠️ | Keycloak hesap konsolunda; aile uygulamasında yok. |
 | 3.4.x | Çerez öznitelikleri | N/A | API çerez kullanmaz. |

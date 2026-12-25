@@ -204,6 +204,10 @@ export const protectedPerson = profileSchema.table('protected_person', {
   holdUntil: timestamptz('hold_until'),
   /** 0035 (S4.10): kişiye özel tolerans (dk), kapsama boşluğu olay eşiğine eklenir. */
   coverageToleranceMin: integer('coverage_tolerance_min').notNull().default(0),
+  /** 0044 (T-107): 112'ye okunacak ad soyad; displayName ekranda görünen ad. */
+  fullName: text('full_name'),
+  /** 0044: kurulum hatırlatmasının son gönderilen sırası. */
+  setupNoticeSlot: integer('setup_notice_slot').notNull().default(0),
   createdAt: timestamptz('created_at').notNull().defaultNow(),
   updatedAt: timestamptz('updated_at').notNull().defaultNow(),
 });
@@ -216,6 +220,23 @@ export const familyMember = profileSchema.table('family_member', {
   role: text('role').notNull(),
   relation: text('relation'),
   createdAt: timestamptz('created_at').notNull().defaultNow(),
+  /** 0044 (T-107): üyenin daveti kabul ederken yazdığı görünen ad. */
+  displayName: text('display_name'),
+});
+
+/** 0044 (T-107) rıza kaydı: metin sürümü + sha256, sunucu zamanı. Kişi silinince kalır (yabancı anahtar yok). */
+export const consent = profileSchema.table('consent', {
+  id: uuid('id').primaryKey(),
+  personId: uuid('person_id'),
+  subjectKind: text('subject_kind').notNull(),
+  subjectId: text('subject_id').notNull(),
+  purpose: text('purpose').notNull(),
+  textVersion: text('text_version').notNull(),
+  textHash: text('text_hash').notNull(),
+  accepted: boolean('accepted').notNull().default(true),
+  channel: text('channel').notNull(),
+  appVersion: text('app_version'),
+  at: timestamptz('at').notNull().defaultNow(),
 });
 
 /** T-040 tıbbi özet: tek şifreli JSON; rıza zamanı zorunlu. */
@@ -249,6 +270,57 @@ export const subscription = profileSchema.table('subscription', {
   kvkkNoticeVersion: text('kvkk_notice_version'),
   explicitConsentAt: timestamptz('explicit_consent_at'),
   updatedAt: timestamptz('updated_at').notNull().defaultNow(),
+  // 0045 (T-107)
+  cancelAt: timestamptz('cancel_at'),
+  trialUsed: boolean('trial_used').notNull().default(false),
+  trialSubject: text('trial_subject'),
+  trialEndNoticeAt: timestamptz('trial_end_notice_at'),
+  renewNoticeAt: timestamptz('renew_notice_at'),
+  reconciledAt: timestamptz('reconciled_at'),
+  refundMinor: integer('refund_minor'),
+});
+
+/** 0045 (T-107) açılan her ödeme sayfası; iki sekmede açılanların ikisi de tamamlanabilir. */
+export const checkoutSession = profileSchema.table(
+  'checkout_session',
+  {
+    provider: text('provider').notNull(),
+    ref: text('ref').notNull(),
+    subscriptionId: uuid('subscription_id').notNull(),
+    createdAt: timestamptz('created_at').notNull().defaultNow(),
+    completedAt: timestamptz('completed_at'),
+    providerSubscriptionRef: text('provider_subscription_ref'),
+    doubleCharge: boolean('double_charge').notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.provider, t.ref] })],
+);
+
+/** 0045 (T-107) sağlayıcıda sonlandırılacak abonelikler (yeniden denemeli). */
+export const providerCancel = profileSchema.table(
+  'provider_cancel',
+  {
+    provider: text('provider').notNull(),
+    providerSubscriptionRef: text('provider_subscription_ref').notNull(),
+    subscriptionId: uuid('subscription_id'),
+    reason: text('reason').notNull(),
+    requestedAt: timestamptz('requested_at').notNull().defaultNow(),
+    nextAttemptAt: timestamptz('next_attempt_at').notNull().defaultNow(),
+    attempts: integer('attempts').notNull().default(0),
+    doneAt: timestamptz('done_at'),
+  },
+  (t) => [primaryKey({ columns: [t.provider, t.providerSubscriptionRef] })],
+);
+
+/** 0045 (T-107) hizmeti sonlandırma ve 30 gün sonraki silme işi. */
+export const accountTermination = profileSchema.table('account_termination', {
+  protectedPersonId: uuid('protected_person_id').primaryKey(),
+  reason: text('reason').notNull(),
+  requestedAt: timestamptz('requested_at').notNull().defaultNow(),
+  requestedBy: text('requested_by').notNull(),
+  completedAt: timestamptz('completed_at'),
+  purgeAt: timestamptz('purge_at').notNull(),
+  purgedAt: timestamptz('purged_at'),
+  restore: jsonb('restore'),
 });
 
 /** T-060 ödeme webhook'u tekrar ayıklama: (sağlayıcı, olay kimliği) bir kez. */
@@ -302,6 +374,11 @@ export const contact = profileSchema.table('contact', {
   hasKey: boolean('has_key').notNull().default(false),
   arrivalMin: integer('arrival_min'),
   reachableHours: text('reachable_hours'),
+  /** 0044 (T-107): kişi "Beni çıkar" dediyse false (satır silinmez, öncelik 101+). */
+  active: boolean('active').notNull().default(true),
+  relation: text('relation'),
+  noticeDue: boolean('notice_due').notNull().default(false),
+  noticeSentAt: timestamptz('notice_sent_at'),
 });
 
 export const notifySchema = pgSchema('notify');

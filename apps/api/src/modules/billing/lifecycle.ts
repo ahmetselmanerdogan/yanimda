@@ -1,24 +1,36 @@
 /**
- * T-060 (C-01) abonelik yaşam döngüsü — saf fonksiyonlar, tablo testiyle sabitlenir.
+ * T-060 / T-107 (C-01) abonelik yaşam döngüsü — saf fonksiyonlar, tablo testiyle sabitlenir.
  *
  * Durumlar (profile.subscription.status, 0009): TRIAL · ACTIVE · PAST_DUE · CANCELED.
- *  - Deneme (TRIAL): kayıtta başlar; ilk gerçek alarm (SOS / FALL / INACTIVITY, test değil) veya 30 gün, hangisi
- *    önceyse biter. Sistem olayları (pil, bağlantı, saat çıkarıldı, geri arama, takip) denemeyi bitirmez.
- *    Deneme bitince ödeme yoksa → PAST_DUE ("ödeme bekliyor").
- *  - Ödeme bekliyor (PAST_DUE): 7 gün koruma sürer (grace_until). Girişte aileye F-SUB-PAY (bir kez).
- *    Süre dolunca askıda (SUSPENDED, türetilmiş): cihaz config'te koruma kapalı, aileye F-SUB-SUSPENDED (bir kez).
+ *  - Deneme (TRIAL): kayıtta başlar, hesap sahibi başına bir kez. 30 günde ya da operatör kuyruğuna ulaşan ilk gerçek
+ *    SOS / düşmede biter. Kişinin saatten "İyiyim" dediği olay, hareketsizlik ve sistem olayları bitirmez. Olayla
+ *    biten deneme olay KAPANDIKTAN 24 saat (acil durumda 72 saat) sonra sona erer: aileye olayın içinde ödeme
+ *    bildirimi gitmez, 7 günlük bekleme de o andan başlar.
+ *  - Ödeme bekliyor (PAST_DUE): 7 gün koruma sürer (grace_until). Bildirim nedene göre: deneme bitti F-SUB-TRIAL-ENDED,
+ *    kart gerçekten reddedildi F-SUB-PAY, ödeme kuruluşu aboneliği kapattı F-SUB-PROVIDER-ENDED. Süre dolunca askıda
+ *    (SUSPENDED, türetilmiş): koruma kapalı, F-SUB-SUSPENDED (bir kez).
  *  - Ödeme alındı (checkout / yenileme) → ACTIVE; bekleme ve askı temizlenir.
- *  - İptal (tek tık veya sağlayıcı) → CANCELED: son durum, koruma kapanır. Hiçbir webhook geri açmaz.
- * Sağlayıcı olayları sıra dışı gelebilir: son işlenen olaydan eski bir olay durumu değiştirmez (yalnız
- * sağlayıcı referanslarını bağlar).
+ *  - İptal: ödenmiş dönemde cancel_at = yenileme tarihi (CANCELING, koruma o ana kadar sürer, geri alınabilir); tarih
+ *    gelince CANCELED ve F-CANCEL-ENDED (bitişten 7 gün önce de F-CANCEL-MEMBERS yinelenir). Denemede ve ödeme beklerken hemen CANCELED (süren acil olay varsa olay kapanınca).
+ *  - Süren (test olmayan) olay varken koruma hiçbir yoldan kapanmaz.
+ * Sağlayıcı olayları sıra dışı ve gecikmeli gelebilir: son işlenen olaydan eski bir olay durumu değiştirmez (yalnız
+ * sağlayıcı referanslarını bağlar); bekleme süresi bildirimin bize ulaştığı andan sayılır.
  */
 export const TRIAL_DAYS = 30;
 export const GRACE_DAYS = 7;
-const DAY = 86_400_000;
+/** Olayla biten denemede olay kapanışı ile deneme sonu arası (saat). */
+export const TRIAL_END_AFTER_EVENT_H = 24;
+export const TRIAL_END_AFTER_EMERGENCY_H = 72;
+/** İptal edilmiş korumanın bitişinden bu kadar önce hatırlatılır (gün). */
+export const CANCEL_NOTICE_DAYS = 7;
+/** Yenileme tarihi bu kadar geçmiş ve sağlayıcıdan haber yoksa sorulur. */
+export const RECONCILE_AFTER_DAYS = 3;
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
 
 export type SubscriptionStatus = 'TRIAL' | 'ACTIVE' | 'PAST_DUE' | 'CANCELED';
-/** Cihaza ve aileye gösterilen (türetilmiş) durum. */
-export type EffectiveStatus = 'TRIAL' | 'ACTIVE' | 'PAYMENT_PENDING' | 'SUSPENDED' | 'CANCELED';
+/** Aileye gösterilen (türetilmiş) durum. Cihaza CANCELING gitmez (subscription-protection.ts). */
+export type EffectiveStatus = 'TRIAL' | 'ACTIVE' | 'PAYMENT_PENDING' | 'CANCELING' | 'SUSPENDED' | 'CANCELED';
 
 export interface SubscriptionFacts {
   status: SubscriptionStatus;
@@ -29,6 +41,11 @@ export interface SubscriptionFacts {
   suspendedAt: Date | null;
   renewsAt: Date | null;
   lastProviderEventAt: Date | null;
+  cancelAt?: Date | null;
+  trialEndNoticeAt?: Date | null;
+  renewNoticeAt?: Date | null;
+  providerSubscriptionRef?: string | null;
+  plan?: string;
 }
 
 /** Sağlayıcıdan bağımsız ödeme olayı (providers/* webhook'u buna çevirir). */
@@ -53,74 +70,128 @@ export interface PaymentEvent {
 }
 
 export type Patch = Partial<
-  Omit<SubscriptionFacts, 'startedAt'> & {
+  Omit<SubscriptionFacts, 'startedAt' | 'plan'> & {
     canceledAt: Date | null;
-    providerSubscriptionRef: string;
     providerCustomerRef: string;
+    refundMinor: number | null;
   }
 >;
 
+export interface Notice {
+  code: string;
+  dedupeKey: string;
+  vars?: Record<string, string | number>;
+}
+
 export interface Transition {
   patch: Patch;
-  /** Aileye gidecek katalog kodu (F-SUB-PAY / F-SUB-SUSPENDED); dedupe anahtarı ile. */
-  notify?: { code: string; dedupeKey: string };
-  /** Kayıt için: applied | stale | terminal | ignored. */
-  outcome: 'applied' | 'stale' | 'terminal' | 'ignored';
+  /** Aileye gidecek katalog kodu; dedupe anahtarı ile. */
+  notify?: Notice;
+  /**
+   * applied · stale (eski olay) · terminal (iptal edilmiş) · ignored · double_charge (abonelik zaten ödenmiş ya da
+   * iptalken yeni tahsilat: iade için işaretlenir, sağlayıcıdaki ikinci abonelik kapatılır).
+   */
+  outcome: 'applied' | 'stale' | 'terminal' | 'ignored' | 'double_charge';
 }
 
 export const trialEndOf = (f: Pick<SubscriptionFacts, 'trialEndsAt' | 'startedAt'>): Date =>
   f.trialEndsAt ?? new Date(f.startedAt.getTime() + TRIAL_DAYS * DAY);
 
-/** Geçerli durum ve korumanın açık olup olmadığı (cihaz config, aile ekranı). */
-export function effective(
-  f: SubscriptionFacts | null,
-  now: Date,
-): { status: EffectiveStatus | null; protectionActive: boolean; until: Date | null } {
+export interface Effective {
+  status: EffectiveStatus | null;
+  protectionActive: boolean;
+  until: Date | null;
+}
+
+/**
+ * Geçerli durum ve korumanın açık olup olmadığı. `openEvent`: kişinin süren (kapanmamış, test olmayan) olayı var mı —
+ * varsa süresi dolmuş deneme / bekleme / iptal korumayı kapatmaz (tarama da aynı olayı bekler).
+ */
+export function effective(f: SubscriptionFacts | null, now: Date, openEvent = false): Effective {
   if (!f) return { status: null, protectionActive: true, until: null }; // abonelik dışı (kurumsal / yönetici) kişi
+  if (f.status === 'CANCELED') return { status: 'CANCELED', protectionActive: false, until: null };
+  if (f.cancelAt) {
+    return now < f.cancelAt || openEvent
+      ? { status: 'CANCELING', protectionActive: true, until: f.cancelAt }
+      : { status: 'CANCELED', protectionActive: false, until: null };
+  }
+  const pending = (grace: Date): Effective =>
+    now < grace || openEvent
+      ? { status: 'PAYMENT_PENDING', protectionActive: true, until: grace }
+      : { status: 'SUSPENDED', protectionActive: false, until: null };
   switch (f.status) {
     case 'ACTIVE':
       return { status: 'ACTIVE', protectionActive: true, until: f.renewsAt };
-    case 'CANCELED':
-      return { status: 'CANCELED', protectionActive: false, until: null };
     case 'TRIAL': {
       const end = trialEndOf(f);
       if (now < end) return { status: 'TRIAL', protectionActive: true, until: end };
       // Tarama henüz PAST_DUE'ya çevirmediyse de aynı kural: deneme sonu + 7 gün.
-      const grace = new Date(end.getTime() + GRACE_DAYS * DAY);
-      return now < grace
-        ? { status: 'PAYMENT_PENDING', protectionActive: true, until: grace }
-        : { status: 'SUSPENDED', protectionActive: false, until: null };
+      return pending(new Date(end.getTime() + GRACE_DAYS * DAY));
     }
-    case 'PAST_DUE': {
-      const grace = f.graceUntil ?? new Date((f.pastDueSince ?? now).getTime() + GRACE_DAYS * DAY);
-      return now < grace
-        ? { status: 'PAYMENT_PENDING', protectionActive: true, until: grace }
-        : { status: 'SUSPENDED', protectionActive: false, until: null };
-    }
+    case 'PAST_DUE':
+      // Askıya bir kez alındıysa (F-SUB-SUSPENDED gitti) yeni bir olay durumu geri çevirmez.
+      if (f.suspendedAt) return { status: 'SUSPENDED', protectionActive: false, until: null };
+      return pending(f.graceUntil ?? new Date((f.pastDueSince ?? now).getTime() + GRACE_DAYS * DAY));
   }
 }
 
-const pastDue = (subscriptionId: string, at: Date): Transition => ({
+const pastDue = (subscriptionId: string, code: string, since: Date, from: Date): Transition => ({
   patch: {
     status: 'PAST_DUE',
-    pastDueSince: at,
-    graceUntil: new Date(at.getTime() + GRACE_DAYS * DAY),
+    pastDueSince: since,
+    graceUntil: new Date(from.getTime() + GRACE_DAYS * DAY),
     suspendedAt: null,
+    cancelAt: null,
   },
-  notify: { code: 'F-SUB-PAY', dedupeKey: `subscription:${subscriptionId}:past-due:${at.getTime()}` },
+  notify: {
+    code,
+    dedupeKey: `subscription:${subscriptionId}:past-due:${since.getTime()}`,
+    vars: { days: GRACE_DAYS },
+  },
   outcome: 'applied',
 });
 
-/** Sağlayıcı olayının durum etkisi. */
-export function onPaymentEvent(subscriptionId: string, f: SubscriptionFacts, ev: PaymentEvent): Transition {
+/** Sağlayıcı aboneliği kendisi kapattı: referans düşer (yeniden ödeme açılabilsin), 7 gün koruma sürer. */
+export const providerEnded = (subscriptionId: string, now: Date): Transition => {
+  const t = pastDue(subscriptionId, 'F-SUB-PROVIDER-ENDED', now, now);
+  return { ...t, patch: { ...t.patch, providerSubscriptionRef: null } };
+};
+
+/** Sağlayıcı olayının durum etkisi. `now`: bize ulaştığı an (gecikmiş olayda bekleme buradan sayılır). */
+export function onPaymentEvent(
+  subscriptionId: string,
+  f: SubscriptionFacts,
+  ev: PaymentEvent,
+  now: Date = ev.occurredAt,
+): Transition {
+  const other =
+    !!ev.providerSubscriptionRef &&
+    !!f.providerSubscriptionRef &&
+    ev.providerSubscriptionRef !== f.providerSubscriptionRef;
+  const paid = ev.type === 'CHECKOUT_COMPLETED' || ev.type === 'PAYMENT_SUCCEEDED';
+  if (f.status === 'CANCELED') {
+    if (ev.type === 'IGNORED') return { patch: {}, outcome: 'ignored' };
+    // İptalden sonra ödenen sayfa (iptalden önce başka sekmede açık kalmış): para alındı, hizmet yok.
+    const known = !!ev.providerSubscriptionRef && ev.providerSubscriptionRef === f.providerSubscriptionRef;
+    const orphan = (ev.type === 'CHECKOUT_COMPLETED' && !known) || (paid && other);
+    return { patch: {}, outcome: orphan ? 'double_charge' : 'terminal' };
+  }
+  if (other) {
+    // Bu abonelik zaten başka bir sağlayıcı aboneliğiyle ödenmiş.
+    if (paid && f.status === 'ACTIVE') return { patch: {}, outcome: 'double_charge' };
+    if (!paid) return { patch: {}, outcome: 'ignored' };
+  }
   const refs: Patch = {
     ...(ev.providerSubscriptionRef ? { providerSubscriptionRef: ev.providerSubscriptionRef } : {}),
     ...(ev.providerCustomerRef ? { providerCustomerRef: ev.providerCustomerRef } : {}),
   };
   if (ev.type === 'IGNORED') return { patch: refs, outcome: 'ignored' };
-  if (f.status === 'CANCELED') return { patch: {}, outcome: 'terminal' };
-  if (f.lastProviderEventAt && ev.occurredAt < f.lastProviderEventAt) return { patch: refs, outcome: 'stale' };
-  const seen = { lastProviderEventAt: ev.occurredAt };
+  // Ödenmiş sayfa eski de olsa işlenir: müşteri yeni kartla ödedi, para alındı.
+  const stale = !!f.lastProviderEventAt && ev.occurredAt < f.lastProviderEventAt;
+  if (stale && !(ev.type === 'CHECKOUT_COMPLETED' && f.status !== 'ACTIVE' && !f.providerSubscriptionRef))
+    return { patch: refs, outcome: 'stale' };
+  const seen: Patch = stale ? {} : { lastProviderEventAt: ev.occurredAt };
+  const received = now > ev.occurredAt ? now : ev.occurredAt;
   switch (ev.type) {
     case 'CHECKOUT_COMPLETED':
     case 'PAYMENT_SUCCEEDED':
@@ -132,41 +203,65 @@ export function onPaymentEvent(subscriptionId: string, f: SubscriptionFacts, ev:
           pastDueSince: null,
           graceUntil: null,
           suspendedAt: null,
+          ...(ev.type === 'CHECKOUT_COMPLETED' ? { cancelAt: null, refundMinor: null } : {}),
           ...(ev.periodEnd ? { renewsAt: ev.periodEnd } : {}),
         },
         outcome: 'applied',
       };
-    case 'PAYMENT_FAILED':
-      // Zaten bekliyorsa süre uzamaz, bildirim tekrarlanmaz.
-      if (f.status === 'PAST_DUE') return { patch: { ...refs, ...seen }, outcome: 'applied' };
-      {
-        const t = pastDue(subscriptionId, ev.occurredAt);
-        return { ...t, patch: { ...refs, ...seen, ...t.patch } };
-      }
-    case 'SUBSCRIPTION_CANCELED':
-      return { patch: { ...refs, ...seen, status: 'CANCELED', canceledAt: ev.occurredAt }, outcome: 'applied' };
+    case 'PAYMENT_FAILED': {
+      // Denemede kart reddi denemeyi kısaltmaz; zaten bekliyorsa süre uzamaz, bildirim tekrarlanmaz. İptal edilmiş
+      // (dönem sonu bekleyen) abonelikte yenileme zaten istenmiyor.
+      if (f.status !== 'ACTIVE' || f.cancelAt) return { patch: { ...refs, ...seen }, outcome: 'applied' };
+      const t = pastDue(subscriptionId, 'F-SUB-PAY', ev.occurredAt, received);
+      return { ...t, patch: { ...refs, ...seen, ...t.patch } };
+    }
+    case 'SUBSCRIPTION_CANCELED': {
+      // Dönem sonu iptalini biz istedik: koruma cancel_at'e kadar sürer, durumu tarama kapatır.
+      if (f.cancelAt) return { patch: seen, outcome: 'applied' };
+      // Denemede ya da ödeme beklerken sağlayıcı da kapattı: süreler değişmez, yalnız referans düşer.
+      if (f.status !== 'ACTIVE') return { patch: { ...seen, providerSubscriptionRef: null }, outcome: 'applied' };
+      const t = providerEnded(subscriptionId, received);
+      return { ...t, patch: { ...seen, ...t.patch } };
+    }
   }
 }
 
-/** Denemeyi bitiren olay türleri: kişinin hizmetten gerçekten yararlandığı alarmlar. */
-export const TRIAL_ENDING_TYPES: readonly string[] = ['SOS', 'FALL', 'INACTIVITY'];
+/** Denemeyi bitiren olay türleri: kişinin operatörden gerçekten yararlandığı alarmlar. */
+export const TRIAL_ENDING_TYPES: readonly string[] = ['SOS', 'FALL'];
 export const endsTrial = (type: string | undefined) => !!type && TRIAL_ENDING_TYPES.includes(type);
 
-/** İlk gerçek alarm denemeyi bitirir (tür denetimi çağıranda: endsTrial). */
-export function onFirstEvent(f: SubscriptionFacts, at: Date): Patch | null {
-  if (f.status !== 'TRIAL' || trialEndOf(f) <= at) return null;
-  return { trialEndsAt: at };
+/**
+ * Operatör kuyruğuna ulaşmış, kişinin iptal etmediği SOS / düşme kapandı (denetim çağıranda). Deneme sonu = kapanış +
+ * 24 sa (EMERGENCY'de 72 sa). Deneme zaten daha önce bitecekse aynı ana uzar: hastane günlerinde ödeme istenmez.
+ */
+export function onAlarmClosed(f: SubscriptionFacts, closedAt: Date, outcome: string | null): Patch | null {
+  if (f.status !== 'TRIAL' || f.cancelAt) return null;
+  const h = outcome === 'EMERGENCY' ? TRIAL_END_AFTER_EMERGENCY_H : TRIAL_END_AFTER_EVENT_H;
+  // Sık alarm denemeyi sınırsız uzatmasın: en çok 30 gün + 72 saat.
+  const cap = f.startedAt.getTime() + TRIAL_DAYS * DAY + TRIAL_END_AFTER_EMERGENCY_H * HOUR;
+  const end = new Date(Math.min(closedAt.getTime() + h * HOUR, Math.max(cap, trialEndOf(f).getTime())));
+  return end > closedAt ? { trialEndsAt: end, trialEndNoticeAt: end } : null;
 }
 
-/** Zaman taraması: deneme bitti → PAST_DUE; bekleme bitti → askıda (bir kez bildir). */
+/** Zaman taraması: deneme bitti → PAST_DUE; bekleme bitti → askıda; iptal tarihi geldi → CANCELED (bir kez). */
 export function onSweep(subscriptionId: string, f: SubscriptionFacts, now: Date): Transition | null {
+  if (f.status === 'CANCELED') return null;
+  if (f.cancelAt)
+    return f.cancelAt <= now
+      ? {
+          patch: { status: 'CANCELED', canceledAt: now, cancelAt: null },
+          // İptal aylar önce onaylanmış olabilir: korumanın kapandığı gün aile ayrıca haber alır.
+          notify: { code: 'F-CANCEL-ENDED', dedupeKey: `subscription:${subscriptionId}:canceled` },
+          outcome: 'applied',
+        }
+      : null;
   if (f.status === 'TRIAL') {
     const end = trialEndOf(f);
-    return end <= now ? pastDue(subscriptionId, end) : null;
+    // Süren olay yüzünden geciken geçişte 7 gün bildirimden başlar.
+    return end <= now ? pastDue(subscriptionId, 'F-SUB-TRIAL-ENDED', end, now) : null;
   }
   if (f.status === 'PAST_DUE' && !f.suspendedAt) {
-    const e = effective(f, now);
-    if (e.status !== 'SUSPENDED') return null;
+    if (effective(f, now).status !== 'SUSPENDED') return null;
     return {
       patch: { suspendedAt: now },
       notify: {
@@ -175,6 +270,44 @@ export function onSweep(subscriptionId: string, f: SubscriptionFacts, now: Date)
       },
       outcome: 'applied',
     };
+  }
+  return null;
+}
+
+/**
+ * Deneme sonundan 7 ve 1 gün önce, yıllık yenilemeden 30 ve 7 gün önce, iptal edilmiş korumanın bitişinden 7 gün önce ön
+ * bildirim. Son ikisi aynı işareti (`renewNoticeAt`) kullanır: iptal edilen dönem yenilenmez.
+ */
+export function dueReminder(
+  subscriptionId: string,
+  f: SubscriptionFacts,
+  now: Date,
+): { patch: Patch; kind: 'TRIAL_7D' | 'TRIAL_1D' | 'RENEW' | 'CANCEL'; dedupeKey: string } | null {
+  const due = (end: Date, days: number, last: Date | null | undefined) => {
+    const at = new Date(end.getTime() - days * DAY);
+    return at <= now && now < end && !(last && last >= at);
+  };
+  if (f.cancelAt)
+    return f.status !== 'CANCELED' && due(f.cancelAt, CANCEL_NOTICE_DAYS, f.renewNoticeAt)
+      ? {
+          patch: { renewNoticeAt: now },
+          kind: 'CANCEL',
+          dedupeKey: `subscription:${subscriptionId}:cancel-soon:${f.cancelAt.getTime()}`,
+        }
+      : null;
+  if (f.status === 'TRIAL') {
+    const end = trialEndOf(f);
+    const key = `subscription:${subscriptionId}:trial-end:${end.getTime()}`;
+    if (due(end, 1, f.trialEndNoticeAt))
+      return { patch: { trialEndNoticeAt: now }, kind: 'TRIAL_1D', dedupeKey: `${key}:1` };
+    if (due(end, 7, f.trialEndNoticeAt))
+      return { patch: { trialEndNoticeAt: now }, kind: 'TRIAL_7D', dedupeKey: `${key}:7` };
+  }
+  if (f.status === 'ACTIVE' && f.renewsAt && f.plan?.endsWith('YEARLY')) {
+    const key = `subscription:${subscriptionId}:renew:${f.renewsAt.getTime()}`;
+    for (const days of [7, 30])
+      if (due(f.renewsAt, days, f.renewNoticeAt))
+        return { patch: { renewNoticeAt: now }, kind: 'RENEW', dedupeKey: `${key}:${days}` };
   }
   return null;
 }

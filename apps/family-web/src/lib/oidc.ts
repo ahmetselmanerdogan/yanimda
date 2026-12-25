@@ -1,6 +1,7 @@
 /**
  * "Aboneliğim" girişi: Keycloak consumers realm, genel istemci `family-web`, Authorization Code + PKCE (S256).
- * Token yalnız sessionStorage'da (sekme kapanınca gider); yenileme yok — 5 dk sonra yeniden giriş.
+ * Token'lar yalnız sessionStorage'da (sekme kapanınca gider). Erişim token'ı 5 dk yaşar ve yenileme token'ıyla sessizce
+ * yenilenir (T-107); web oturumunun sınırı Keycloak'ta: 30 dk boşta, 12 sa mutlak (`family-web` istemcisi).
  */
 const ISSUER = (process.env.NEXT_PUBLIC_OIDC_ISSUER ?? 'http://localhost:8080/realms/consumers').replace(/\/+$/, '');
 const CLIENT_ID = process.env.NEXT_PUBLIC_OIDC_CLIENT_ID ?? 'family-web';
@@ -19,19 +20,34 @@ const redirectUri = () => `${window.location.origin}/hesap/callback`;
 const RETURN_PATHS = ['/hesap', '/hesap/davet'] as const;
 export type ReturnPath = (typeof RETURN_PATHS)[number];
 
-/** Callback: girişten önce kaydedilen dönüş yolunu bir kez okur (yoksa /hesap). */
-export function takeReturnPath(): ReturnPath {
-  const v = sessionStorage.getItem(`${KEY}.return`);
-  sessionStorage.removeItem(`${KEY}.return`);
-  return (RETURN_PATHS as readonly string[]).includes(v ?? '') ? (v as ReturnPath) : '/hesap';
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** `?kisi=<uuid>`: uygulamanın ve bildirimlerin açtığı kişi kartı. Geçersizse null. */
+export function personParam(search: string): string | null {
+  const id = new URLSearchParams(search).get('kisi');
+  return id && UUID.test(id) ? id : null;
 }
 
-export async function login(returnTo: ReturnPath = '/hesap'): Promise<void> {
+/** Callback: girişten önce kaydedilen dönüş yolunu bir kez okur (yoksa /hesap). Kişi kartı girişten sonra da açılır. */
+export function takeReturnPath(): string {
+  const [path, query = ''] = (sessionStorage.getItem(`${KEY}.return`) ?? '').split('?');
+  sessionStorage.removeItem(`${KEY}.return`);
+  if (!(RETURN_PATHS as readonly string[]).includes(path ?? '')) return '/hesap';
+  const person = personParam(query);
+  return person ? `${path}?kisi=${person}` : path!;
+}
+
+/** `reauth`: parola yeniden sorulur (sahiplik devri sunucuda son 10 dakikada giriş ister). */
+export async function login(
+  returnTo: ReturnPath = '/hesap',
+  { reauth = false, personId }: { reauth?: boolean; personId?: string } = {},
+): Promise<void> {
   const verifier = random(48);
   const state = random(16);
   const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
   sessionStorage.setItem(`${KEY}.pkce`, JSON.stringify({ verifier, state }));
-  sessionStorage.setItem(`${KEY}.return`, returnTo);
+  const person = personId ?? personParam(window.location.search);
+  sessionStorage.setItem(`${KEY}.return`, person ? `${returnTo}?kisi=${person}` : returnTo);
   const q = new URLSearchParams({
     client_id: CLIENT_ID,
     response_type: 'code',
@@ -41,6 +57,7 @@ export async function login(returnTo: ReturnPath = '/hesap'): Promise<void> {
     code_challenge_method: 'S256',
     state,
     ui_locales: 'tr',
+    ...(reauth ? { prompt: 'login' } : {}),
   });
   window.location.assign(`${ISSUER}/protocol/openid-connect/auth?${q}`);
 }
@@ -65,30 +82,87 @@ export async function completeLogin(search: URLSearchParams): Promise<boolean> {
     }),
   });
   if (!r.ok) return false;
-  const j = (await r.json()) as { access_token: string; expires_in: number; id_token?: string };
-  sessionStorage.setItem(
-    KEY,
-    JSON.stringify({ at: j.access_token, idt: j.id_token ?? null, until: Date.now() + (j.expires_in - 15) * 1000 }),
-  );
+  store((await r.json()) as TokenResponse);
   return true;
 }
 
-export function accessToken(): string | null {
+interface TokenResponse {
+  access_token: string;
+  expires_in: number;
+  id_token?: string;
+  refresh_token?: string;
+}
+interface Stored {
+  at: string;
+  until: number;
+  idt: string | null;
+  rt: string | null;
+}
+
+function stored(): Stored | null {
   try {
-    const s = JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as { at: string; until: number } | null;
-    return s && s.until > Date.now() ? s.at : null;
+    return JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as Stored | null;
   } catch {
     return null;
   }
 }
 
-export function logout() {
-  let idt: string | null = null;
+function store(j: TokenResponse) {
+  const old = stored();
+  const next: Stored = {
+    at: j.access_token,
+    until: Date.now() + (j.expires_in - 15) * 1000,
+    idt: j.id_token ?? old?.idt ?? null,
+    rt: j.refresh_token ?? null,
+  };
+  sessionStorage.setItem(KEY, JSON.stringify(next));
+}
+
+export function accessToken(): string | null {
+  const s = stored();
+  return s && s.until > Date.now() ? s.at : null;
+}
+
+let refreshing: Promise<string | null> | null = null;
+
+/**
+ * Sessiz yenileme. Aynı anda tek istek: yenileme token'ı her kullanımda değişir (`revokeRefreshToken`), ikinci istek
+ * eski token'la gidip oturumu düşürürdü. Keycloak reddederse oturum silinir → giriş kapısı; ağ hatasında kalır.
+ */
+export function refreshToken(): Promise<string | null> {
+  refreshing ??= doRefresh().finally(() => {
+    refreshing = null;
+  });
+  return refreshing;
+}
+
+async function doRefresh(): Promise<string | null> {
+  const s = stored();
+  if (!s?.rt) return null;
   try {
-    idt = (JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as { idt: string | null } | null)?.idt ?? null;
+    const r = await fetch(`${ISSUER}/protocol/openid-connect/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', client_id: CLIENT_ID, refresh_token: s.rt }),
+    });
+    if (r.ok) {
+      // Yanıt gelene kadar çıkış yapıldıysa oturum geri yazılmaz.
+      if (!stored()) return null;
+      store((await r.json()) as TokenResponse);
+      return accessToken();
+    }
+    if (r.status === 400 || r.status === 401) sessionStorage.removeItem(KEY);
   } catch {
-    /* yok say */
+    /* ağ hatası: oturum kalır, sonraki istek yeniden dener */
   }
+  return null;
+}
+
+/** Geçerli erişim token'ı; süresi dolduysa yenilenmişi. Oturum yoksa null. */
+export const freshToken = async (): Promise<string | null> => accessToken() ?? (await refreshToken());
+
+export function logout() {
+  const idt = stored()?.idt;
   sessionStorage.removeItem(KEY);
   const q = new URLSearchParams({ client_id: CLIENT_ID, post_logout_redirect_uri: `${window.location.origin}/hesap` });
   if (idt) q.set('id_token_hint', idt);

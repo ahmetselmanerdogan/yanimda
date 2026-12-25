@@ -16,7 +16,7 @@ uygulanmadı (`infra/README.md` "Doğrulanmadı").
 | 2.1.1 (consumers) | Parola ≥ 12 | ✅ | `infra/keycloak/realm-consumers.json:20` `length(12) and maxLength(128) …`; test `infra/keycloak/keycloak.test.mjs:22` | — |
 | 2.1.7 | İhlal edilmiş / yaygın parola denetimi | ✅ | Politika: `realm-consumers.json:20`, `realm-operations.json:19` `passwordBlacklist(yanimda-blacklist.txt)`. Liste: `infra/keycloak/password-blacklists/yanimda-blacklist.txt` (36 270 girdi, ≥ 12 karakter; kurallar `infra/keycloak/generate.mjs`, lisans: projenin kendi üretimi). Bağlama: `infra/docker-compose.yml:43`, `infra/docker-compose.prod.yml:150`, `infra/helm/yanimda/templates/keycloak.yaml:37-44,206`, CI `.github/workflows/ci.yml:90`. Gerçek ihlal listesiyle birleştirme: `generate.mjs --breached` (`infra/README.md` "Kara liste"; SecLists MIT). Keycloak 26.0.8'de denendi: `galatasaray1905` / `gALATASARAY1905` reddedildi, Türkçe hata `K-PWD-BLACKLISTED`. | Sürüm hazırlığında ihlal listesinin birleştirilip bağlandığı (`KC_BLACKLIST_DIR` / `keycloak.passwordBlacklist.existingConfigMap`) |
 | 2.1.8 | Parola gücü göstergesi | ✅ | Tema `infra/keycloak/themes/yanimda/login/theme.properties:5,10` (keycloak.v2 üstüne), gösterge `…/resources/js/password-strength.js:150-151` (kayıt + parola güncelleme). Metinler `packages/messages/tr.json` `K-PWD-*` → üretilmiş `messages_tr.properties`, `strength-i18n.js`; kayma `generate.mjs --check` + `keycloak.test.mjs:18` (CI). Realm `loginTheme`: `realm-consumers.json:6`, `realm-operations.json:6`. Keycloak 26.0.8'de parola güncelleme sayfasında görüldü. | — |
-| 3.3.2 (consumers) | Boşta / mutlak oturum süresi | ✅ (risk kabulüyle) | `realm-consumers.json:13-17` (SSO ve çevrimdışı 14 gün boşta / 30 gün mutlak, üst sınır açık), web istemcisi `:85-86` (30 dk / 12 sa = L2). Test `keycloak.test.mjs:34`. Gerekçe aşağıda "Oturum süreleri". | — |
+| 3.3.2 (consumers) | Boşta / mutlak oturum süresi | ✅ (risk kabulüyle) | `realm-consumers.json` (SSO 14 gün boşta / 30 gün mutlak; mobil çevrimdışı 180 gün boşta, mutlak sınır yok — T-107), web istemcisi `client.session.*` (30 dk / 12 sa = L2). Test `keycloak.test.mjs` "oturum süreleri". Gerekçe aşağıda "Oturum süreleri". | — |
 | 3.5.1 | Token iptal edilebilir | ✅ | `realm-consumers.json:18-19` `revokeRefreshToken: true`, `refreshTokenMaxReuse: 0` (her yenilemede yeni token; eski token tekrar kullanılırsa oturum düşer). Cihaz token iptali zaten ✅. | — |
 | 5.1.5 | Yönlendirme izin listesi | ✅ | `realm-operations.json:127-136`, `realm-consumers.json:46-49,80,84`: `${YANIMDA_*:geliştirme varsayılanı}`; üretim değerleri `infra/docker-compose.prod.yml:122-126`, `infra/helm/yanimda/templates/keycloak.yaml:138-147` (`https://console.<domain>/*`, `https://aile.<domain>/*`, uygulama şeması). `webOrigins: ["+"]` = yalnız bu kökenler. Test `keycloak.test.mjs:54`. Keycloak 26.0.8'de üretim değerleriyle içe aktarıldı: geliştirme adresi kalmadı. | Var olan realm'e uygulanması (içe aktarma yalnız realm yoksa çalışır; `infra/README.md` "Keycloak (T-081)") |
 
@@ -28,11 +28,12 @@ ASVS L2: 12 saat mutlak veya 30 dk boşta.
 | --- | --- | --- | --- |
 | `operations` / konsol | 1 sa | 12 sa | ✅ |
 | `consumers` / `family-web` (tarayıcı) | 30 dk | 12 sa | ✅ |
-| `consumers` / `family-app` (mobil; çevrimiçi ve çevrimdışı oturum aynı sınırda) | 14 gün | 30 gün | risk kabulü |
+| `consumers` / `family-app` (mobil; çevrimiçi oturum) | 14 gün | 30 gün | risk kabulü |
+| `consumers` / `family-app` (mobil; çevrimdışı oturum, `offline_access`) | 180 gün | yok | risk kabulü R-2 (sahip onayı bekliyor) |
 
-Önceki değer 30 / 90 gün (çevrimdışı 90 gün, üst sınırsız) idi. Mobil aile uygulamasında 30 dk/12 sa uygulanmaz:
+T-081'de 14 / 30 güne indirilen çevrimdışı süre T-107'de 180 gün boşta / mutlak sınırsız yapıldı. Mobil aile uygulamasında 30 dk/12 sa uygulanmaz:
 uygulama günlerce açılmadan durur ve **acil durumda** (bildirime dokunulduğunda) yeniden giriş istemek yakının olaya
-yetişmesini geciktirir. Kabul edilen kalan risk: çalınmış/kilitsiz telefonda 14 güne kadar oturum. Dengeleyiciler:
+yetişmesini geciktirir. Kalan risk: çalınmış/kilitsiz telefonda uygulama kullanıldıkça süren oturum. Dengeleyiciler:
 erişim token'ı 5 dk (`accessTokenLifespan: 300`); yenileme token'ı her kullanımda döner, tekrar kullanımı oturumu
 düşürür (`revokeRefreshToken`, `refreshTokenMaxReuse: 0`); kaba kuvvet koruması; kullanıcı ve yönetici oturumu
 kapatabilir (Keycloak hesap konsolu / yönetici API'si); Keycloak olayları e-postayla bildirilir. Mobil uygulama

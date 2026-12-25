@@ -8,6 +8,8 @@ export interface SignupSession {
   trialEndsAt: string;
   country: Country;
   phoneVerified: boolean;
+  /** Doğrulama kodu gönderilemedi (SMS kapalı): telefon sonra, hesap sayfasından doğrulanır. */
+  phoneLater?: boolean;
 }
 
 const KEY = 'yanimda.signup';

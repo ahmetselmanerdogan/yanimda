@@ -7,6 +7,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { fail } from '../../common/catalog-error';
 import type { Db, Tx } from '../../db/client';
 import { auditLog, familyMember, memberInvite, protectedPerson } from '../../db/schema';
+import { type ConsentChannel, recordConsents } from './consents';
 import type { Actor } from './contacts';
 
 /**
@@ -25,6 +26,8 @@ export interface MemberView {
   id: string;
   role: MemberRole;
   relation: string | null;
+  /** Üyenin daveti kabul ederken (hesap sahibinin kaydolurken) yazdığı ad; eski üyelerde null. */
+  displayName: string | null;
   createdAt: string;
   /** Bu kayıt isteği yapan hesaba mı ait (başka üyenin kimliği/iletişim bilgisi dönmez). */
   isMe: boolean;
@@ -127,13 +130,50 @@ export async function createMemberInvite(db: Db, actor: Actor, personId: string,
   });
 }
 
-/** POST /v1/family/members/accept — yalnız aile hesabı (consumers FAMILY). */
-export async function acceptMemberInvite(db: Db, actor: Actor, body: unknown, now = new Date()) {
+/** Kod şu an kullanılabilir mi (hesap açılmadan önce denetlenir; kod harcanmaz). */
+export async function assertInviteUsable(db: Db, code: unknown, now = new Date()): Promise<void> {
+  const canonical = normalizeMemberCode(code);
+  if (!canonical) throw fail(BadRequestException, 'F-MEMBER-CODE-INVALID');
+  const [inv] = await db
+    .select()
+    .from(memberInvite)
+    .where(eq(memberInvite.codeHash, hashCode(canonical)));
+  if (!inv) throw fail(BadRequestException, 'F-MEMBER-CODE-INVALID');
+  if (inv.usedAt) throw fail(BadRequestException, 'F-MEMBER-CODE-USED');
+  if (inv.expiresAt.getTime() <= now.getTime()) throw fail(BadRequestException, 'F-MEMBER-CODE-EXPIRED');
+  const [{ n }] = await db
+    .select({ n: count() })
+    .from(familyMember)
+    .where(eq(familyMember.protectedPersonId, inv.protectedPersonId));
+  if (Number(n) >= MAX_FAMILY_MEMBERS) throw fail(ConflictException, 'F-MEMBER-LIMIT');
+}
+
+/** Hız sınırı anahtarı: kodun özeti (kod Redis'e yazılmaz). Biçimsiz kodda null. */
+export function inviteRateKey(code: unknown): string | null {
+  const canonical = normalizeMemberCode(code);
+  return canonical ? hashCode(canonical).slice(0, 32) : null;
+}
+
+/**
+ * POST /v1/family/members/accept — yalnız aile hesabı (consumers FAMILY). `displayName`: üye listesinde görünen ad.
+ * `kvkkVersion` (ya da `consent`): gösterilen aydınlatma metni; verilirse aynı transaction'da rıza kaydına yazılır.
+ */
+export async function acceptMemberInvite(
+  db: Db,
+  actor: Actor,
+  body: unknown,
+  now = new Date(),
+  consent?: { text: { version: string; hash: string }; channel: ConsentChannel },
+) {
   if (actor.kind !== 'FAMILY' || !actor.id) throw fail(ForbiddenException, 'F-ERR-FAMILY-ONLY');
   if (!body || typeof body !== 'object' || Array.isArray(body))
     throw fail(BadRequestException, 'A-ERR-OBJECT-EXPECTED');
   const canonical = normalizeMemberCode((body as Record<string, unknown>).code);
   if (!canonical) throw fail(BadRequestException, 'F-MEMBER-CODE-INVALID');
+  const name = (body as Record<string, unknown>).displayName;
+  if (name !== undefined && name !== null && (typeof name !== 'string' || name.trim().length > 100))
+    throw fail(BadRequestException, 'A-ERR-FIELD-INVALID', { field: 'displayName' });
+  const displayName = typeof name === 'string' ? name.trim() || null : null;
   const subject = actor.id;
   return db.transaction(async (tx) => {
     const [inv] = await tx
@@ -159,8 +199,24 @@ export async function acceptMemberInvite(db: Db, actor: Actor, body: unknown, no
       subject,
       role: 'MEMBER',
       relation: inv.relation,
+      displayName,
       createdAt: now,
     });
+    if (consent)
+      await recordConsents(
+        tx,
+        [
+          {
+            personId: inv.protectedPersonId,
+            subjectKind: 'MEMBER',
+            subjectId: subject,
+            purpose: 'KVKK_NOTICE',
+            text: consent.text,
+            channel: consent.channel,
+          },
+        ],
+        now,
+      );
     await tx.update(memberInvite).set({ usedAt: now, usedBy: subject }).where(eq(memberInvite.id, inv.id));
     await audit(tx, actor, 'profile.member_added', inv.protectedPersonId, {
       memberId,
@@ -187,6 +243,7 @@ export async function listMembers(db: Db, actor: Actor, personId: string): Promi
       id: r.id,
       role: r.role as MemberRole,
       relation: r.relation,
+      displayName: r.displayName,
       createdAt: r.createdAt.toISOString(),
       isMe: actor.kind === 'FAMILY' && r.subject === actor.id,
     })),
@@ -218,5 +275,32 @@ export async function removeMember(db: Db, actor: Actor, role: MemberRole | null
     }
     await tx.delete(familyMember).where(eq(familyMember.id, memberId));
     await audit(tx, actor, 'profile.member_removed', personId, { memberId, role: target.role, self });
+  });
+}
+
+/**
+ * T-107 hesap sahipliğini üyeye devret: üye OWNER, eski sahip MEMBER olur (yetki ve yeniden kimlik doğrulama
+ * çağıranda denetlenir). Abonelik ve kayıtlı kart değişmez; yeni sahip hesabından yönetir.
+ */
+export async function transferOwner(db: Db, actor: Actor, personId: string, memberId: unknown) {
+  if (typeof memberId !== 'string' || !UUID.test(memberId)) throw fail(NotFoundException, 'F-ERR-MEMBER-NOT-FOUND');
+  await db.transaction(async (tx) => {
+    await lockAndCountMembers(tx, personId);
+    const members = await tx
+      .select()
+      .from(familyMember)
+      .where(eq(familyMember.protectedPersonId, personId))
+      .for('update');
+    const target = members.find((m) => m.id === memberId.toLowerCase());
+    if (!target) throw fail(NotFoundException, 'F-ERR-MEMBER-NOT-FOUND');
+    if (target.role === 'OWNER') return;
+    const from = members.filter((m) => m.role === 'OWNER' && (actor.kind === 'ADMIN' || m.subject === actor.id));
+    if (!from.length) throw fail(ForbiddenException, 'F-MEMBER-OWNER-ONLY');
+    await tx.update(familyMember).set({ role: 'OWNER' }).where(eq(familyMember.id, target.id));
+    for (const m of from) await tx.update(familyMember).set({ role: 'MEMBER' }).where(eq(familyMember.id, m.id));
+    await audit(tx, actor, 'profile.owner_transferred', personId, {
+      to: target.id,
+      from: from.map((m) => m.id),
+    });
   });
 }

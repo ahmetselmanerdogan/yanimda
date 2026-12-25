@@ -196,3 +196,52 @@ h3 {
   letter-spacing: 0.08em;
   overflow-wrap: anywhere;
 }
+.legal {
+  white-space: pre-line;
+}
+footer.bottom {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 16px;
+  border-top: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  font-size: var(--caption);
+  overflow-wrap: anywhere;
+}
+footer.bottom p {
+  margin: 0 0 8px;
+}
+footer.bottom nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+footer.bottom a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--brand);
+}
+details {
+  margin-top: 20px;
+}
+summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  color: var(--brand);
+  font-weight: 600;
+  cursor: pointer;
+}
+summary:focus-visible {
+  outline: 3px solid var(--attention);
+  outline-offset: 2px;
+}
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+legend {
+  font-weight: 600;
+  padding: 0;
+}

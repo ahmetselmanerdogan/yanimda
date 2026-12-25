@@ -42,3 +42,16 @@ export function normalizeAddress(parts: (string | null | undefined)[]): string {
     .filter((w) => !FILLER.has(w))
     .join(' ');
 }
+
+/** Türkçe harf ve büyük/küçük farkı gözetmeden il adı karşılaştırması. */
+const provinceKey = (s: string) => normalizeAddress([s]);
+
+/**
+ * T-107 hizmet verilen iller (kural paketi `serviceProvinces`): boşsa ya da yoksa her il. Liste dolduğunda adresi
+ * listede olmayan kişi kaydedilmez — 112 aktarma numarası ve operatör hazırlığı olmayan ilde koruma sözü verilmez.
+ */
+export function provinceServed(pack: unknown, city: string | null | undefined): boolean {
+  const list = (pack as { serviceProvinces?: unknown }).serviceProvinces;
+  if (!Array.isArray(list) || !list.length || !city) return true;
+  return list.some((p) => typeof p === 'string' && provinceKey(p) === provinceKey(city));
+}

@@ -12,6 +12,8 @@ export interface MemberView {
   relation: string | null;
   createdAt: string;
   isMe: boolean;
+  /** Üyenin görünen adı (kaydında verdiyse). */
+  displayName?: string | null;
 }
 
 const CODE = /^[0-9A-HJKMNP-TV-Z]{10}$/;
@@ -23,7 +25,7 @@ export function normalizeMemberCode(input: string): string | null {
 }
 
 /** API hatası → katalog kodu. Sunucu katalog kodu verdiyse (problem+json `code`) o; yoksa duruma göre. */
-export function memberErrorCode(e: unknown, step: 'accept' | 'invite' | 'remove' | 'list'): string {
+export function memberErrorCode(e: unknown, step: 'accept' | 'invite' | 'remove' | 'list' | 'transfer'): string {
   if (!(e instanceof ApiError)) return 'F-WEB-ERROR';
   if (e.code && has(e.code)) return e.code;
   if (e.status === 429) return 'F-WEB-ERROR-TOO-MANY';
@@ -53,3 +55,10 @@ export function memberAction(m: MemberView, all: MemberView[], myRole: MemberRol
   if (m.isMe) return 'leave';
   return myRole === 'OWNER' ? 'remove' : null;
 }
+
+/** Satırda sahiplik devri: yalnız hesap sahibi, başka bir "aile üyesi"ne. */
+export const transferable = (m: MemberView, myRole: MemberRole | null) => myRole === 'OWNER' && m.role === 'MEMBER';
+
+/** Satır başlığı: ad varsa ad, sonra rol ve yakınlık. */
+export const memberLabel = (m: MemberView, role: string) =>
+  [m.displayName, role, m.relation].filter(Boolean).join(' · ');

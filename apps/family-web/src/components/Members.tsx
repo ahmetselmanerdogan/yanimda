@@ -9,20 +9,25 @@ import {
   formatDateTime,
   memberAction,
   memberErrorCode,
+  memberLabel,
   type MemberRole,
   type MemberView,
   roleCode,
+  transferable,
 } from '@/lib/members';
+import { login } from '@/lib/oidc';
 
 /**
  * T-040 "Aile üyeleri" (C-02, C-04): liste; hesap sahibi davet kodu üretir ve üye çıkarır; üye kendi üyeliğinden
- * ayrılır. Başka üyenin e-posta/telefonu API'den gelmez; satırlar rol + yakınlık ile tanınır.
+ * ayrılır. Başka üyenin e-posta/telefonu API'den gelmez; satırlar ad (verdiyse), rol ve yakınlık ile tanınır.
+ * Hesap sahipliği devredilebilir; sunucu yakın zamanda giriş ister (F-ERR-REAUTH → "Yeniden giriş yap").
  */
 export function Members({
   token,
   personId,
   myRole,
   onLeft,
+  onTransferred,
   onUnauthorized,
 }: {
   token: string;
@@ -30,6 +35,8 @@ export function Members({
   myRole: MemberRole | null;
   /** Kendi üyeliğinden ayrıldı: kişi artık listede olmamalı. */
   onLeft: () => void;
+  /** Sahiplik devredildi: bu hesap artık "aile üyesi". */
+  onTransferred: () => void;
   onUnauthorized: () => void;
 }) {
   const [items, setItems] = useState<MemberView[] | null>(null);
@@ -95,7 +102,22 @@ export function Members({
     }
   }
 
-  const who = (m: MemberView) => [t(roleCode(m)), m.relation].filter(Boolean).join(' · ');
+  async function transfer(m: MemberView) {
+    if (!window.confirm(t('F-WEB-MEMBERS-TRANSFER-CONFIRM'))) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.transferOwner(token, personId, m.id);
+      onTransferred();
+    } catch (e) {
+      fail(e, 'transfer');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const who = (m: MemberView) => memberLabel(m, t(roleCode(m)));
   const relationId = `member-relation-${personId}`;
 
   return (
@@ -106,6 +128,13 @@ export function Members({
         <p className="alert" role="alert">
           {t(error)}
         </p>
+      )}
+      {error === 'F-ERR-REAUTH' && (
+        <div className="row">
+          <button type="button" onClick={() => void login('/hesap', { reauth: true, personId })}>
+            {t('F-WEB-REAUTH')}
+          </button>
+        </div>
       )}
       {notice && (
         <p className="alert ok" role="status">
@@ -123,12 +152,28 @@ export function Members({
                   {m.isMe && <span className="badge">{t('F-WEB-MEMBERS-ME')}</span>}
                   <div className="muted">{t('F-WEB-MEMBERS-SINCE', { date: formatDate(m.createdAt) })}</div>
                 </div>
+                {transferable(m, myRole) && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy}
+                    // Ad görünen metinle başlar (WCAG 2.5.3), kimin olduğu eklenir.
+                    aria-label={`${t('F-WEB-MEMBERS-TRANSFER')} — ${who(m)}`}
+                    onClick={() => void transfer(m)}
+                  >
+                    {t('F-WEB-MEMBERS-TRANSFER')}
+                  </button>
+                )}
                 {action && (
                   <button
                     type="button"
                     className="secondary"
                     disabled={busy}
-                    aria-label={action === 'leave' ? undefined : t('F-WEB-MEMBERS-REMOVE-LABEL', { who: who(m) })}
+                    aria-label={
+                      action === 'leave'
+                        ? undefined
+                        : `${t('F-WEB-MEMBERS-REMOVE')} — ${t('F-WEB-MEMBERS-REMOVE-LABEL', { who: who(m) })}`
+                    }
                     onClick={() => void remove(m)}
                   >
                     {t(action === 'leave' ? 'F-WEB-MEMBERS-LEAVE' : 'F-WEB-MEMBERS-REMOVE')}

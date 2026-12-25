@@ -1269,6 +1269,10 @@ paths:
       description: |
         Aile (FAMILY) oluşturursa sahibi (OWNER) olur; deneme aboneliği açılır. Adres GOOGLE_GEOCODING_KEY varsa
         konumlanır (lat/lng verilirse o kullanılır). Kapı notu AES-256-GCM ile şifreli saklanır.
+        T-107: aile `consents` göndermek zorunda (güncel aydınlatma sürümü, açık rıza; 400). Hesap başına bir deneme:
+        ikinci kişi 7 günlük ödeme bekleme süresiyle başlar. En çok `MAX_PERSONS_PER_OWNER` kişi (409
+        F-ERR-PERSON-LIMIT); hizmet verilmeyen il 409 F-ERR-PROVINCE-OFF; üretimde metin ya da fiyat taslaksa 503
+        F-ERR-SIGNUP-OFF.
       operationId: createProtectedPerson
       security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
       requestBody:
@@ -1292,6 +1296,8 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
     get:
       summary: Kişiler — aile yalnız kendi kişilerini, yönetici hepsini görür. C-02, T-040
       operationId: listProtectedPersons
@@ -1340,9 +1346,10 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /protected-persons/{id}/medical:
     put:
-      summary: Tıbbi özet (şifreli). Rıza zamanı zorunlu. C-03, T-040
+      summary: Tıbbi özet (şifreli). Rıza anını sunucu yazar. C-03, T-040
       description: |
         Tek şifreli kayıt olarak saklanır (AES-256-GCM, FIELD_ENC_KEYS). İçerik aileye de geri okunmaz (yalnız
         var/yok ve rıza zamanı); olay anında olayı yürüten operatöre çözülür. audit.log'a içerik yazılmaz.
@@ -1358,14 +1365,17 @@ paths:
               allOf:
                 - { $ref: '#/components/schemas/Medical' }
                 - type: object
-                  required: [consentAt]
                   properties:
                     consentAt:
-                      {
-                        type: string,
-                        format: date-time,
-                        description: Kişinin/vasinin rıza verdiği an (gelecekte olamaz),
-                      }
+                      deprecated: true
+                      description: Yok sayılır (T-107); rıza anı sunucunun saatidir. Eski uygulamalar için kabul edilir.
+                    consents:
+                      type: object
+                      required: [kvkkNoticeVersion]
+                      description: |
+                        Ailenin bu ekranda gördüğü açık rıza metninin sürümü (T-107). Gönderilmezse kayıt yapılır ama rıza
+                        kaydı yazılmaz; güncel sürüm değilse 400 F-ERR-KVKK-VERSION. Yönetici çağrısında yok sayılır.
+                      properties: { kvkkNoticeVersion: { type: string } }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '200':
@@ -1455,6 +1465,8 @@ paths:
     put:
       summary: Zincirin arayacağı numaraları değiştir (yalnız OWNER veya ADMIN; MEMBER 403). C-03, T-040 (T-050)
       description: |
+        Eski uygulama yolu; yenisi tek tek uçlar (POST / PATCH / DELETE, T-107). Boş liste 400 F-ERR-CONTACTS-EMPTY.
+        SMS'teki bağlantıyla listeden çıkmış kişi (`active: false`) bu yolla etkinleşmez.
         Liste bütün olarak değişir. CONTACT sıralı 1–5 (öncelik verilmezse liste sırası); ELDER, WATCH, NEIGHBOR en
         çok birer. Aile yalnız kendi kişisine; yönetici simülatör kimliklerine de yazabilir. Numaralar yalnız arama
         anında okunur; log, audit ve arama kaydına yazılmaz.
@@ -1509,6 +1521,140 @@ paths:
               { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ContactView' } } } },
           }
         '404': { $ref: '#/components/responses/Problem' }
+    post:
+      summary: Aranacak kişi ekle (yalnız OWNER veya ADMIN). C-03, T-107
+      description: |
+        Kişi yakınların sonuna eklenir. Yeni numaraya bir kez bilgi SMS'i gider (S-CONTACT-ADDED, "Beni çıkar"
+        bağlantısı; `CONTACT_NOTICE`, üretimde varsayılan kapalı). 409: F-ERR-CONTACT-EXISTS | F-ERR-CONTACT-OPTED-OUT.
+      operationId: addContact
+      security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/ContactInput' }
+                - { type: object, required: [name, phone] }
+      responses:
+        '201':
+          {
+            description: Eklendi,
+            content: { application/json: { schema: { $ref: '#/components/schemas/ContactView' } } },
+          }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+  /protected-persons/{id}/contacts/order:
+    put:
+      summary: Yakınların arama sırası (yalnız OWNER veya ADMIN). C-03, T-107
+      operationId: orderContacts
+      security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  maxItems: 5
+                  items: { type: string, format: uuid }
+                  description: Etkin CONTACT kayıtlarının tamamı, birer kez (400 F-ERR-CONTACT-ORDER)
+      responses:
+        '200':
+          description: Yeni liste
+          content:
+            { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/ContactView' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+  /protected-persons/{id}/contacts/{contactId}:
+    patch:
+      summary: Aranacak kişiyi düzelt; `phone` verilmezse eski numara kalır (yalnız OWNER veya ADMIN). C-03, T-107
+      operationId: patchContact
+      security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: contactId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ContactInput' } } }
+      responses:
+        '200':
+          { description: Kişi, content: { application/json: { schema: { $ref: '#/components/schemas/ContactView' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+    delete:
+      summary: Aranacak kişiyi sil (yalnız OWNER veya ADMIN). Son yakın silinemez (400). C-03, T-107
+      operationId: deleteContact
+      security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: contactId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Silindi }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /public/contacts/opt-out:
+    post:
+      summary: Aranacak kişi listeden kendisi çıkar (SMS'teki bağlantı, girişsiz). T-107
+      description: |
+        `code` imzalı ve tek kullanımlık. Kayıt silinmez, `active: false` olur ve kişi aranmaz; hesap sahibine
+        F-CONTACT-OPTOUT. 400 F-ERR-OPTOUT-INVALID, 410 F-ERR-OPTOUT-USED.
+      operationId: contactOptOut
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code], properties: { code: { type: string, maxLength: 100 } } }
+      responses:
+        '200':
+          description: Çıkarıldı
+          content:
+            application/json:
+              schema: { type: object, required: [optedOut], properties: { optedOut: { const: true } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+  /public/support:
+    get:
+      summary: Destek, arayan numara, satıcı ve KVKK başvuru bilgisi (girişsiz). T-107
+      operationId: getSupport
+      security: []
+      responses:
+        '200':
+          description: Tanımsız alan null
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [phone, email, serviceNumber, kvkkContact, seller]
+                properties:
+                  phone: { type: [string, 'null'] }
+                  email: { type: [string, 'null'] }
+                  serviceNumber: { type: [string, 'null'], description: Yanımda'nın aradığı numara }
+                  kvkkContact: { type: [string, 'null'] }
+                  seller:
+                    type: [object, 'null']
+                    required: [name, mersis, address]
+                    properties:
+                      name: { type: string }
+                      mersis: { type: string }
+                      address: { type: string }
   /me/push-target:
     put:
       summary: Aile/kişi uygulamasının push token'ı (FCM). D-08, T-053
@@ -2459,8 +2605,8 @@ paths:
     post:
       summary: Cihaz davet kodu üret. C-02, T-040 / T-041
       description: |
-        6 haneli kod, 15 dk geçerli, tek kullanımlık. Yalnız sha256 özeti saklanır. Aile yalnız kendi kişisine;
-        yönetici (OIDC ADMIN veya `x-admin-token`) hepsine. `smsText` katalogdan (S-INVITE); SMS gönderimi T-053.
+        6 haneli kod, 15 dk geçerli, tek kullanımlık. Yalnız sha256 özeti saklanır. Aile yalnız kendi kişisine
+        ve yalnız hesap sahibi (OWNER; MEMBER 403); yönetici (OIDC ADMIN veya `x-admin-token`) hepsine. `smsText` katalogdan (S-INVITE); SMS gönderimi T-053.
       operationId: createInvite
       security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
       parameters:
@@ -2570,6 +2716,8 @@ paths:
               required: [code]
               properties:
                 code: { type: string, maxLength: 40 }
+                displayName: { type: [string, 'null'], maxLength: 100, description: Üye listesinde görünen ad (T-107) }
+                kvkkVersion: { type: [string, 'null'], description: Gösterilen aydınlatma sürümü; verilirse rıza kaydı }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -2587,6 +2735,86 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+  /family/members/signup:
+    post:
+      summary: Hesabı olmayan davetli — geçerli davet koduyla hesap ve MEMBER üyeliği. C-04, T-107
+      description: |
+        Abonelik, kişi ve ödeme açılmaz. Parola bu uçtan geçmez (e-postadaki bağlantı). Kod hataları accept ile aynı;
+        e-posta kayıtlıysa 409. IP başına saatte 10, kod başına saatte 5.
+      operationId: signupMember
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, email, firstName, lastName, phone, kvkkVersion]
+              properties:
+                code: { type: string, maxLength: 40 }
+                email: { type: string, maxLength: 254 }
+                firstName: { type: string, maxLength: 60 }
+                lastName: { type: string, maxLength: 60 }
+                phone: { type: string, pattern: '^\+[1-9]\d{6,14}$' }
+                kvkkVersion: { type: string }
+      responses:
+        '201':
+          description: Hesap açıldı ve üyelik eklendi
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [protectedPersonId, role]
+                properties:
+                  protectedPersonId: { type: string, format: uuid }
+                  role: { const: MEMBER }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/owner/transfer:
+    post:
+      summary: Hesap sahipliğini üyeye devret (yalnız OWNER veya ADMIN); eski sahip MEMBER olur. C-04, T-107
+      description: Aile token'ında son giriş (`auth_time`) 10 dakikadan eskiyse 403 F-ERR-REAUTH.
+      operationId: transferOwner
+      security: [{ userToken: [] }, { adminToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/PersonId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [memberId], properties: { memberId: { type: string, format: uuid } } }
+      responses:
+        '204': { description: Devredildi }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+  /protected-persons/{id}/terminate:
+    post:
+      summary: Hizmeti sonlandır (yalnız OWNER veya ADMIN). C-01, T-107
+      description: |
+        Abonelik iptal, cihazlar kaldırılır, alarm olmayan açık olaylar kapanır, hatırlatmalar durur; kişisel veri 30
+        gün sonra silinir. Süren acil olay (P1–P2) varsa olay kapanınca uygulanır. DECEASED: aileye ödeme ya da
+        otomatik bildirim gitmez.
+      operationId: terminatePerson
+      security: [{ userToken: [] }, { adminToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/PersonId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties: { reason: { enum: [DECEASED, CARE_HOME, OTHER] } }
+      responses:
+        '204': { description: Alındı }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
   /family/data-export:
     get:
       summary: Kişisel veriyi dışa aktar (KVKK m.11 erişim hakkı, ASVS 8.3.2). T-081
@@ -3020,6 +3248,32 @@ paths:
         '400': { $ref: '#/components/responses/Problem' }
         '401': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+  /devices/{id}/consent:
+    post:
+      summary: Kişinin cihazında verdiği izin (konum, sağlık, aileyle konum). T-107
+      description: Yalnız kayıt; veri akışını kesmez. Yalnız kendi cihazı (başkası 403). Aynı cevap bir kez yazılır.
+      operationId: deviceConsent
+      security: [{ deviceToken: [] }]
+      parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [purpose, version, hash, accepted]
+              properties:
+                purpose: { enum: [LOCATION, HEALTH, FAMILY_LOCATION] }
+                version: { type: string, minLength: 1, maxLength: 60 }
+                hash: { type: string, pattern: '^[0-9a-f]{64}$', description: Gösterilen metnin sha256 özeti }
+                accepted: { type: boolean }
+      responses:
+        '204': { description: Kaydedildi }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /devices/{id}/status:
     get:
       summary: Kişinin koruma durumu, cihaz token'ıyla (telefon ana ekranı senkronu). D-05, T-044
@@ -3176,9 +3430,20 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [country, trialDays, kvkkNoticeVersion, plans]
+                required: [country, countries, trialDays, kvkkNoticeVersion, legal, plans]
                 properties:
                   country: { enum: [TR, US] }
+                  countries:
+                    type: array
+                    items: { enum: [TR, US] }
+                    description: Kayda açık ülkeler (`SIGNUP_COUNTRIES`); tekse web ülke seçimini göstermez
+                  legal:
+                    type: object
+                    description: Ödeme öncesi onaylanan metinler; `hash` ödeme isteğinde geri gönderilir (T-107)
+                    required: [precontract, contract]
+                    properties:
+                      precontract: { $ref: '#/components/schemas/LegalText' }
+                      contract: { $ref: '#/components/schemas/LegalText' }
                   trialDays: { type: integer, example: 30 }
                   kvkkNoticeVersion: { type: string, description: Kayıtta geri gönderilecek aydınlatma metni sürümü }
                   plans:
@@ -3198,9 +3463,11 @@ paths:
       summary: Hesap aç (adım 2) — Keycloak consumers hesabı + korunan kişi + TRIAL abonelik. T-060
       description: |
         Parola bu uçtan geçmez: Keycloak hesabı VERIFY_EMAIL + UPDATE_PASSWORD gerekli eylemleriyle açılır ve kullanıcıya
-        e-posta bağlantısı gider. Telefona 6 haneli kod SMS'lenir (10 dk). Deneme 30 gün veya ilk gerçek alarma (SOS, FALL, INACTIVITY; test ve sistem olayları sayılmaz) kadar; ödeme bekleme ve askı geçişleri kişinin süren olayı varken ertelenir.
+        e-posta bağlantısı gider. Telefona 6 haneli kod SMS'lenir (10 dk). Deneme 30 gün; operatöre ulaşan ilk gerçek SOS ya da düşme kapandıktan 24 saat (acil durumda 72 saat) sonra biter (saatten "İyiyim" ile iptal edilen sayılmaz); ödeme bekleme ve askı geçişleri kişinin süren olayı varken ertelenir.
         KVKK aydınlatma sürümü güncel olmalı ve açık rıza `true` olmalı (metinler hukuk onayı bekliyor).
         IP başına saatte 10 kayıt. Aynı e-posta 409 (yarım kişi kalmaz).
+        T-107: üretimde yasal metin ya da fiyat taslaksa 503 F-ERR-SIGNUP-OFF; `SIGNUP_COUNTRIES` dışı ülke 400;
+        hizmet verilmeyen il 409 F-ERR-PROVINCE-OFF.
       operationId: signup
       security: []
       requestBody:
@@ -3230,7 +3497,18 @@ paths:
                 protectedPerson:
                   type: object
                   required: [displayName]
-                  properties: { displayName: { type: string, maxLength: 100 } }
+                  properties:
+                    displayName: { type: string, maxLength: 100 }
+                    fullName: { type: [string, 'null'], maxLength: 100 }
+                    address:
+                      type: object
+                      description: Yaşadığı adres (web zorunlu tutar)
+                      required: [line, city]
+                      properties:
+                        line: { type: string, maxLength: 200 }
+                        district: { type: string, maxLength: 60 }
+                        city: { type: string, maxLength: 60 }
+                        postalCode: { type: string, maxLength: 10 }
                 consents:
                   type: object
                   required: [kvkkNoticeVersion, explicitConsent]
@@ -3339,7 +3617,8 @@ paths:
         invoice.paid, invoice.payment_failed, customer.subscription.deleted), iyzico `X-IYZ-SIGNATURE-V3`
         (subscription.order.success / failure), geliştirme `X-Fake-Signature`. İmza ham gövde üzerinden; geçersizse 400.
         (sağlayıcı, olay kimliği) bir kez işlenir; tekrar 200 `duplicate: true`. Sıra dışı eski olay durumu değiştirmez;
-        CANCELED son durumdur. PAST_DUE girişinde aileye F-SUB-PAY (outbox, aynı transaction).
+        CANCELED son durumdur. Tahsilat başarısızsa aileye F-SUB-PAY (outbox, aynı transaction). Aynı abonelik iki ödeme
+        sayfasıyla ödenirse ikincisi `double_charge`: sağlayıcıda sonlandırılır, iade için işaretlenir (T-107).
       operationId: paymentWebhook
       security: []
       requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
@@ -3356,7 +3635,7 @@ paths:
                 properties:
                   received: { const: true }
                   duplicate: { type: boolean }
-                  outcome: { enum: [applied, stale, terminal, ignored, unmatched, duplicate] }
+                  outcome: { enum: [applied, stale, terminal, ignored, unmatched, duplicate, double_charge] }
         '400': { $ref: '#/components/responses/Problem' }
   /payments/iyzico/callback:
     post:
@@ -3396,7 +3675,7 @@ paths:
                 properties:
                   received: { const: true }
                   duplicate: { type: boolean }
-                  outcome: { enum: [applied, stale, terminal, ignored, unmatched, duplicate] }
+                  outcome: { enum: [applied, stale, terminal, ignored, unmatched, duplicate, double_charge] }
                   redirect: { type: string, description: Web adım 3 adresi }
         '404': { $ref: '#/components/responses/Problem' }
   /protected-persons/{id}/subscription:
@@ -3411,8 +3690,11 @@ paths:
         '404': { $ref: '#/components/responses/Problem' }
   /protected-persons/{id}/subscription/cancel:
     post:
-      summary: Tek tık iptal (yalnız OWNER) → CANCELED, koruma kapanır (cihaz config). T-060
-      description: Sağlayıcıdaki abonelik önce sonlandırılır; ulaşılamazsa 502 ve yerel durum değişmez (ücret sürmesin).
+      summary: Tek tık iptal (yalnız OWNER). T-060, T-107
+      description: |
+        Ödenmiş dönemde `effectiveStatus: CANCELING`: koruma `until` tarihine kadar sürer, yeni ücret alınmaz. Denemede ve
+        ödeme beklerken hemen CANCELED. Süren acil olay (P1–P2) varken iptal, olay kapanınca işlenir. Sağlayıcıya
+        ulaşılamazsa 502 ve yerel durum değişmez (ücret sürmesin).
       operationId: cancelSubscription
       security: [{ userToken: [] }, { adminToken: [] }]
       parameters: [{ $ref: '#/components/parameters/PersonId' }]
@@ -3421,6 +3703,82 @@ paths:
         '403': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
         '502': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/subscription/cancel/undo:
+    post:
+      summary: Dönem sonu iptalini geri al (yalnız OWNER). T-107
+      description: |
+        409 F-ERR-SUB-NOT-CANCELING; sağlayıcı desteklemiyorsa (iyzico, `cancelUndoable: false`)
+        F-ERR-CANCEL-UNDO-OFF.
+      operationId: undoCancelSubscription
+      security: [{ userToken: [] }, { adminToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/PersonId' }]
+      responses:
+        '200': { $ref: '#/components/responses/Subscription' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '502': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/subscription/restart:
+    post:
+      summary: İptal edilmiş aboneliği aynı kişiyle yeniden başlat (yalnız OWNER). T-107
+      description: |
+        Deneme yok; koruma ödeme alınınca açılır. Hesap kapatılmışsa düzenli arama, günlük özet ve bekleme modu önceki
+        değerine döner; kaldırılan cihazlar yeniden eşleştirilmelidir (`PersonView.setup.device: false`). Kapatma isteği
+        süren acil olayı bekliyorsa yalnız istekten vazgeçilir ve abonelik aynen sürer. 409: F-ERR-SUB-ACTIVE |
+        F-ERR-PERSON-LIMIT | F-ERR-ACCOUNT-CLOSED (vefat nedeniyle kapatılmış ya da verisi silinmiş hesap).
+      operationId: restartSubscription
+      security: [{ userToken: [] }, { adminToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/PersonId' }]
+      responses:
+        '200': { $ref: '#/components/responses/Subscription' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/subscription/phone/code:
+    post:
+      summary: Giriş yapmış hesap sahibinin telefonuna doğrulama kodu (saatte 5). T-107
+      operationId: sendSubscriptionPhoneCode
+      security: [{ userToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/PersonId' }]
+      responses:
+        '202':
+          description: Gönderildi
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [phoneVerification]
+                properties:
+                  phoneVerification: { const: SENT }
+                  devCode: { type: string, description: Yalnız geliştirmede sahte SMS ile }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /protected-persons/{id}/subscription/phone/verify:
+    post:
+      summary: Telefonu doğrula (giriş yapmış hesap sahibi). T-107
+      operationId: verifySubscriptionPhone
+      security: [{ userToken: [] }]
+      parameters: [{ $ref: '#/components/parameters/PersonId' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [code], properties: { code: { type: string, pattern: '^\d{6}$' } } }
+      responses:
+        '200':
+          description: Doğrulandı
+          content:
+            application/json:
+              schema: { type: object, required: [phoneVerified], properties: { phoneVerified: { const: true } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '410': { $ref: '#/components/responses/Problem' }
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
   /protected-persons/{id}/subscription/checkout:
     post:
       summary: Sonradan ödeme (deneme bitti / ödeme bekliyor) — yalnız OWNER. T-060
@@ -3431,9 +3789,11 @@ paths:
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '200': { $ref: '#/components/responses/CheckoutSession' }
+        '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
         '502': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
 
   # ---- T-092 BLE köprülü cihazlar (docs/07 S2.1 B sınıfı, S4.8, S7.5) — yalnız sunucu sözleşmesi ----
   /devices/bridged:
@@ -3712,6 +4072,14 @@ components:
                 properties:
                   city: { type: string, maxLength: 60 }
                   address: { type: string, maxLength: 200 }
+              consents:
+                type: object
+                description: >-
+                  Ön bilgilendirme ve sözleşme onayı (zorunlu; yoksa ya da özet güncel değilse 400
+                  F-ERR-CONTRACT-CONSENT). Özetler `GET /plans` → `legal`.
+                properties:
+                  precontractHash: { type: string }
+                  contractHash: { type: string }
   parameters:
     EventId: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
     StepN: { name: n, in: path, required: true, schema: { type: integer, minimum: 1 } }
@@ -3883,6 +4251,12 @@ components:
           FOLLOW_UP,
           CLOSED,
         ]
+    LegalText:
+      type: object
+      required: [version, hash]
+      properties:
+        version: { type: string }
+        hash: { type: string, description: Metnin sha256 özeti }
     Subscription:
       type: object
       required:
@@ -3904,14 +4278,30 @@ components:
         countryCode: { enum: [TR, US] }
         status: { enum: [TRIAL, ACTIVE, PAST_DUE, CANCELED] }
         effectiveStatus:
-          description: TRIAL (deneme) · ACTIVE · PAYMENT_PENDING (ödeme bekliyor, 7 gün koruma) · SUSPENDED (askıda, koruma kapalı) · CANCELED
-          enum: [TRIAL, ACTIVE, PAYMENT_PENDING, SUSPENDED, CANCELED, null]
+          description: TRIAL (deneme) · ACTIVE · PAYMENT_PENDING (ödeme bekliyor, 7 gün koruma) · CANCELING (iptal edildi, koruma `until` tarihine kadar) · SUSPENDED (askıda, koruma kapalı) · CANCELED
+          enum: [TRIAL, ACTIVE, PAYMENT_PENDING, CANCELING, SUSPENDED, CANCELED, null]
         protectionActive: { type: boolean }
         until: { type: [string, 'null'], format: date-time, description: Deneme sonu / bekleme sonu / yenileme }
         trialEndsAt: { type: [string, 'null'], format: date-time }
         canceledAt: { type: [string, 'null'], format: date-time }
         provider: { enum: [IYZICO, STRIPE, FAKE, null] }
         paymentMethodOnFile: { type: boolean }
+        renewsAt: { type: [string, 'null'], format: date-time, description: Sonraki tahsilat (ACTIVE) }
+        cancelAt: { type: [string, 'null'], format: date-time }
+        cancelUndoable: { type: boolean }
+        amountMinor: { type: [integer, 'null'] }
+        currency: { type: [string, 'null'] }
+        closed:
+          type: [object, 'null']
+          description: Hesap kapatma isteği (T-107); `pending` süren acil olay bekleniyor
+          required: [reason, pending, purgeAt]
+          properties:
+            reason: { enum: [DECEASED, CARE_HOME, OTHER] }
+            pending: { type: boolean }
+            purgeAt: { type: string, format: date-time, description: Kişisel verinin silineceği an }
+        refundEstimateMinor:
+          type: [integer, 'null']
+          description: Yalnız yönetici — iptal anında kalan sürenin tutarı (kuruş / sent). Bilgidir, iade yapmaz.
     FamilyEventSummary:
       type: object
       properties:
@@ -4065,6 +4455,15 @@ components:
       type: object
       properties:
         displayName: { type: string, minLength: 1, maxLength: 100 }
+        fullName: { type: [string, 'null'], maxLength: 100, description: 112'ye okunacak ad soyad (T-107) }
+        consents:
+          type: object
+          description: >-
+            Aile: kişi eklerken zorunlu; güncellemede `setup.consentRenewal` true iken yeni metnin onayı (T-107).
+          required: [kvkkNoticeVersion, explicitConsent]
+          properties:
+            kvkkNoticeVersion: { type: string, description: 'GET /plans yanıtındaki güncel sürüm' }
+            explicitConsent: { type: boolean }
         birthYear: { type: [integer, 'null'], minimum: 1900 }
         language: { enum: [tr] }
         timezone: { type: string, description: IANA saat dilimi }
@@ -4108,7 +4507,22 @@ components:
             60 dk) eklenir. Değişince kronik boşluk dönemi biter, sayım yeniden başlar. Sahip (OWNER) veya yönetici.
     PersonView:
       type: object
-      required: [id, displayName, language, timezone, status, medical, myRole, createdAt]
+      required:
+        [
+          id,
+          displayName,
+          language,
+          timezone,
+          status,
+          medical,
+          myRole,
+          createdAt,
+          setup,
+          subscription,
+          role,
+          fullName,
+          medicalUpdatedAt,
+        ]
       properties:
         id: { type: string, format: uuid }
         displayName: { type: string }
@@ -4133,8 +4547,35 @@ components:
             postalCode: { type: [string, 'null'] }
             lat: { type: [number, 'null'] }
             lng: { type: [number, 'null'] }
-        doorAccessNote: { type: [string, 'null'] }
+        doorAccessNote:
+          type: [string, 'null']
+          description: Hesap sahibine ve yöneticiye her zaman; MEMBER'a yalnız açık P1–P2 olay sürerken (T-107)
         myRole: { enum: [OWNER, MEMBER, null] }
+        role: { enum: [OWNER, MEMBER], description: T-107; yönetici çağrısında OWNER }
+        fullName: { type: [string, 'null'], description: 112'ye okunacak ad soyad }
+        medicalUpdatedAt: { type: [string, 'null'], format: date-time }
+        setup:
+          type: object
+          description: T-107 kurulum adımları
+          required: [address, contacts, device, test, complete, consentRenewal]
+          properties:
+            address: { type: boolean }
+            contacts: { type: boolean, description: En az bir etkin CONTACT }
+            device: { type: boolean, description: Takılan / taşınan etkin cihaz (yalnız telefon sayılmaz) }
+            test: { type: boolean, description: Kapanmış test çağrısı var }
+            complete: { type: boolean, description: address && contacts && device }
+            consentRenewal: { type: boolean, description: Aydınlatma metni yenilendi; sahip yeniden onaylamalı }
+        subscription:
+          type: object
+          description: T-107 koruma ve ödeme durumu (NONE = aboneliksiz kurum kişisi)
+          required: [effectiveStatus, protectionActive, until, payUrl]
+          properties:
+            effectiveStatus:
+              enum: [TRIAL, ACTIVE, PAYMENT_PENDING, CANCELING, SUSPENDED, CANCELED, NONE]
+            protectionActive: { type: boolean }
+            until: { type: [string, 'null'], format: date-time }
+            payUrl:
+              { type: [string, 'null'], description: Hesap sahibinin ödeme adımı; gerekmiyorsa ya da MEMBER ise null }
         dailySummary: { type: boolean }
         locationSharing: { type: boolean }
         hearingSpeechImpaired: { type: boolean }
@@ -4236,11 +4677,26 @@ components:
               protectedPersonId: { type: string, format: uuid }
               displayName: { type: string }
               openEventId: { type: [string, 'null'], format: uuid }
+    ContactInput:
+      type: object
+      description: T-107 aranacak kişi (tek kayıt)
+      properties:
+        name: { type: string, maxLength: 100 }
+        relation: { type: [string, 'null'], maxLength: 50 }
+        phone: { type: [string, 'null'], pattern: '^(\+[1-9]\d{6,14})?$' }
+        role: { enum: [ELDER, WATCH, CONTACT, NEIGHBOR], default: CONTACT }
+        hasKey: { type: boolean }
+        arrivalMin: { type: [integer, 'null'], minimum: 1, maximum: 600 }
+        reachableHours: { type: [string, 'null'], pattern: '^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$' }
     ContactView:
       type: object
       required: [id, role, priority, displayName, phoneLast2]
       properties:
         id: { type: string, format: uuid }
+        name: { type: [string, 'null'] }
+        relation: { type: [string, 'null'] }
+        phoneMasked: { type: string, example: '+90 ••• ••• •• 12' }
+        active: { type: boolean, description: 'false: kişi SMS bağlantısıyla listeden çıktı, aranmaz (T-107)' }
         role: { enum: [ELDER, WATCH, CONTACT, NEIGHBOR] }
         priority: { type: integer }
         displayName: { type: [string, 'null'] }
@@ -4726,6 +5182,7 @@ components:
         id: { type: string, format: uuid }
         role: { enum: [OWNER, MEMBER] }
         relation: { type: [string, 'null'], maxLength: 50 }
+        displayName: { type: [string, 'null'], description: Üyenin kendi yazdığı ad (T-107) }
         createdAt: { type: string, format: date-time }
         isMe: { type: boolean, description: Kayıt isteği yapan hesaba mı ait }
     DataExport:
@@ -4881,6 +5338,18 @@ components:
                   noticeVersion: { type: [string, 'null'] }
                   explicitConsentAt: { type: [string, 'null'], format: date-time }
             medicalConsentAt: { type: [string, 'null'], format: date-time }
+            records:
+              type: array
+              description: T-107 rıza kayıtları — hesabın kendi onayları ve kişinin cihazında verdiği izinler
+              items:
+                type: object
+                properties:
+                  subjectKind: { enum: [ELDER, OWNER, MEMBER] }
+                  purpose: { type: string }
+                  textVersion: { type: string }
+                  accepted: { type: boolean }
+                  channel: { type: string }
+                  at: { type: string, format: date-time }
             vendorLinks:
               type: array
               description: Üretici bulutu aktarım dayanağı; hesap kimliği yok

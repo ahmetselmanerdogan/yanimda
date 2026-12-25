@@ -2,7 +2,15 @@ import catalog from '@yanimda/messages/tr.json';
 import { describe, expect, it } from 'vitest';
 
 import { ApiError } from './api';
-import { memberAction, memberErrorCode, type MemberView, normalizeMemberCode, roleCode } from './members';
+import {
+  memberAction,
+  memberErrorCode,
+  memberLabel,
+  type MemberView,
+  normalizeMemberCode,
+  roleCode,
+  transferable,
+} from './members';
 
 const m = (role: MemberView['role'], isMe = false, id = role + String(isMe)): MemberView => ({
   id,
@@ -63,5 +71,19 @@ describe('aile üyeleri (T-040)', () => {
     const second = m('OWNER', false, 'o2');
     expect(memberAction(owner, [owner, second], 'OWNER')).toBe('leave');
     expect(memberAction(second, [owner, second], 'OWNER')).toBe('remove');
+  });
+
+  it('sahiplik devri yalnız sahipte, yalnız üyeye; yeniden giriş kodu olduğu gibi gösterilir', () => {
+    expect(transferable(m('MEMBER'), 'OWNER')).toBe(true);
+    expect(transferable(m('OWNER'), 'OWNER')).toBe(false);
+    expect(transferable(m('MEMBER'), 'MEMBER')).toBe(false);
+    expect(memberErrorCode(new ApiError(403, 'F-ERR-REAUTH'), 'transfer')).toBe('F-ERR-REAUTH');
+  });
+
+  it('satır başlığı: ad varsa önce ad', () => {
+    expect(memberLabel({ ...m('MEMBER'), displayName: 'Can Demir', relation: 'Oğlu' }, 'Aile üyesi')).toBe(
+      'Can Demir · Aile üyesi · Oğlu',
+    );
+    expect(memberLabel(m('OWNER'), 'Hesap sahibi')).toBe('Hesap sahibi');
   });
 });

@@ -33,6 +33,8 @@ export interface UserPrincipal {
   name?: string;
   /** Token'ın süresi doldu; kimlik sunucusu kapalı olduğu için geçici kabul edildi (saniye: exp). */
   graceExp?: number;
+  /** Son parola girişi (epoch sn, `auth_time`): hassas işlemde yeniden giriş istenir (T-107). */
+  authTime?: number;
 }
 
 export interface IssuerConfig {
@@ -220,6 +222,7 @@ export class OidcVerifier {
       roles,
       ...(name ? { name } : {}),
       ...(expired ? { graceExp: claims.exp } : {}),
+      ...(typeof claims.auth_time === 'number' ? { authTime: claims.auth_time } : {}),
     };
   }
 
