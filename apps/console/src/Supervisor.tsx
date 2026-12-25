@@ -1,6 +1,7 @@
 import type { CoverageLevel, SupervisorCoverage, SupervisorCoverageBoard } from '@yanimda/contracts';
 import { useCallback, useEffect, useState } from 'react';
 
+import { Banners } from './components/Banners';
 import { CoverageBoardView } from './components/CoverageBoard';
 import { DispatchPanel } from './components/Dispatch';
 import { PartnerOpsPanel } from './components/PartnerOps';
@@ -17,6 +18,7 @@ import {
 } from './lib/api';
 import type { Backend } from './lib/backend';
 import { action, t } from './lib/i18n';
+import { bannersOf, useOpsStatus } from './lib/ops';
 import { disablePush, enablePush, type PushState, pushState } from './lib/push';
 import { stateLabel } from './lib/queue';
 import { clock } from './lib/sla';
@@ -130,6 +132,7 @@ export function SupervisorBoard({
     }
   };
 
+  const banners = bannersOf({ status: useOpsStatus(api), authGrace: backend.authGrace?.() ?? false });
   const waiting = d?.queue.reduce((a, q) => a + q.waiting, 0) ?? 0;
   return (
     <div className="supervisor">
@@ -159,6 +162,7 @@ export function SupervisorBoard({
           {t('O-UI-LOGOUT')}
         </button>
       </header>
+      <Banners items={banners} />
       {error && (
         <p className="error pad" role="alert">
           {error}

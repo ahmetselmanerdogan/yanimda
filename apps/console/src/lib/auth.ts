@@ -52,8 +52,11 @@ export function restoreSession(): Promise<User | null> {
 async function restore(): Promise<User | null> {
   const params = new URLSearchParams(window.location.search);
   if (params.has('code') && params.has('state')) {
+    let back: string | null = null;
     try {
-      return await userManager.signinRedirectCallback();
+      const user = await userManager.signinRedirectCallback();
+      back = returnPath((user?.state as { returnTo?: unknown } | undefined)?.returnTo);
+      return user;
     } finally {
       // Başarısız dönüşte de (süresi geçmiş / kullanılmış kod, state uyuşmazlığı) kod adreste kalmaz: yenilemede
       // aynı kod yeniden denenmez, geçmişte ve paylaşılan adreste görünmez.
@@ -62,14 +65,45 @@ async function restore(): Promise<User | null> {
       params.delete('session_state');
       params.delete('iss');
       const q = params.toString();
-      window.history.replaceState({}, '', `${window.location.pathname}${q ? `?${q}` : ''}`);
+      window.history.replaceState({}, '', back ?? `${window.location.pathname}${q ? `?${q}` : ''}`);
     }
   }
   const user = await userManager.getUser();
   if (user && !user.expired) return user;
-  if (user?.refresh_token) return renew();
+  if (user?.refresh_token) return (await renew()) ?? (inGrace(user) ? user : null);
   return null;
 }
+
+/** Yalnız bu konsolun yolu (`/konsol?event=…`): dış adrese yönlendirme olmaz. */
+export const returnPath = (v: unknown): string | null => (typeof v === 'string' && /^\/(?![/\\])/.test(v) ? v : null);
+
+/** Giriş: bildirimden açılan sayfa (`/konsol?event=…`) dönüşte korunur; OIDC dönüş adresi hep köktür. */
+export const signIn = () =>
+  userManager.signinRedirect({ state: { returnTo: `${window.location.pathname}${window.location.search}` } });
+
+/**
+ * T-108 (sistem-5) Keycloak'a ulaşılamıyorsa oturum, token'ın bitişinden sonra 15 dk daha korunur (sunucu aynı süre
+ * kabul eder: AUTH_GRACE_SEC): operatör olayın ortasında giriş ekranına düşmez. Keycloak'ın reddettiği yenileme
+ * (oturum kapandı, hesap kilitlendi) uzatılmaz.
+ */
+export const GRACE_MS = 15 * 60_000;
+const GRACE_RETRY_MS = 15_000;
+let unreachable = false;
+let graceUntil = 0;
+let lastTry = 0;
+
+/** Yenileme hatası: Keycloak cevap verip reddettiyse oturum biter; ağ, zaman aşımı ve 5xx uzatma nedenidir. */
+export function noteRenewError(e: unknown): void {
+  const code = (e as { error?: unknown } | null)?.error;
+  unreachable = typeof code !== 'string' || code === 'server_error' || code === 'temporarily_unavailable';
+}
+function inGrace(u: User): boolean {
+  if (!unreachable) return false;
+  graceUntil = (u.expires_at ?? 0) * 1000 + GRACE_MS;
+  return Date.now() < graceUntil;
+}
+/** Konsol şu an süresi dolmuş token'la mı çalışıyor (bant: O-UI-AUTH-GRACE). */
+export const authGrace = () => unreachable && Date.now() < graceUntil;
 
 let renewing: Promise<User | null> | undefined;
 
@@ -80,7 +114,15 @@ let renewing: Promise<User | null> | undefined;
 export function renew(): Promise<User | null> {
   renewing ??= userManager
     .signinSilent()
-    .catch(() => null)
+    .then((u) => {
+      unreachable = false;
+      graceUntil = 0;
+      return u;
+    })
+    .catch((e: unknown) => {
+      noteRenewError(e);
+      return null;
+    })
     .finally(() => (renewing = undefined));
   return renewing;
 }
@@ -88,12 +130,20 @@ export function renew(): Promise<User | null> {
 export async function currentToken(): Promise<string | null> {
   const u = await userManager.getUser();
   if (u && !u.expired) return u.access_token;
-  return (await renew())?.access_token ?? null;
+  if (u && inGrace(u)) {
+    // Uzatmada istekler yenilemeyi beklemez (Keycloak cevap vermezken her biri zaman aşımına takılırdı).
+    if (Date.now() - lastTry >= GRACE_RETRY_MS) {
+      lastTry = Date.now();
+      void renew();
+    }
+    return u.access_token;
+  }
+  return (await renew())?.access_token ?? (u && inGrace(u) ? u.access_token : null);
 }
 
 /** Yenileme hatası tek başına çıkış nedeni değildir (eş zamanlı istek); token gerçekten geçersizse true. */
 export async function sessionLost(): Promise<boolean> {
   const u = await userManager.getUser();
   if (u && !u.expired) return false;
-  return !(await renew());
+  return !(await renew()) && !(u && inGrace(u));
 }

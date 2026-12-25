@@ -3,9 +3,19 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 
 import { AdminBoard } from './Admin';
 import { Console } from './Console';
-import { MANAGEMENT_ROLES, OPERATOR_ROLES, restoreSession, rolesOf, sessionLost, userManager } from './lib/auth';
+import {
+  MANAGEMENT_ROLES,
+  noteRenewError,
+  OPERATOR_ROLES,
+  restoreSession,
+  rolesOf,
+  sessionLost,
+  signIn,
+  userManager,
+} from './lib/auth';
 import { realBackend } from './lib/backend';
 import { action, t } from './lib/i18n';
+import { clearSoundCheck } from './lib/sound';
 import { trainingRequested } from './lib/training-flag';
 import { SupervisorBoard } from './Supervisor';
 
@@ -47,11 +57,20 @@ function LiveApp() {
 
   useEffect(() => {
     restoreSession()
-      .then((user) => setPhase(user ? { kind: 'ready', user } : { kind: 'anonymous' }))
+      .then((user) => {
+        setView(viewOf(window.location.pathname)); // giriş dönüşü adresi geri yükledi
+        setPhase(user ? { kind: 'ready', user } : { kind: 'anonymous' });
+      })
       .catch(() => setPhase({ kind: 'anonymous', failed: true }));
     const loaded = (user: User) => setPhase({ kind: 'ready', user });
-    const gone = () => setPhase({ kind: 'anonymous' });
-    const renewFailed = () => void sessionLost().then((lost) => lost && gone());
+    const gone = () => {
+      clearSoundCheck(); // yeni oturum yeni vardiya: hoparlör testi yeniden
+      setPhase({ kind: 'anonymous' });
+    };
+    const renewFailed = (e: Error) => {
+      noteRenewError(e);
+      void sessionLost().then((lost) => lost && gone());
+    };
     userManager.events.addUserLoaded(loaded);
     userManager.events.addUserSignedOut(gone);
     userManager.events.addSilentRenewError(renewFailed);
@@ -62,10 +81,28 @@ function LiveApp() {
     };
   }, []);
 
-  const logout = () =>
+  // Kimlik sunucusu yokken yenileme olayı bir kez gelir: uzatma süresi dolunca giriş ekranı, sunucu dönünce token.
+  const ready = phase.kind === 'ready';
+  useEffect(() => {
+    if (!ready) return;
+    const id = setInterval(
+      () =>
+        void sessionLost().then((lost) => {
+          if (!lost) return;
+          clearSoundCheck();
+          setPhase({ kind: 'anonymous' });
+        }),
+      30_000,
+    );
+    return () => clearInterval(id);
+  }, [ready]);
+
+  const logout = () => {
+    clearSoundCheck();
     void userManager
       .signoutRedirect()
       .catch(() => userManager.removeUser().then(() => setPhase({ kind: 'anonymous' })));
+  };
 
   if (phase.kind === 'loading')
     return (
@@ -79,7 +116,7 @@ function LiveApp() {
       <main className="gate">
         <h1>{t('O-UI-TITLE')}</h1>
         <p>{t(code)}</p>
-        <button type="button" className="primary" onClick={() => void userManager.signinRedirect()}>
+        <button type="button" className="primary" onClick={() => void signIn()}>
           {action(code)}
         </button>
       </main>

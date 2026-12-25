@@ -8,7 +8,8 @@ export const isEditing = (el: Element | null) =>
     el.tagName === 'SELECT' ||
     (el.tagName === 'INPUT' && (el as HTMLInputElement).type !== 'radio'));
 
-export type Mode = 'normal' | 'assess' | 'skip' | 'close' | 'escalate' | 'note';
+/** `dialog`: küçük pencere açık (mola, hoparlör, devir …): yalnız Esc ve Ctrl+1. */
+export type Mode = 'normal' | 'assess' | 'skip' | 'close' | 'escalate' | 'note' | 'dialog';
 export type Command =
   | { kind: 'up' }
   | { kind: 'down' }

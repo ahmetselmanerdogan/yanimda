@@ -123,8 +123,8 @@ h3 {
   display: grid;
   height: 100%;
   grid-template-columns: 240px 1fr 260px;
-  grid-template-rows: 48px 1fr 56px;
-  grid-template-areas: 'top top top' 'queue card person' 'phone phone phone';
+  grid-template-rows: 48px auto minmax(0, 1fr) 56px;
+  grid-template-areas: 'top top top' 'banners banners banners' 'queue card person' 'phone phone phone';
 }
 .topbar {
   grid-area: top;
@@ -165,6 +165,29 @@ h3 {
 }
 .flash-text {
   font-weight: 600;
+}
+
+/* T-108 kalıcı bantlar (kapatılamaz) */
+.banners {
+  grid-area: banners;
+}
+.banner {
+  margin: 0;
+  padding: 8px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  font-weight: 700;
+  border-bottom: 1px solid var(--bg, #121212);
+}
+.banner.danger {
+  background: #5c1f1f;
+  color: #fff;
+}
+.banner.warn {
+  background: var(--attention);
+  color: #1a1a1a;
 }
 
 .queue {
@@ -816,8 +839,8 @@ table.breaches tr.live td:first-child {
 /* Tablet: kuyruk + kart; kişi paneli sağdan çekmece */
 .layout.v-tablet {
   grid-template-columns: 220px 1fr;
-  grid-template-rows: auto 1fr 56px;
-  grid-template-areas: 'top top' 'queue card' 'phone phone';
+  grid-template-rows: auto auto minmax(0, 1fr) 56px;
+  grid-template-areas: 'top top' 'banners banners' 'queue card' 'phone phone';
 }
 .layout.v-tablet .topbar {
   flex-wrap: wrap;
@@ -849,8 +872,8 @@ table.breaches tr.live td:first-child {
 /* Telefon: tek bölme, alt sekmeler; üst bar sarar */
 .layout.v-phone {
   grid-template-columns: 1fr;
-  grid-template-rows: auto 1fr auto 56px;
-  grid-template-areas: 'top' 'main' 'phone' 'tabs';
+  grid-template-rows: auto auto minmax(0, 1fr) auto 56px;
+  grid-template-areas: 'top' 'banners' 'main' 'phone' 'tabs';
   height: 100dvh;
 }
 .layout.v-phone .topbar {

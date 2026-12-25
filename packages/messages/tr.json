@@ -719,6 +719,73 @@
     "channel": "console",
     "text": "Atanan olayı süresinde açmadığınız için molaya alındınız. Hazır olduğunuzda durumunuzu Müsait yapın."
   },
+  "O-UI-NO-OPERATOR": {
+    "channel": "console",
+    "text": "Müsait operatör yok."
+  },
+  "O-UI-CPAAS-DOWN": {
+    "channel": "console",
+    "text": "Telefon sistemi çalışmıyor. Masa hattından arayın."
+  },
+  "O-UI-AUTH-GRACE": {
+    "channel": "console",
+    "text": "Kimlik sunucusu yok. Oturum 15 dakika korunuyor."
+  },
+  "O-UI-WAITING-P1": {
+    "channel": "console",
+    "text": "Bekleyen acil olay: {n}"
+  },
+  "O-UI-BREAK-REASON": {
+    "channel": "console",
+    "text": "Mola nedeni"
+  },
+  "O-UI-BREAK-REASON-MEAL": {
+    "channel": "console",
+    "text": "Yemek"
+  },
+  "O-UI-BREAK-REASON-TRAINING": {
+    "channel": "console",
+    "text": "Eğitim"
+  },
+  "O-UI-BREAK-REASON-TECH": {
+    "channel": "console",
+    "text": "Teknik sorun"
+  },
+  "O-UI-BREAK-START": {
+    "channel": "console",
+    "text": "Molaya çık"
+  },
+  "O-UI-SOUND-CHECK": {
+    "channel": "console",
+    "text": "Alarm sesini duydunuz mu?",
+    "action": "Evet, duydum"
+  },
+  "O-UI-SOUND-PLAY": {
+    "channel": "console",
+    "text": "Alarm sesini çal"
+  },
+  "O-UI-SOUND-HINT": {
+    "channel": "console",
+    "text": "Hoparlörü açın ve sesi çalın. Duymuyorsanız ses düzeyini artırıp yeniden çalın."
+  },
+  "O-UI-SOUND-LATER": {
+    "channel": "console",
+    "text": "Sonra"
+  },
+  "O-UI-SOUND-PENDING": {
+    "channel": "console",
+    "text": "Hoparlör testi yapılmadı. Test bitmeden Müsait olamazsınız.",
+    "action": "Hoparlörü test et"
+  },
+  "O-UI-SOUND-BREAK": {
+    "channel": "console",
+    "text": "Hoparlör testi yapılmadığı için molaya alındınız. Testi yapıp Müsait seçin."
+  },
+  "O-UI-SOUND-OFF": {
+    "channel": "console",
+    "text": "Alarm sesi kapalı. Yeni olayları duyamazsınız.",
+    "action": "Sesi aç"
+  },
   "O-UI-NEW-ALARM": {
     "channel": "console",
     "text": "Açık olaya yeni alarm: {type}"

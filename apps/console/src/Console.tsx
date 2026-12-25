@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 
+import { Banners } from './components/Banners';
 import { DevicePanel } from './components/Devices';
+import { BreakDialog, SoundCheckDialog } from './components/Dialogs';
 import { DispatchPanel } from './components/Dispatch';
 import { EventCard, type OperatorResult } from './components/EventCard';
 import { ClosePanel, EscalateDialog, PersonPanel, PhoneBar, TopBar } from './components/Panels';
@@ -8,6 +10,7 @@ import { QueueList } from './components/Queue';
 import { VitalsPanel } from './components/Vitals';
 import {
   ApiError,
+  type BreakReason,
   CALL_ACTIVE,
   type CallView,
   type CloseOutcome,
@@ -25,9 +28,10 @@ import { promptPending, welfareReasonCode } from './lib/devices';
 import { t } from './lib/i18n';
 import { commandFor, isEditing, type Mode } from './lib/keys';
 import { isDeviceStep } from './lib/ladder';
+import { bannersOf, useOpsStatus } from './lib/ops';
 import { byUrgency, canTakeOver, keepSelection, newOffer, offerFor, queueReducer, ringing } from './lib/queue';
 import { type PhoneSnapshot, startSoftphone } from './lib/softphone';
-import { alertSound } from './lib/sound';
+import { alertSound, confirmSound, soundConfirmed, type SoundState, unlockSound, watchSound } from './lib/sound';
 import { type Pane, useViewport } from './lib/viewport';
 
 /** Kilit P1/P2'de 90 sn; arka plandaki sekme zamanlayıcıyı dakikada bire indirse de yetişir. */
@@ -35,6 +39,8 @@ const HEARTBEAT_MS = 15_000;
 /** Üstlenilmemiş P1/P2 alarmının tekrar aralığı; görüşme sürerken daha seyrek. */
 const RING_MS = 6_000;
 const RING_TALKING_MS = 30_000;
+/** Hoparlör testi yapılmadan Müsait görünen operatör bu süre sonunda molaya alınır (T-108). */
+const SOUND_CHECK_MS = 30_000;
 const OPEN_STATES = ['OPERATOR_ASSIGNED', 'CONTACT_CHAIN', 'CONFIRMED_OK', 'CONFIRMED_EMERGENCY', 'DISPATCH'];
 
 /** T-023 operatör konsolu: düzen 04 "Operatör konsolu" (üst bar, kuyruk, olay kartı, kişi paneli, telefon barı). */
@@ -68,6 +74,8 @@ export function Console({
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<EventWithChain | null>(null);
   const [mode, setMode] = useState<Mode>('normal');
+  const [soundOk, setSoundOk] = useState(() => training || soundConfirmed(me));
+  const [dialog, setDialog] = useState<'sound' | 'break' | null>(() => (soundOk ? null : 'sound'));
   const [note, setNote] = useState('');
   const [skipReason, setSkipReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -181,6 +189,7 @@ export function Console({
     const offered = newOffer(prevItems.current, queue.items, me);
     if (offered) {
       setSelected(offered.eventId);
+      setDialog(null); // teklif beklemez: Enter "Kabul et" olsun
       setPane('event');
       alertSound(offered.type, offered.priority);
       setFlash(t('O-UI-ASSIGNED', { type: t(`O-TYPE-${offered.type}`) }));
@@ -297,11 +306,75 @@ export function Console({
       .then(setTelConfig)
       .catch(() => undefined);
   }, [api]);
-  const changeMyStatus = (s: SelfStatus) =>
-    void api
-      .setMyStatus(s)
+  const putMyStatus = (s: SelfStatus, reason?: BreakReason) =>
+    api
+      .setMyStatus(s, reason)
       .then((r) => setMyStatus(r.status))
-      .catch((e: unknown) => setError(t('O-UI-ERROR', { detail: errorText(e) })));
+      .catch((e: unknown) =>
+        // 409 (son müsait operatör, elde açık acil olay): sunucunun metni ne yapılacağını söyler.
+        setError(e instanceof ApiError && e.status === 409 ? errorText(e) : t('O-UI-ERROR', { detail: errorText(e) })),
+      );
+  /** Hoparlör testi "Müsait" isteğiyle (ya da test yapılmadığı için molayla) başladıysa onayla birlikte Müsait. */
+  const wantAvailable = useRef(false);
+  /** Müsait: vardiya başında önce hoparlör testi. Molada: önce neden. */
+  const changeMyStatus = (s: SelfStatus) => {
+    setError(null);
+    if (s === 'BREAK') setDialog('break');
+    else if (!soundOk) {
+      wantAvailable.current = true;
+      setDialog('sound');
+    } else void putMyStatus(s);
+  };
+
+  // ---- T-108 alarm sesi ve servis durumu ----
+  const [sound, setSound] = useState<SoundState>('running');
+  useEffect(() => {
+    const off = watchSound(setSound);
+    // Sayfadaki ilk dokunuş ya da tuş askıdaki sesi açar; bant o zamana kadar görünür.
+    const open = () => void unlockSound();
+    window.addEventListener('pointerdown', open);
+    window.addEventListener('keydown', open);
+    return () => {
+      off();
+      window.removeEventListener('pointerdown', open);
+      window.removeEventListener('keydown', open);
+    };
+  }, []);
+  // Önceki vardiyadan Müsait kalmış operatör testi yapmazsa alarmı duymadan olay alır: molaya alınır. Hemen değil:
+  // testi birkaç saniyede bitiren tek operatör servisi bir an bile operatörsüz bırakmasın. Son müsait operatörse
+  // sunucu 409 ile Müsait tutar.
+  const unheard = !soundOk && !heldKey && myStatus === 'AVAILABLE';
+  useEffect(() => {
+    if (!unheard) return;
+    const id = setTimeout(
+      () =>
+        void api
+          .setMyStatus('BREAK', 'TECH')
+          .then((r) => {
+            wantAvailable.current = true;
+            setMyStatus(r.status);
+            setFlash(t('O-UI-SOUND-BREAK'));
+          })
+          .catch(() => undefined),
+      SOUND_CHECK_MS,
+    );
+    return () => clearTimeout(id);
+  }, [unheard, api]);
+  const ops = useOpsStatus(api);
+  const banners = bannersOf({
+    status: ops,
+    authGrace: backend.authGrace?.() ?? false,
+    holding: !!heldKey,
+    sound,
+    soundPending: !soundOk && dialog !== 'sound',
+  });
+  // Elinde olay varken bekleyen acil olay: kuyruk alarmı zaten çalıyorsa ikinci ses yok.
+  const waitingP1 = heldKey ? (ops?.waitingP1 ?? 0) : 0;
+  const prevWaiting = useRef(0);
+  useEffect(() => {
+    if (waitingP1 > prevWaiting.current && !ringRef.current) alertSound('SOS', 1, talking ? 0.25 : 1);
+    prevWaiting.current = waitingP1;
+  }, [waitingP1, talking]);
 
   const activeCall: CallView | null =
     (mine && detail?.event.id === selected
@@ -399,7 +472,7 @@ export function Console({
         altKey: e.altKey,
         editing: isEditing(document.activeElement),
       },
-      mode,
+      dialog ? 'dialog' : mode,
     );
     if (!cmd) return;
     const idx = rows.findIndex((i) => i.eventId === selected);
@@ -407,6 +480,7 @@ export function Console({
       case 'escape':
         if (isEditing(document.activeElement)) (document.activeElement as HTMLElement).blur();
         setMode('normal');
+        setDialog(null);
         return;
       case 'up':
       case 'down': {
@@ -438,7 +512,10 @@ export function Console({
         if (mine) setMode('close');
         break;
       case 'escalate':
-        if (mine) setMode('escalate');
+        if (mine) {
+          setDialog(null);
+          setMode('escalate');
+        }
         break;
     }
     e.preventDefault();
@@ -474,6 +551,7 @@ export function Console({
         {...(onSupervisor ? { onSupervisor } : {})}
         {...(onAdmin ? { onAdmin } : {})}
       />
+      <Banners items={banners} onAction={(k) => (k === 'sound-off' ? void unlockSound() : setDialog('sound'))} />
       <QueueList
         items={rows}
         selected={selected}
@@ -621,6 +699,28 @@ export function Console({
             </button>
           ))}
         </nav>
+      )}
+      {dialog === 'sound' && (
+        <SoundCheckDialog
+          play={async () => (await unlockSound()) && alertSound('SOS', 1)}
+          onConfirm={() => {
+            confirmSound(me);
+            setSoundOk(true);
+            setDialog(null);
+            if (wantAvailable.current) void putMyStatus('AVAILABLE');
+          }}
+          onLater={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'break' && (
+        <BreakDialog
+          busy={busy}
+          onSubmit={(r) => {
+            setDialog(null);
+            void putMyStatus('BREAK', r);
+          }}
+          onCancel={() => setDialog(null)}
+        />
       )}
       {mode === 'close' && mine && (
         <ClosePanel
