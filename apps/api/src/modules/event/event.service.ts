@@ -233,9 +233,11 @@ const PASSIVE_TYPES = new Set<EventType>([
 ]);
 /** Olay başına tutulan en çok sistem notu. */
 const MAX_NOTES = 20;
+/** Sahipsiz "iyi" teyitli olayda amir uyarısı aralığı (30 dk; tarama sapması payıyla). */
+const OK_LOST_REPEAT_MS = 30 * 60_000 - 5_000;
 /** T-102: sahipsiz 112 olayında amir uyarısı aralığı (60 sn; tarama sapması payıyla). */
 const LOCK_LOST_REPEAT_MS = 55_000;
-/** Operatör kararını vermiş, yalnız kapatılmayı bekleyen durumlar: yeni gerçek alarm bunlara eklenmez, yeni olay açar. */
+/** Karar verilmiş, yalnız kapatılmayı bekleyen durumlar: yeni tespit bunlara eklenmez, yeni olay açar. */
 const SUPERSEDABLE = new Set<EventState>(['CONFIRMED_OK', 'CANCELLED_BY_USER']);
 const WAIT_TIMERS: TimerKind[] = [
   'prompt-expire',
@@ -1100,16 +1102,20 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
 
   /**
    * T-087 (S4.7, S5.4) YERİNDE KONTROL (P2). "Kimse cevap vermiyorsa": `since`'ten (boşluğun / kaçırılan aramanın
-   * başı) beri kişiye ulaşılıp "iyi" denmişse (operatör OK kapattı, sesli ön eleme "iyiyim") açılmaz. Aynı kaynak bir
+   * başı) beri kişiye ulaşılıp "iyi" denmişse (operatör OK teyidi, sesli ön eleme "iyiyim") açılmaz. Teyit anı sayılır,
+   * kapanış anı değil: sistemin sonradan kapattığı bırakılmış olay yeni bir "iyi" değildir. Aynı kaynak bir
    * kez; kişinin açık olayı varsa ona eklenir (kapsama boşluğu / bekleme olayı YERİNDE KONTROL'e yükseltilir).
    * Yeni olay açıldıysa true.
    */
   async raiseWelfare(protectedPersonId: string, reason: WelfareReason, sourceId: string, since: Date) {
     const r = (await this.db.execute(sql`
-      SELECT 1 FROM event.event
-      WHERE protected_person_id = ${protectedPersonId} AND state = 'CLOSED' AND confirmed_outcome = 'OK'
-        AND closed_at >= ${since.toISOString()}::timestamptz
-        AND close_reason IS DISTINCT FROM ${COVERAGE_BACK}
+      SELECT 1 FROM event.event e
+      WHERE e.protected_person_id = ${protectedPersonId} AND e.state = 'CLOSED' AND e.confirmed_outcome = 'OK'
+        AND e.closed_at >= ${since.toISOString()}::timestamptz
+        AND e.close_reason IS DISTINCT FROM ${COVERAGE_BACK}
+        AND coalesce((SELECT max(t.at) FROM event.transition t WHERE t.event_id = e.id
+                      AND t.to_state IN ('CONFIRMED_OK', 'CANCELLED_BY_USER')), e.closed_at)
+            >= ${since.toISOString()}::timestamptz
       LIMIT 1`)) as unknown as { rows: unknown[] };
     if (r.rows.length) return false;
     return this.create('WELFARE_CHECK', { protectedPersonId, sourceId, note: reason, welfareReason: reason });
@@ -1305,13 +1311,14 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         if (await this.repo.hasSource(tx, s.sourceId)) return;
         const open = await this.repo.findOpenForUpdate(tx, s.protectedPersonId);
         if (open && s.exclusive) return;
-        // Denetim bulgu 1: "iyi" teyit edilmiş (kapatılmayı bekleyen) olay yeni gerçek alarmı yutmaz — sistem eski olayı
-        // kapatır, alarm yeni olay olarak kendi akışına girer (SOS kuyruğa P1, 112 yolu açık).
+        // Denetim bulgu 1: "iyi" teyit edilmiş (kapatılmayı bekleyen) olay yeni tespiti yutmaz — sistem eski olayı
+        // kapatır, tespit yeni olay olarak kendi akışına girer (SOS kuyruğa P1, 112 yolu açık). Türü ne olursa olsun:
+        // bırakılmış olaya kaynak diye eklenen yerinde kontrolü ya da kapsama boşluğunu kimse görmez.
         let superseded: Uow | undefined;
-        if (open && ALARM_TYPES.has(type) && SUPERSEDABLE.has(open.state)) {
+        if (open && SUPERSEDABLE.has(open.state)) {
           superseded = this.uow(tx, open, after);
           superseded.ev.lockUntil = undefined;
-          this.close(superseded, 'OK', `yeni ${type} alarmı geldi; yeni olay açıldı`, 'SYSTEM');
+          this.close(superseded, 'OK', `yeni ${type} geldi; yeni olay açıldı`, 'SYSTEM');
           await this.flush(superseded);
           const id = superseded.ev.id;
           superseded.after.push(() => this.cancelWaitTimers(id));
@@ -1821,10 +1828,14 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
         } else if (
           OPERATOR_STATES.has(u.ev.state) &&
           u.ev.operatorId !== operatorId &&
-          (!u.ev.lockUntil || new Date(u.ev.lockUntil) <= now)
+          (!u.ev.lockUntil ||
+            new Date(u.ev.lockUntil) <= now ||
+            (await this.repo.offerIgnored(u.tx, u.ev.id, u.ev.operatorId, now)))
         ) {
           // Kilidi dolmuş (veya amirce bırakılmış) olay devralınır; teyitli olay (CONFIRMED_*, DISPATCH) dahil —
-          // durum değişmez, zincir yeni operatörle sürer.
+          // durum değişmez, zincir yeni operatörle sürer. Kabul edilmeyen teklifi yinelenen olay da sahipsizdir:
+          // üstlenen alır, teklif geri çekilir.
+          await this.repo.withdrawAssignment(u.tx, u.ev.id, now);
           const previous = u.ev.operatorId ?? null;
           await this.repo.insertAudit(u.tx, {
             actorKind: 'OPERATOR',
@@ -1968,10 +1979,9 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
     const op = (to: EventState, n?: string) => this.transition(u, to, 'OPERATOR', operatorId, n);
     const emergency = outcome === 'EMERGENCY';
     // Denetim bulgu 4: ulaşılamayan gerçek olay. 112 arandıysa türü ne olursa olsun acil yolu (DISPATCH, ambulans
-    // takibi). Aranmadıysa 112 sınırı işleyen olay (SOS, düşme, hareketsizlik, yardım istenen) kapanır ama audit +
-    // amir uyarısı: sessiz kapanış olmasın.
+    // takibi). Aranmadıysa P1/P2 olay (türü ne olursa olsun) kapanır ama audit + amir uyarısı: sessiz kapanış olmasın.
     const unreachable = outcome === 'UNREACHABLE' && !u.ev.isTest;
-    const unreachableAlarm = unreachable && (ALARM_TYPES.has(u.ev.type) || helpAsked(u.ev));
+    const unreachableAlarm = unreachable && (u.ev.priority <= 2 || ALARM_TYPES.has(u.ev.type) || helpAsked(u.ev));
     switch (u.ev.state) {
       case 'OPERATOR_ASSIGNED':
       case 'CONTACT_CHAIN':
@@ -2107,7 +2117,8 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
   /**
    * D-04 operatör kilidi: süresi dolan olay kuyruğa döner (OPERATOR_ASSIGNED / CONTACT_CHAIN; T-102: 112 aranmamış
    * CONFIRMED_EMERGENCY kuyruğun başına), CONFIRMED_OK ve DISPATCH operatörde kalır; her durumda amir uyarısı yazılır.
-   * DISPATCH sahipsiz kaldıkça (kilit dolmuş ya da amir bırakmış) uyarı üstlenilene kadar dakikada bir yinelenir.
+   * Sahipsiz kaldıkça (kilit dolmuş ya da amir bırakmış) uyarı üstlenilene kadar yinelenir: DISPATCH dakikada bir,
+   * CONFIRMED_OK (yalnız kapatılmayı bekler; sistem kendisi kapatmaz) 30 dk'da bir.
    */
   async releaseExpiredLocks(now = new Date()): Promise<number> {
     let n = 0;
@@ -2130,14 +2141,19 @@ export class EventService implements OnModuleInit, OnApplicationBootstrap, OnMod
       await this.withEvent(id, async (u) => {
         if (u.ev.state === 'CONFIRMED_EMERGENCY' && free(u.ev)) await lost(u);
       });
-    for (const id of await this.repo.unattendedIds('DISPATCH', now))
-      await this.withEvent(id, async (u) => {
-        if (u.ev.state !== 'DISPATCH' || !free(u.ev)) return;
-        const since = new Date(now.getTime() - LOCK_LOST_REPEAT_MS);
-        if (await this.repo.alertedSince(u.tx, u.ev.id, 'O-LOCK-LOST', since)) return;
-        await this.lockLost(u, u.ev.operatorId, now);
-        n++;
-      });
+    const repeats = [
+      ['DISPATCH', LOCK_LOST_REPEAT_MS],
+      ['CONFIRMED_OK', OK_LOST_REPEAT_MS],
+    ] as const;
+    for (const [state, every] of repeats)
+      for (const id of await this.repo.unattendedIds(state, now))
+        await this.withEvent(id, async (u) => {
+          if (u.ev.state !== state || !free(u.ev)) return;
+          const since = new Date(now.getTime() - every);
+          if (await this.repo.alertedSince(u.tx, u.ev.id, 'O-LOCK-LOST', since)) return;
+          await this.lockLost(u, u.ev.operatorId, now);
+          n++;
+        });
     if (n) this.log.warn(`Kilit: ${n} olay sahipsiz (kilit doldu)`);
     return n;
   }

@@ -341,7 +341,10 @@ export class EventRepository {
     const r = (await this.db.execute(this.queueSql(sql`e.state IN (${states})`, page))) as unknown as {
       rows: QueueRow[];
     };
-    return { items: r.rows.map((x) => toQueueItem(x, now)), total: r.rows[0]?.total ?? 0 };
+    // Sona gelmiş sayfada satır yok: toplam ayrıca sayılır (0 dönerse konsol kuyruğu boş sanar).
+    const total =
+      r.rows[0]?.total ?? (page.offset > 0 ? await this.db.$count(event, inArray(event.state, QUEUE_STATES)) : 0);
+    return { items: r.rows.map((x) => toQueueItem(x, now)), total };
   }
 
   /** Tek olayın kuyruk satırı; kuyrukta değilse null (WS yayını için). */
@@ -377,6 +380,25 @@ export class EventRepository {
     return r.length > 0;
   }
 
+  /**
+   * Olay `operatorId`'ye teklif edilmiş ama kimse sahiplenmemiş: teklifin süresi dolmuş ya da aynı operatör bu olayın
+   * önceki teklifini (son kabulden sonra) kaçırmış ve olay ona yinelenmiş. İlk teklifin süresi içinde false.
+   */
+  async offerIgnored(tx: Tx, eventId: string, operatorId: string | undefined, now: Date): Promise<boolean> {
+    if (!operatorId) return false;
+    const r = (await tx.execute(sql`
+      SELECT EXISTS (
+        SELECT 1 FROM event.assignment a
+        WHERE a.event_id = ${eventId}::uuid AND a.operator_id = ${operatorId} AND a.outcome IS NULL
+          AND (a.expires_at <= ${now.toISOString()}::timestamptz
+               OR EXISTS (SELECT 1 FROM event.assignment m
+                          WHERE m.event_id = a.event_id AND m.operator_id = a.operator_id AND m.outcome = 'MISSED'
+                            AND m.id > coalesce((SELECT max(k.id) FROM event.assignment k
+                                                 WHERE k.event_id = a.event_id AND k.outcome = 'ACCEPTED'), 0)))
+      ) AS ignored`)) as unknown as { rows: { ignored: boolean }[] };
+    return r.rows[0]?.ignored === true;
+  }
+
   async insertAudit(
     tx: Tx,
     a: { actorKind: ActorKind; actorId?: string; action: string; entityId: string; data?: unknown },
@@ -398,9 +420,9 @@ export class EventRepository {
   }
 
   /**
-   * T-102: teyitli acil / 112 yolundaki olay sahipsiz: kilidi yok ya da `now`'dan önce dolmuş. Test olayı hariç.
+   * T-102: teyitli / 112 yolundaki olay sahipsiz: kilidi yok ya da `now`'dan önce dolmuş. Test olayı hariç.
    */
-  async unattendedIds(state: 'CONFIRMED_EMERGENCY' | 'DISPATCH', now: Date): Promise<string[]> {
+  async unattendedIds(state: 'CONFIRMED_EMERGENCY' | 'DISPATCH' | 'CONFIRMED_OK', now: Date): Promise<string[]> {
     const rows = await this.db
       .select({ id: event.id })
       .from(event)

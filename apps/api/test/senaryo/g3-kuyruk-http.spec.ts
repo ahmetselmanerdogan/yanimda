@@ -159,8 +159,7 @@ describe('kuyruk sırası ve sayfalama', () => {
     else expect((r.body as Kuyruk).items).toEqual([]);
   });
 
-  // Ürün hatası: event.repository.ts queuePage toplamı satırdan okur; sayfa boşsa toplam 0 döner.
-  it.fails('S-B-002: listenin ötesindeki sayfa boş ama toplam doğru (bekleyen iş yok sanılmasın)', async () => {
+  it('S-B-002: listenin ötesindeki sayfa boş ama toplam doğru (bekleyen iş yok sanılmasın)', async () => {
     await kuyrukta(k, 'SOS', 'pp-1');
     await kuyrukta(k, 'SOS', 'pp-2');
     expect(await kuyruk('?limit=50&offset=50')).toMatchObject({ items: [], total: 2 });

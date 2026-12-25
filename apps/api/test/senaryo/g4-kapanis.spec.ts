@@ -149,15 +149,19 @@ describe('S-B-074 P2 olay ulaşılamadı', () => {
     expect(await dispatchStatus(id)).toBeNull();
   });
 
-  // Ürün hatası: 112'siz "ulaşılamadı" kapanışı P2'de amire hiç görünmez (unreachableAlarm yalnız SOS / FALL).
-  it.fails.each(['INACTIVITY', 'WELFARE_CHECK', 'HEART_ANOMALY'] as const)(
+  it.each(['INACTIVITY', 'WELFARE_CHECK', 'HEART_ANOMALY'] as const)(
     'S-B-074: %s (P2) ulaşılamadı, 112 yok → amire uyarı',
     async (type) => {
       const id = await claimed(type);
       await w.closeEvent(id, { outcome: 'UNREACHABLE' });
-      expect(await w.alertsOf(id)).not.toEqual([]);
+      expect(await w.alertsOf(id)).toEqual(['O-CLOSE-UNREACHABLE-NO-112']);
     },
   );
+  it('S-B-074: P3 kapsama boşluğu ulaşılamadı → amire uyarı yok (alarm değil)', async () => {
+    const id = await claimed('COVERAGE_GAP');
+    await w.closeEvent(id, { outcome: 'UNREACHABLE' });
+    expect(await w.alertsOf(id)).toEqual([]);
+  });
 
   // Ürün hatası: aileye "ulaşamadık" haberi yok (değer olayı hariç; o F-VITAL-RESULT alır).
   const familyAfterClose = async (type: (typeof TYPES)[number]) => {
@@ -174,13 +178,13 @@ describe('S-B-074 P2 olay ulaşılamadı', () => {
     expect(await familyAfterClose('HEART_ANOMALY')).toBeGreaterThan(0);
   });
 
-  // Ürün hatası: operatör "112'yi aradım" (notified112: true) dese de P2'de alan yok sayılır, 112 süreci açılmaz.
-  it.fails.each(['INACTIVITY', 'WELFARE_CHECK'] as const)(
+  it.each(['INACTIVITY', 'WELFARE_CHECK'] as const)(
     'S-B-074: %s ulaşılamadı, 112 dışarıdan arandı → 112 süreci açılır',
     async (type) => {
       const id = await claimed(type);
       expect((await w.closeEvent(id, { outcome: 'UNREACHABLE', notified112: true })).status).toBe(204);
       expect(await dispatchStatus(id)).toBe('NOTIFIED');
+      expect(await w.alertsOf(id)).toEqual([]); // 112 arandı: "112'siz kapandı" denmez
     },
   );
 });
@@ -312,22 +316,46 @@ describe('S-B-078 "iyi" teyitli olay kapatılmadan bırakılır', () => {
     expect(evs.find((e) => e.id !== id)).toMatchObject({ type });
   });
 
-  // Ürün hatası: tek O-LOCK-LOST'tan sonra olay süresiz açık kalır; ne uyarı yinelenir ne sistem kapatır.
-  it.fails('S-B-078: 8 saat boyunca bırakılan olay yeniden uyarılır ya da kapanır', async () => {
+  it('S-B-078: 8 saat boyunca bırakılan olay yeniden uyarılır ya da kapanır', async () => {
     const { id } = await w.inState('SOS', 'CONFIRMED_OK');
     for (const h of [0.2, 1, 2, 4, 8]) await w.s.events.releaseExpiredLocks(new Date(Date.now() + h * HOUR));
     const alerts = (await w.alertsOf(id)).length;
     expect(alerts > 1 || (await w.event(id)).state === 'CLOSED').toBe(true);
   });
 
-  // Ürün hatası: alarm dışı yeni tespit (yerinde kontrol, saat çıkarıldı) ölü olaya kaynak olarak eklenip kaybolur.
-  it.fails('S-B-078: bırakılmış olay varken yerinde kontrol (P2) operatöre düşer', async () => {
+  it('S-B-078: sahipsiz "iyi" teyitli olay 30 dk’da bir yinelenir; iki API kopyası çift uyarı üretmez', async () => {
+    const { id } = await w.inState('SOS', 'CONFIRMED_OK');
+    // Tarama saati gerçek saatten ileri; uyarı satırları da o ana çekilir.
+    const tara = async (dk: number) => {
+      const an = new Date(Date.now() + dk * MIN);
+      const once = (await w.alertsOf(id)).length;
+      await Promise.all([w.s.events.releaseExpiredLocks(an), w.s.events.releaseExpiredLocks(an)]);
+      const yeni = (await w.alertsOf(id)).length - once;
+      return yeni;
+    };
+    const uyarilar: number[] = [];
+    for (const dk of [10, 11, 25, 41, 42, 72, 73]) uyarilar.push(await tara(dk));
+    expect(uyarilar).toEqual([1, 0, 0, 1, 0, 1, 0]);
+    expect((await w.event(id)).state).toBe('CONFIRMED_OK'); // sistem kendisi kapatmaz
+  });
+
+  it('S-B-078: bırakılmış olay varken yerinde kontrol (P2) operatöre düşer', async () => {
     const { person } = await w.inState('SOS', 'CONFIRMED_OK');
     await w.s.events.releaseExpiredLocks(new Date(Date.now() + 8 * HOUR));
     await w.s.events.raiseWelfare(person, 'ALL_SILENT', `g4:${randomUUID()}`, new Date());
     expect((await w.eventsOf(person)).some((e) => e.type === 'WELFARE_CHECK')).toBe(true);
   });
-  it.fails('S-B-078: bırakılmış olay varken OFF_BODY bekleme olayı açar', async () => {
+  it('S-B-078: eski olay sistemce kapandı diye yerinde kontrol "kişi iyi" sayılıp bastırılmaz', async () => {
+    const { id, person } = await w.inState('SOS', 'CONFIRMED_OK');
+    const once = new Date(Date.now() - 3 * HOUR);
+    await w.h.rows(`UPDATE event.transition SET at = at - interval '8 hours' WHERE event_id = $1`, [id]);
+    await w.h.rows(`UPDATE event.event SET created_at = created_at - interval '8 hours' WHERE id = $1`, [id]);
+    await w.send('OFF_BODY', { protectedPersonId: person, occurredAt: lastNoon() });
+    expect((await w.event(id)).state).toBe('CLOSED'); // sistem az önce kapattı; teyit 8 saatlik
+    expect(await w.s.events.raiseWelfare(person, 'ALL_SILENT', `g4:${randomUUID()}`, once)).not.toBeNull();
+    expect((await w.eventsOf(person)).at(-1)).toMatchObject({ type: 'WELFARE_CHECK' });
+  });
+  it('S-B-078: bırakılmış olay varken OFF_BODY bekleme olayı açar', async () => {
     const { person } = await w.inState('SOS', 'CONFIRMED_OK');
     await w.s.events.releaseExpiredLocks(new Date(Date.now() + 8 * HOUR));
     await w.send('OFF_BODY', { protectedPersonId: person, occurredAt: lastNoon() });
@@ -357,6 +385,15 @@ describe('S-B-079 eşzamanlı kapanış', () => {
     expect(closed).toHaveLength(1);
     expect(await w.audit(id, 'event.follow_up_planned')).toHaveLength(1);
     expect((await w.outbox('event.closed')).filter((p) => p.eventId === id || p.id === id)).toHaveLength(1);
+  });
+
+  it.each([2, 5])('S-B-079: %i eşzamanlı "ulaşılamadı", 112 yok → amire tek uyarı', async (n) => {
+    const { id } = await w.inState('SOS', 'CONTACT_CHAIN');
+    const r = await Promise.all(
+      Array.from({ length: n }, () => w.closeEvent(id, { outcome: 'UNREACHABLE', note: 'kimse açmadı' })),
+    );
+    expect(r.map((x) => x.status).sort()).toEqual([204, ...Array(n - 1).fill(409)]);
+    expect(await w.alertsOf(id)).toEqual(['O-CLOSE-UNREACHABLE-NO-112']);
   });
 
   it('S-B-079: farklı sonuçlu iki eşzamanlı istekten ilk yazılan kalır', async () => {
