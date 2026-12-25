@@ -282,7 +282,10 @@ export class ChainService {
           if (b.result === 'REACHED') {
             if (c.ev.state !== 'CONFIRMED_EMERGENCY') c.transition('CONFIRMED_EMERGENCY', '112');
             c.transition('DISPATCH', '112 arandı');
-          } else await this.append112(c, run); // 112'ye ulaşılamadı: tekrar denenir
+          } else {
+            await this.append112(c, run); // 112'ye ulaşılamadı: tekrar denenir
+            if (b.result !== 'SKIPPED') this.alert112Unreached(c, run);
+          }
         } else if (b.result === 'REACHED' && b.assessment === 'OK' && !hearsay) {
           c.transition('CONFIRMED_OK', `adım ${step.n}`);
           await this.skipPending(c, run, operatorId, 'resolved');
@@ -792,6 +795,24 @@ export class ChainService {
     for (const s of run.steps.filter((x) => !x.result && x.kind !== CALL_112))
       await this.skip(c, run, s, operatorId, reason, note);
     if (!run.steps.some((x) => !x.result && x.kind === CALL_112)) await this.append112(c, run);
+  }
+
+  /**
+   * T-113 (S-B-057): 112'ye ikinci ve sonraki her başarısız denemede amire hemen O-112-UNREACHED (60 sn'lik
+   * O-EMERGENCY-NO-112 taraması beklenmez). Gerekçeyle atlanan adım deneme sayılmaz; test olayında uyarı yok.
+   */
+  private alert112Unreached(c: OperatorCtx, run: Run) {
+    const failed = run.steps.filter(
+      (s) => s.kind === CALL_112 && s.result && s.result !== 'REACHED' && s.result !== 'SKIPPED',
+    ).length;
+    if (c.ev.isTest || failed < 2) return;
+    c.publish(TOPICS.supervisorAlert, {
+      code: 'O-112-UNREACHED',
+      eventId: c.ev.id,
+      eventType: c.ev.type,
+      at: c.now.toISOString(),
+      dedupeKey: `112-unreached:${c.ev.id}:${failed}`,
+    });
   }
 
   private async append112(c: OperatorCtx, run: Run) {

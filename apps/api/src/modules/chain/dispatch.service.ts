@@ -19,15 +19,17 @@ import {
   type SupervisorAlert,
   TOPICS,
 } from '@yanimda/contracts';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { bus as globalBus, type LocalBus } from '../../common/bus';
 import { fail } from '../../common/catalog-error';
 import { OutboxBus } from '../../common/outbox';
+import { safeError } from '../../common/safe-error';
+import { raiseSupervisorAlert } from '../../common/supervisor-alert';
 import { type TimerJob, TIMERS, type Timers } from '../../common/timers/timers';
 import { DB, type Db, type Tx } from '../../db/client';
-import { auditLog, chainRun, chainStep, dispatch, dispatchUpdate, event } from '../../db/schema';
+import { auditLog, chainRun, chainStep, dispatch, dispatchUpdate, event, supervisorAlert } from '../../db/schema';
 import { ladderOf, loadRulePack, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { ChainRepository } from './chain.repository';
 import { locationFirst, locationView, type RawLocation, spokenPlace } from './location';
@@ -38,10 +40,13 @@ import { measuredAt, personFacts } from './person';
  * süreç açılır. Aşamalar ileri gider (geri dönüş yok); CANCELLED her an. Olay kapansa da süreç takipte kalır.
  * T-105: operatörden beklenen dört aşama arandı, olay yerinde, hastanede, kapandı; kabul, yolda ve nakil isteğe bağlı.
  *  - Takip zamanlayıcısı (`dispatch-check`): ekip `DISPATCH_ARRIVAL_SLA_MIN` (15) içinde olay yerine ulaşmadıysa
- *    amire `O-DISPATCH-REMIND` (önce yakını ara, sonra 112'yi; en çok iki kez), ulaştıktan sonra süreç `DISPATCH_OPEN_REMIND_MIN` (60) aralıkla açık kalırsa
- *    `O-DISPATCH-OPEN`; her uyarıda yeniden kurulur, son aşamada durur.
- *  - Aile: ekip yola çıktı (F-112-EN-ROUTE), olay yerinde (F-112-ON-SCENE), hastaneye nakil / hastanede
- *    (F-112-HOSPITAL, hastane adıyla), süreç iptal edildi (F-112-CANCELED).
+ *    amire `O-DISPATCH-REMIND` (önce yakını ara, sonra 112'yi; en çok iki kez), ardından kalıcı `O-DISPATCH-ESCALATE`
+ *    (T-113: `DISPATCH_ESCALATE_REPEAT_MIN` (30) aralıkla yinelenir; varışta, iptalde ve süreç kapanınca susar).
+ *    Ulaştıktan sonra süreç `DISPATCH_OPEN_REMIND_MIN` (60) aralıkla açık kalırsa `O-DISPATCH-OPEN`.
+ *  - T-113: süreç iptal edilince amire hemen `O-DISPATCH-CANCELED` (olay acil teyitli, artık ekip gelmiyor).
+ *  - Aile: ekip yola çıktı (F-112-EN-ROUTE), olay yerinde (F-112-ON-SCENE), nakil / hastanede (F-112-TRANSPORT,
+ *    F-112-HOSPITAL; hastane adı bilinmiyorsa -UNNAMED metni, ad sonradan girilirse adlı bildirim), süreç iptal edildi
+ *    (F-112-CANCELED). Hastanedeyken "Hastanede" modu önerilir (F-112-HOSPITAL-MODE); mod kendiliğinden açılmaz.
  * Notlar (PII olabilir) log'a yazılmaz; audit'e yalnız aşama ve kaynak.
  */
 export const DISPATCH_STAGES = [
@@ -73,15 +78,27 @@ const FAMILY_NOTICE: Partial<Record<DispatchStage, string>> = {
   AT_HOSPITAL: 'F-112-HOSPITAL',
   CANCELLED: 'F-112-CANCELED',
 };
-/** Metni hastane adıyla kurulan bildirimler: hastane bilinmiyorsa gitmez. */
-const NEEDS_HOSPITAL = new Set(['F-112-TRANSPORT', 'F-112-HOSPITAL']);
-/** Ekip varmadan en çok bu kadar O-DISPATCH-REMIND; sonra tek O-DISPATCH-ESCALATE ve varış bekleme uyarıları durur. */
+/** Metni hastane adıyla kurulan bildirimlerin adsız karşılığı. Ayrı kod: ad sonradan girilince adlı bildirim de gider. */
+const UNNAMED: Readonly<Record<string, string>> = {
+  'F-112-TRANSPORT': 'F-112-TRANSPORT-UNNAMED',
+  'F-112-HOSPITAL': 'F-112-HOSPITAL-UNNAMED',
+};
+/** Hastaneye ulaşan kişi için önerilen "Hastanede" modunun süresi (gün); aile bitişi kendisi seçer. */
+export const HOSPITAL_MODE_DAYS = 3;
+/** Ekip varmadan en çok bu kadar O-DISPATCH-REMIND; sonra yinelenen kalıcı O-DISPATCH-ESCALATE. */
 export const NO_ARRIVAL_ALERTS = 2;
 /** Ekip vardıktan sonra açık süreç hatırlatması üst sınırı. */
 export const OPEN_REMINDERS = 6;
 
 export const arrivalSlaMin = () => Number(process.env.DISPATCH_ARRIVAL_SLA_MIN ?? 15);
 export const openRemindMin = () => Number(process.env.DISPATCH_OPEN_REMIND_MIN ?? 60);
+/** O-DISPATCH-ESCALATE yineleme aralığı (dk); bozuk ya da 1'den küçük değer varsayılana döner. */
+export const escalateRepeatMin = () => {
+  const n = Number(process.env.DISPATCH_ESCALATE_REPEAT_MIN ?? 30);
+  return n >= 1 ? n : 30;
+};
+/** Açılışta takibi yeniden kurulan süreçlerin yaşı; daha eskisi unutulmuş kayıttır, amir panosunda durur. */
+const RECOVER_HOURS = 24;
 
 export interface DispatchView {
   eventId: string;
@@ -99,6 +116,11 @@ export interface DispatchView {
    * görünümünde, olayı yürüten operatöre ve amire (`viewFor`, denetimli); başkasında ve listede alan hiç yoktur.
    */
   spokenPlace?: string | null;
+  /**
+   * T-113: kişi hastanede ve "Hastanede" modu açık değil: operatöre öneri (`code` konsol metni, `until` önerilen
+   * bitiş). Modu aile açar; yalnız tek süreç görünümünde, öneri yoksa null.
+   */
+  hospitalModeSuggestion?: { code: string; kind: 'HOSPITAL'; until: string } | null;
   stages: Partial<Record<DispatchStage, string>>;
   /** 112'nin aranmasından olay yerine varışa (dk); varılmadıysa null. */
   arrivalMin: number | null;
@@ -148,6 +170,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     this.subscribe();
+    void this.recover().catch((e) => this.log.error(`112 takibi yeniden kurulamadı: ${safeError(e)}`));
   }
 
   onModuleDestroy() {
@@ -168,6 +191,28 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         );
       },
     );
+  }
+
+  /**
+   * Açılış: son bir günün açık süreçlerinde eksik takip zamanlayıcısını kurar (T-113 öncesinde O-DISPATCH-ESCALATE
+   * sonrası takip duruyordu; Redis verisi de kaybolmuş olabilir). Bekleyen iş varsa kurulum etkisizdir.
+   */
+  async recover(now = new Date()): Promise<number> {
+    if (!this.timers) return 0;
+    const rows = await this.db
+      .select()
+      .from(dispatch)
+      .where(
+        sql`${dispatch.status} NOT IN ('COMPLETED', 'CANCELLED')
+            AND ${dispatch.notifiedAt} > ${new Date(now.getTime() - RECOVER_HOURS * 3_600_000).toISOString()}::timestamptz`,
+      );
+    for (const r of rows) {
+      const arrived = ARRIVED.has(r.status as DispatchStage);
+      const gap = arrived ? openRemindMin() : r.checks > NO_ARRIVAL_ALERTS ? escalateRepeatMin() : arrivalSlaMin();
+      const due = (r.lastCheckAt ?? r.notifiedAt).getTime() + gap * 60_000;
+      await this.timers.schedule(r.eventId, 'dispatch-check', Math.max(0, due - now.getTime()));
+    }
+    return rows.length;
   }
 
   /** Süreci açar (idempotent: outbox tekrar teslim edebilir). Açıldıysa true. */
@@ -310,12 +355,43 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         fields: Object.keys(set).filter((k) => k !== 'updatedAt'),
         ...(followUp ? { followUp: true } : {}),
       });
-      const notice = advance ? FAMILY_NOTICE[status!] : undefined;
-      if (notice) {
-        const h = hospital ?? row.hospital;
-        if (!NEEDS_HOSPITAL.has(notice) || h)
-          await this.notify(tx, row.protectedPersonId, eventId, notice, h ? { hospital: h } : undefined, now);
-      }
+      const to = advance ? status! : cur;
+      const h = hospital === undefined ? row.hospital : hospital;
+      // Aşamadan sonra ilk kez girilen hastane adı da aileye gider (adsız bildirim ayrı kodla gitmişti).
+      const named = !advance && !row.hospital && !!h && UNNAMED[FAMILY_NOTICE[cur] ?? ''] !== undefined;
+      const notice = advance || named ? FAMILY_NOTICE[to] : undefined;
+      if (notice)
+        await this.notify(
+          tx,
+          row.protectedPersonId,
+          eventId,
+          h ? notice : (UNNAMED[notice] ?? notice),
+          h ? { hospital: h } : undefined,
+          now,
+        );
+      if (advance && (ARRIVED.has(to) || TERMINAL.has(to))) await this.settleEscalations(tx, eventId, now);
+      if (advance && to === 'AT_HOSPITAL' && !(await personFacts(tx, row.protectedPersonId, now))?.hold)
+        await this.notify(
+          tx,
+          row.protectedPersonId,
+          eventId,
+          'F-112-HOSPITAL-MODE',
+          { days: String(HOSPITAL_MODE_DAYS) },
+          now,
+        );
+      if (advance && to === 'CANCELLED')
+        await raiseSupervisorAlert(
+          tx,
+          this.outbox,
+          {
+            code: 'O-DISPATCH-CANCELED',
+            eventId,
+            eventType: await this.typeOf(tx, eventId),
+            at: now.toISOString(),
+            dedupeKey: `dispatch-canceled:${eventId}`,
+          },
+          this.rules?.current().country,
+        );
       await this.outbox.publish(
         TOPICS.eventUpdated,
         this.envelope(TOPICS.eventUpdated, row.protectedPersonId, {
@@ -339,7 +415,9 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   /**
    * Zamanlayıcı: süreç hâlâ açıksa amir uyarısı + yeniden kur.
    *  - Ekip yoldaysa ve tahmini varış girildiyse bekleme max(SLA, yola çıkış + ETA + 5 dk); dolmadan uyarı yok.
-   *  - Varış öncesi en çok NO_ARRIVAL_ALERTS uyarı, sonra tek O-DISPATCH-ESCALATE ("112'yi tekrar arayın") ve durur.
+   *  - Varış öncesi en çok NO_ARRIVAL_ALERTS uyarı, sonra kalıcı O-DISPATCH-ESCALATE ("112'yi tekrar arayın"); ekip
+   *    varana ya da süreç kapanana kadar escalateRepeatMin aralıkla yenilenir. Kalıcı uyarı "Gördüm" ile kapanmaz;
+   *    yenisi yazılırken öncekiler çözülür, listede tek satır kalır. İşin tekrar teslimi aralığı kısaltmaz.
    *  - Varış sonrası açık süreç hatırlatması OPEN_REMINDERS ile sınırlı.
    */
   async check({ eventId }: TimerJob, now = new Date()): Promise<void> {
@@ -353,26 +431,40 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       }
       const limit = arrived ? OPEN_REMINDERS : NO_ARRIVAL_ALERTS;
       // ESCALATE'in gittiği sayaçtan değil denetimden anlaşılır: sınır değişince yoldaki süreç sessizce takipsiz kalmasın.
-      if (arrived ? row.checks > limit : await this.escalated(tx, eventId)) return null;
+      if (arrived && row.checks > limit) return null;
+      if (!arrived && row.lastCheckAt && (await this.escalated(tx, eventId))) {
+        const left = row.lastCheckAt.getTime() + escalateRepeatMin() * 60_000 - now.getTime();
+        // Bir dakikaya kadar erken gelen iş (zamanlayıcı ve sunucu saati farkı) zamanında sayılır.
+        if (left > 60_000) return Math.ceil(left / 60_000);
+      }
       const code = arrived ? 'O-DISPATCH-OPEN' : row.checks >= limit ? 'O-DISPATCH-ESCALATE' : 'O-DISPATCH-REMIND';
-      const [ev] = await tx.select({ type: event.type }).from(event).where(eq(event.id, eventId));
       const alert: SupervisorAlert = {
         code,
         eventId,
-        eventType: (ev?.type ?? 'SOS') as EventType,
+        eventType: await this.typeOf(tx, eventId),
         at: now.toISOString(),
       };
-      await this.outbox.publish(
-        TOPICS.supervisorAlert,
-        this.envelope(TOPICS.supervisorAlert, row.protectedPersonId, alert),
-        tx,
-      );
+      if (code === 'O-DISPATCH-ESCALATE') {
+        await this.settleEscalations(tx, eventId, now);
+        await raiseSupervisorAlert(
+          tx,
+          this.outbox,
+          { ...alert, persistent: true, dedupeKey: `dispatch-escalate:${eventId}:${row.checks}` },
+          this.rules?.current().country,
+        );
+      } else
+        await this.outbox.publish(
+          TOPICS.supervisorAlert,
+          this.envelope(TOPICS.supervisorAlert, row.protectedPersonId, alert),
+          tx,
+        );
       await tx
         .update(dispatch)
         .set({ checks: sql`${dispatch.checks} + 1`, lastCheckAt: now })
         .where(eq(dispatch.eventId, eventId));
       await this.audit(tx, 'SYSTEM', null, 'dispatch.check', eventId, { status: row.status, alert: code });
-      if (code === 'O-DISPATCH-ESCALATE' || (arrived && row.checks + 1 >= OPEN_REMINDERS)) return null;
+      if (code === 'O-DISPATCH-ESCALATE') return escalateRepeatMin();
+      if (arrived && row.checks + 1 >= OPEN_REMINDERS) return null;
       return arrived ? openRemindMin() : Math.max(5, Math.round(arrivalSlaMin() / 3));
     });
     if (next !== null) await this.timers?.schedule(eventId, 'dispatch-check', next * 60_000);
@@ -386,6 +478,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   async viewFor(eventId: string, actor: DispatchActor, now = new Date()): Promise<DispatchView | null> {
     const v = await this.get(eventId, now);
     if (!v) return null;
+    v.hospitalModeSuggestion = await this.hospitalMode(v, now);
     const [row] = await this.db
       .select({ place: dispatch.spokenPlace, operatorId: event.operatorId })
       .from(dispatch)
@@ -464,6 +557,35 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         )
       : null;
     return spokenPlace(loc, locationFirst(loc, awayFromHomeM), person);
+  }
+
+  private async typeOf(tx: Tx, eventId: string): Promise<EventType> {
+    const [ev] = await tx.select({ type: event.type }).from(event).where(eq(event.id, eventId));
+    return (ev?.type ?? 'SOS') as EventType;
+  }
+
+  /** "Hastanede" modu önerisi: hastaneye ulaşıldı, mod kapalı, önerilen süre dolmadı. */
+  private async hospitalMode(v: DispatchView, now: Date): Promise<DispatchView['hospitalModeSuggestion']> {
+    const at = v.status === 'CANCELLED' ? undefined : v.stages.AT_HOSPITAL;
+    if (!at) return null;
+    const until = new Date(Date.parse(at) + HOSPITAL_MODE_DAYS * 86_400_000);
+    if (until <= now || (await personFacts(this.db, v.protectedPersonId, now))?.hold) return null;
+    return { code: 'O-DISPATCH-HOSPITAL-MODE', kind: 'HOSPITAL', until: until.toISOString() };
+  }
+
+  /** Ekip vardı / süreç kapandı ya da yenisi yazılıyor: açık kalıcı O-DISPATCH-ESCALATE uyarıları çözülür. */
+  private async settleEscalations(tx: Tx, eventId: string, now: Date): Promise<void> {
+    await tx
+      .update(supervisorAlert)
+      .set({ resolvedAt: now })
+      .where(
+        and(
+          eq(supervisorAlert.eventId, eventId),
+          eq(supervisorAlert.code, 'O-DISPATCH-ESCALATE'),
+          eq(supervisorAlert.persistent, true),
+          isNull(supervisorAlert.resolvedAt),
+        ),
+      );
   }
 
   /** Bu süreçte O-DISPATCH-ESCALATE daha önce yayıldı mı. */

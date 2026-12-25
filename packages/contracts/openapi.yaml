@@ -543,8 +543,11 @@ paths:
         NOTIFIED, ON_SCENE, AT_HOSPITAL, COMPLETED; diğerleri isteğe bağlı. Atlanan ON_SCENE aynı zamanı alır,
         atlanan isteğe bağlı aşamaya zaman yazılmaz.
         Aile: yola çıktı F-112-EN-ROUTE, olay yerinde F-112-ON-SCENE, nakil / hastanede F-112-TRANSPORT /
-        F-112-HOSPITAL (hastane adı girilmişse), iptal F-112-CANCELED. Ekip DISPATCH_ARRIVAL_SLA_MIN (15) içinde
-        ulaşmazsa amire en çok iki O-DISPATCH-REMIND, sonra tek O-DISPATCH-ESCALATE; ulaştıktan sonra süreç açık
+        F-112-HOSPITAL (hastane adı bilinmiyorsa -UNNAMED metni; ad sonradan girilirse adlı bildirim de gider), iptal
+        F-112-CANCELED. T-113: iptalde amire O-DISPATCH-CANCELED; AT_HOSPITAL'da "Hastanede" modu önerilir
+        (F-112-HOSPITAL-MODE, `hospitalModeSuggestion`), kendiliğinden açılmaz. Ekip DISPATCH_ARRIVAL_SLA_MIN (15) içinde
+        ulaşmazsa amire en çok iki O-DISPATCH-REMIND, sonra kalıcı O-DISPATCH-ESCALATE (DISPATCH_ESCALATE_REPEAT_MIN, 30
+        aralıkla; varışta ve süreç kapanınca çözülür); ulaştıktan sonra süreç açık
         kaldıkça O-DISPATCH-OPEN (DISPATCH_OPEN_REMIND_MIN, 60). Kapanmış süreç 409, geri aşama 409.
         Yetki: SUPERVISOR/ADMIN her süreci; OPERATOR yalnız olayı yürüttüğü (olayın operatörü) süreci — olay
         kapandıktan sonra da. Başka operatör 403 (`code: O-DISPATCH-NOT-OWNER`); süreç yoksa önce 404.
@@ -5638,6 +5641,18 @@ components:
           description: |
             T-105 112'ye söylenen yer. Yalnız tek süreç yanıtında, olayı yürüten operatöre ve SUPERVISOR / ADMIN'e; her
             görüntüleme denetime yazılır (dispatch.place_viewed). Listede ve başka operatörde alan yoktur.
+        hospitalModeSuggestion:
+          description: |
+            T-113: kişi hastanede ve "Hastanede" modu kapalı: operatöre öneri (metin `code`). Modu aile
+            `PATCH /protected-persons/{id}` (`holdMode`) ile açar. Öneri yoksa null; listede alan yoktur.
+          oneOf:
+            - type: object
+              required: [code, kind, until]
+              properties:
+                code: { type: string, example: O-DISPATCH-HOSPITAL-MODE, description: Konsol metni (katalog kodu) }
+                kind: { enum: [HOSPITAL] }
+                until: { type: string, format: date-time, description: Önerilen bitiş (hastaneye varış + 3 gün) }
+            - type: 'null'
         stages: { type: object, additionalProperties: { type: string, format: date-time } }
         arrivalMin: { type: [number, 'null'], description: '112 aranması → ekip olay yerinde (dk)' }
         arrivalLate: { type: boolean }

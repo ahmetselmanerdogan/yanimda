@@ -489,11 +489,25 @@ describe("S-B-057 112'ye ulaşılamadı", () => {
     expect(await w.alertsOf(id)).toContain('O-EMERGENCY-NO-112');
   });
 
-  // Ürün hatası: ikinci başarısız 112 denemesinde amire hemen uyarı yok; yalnız 60 sn'lik süre taraması var.
-  it.fails("S-B-057: 112'ye art arda 2 kez ulaşılamadı → amire hemen uyarı", async () => {
+  it("S-B-057: 112'ye 2 kez ulaşılamadı → amire hemen O-112-UNREACHED; her yeni denemede bir kez", async () => {
     const { id } = await w.inState('SOS', 'CONFIRMED_EMERGENCY');
-    for (let i = 0; i < 2; i++) await w.result(id, (await w.current(id))!.n, { result: 'BUSY' });
-    expect(await w.alertsOf(id)).not.toEqual([]);
+    const try112 = async (body: Record<string, unknown>) => w.result(id, (await w.current(id))!.n, body);
+    await try112({ result: 'BUSY' });
+    await try112({ result: 'SKIPPED', reason: 'hat düştü' }); // deneme değil
+    expect(await w.alertsOf(id)).toEqual([]);
+    await try112({ result: 'NO_ANSWER' });
+    expect(await w.alertsOf(id)).toEqual(['O-112-UNREACHED']);
+    await try112({ result: 'SKIPPED', reason: 'hat düştü' });
+    expect(await w.alertsOf(id)).toEqual(['O-112-UNREACHED']);
+    await try112({ result: 'BUSY' });
+    expect(await w.alertsOf(id)).toEqual(['O-112-UNREACHED', 'O-112-UNREACHED']);
+  });
+
+  it("S-B-057: test olayında 112'ye ulaşılamaması amire uyarı üretmez", async () => {
+    const { id } = await w.claimed('TEST');
+    await w.escalate(id, { reason: 'deneme' });
+    for (let i = 0; i < 3; i++) await w.result(id, (await w.current(id))!.n, { result: 'BUSY' });
+    expect(await w.alertsOf(id)).toEqual([]);
   });
 });
 

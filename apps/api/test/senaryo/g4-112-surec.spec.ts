@@ -12,7 +12,7 @@ afterAll(() => w.close());
 const view = async (id: string) => (await w.api<DispatchView>('GET', `/events/${id}/dispatch`)).body;
 const stage = (id: string, status: DispatchStage, extra: object = {}) => w.close112(id, { status, ...extra });
 /** SOS → acil teyit → 112 arandı; süreç NOTIFIED. */
-const dispatched = async () => (await w.inState('SOS', 'DISPATCH')).id;
+const dispatched = async (person?: string) => (await w.inState('SOS', 'DISPATCH', person)).id;
 const timer = (id: string) => w.s.timers.pendingIds().some((x) => x === `${id}.dispatch-check`);
 const fire = (id: string) => w.s.timers.fire(id, 'dispatch-check');
 const reminders = async (id: string) => (await w.alertsOf(id)).filter((c) => c.startsWith('O-DISPATCH'));
@@ -74,7 +74,7 @@ describe('S-B-061 aşamalar', () => {
 });
 
 describe('S-B-062 ambulans gecikiyor', () => {
-  // Kurul kararı: 3 yerine 2 hatırlatma, sonra tek "112'yi tekrar arayın".
+  // Kurul kararı: 3 yerine 2 hatırlatma, sonra "112'yi tekrar arayın" (T-113: kalıcı, 30 dk'da bir).
   it('S-B-062: iki O-DISPATCH-REMIND, sonra bir O-DISPATCH-ESCALATE; aynı uyarı çoğalmaz', async () => {
     const id = await dispatched();
     expect(w.s.timers.delayOf(`${id}.dispatch-check`)).toBe(15 * MIN);
@@ -113,12 +113,59 @@ describe('S-B-062 ambulans gecikiyor', () => {
     expect(await reminders(done)).toEqual([]);
   });
 
-  // Ürün hatası: ESCALATE sonrası zamanlayıcı kurulmaz; ekip hiç varmasa da sistem susar.
-  it.fails('S-B-062: ESCALATE sonrası süreç hâlâ NOTIFIED ise seyrek hatırlatma sürer', async () => {
+  it('S-B-062: ESCALATE sonrası ekip hâlâ yoksa uyarı kalıcıdır, 30 dk aralıkla yinelenir; varışta susar', async () => {
     const id = await dispatched();
     for (let i = 0; i < 3; i++) await fire(id);
     expect(timer(id)).toBe(true);
-    expect(await w.planned(id)).toEqual(expect.arrayContaining(['F-EVT-SOS:SMS', 'F-EVT-112:PUSH', 'F-EVT-112:SMS']));
+    expect(w.s.timers.delayOf(`${id}.dispatch-check`)).toBe(30 * MIN);
+    const alerts = () =>
+      w.h.rows<{ persistent: boolean; open: boolean }>(
+        `SELECT persistent, resolved_at IS NULL AS open FROM event.supervisor_alert
+         WHERE event_id = $1 AND code = 'O-DISPATCH-ESCALATE' ORDER BY at`,
+        [id],
+      );
+    const t0 = Date.now();
+    const check = (min: number) =>
+      w.s.dispatch.check({ eventId: id, kind: 'dispatch-check' }, new Date(t0 + min * MIN));
+    await check(10); // işin tekrar teslimi ya da erken gelen iş yeni uyarı üretmez
+    expect(await alerts()).toEqual([{ persistent: true, open: true }]);
+    await check(30);
+    await check(61);
+    await w.drain();
+    expect(await alerts()).toEqual([
+      { persistent: true, open: false },
+      { persistent: true, open: false },
+      { persistent: true, open: true },
+    ]);
+    await stage(id, 'ON_SCENE');
+    expect((await alerts()).some((a) => a.open)).toBe(false);
+    await check(95);
+    expect((await reminders(id)).filter((c) => c === 'O-DISPATCH-ESCALATE')).toHaveLength(3);
+  });
+
+  it.each(['CANCELLED', 'COMPLETED'] as const)(
+    'S-B-062: ESCALATE sonrası %s → uyarı çözülür, takip durur',
+    async (to) => {
+      const id = await dispatched();
+      for (let i = 0; i < 3; i++) await fire(id);
+      await stage(id, to);
+      expect(timer(id)).toBe(false);
+      const open = await w.h.rows(
+        'SELECT code FROM event.supervisor_alert WHERE event_id = $1 AND persistent AND resolved_at IS NULL',
+        [id],
+      );
+      expect(open).toEqual([]);
+    },
+  );
+
+  it('S-B-062: açılışta eksik takip yeniden kurulur (önceki sürüm ESCALATE sonrası duruyordu); kapananda kurulmaz', async () => {
+    const [stuck, done] = [await dispatched(), await dispatched()];
+    for (let i = 0; i < 3; i++) await fire(stuck);
+    await w.s.timers.cancel(stuck, 'dispatch-check');
+    await stage(done, 'COMPLETED');
+    expect(await w.s.dispatch.recover()).toBe(1);
+    expect([timer(stuck), timer(done)]).toEqual([true, false]);
+    expect(w.s.timers.delayOf(`${stuck}.dispatch-check`)).toBeGreaterThan(29 * MIN);
   });
 });
 
@@ -183,9 +230,8 @@ describe('S-B-064 112 iptal', () => {
     expect((await w.notices(id)).filter((c) => c === 'F-112-CANCELED')).toHaveLength(1);
   });
 
-  // Ürün hatası: acil teyitli olayda ambulans iptali amire hiçbir uyarı üretmez ve takip de durur.
-  it.fails.each(FROM)('S-B-064: %s iken iptal → amire uyarı', async (from) => {
-    expect(await w.alertsOf(await cancelled(from))).not.toEqual([]);
+  it.each(FROM)('S-B-064: %s iken iptal → amire hemen tek uyarı', async (from) => {
+    expect(await w.alertsOf(await cancelled(from))).toEqual(['O-DISPATCH-CANCELED']);
   });
 });
 
@@ -211,19 +257,39 @@ describe('S-B-065 nakil ve hastane bildirimi', () => {
     expect(await payload(id, code)).toMatchObject([{ vars: { hospital: 'Devlet Hastanesi' } }]);
   });
 
-  // Ürün hatası: hastane adı yokken nakil / hastane aşaması aileye hiç bildirilmez (NEEDS_HOSPITAL).
-  it.fails.each(STAGES)('S-B-065: %s, hastane bilinmiyor → aile yine haber alır', async (s, code) => {
+  // Adsız metin ayrı koddur (T-113): ad sonradan girilince adlı bildirim tekilleştirmeye takılmaz.
+  it.each(STAGES)('S-B-065: %s, hastane bilinmiyor → aile yine haber alır (adsız metin)', async (s, code) => {
     const id = await dispatched();
     await stage(id, s);
-    expect(await payload(id, code)).toHaveLength(1);
+    expect(await payload(id, `${code}-UNNAMED`)).toHaveLength(1);
+    expect((await payload(id, `${code}-UNNAMED`))[0]).not.toHaveProperty('vars');
+    expect(await payload(id, code)).toEqual([]);
   });
 
-  // Ürün hatası: aşamadan sonra girilen hastane adı da aileye ulaşmaz (bildirim yalnız aşama değişince).
-  it.fails.each(STAGES)('S-B-065: %s sonrası hastane adı girilince aileye bildirim', async (s, code) => {
+  it.each(STAGES)('S-B-065: %s sonrası hastane adı girilince aileye bir kez adlı bildirim', async (s, code) => {
     const id = await dispatched();
     await stage(id, s);
     await w.close112(id, { hospital: 'Şehir Hastanesi' });
-    expect((await payload(id, code)).at(-1)).toMatchObject({ vars: { hospital: 'Şehir Hastanesi' } });
+    expect(await payload(id, code)).toMatchObject([{ vars: { hospital: 'Şehir Hastanesi' } }]);
+    await w.close112(id, { hospital: 'Şehir Hastanesi', note: 'acil servis' });
+    await w.close112(id, { hospital: 'Devlet Hastanesi' });
+    expect(await payload(id, code)).toHaveLength(1);
+  });
+
+  it('S-B-065: ekip olay yerindeyken girilen hastane adı tek başına bildirim üretmez', async () => {
+    const id = await dispatched();
+    await stage(id, 'ON_SCENE');
+    const before = await w.notices(id);
+    await w.close112(id, { hospital: 'Şehir Hastanesi' });
+    expect(await w.notices(id)).toEqual(before);
+  });
+
+  it('S-B-065: adsız ve adlı bildirim aileye gerçekten gönderilir', async () => {
+    w.withNotify();
+    const id = await dispatched(await w.familyPerson());
+    await stage(id, 'AT_HOSPITAL');
+    await w.close112(id, { hospital: 'Şehir Hastanesi' });
+    expect(await w.planned(id)).toEqual(expect.arrayContaining(['F-112-HOSPITAL-UNNAMED:PUSH', 'F-112-HOSPITAL:PUSH']));
   });
 });
 

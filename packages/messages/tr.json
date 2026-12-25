@@ -572,6 +572,21 @@
     "text": "{name} hastaneye ulaştı: {hospital}.",
     "action": "Olayı aç"
   },
+  "F-112-TRANSPORT-UNNAMED": {
+    "channel": "family",
+    "text": "{name} hastaneye götürülüyor.",
+    "action": "Olayı aç"
+  },
+  "F-112-HOSPITAL-UNNAMED": {
+    "channel": "family",
+    "text": "{name} hastaneye ulaştı.",
+    "action": "Olayı aç"
+  },
+  "F-112-HOSPITAL-MODE": {
+    "channel": "family",
+    "text": "{name} hastanedeyken uygulamada \"Hastanede\" modunu açabilirsiniz (ör. {days} gün). Bu sürede koruma hatırlatmaları gelmez; yardım düğmesi çalışmayı sürdürür.",
+    "sms": "Yanımda: {name} hastanedeyken uygulamada \"Hastanede\" modunu açabilirsiniz (ör. {days} gün)."
+  },
   "F-112-EN-ROUTE": {
     "channel": "family",
     "text": "112 ekibi yola çıktı.",
@@ -1114,6 +1129,18 @@
   "O-DISPATCH-ESCALATE": {
     "channel": "console",
     "text": "112 ekibi hâlâ ulaşmadı ({type}). 112'yi tekrar arayın, gecikmenin nedenini ve tahmini varışı girin."
+  },
+  "O-DISPATCH-CANCELED": {
+    "channel": "console",
+    "text": "112 süreci iptal edildi ({type}). Operatörle görüşün; ekip hâlâ gerekiyorsa 112'yi yeniden arayın."
+  },
+  "O-DISPATCH-HOSPITAL-MODE": {
+    "channel": "console",
+    "text": "Kişi hastanede. Aileye uygulamadan \"Hastanede\" modunu açmasını önerin (önerilen bitiş: {until})."
+  },
+  "O-112-UNREACHED": {
+    "channel": "console",
+    "text": "112'ye art arda ulaşılamadı ({type}). Operatöre başka bir hattan 112'yi aratın."
   },
   "O-DISPATCH-NOT-OWNER": {
     "channel": "console",

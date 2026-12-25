@@ -321,10 +321,8 @@ describe('S-B-135 modda hareketsizlik', () => {
 });
 
 describe('S-B-136 ambulansla hastaneye götürülen kişi', () => {
-  /** SOS → 112 → hastane; olay kapanır, sonraki 7 saat saat sessiz. */
-  async function transported(stage: 'AT_HOSPITAL' | 'COMPLETED', familyOpens: boolean) {
-    const dispatch = new DispatchService(h.db, h.outbox, timers);
-    dispatch.subscribe(bus);
+  /** SOS → 112 arandı; süreç açık (DispatchService abone olmalı). */
+  async function called112() {
     await wornWatch(T14);
     await send('SOS', t(T14, 1));
     const id = (await events.all())[0]!.id;
@@ -333,6 +331,13 @@ describe('S-B-136 ambulansla hastaneye götürülen kişi', () => {
     const s = (await chain.get(id)).chain!.steps.find((x) => x.kind === 'CALL_112' && !x.result)!;
     await chain.stepResult(id, s.n, OP, { result: 'REACHED' });
     await h.worker().drain();
+    return id;
+  }
+  /** 112 → hastane; olay kapanır, sonraki 7 saat saat sessiz. */
+  async function transported(stage: 'AT_HOSPITAL' | 'COMPLETED', familyOpens: boolean) {
+    const dispatch = new DispatchService(h.db, h.outbox, timers);
+    dispatch.subscribe(bus);
+    const id = await called112();
     const op = { kind: 'OPERATOR' as const, id: OP };
     await dispatch.update(id, op, { status: 'AT_HOSPITAL', hospital: 'Konya Şehir' }, t(T14, 40));
     if (stage === 'COMPLETED') await dispatch.update(id, op, { status: 'COMPLETED' }, t(T14, 45));
@@ -343,6 +348,13 @@ describe('S-B-136 ambulansla hastaneye götürülen kişi', () => {
     const out = {
       open: (await events.all()).filter((e) => e.state !== 'CLOSED').map((e) => e.type),
       family: (await notices()).filter((c) => c.startsWith('F-COVERAGE')),
+      suggested: (
+        await h.rows<{ vars: unknown }>(
+          `SELECT envelope->'payload'->'vars' AS vars FROM event.outbox
+           WHERE topic = 'notify.requested' AND envelope->'payload'->>'code' = 'F-112-HOSPITAL-MODE'`,
+        )
+      ).map((r) => r.vars),
+      hold: (await h.rows<{ m: string | null }>('SELECT hold_mode AS m FROM profile.protected_person'))[0]!.m,
     };
     dispatch.onModuleDestroy();
     return out;
@@ -351,16 +363,47 @@ describe('S-B-136 ambulansla hastaneye götürülen kişi', () => {
   it.each([['AT_HOSPITAL'], ['COMPLETED']] as const)(
     'S-B-136: %s, aile modu açar → kapsama ve yerinde kontrol olayı yok',
     async (stage) => {
-      expect(await transported(stage, true)).toEqual({ open: [], family: [] });
+      expect(await transported(stage, true)).toMatchObject({ open: [], family: [] });
     },
   );
 
-  // ÜRÜN HATASI / belgede tanımsız (dispatch.service.ts update): hastaneye nakil hold modunu açmaz ve önermez. Hastaneye
-  // götürüldüğü bilinen kişi için aynı akşam aileye uyarı ve operatöre YERİNDE KONTROL (P2) düşer.
-  it.fails.each([['AT_HOSPITAL'], ['COMPLETED']] as const)(
-    'S-B-136: %s, aile modu açmaz → hastanede olduğu bilinen kişi için yerinde kontrol açılmamalı',
+  // Karar (T-113, H30): mod kendiliğinden açılmaz, yerinde kontrol kuralı değişmez (hastane bilgisi yanlış ya da kişi
+  // aynı gün eve dönmüş olabilir). Sistem süreli modu aileye ve olayın operatörüne önerir; docs/07 S4.10.
+  it.each([['AT_HOSPITAL'], ['COMPLETED']] as const)(
+    'S-B-136: %s → aileye bir kez "Hastanede" modu önerisi; mod kendiliğinden açılmaz',
     async (stage) => {
-      expect((await transported(stage, false)).open).toEqual([]);
+      const out = await transported(stage, false);
+      expect(out.suggested).toEqual([{ days: '3' }]);
+      expect(out.hold).toBeNull();
     },
   );
+
+  it('S-B-136: operatör ekranında süreli öneri; mod açılınca ya da süre geçince kalkar', async () => {
+    const dispatch = new DispatchService(h.db, h.outbox, timers);
+    dispatch.subscribe(bus);
+    const op = { kind: 'OPERATOR' as const, id: OP };
+    const id = await called112();
+    const at = t(T14, 40);
+    expect((await dispatch.viewFor(id, op, at))!.hospitalModeSuggestion).toBeNull();
+    const v = await dispatch.update(id, op, { status: 'AT_HOSPITAL' }, at);
+    expect(v.stages.AT_HOSPITAL).toBe(at.toISOString());
+    const later = async (min: number) => (await dispatch.viewFor(id, op, t(T14, min)))!.hospitalModeSuggestion;
+    const until = new Date(at.getTime() + 3 * 86_400_000).toISOString();
+    expect(await later(41)).toEqual({ code: 'O-DISPATCH-HOSPITAL-MODE', kind: 'HOSPITAL', until });
+    expect(await later(40 + 3 * 1440)).toBeNull();
+    await hold('HOSPITAL');
+    expect(await later(41)).toBeNull();
+    dispatch.onModuleDestroy();
+  });
+
+  it('S-B-136: mod zaten açıksa aileye öneri gitmez', async () => {
+    const dispatch = new DispatchService(h.db, h.outbox, timers);
+    dispatch.subscribe(bus);
+    const id = await called112();
+    await hold('HOSPITAL');
+    await dispatch.update(id, { kind: 'OPERATOR', id: OP }, { status: 'AT_HOSPITAL' }, t(T14, 40));
+    expect(await notices()).toContain('F-112-HOSPITAL-UNNAMED');
+    expect(await notices()).not.toContain('F-112-HOSPITAL-MODE');
+    dispatch.onModuleDestroy();
+  });
 });
