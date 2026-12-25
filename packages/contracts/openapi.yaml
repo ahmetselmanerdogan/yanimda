@@ -373,8 +373,8 @@ paths:
         Yalnız olayın operatörü (değilse 409 O-ERR-NOT-YOURS). toOperatorId null: olay hemen kuyruğa döner; değilse
         hedefe sesli teklif gider, ASSIGN_ACCEPT_SEC (20) içinde kabul edilmezse kuyruğa döner. Hedef müsait değilse 409
         (O-ERR-OPERATOR-UNAVAILABLE), olay yerinde kalır. Not zorunludur, olay geçmişine yazılır. Teyitli olay
-        (CONFIRMED_*, DISPATCH) kuyruğa dönmez: durumu korunur, sahipsiz bırakılır ya da hedefe geçer. Audit
-        `event.handover`.
+        (CONFIRMED_*, DISPATCH) kuyruğa dönmez, durumu korunur: null ile sahipsiz bırakılır ve herkese O-LOCK-LOST
+        gider; hedefe teklif yazılamazsa 409 döner, olay devredende kalır. Audit `event.handover`.
       operationId: handoverEvent
       security: [{ operatorToken: [] }]
       parameters: [{ $ref: '#/components/parameters/EventId' }]
@@ -1403,7 +1403,7 @@ paths:
       description: |
         Gelen SOS yönlendirmesi bunu kullanır (yalnız AVAILABLE ve bağlı operatör çalar); olay kilidini değiştirmez
         (unclaim ayrı). Operatör kendi durumunu `PUT /v1/operators/me/status` ile seçer. Elinde gerçek açık P1/P2 olan
-        operatör BREAK yapılamaz: 409 O-ERR-OPEN-URGENT (T-104).
+        operatör BREAK ya da OFFLINE yapılamaz: 409 O-ERR-OPEN-URGENT, önce olay devredilir (T-104).
       operationId: setOperatorStatus
       security: [{ operatorToken: [] }]
       parameters: [{ name: sub, in: path, required: true, schema: { type: string, maxLength: 200 } }]
@@ -1460,7 +1460,7 @@ paths:
       summary: Amir — kendi nöbet telefonu (şifreli saklanır, hiçbir yanıtta dönmez); null kaldırır. T-104
       description: |
         O-P1-UNCLAIMED (ilk), O-112-DEADLINE ve O-NO-OPERATOR uyarısında numarası olan amirler CPaaS ile aranır
-        (V-ONCALL; olay ve kod başına bir). Push aboneliğine bağlı değildir. CPaaS ya da numara yoksa arama atlanır,
+        (V-ONCALL, V-ONCALL-112, V-ONCALL-NO-OPERATOR; olay ve kod başına bir). Push aboneliğine bağlı değildir. CPaaS ya da numara yoksa arama atlanır,
         denetime `oncall.skipped` yazılır.
       operationId: setOncallPhone
       security: [{ operatorToken: [] }]
@@ -1509,10 +1509,11 @@ paths:
     get:
       summary: Servis durumu — konsolun kalıcı bantları (5 sn'de bir okunur). T-104
       description: |
-        operatorsAvailable: AVAILABLE ve konsolu bağlı operatör. waitingP1: kuyruktaki gerçek P1. cpaas: telefoni
+        operatorsAvailable: AVAILABLE, konsolu bağlı ve son iki teklifi art arda kaçırmamış operatör. waitingP1:
+        üstlenilmemiş gerçek P1 (kuyrukta ya da kabul edilmemiş teklifte). cpaas: telefoni
         yoklaması kurulu değilse unknown. auth: `grace` = kimlik sunucusuna ulaşılamıyor; süresi dolan operatör
-        token'ı AUTH_GRACE_SEC (en çok 900 sn) boyunca yalnız `/v1/events/**`, `/v1/queue`, `/v1/ops/status` ve
-        `/v1/ws/queue` için geçerli (audit `auth.grace`).
+        token'ı AUTH_GRACE_SEC (en çok 900 sn) boyunca yalnız `/v1/events/**`, `/v1/queue`, `/v1/telephony/token`,
+        `/v1/telephony/calls/**`, `/v1/ops/status` ve `/v1/ws/queue` için geçerli (audit `auth.grace`).
       operationId: getOpsStatus
       security: [{ operatorToken: [] }]
       responses:
