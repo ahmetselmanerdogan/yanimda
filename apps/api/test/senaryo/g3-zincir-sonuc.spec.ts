@@ -1,6 +1,8 @@
-import type { StepResult } from '@yanimda/contracts';
+import type { KafkaEnvelope, NotifyRequest, StepResult } from '@yanimda/contracts';
+import { t } from '@yanimda/messages';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { LocalBus } from '../../src/common/bus';
 import { ChainService } from '../../src/modules/chain/chain.service';
 import { loadProcedures } from '../../src/modules/chain/procedures';
 import { staticRules } from '../../src/modules/event/rules.loader';
@@ -212,25 +214,71 @@ describe('zincir sürer', () => {
     expect(v.event.state).toBe('CONTACT_CHAIN');
   });
 
-  // Ürün hatası: yanlış numara yalnız adım satırında kalır; rehber düzeltilmediği için sonraki olayda da yanlıştır.
-  it.fails.each([
-    ['kişinin telefonu', 2],
-    ['1. yakın', 4],
-    ['anahtar sahibi', 6],
-  ])(
-    'S-B-042: %s yanlış numara → olay kapanınca aileye "numarayı güncelleyin" haberi ya da takip işi',
-    async (_ad, n) => {
-      const once = (await yayin(h, 'notify.requested')).length;
-      expect(once).toBe(0);
+  describe('S-B-042: yanlış numara izsiz kalmaz (T-113)', () => {
+    const haber = async (id: string) =>
+      ((await yayin(h, 'notify.requested', id)) as unknown as NotifyRequest[]).filter((n) =>
+        n.code.startsWith('F-NUMBER-WRONG'),
+      );
+    const kapaninca = async (id: string) => {
+      const bus = new LocalBus();
+      k.chain.subscribe(bus);
+      const ev = (await yayin(h, 'event.closed')).find((e) => e.id === id);
+      const z = { payload: ev } as unknown as KafkaEnvelope<unknown>;
+      await bus.deliver('event.closed', z);
+      await bus.deliver('event.closed', z); // yeniden teslim
+      return (await k.events.all()).filter((e) => e.id !== id);
+    };
+
+    it.each([
+      ['kişinin telefonu', 2, 'F-NUMBER-WRONG-PERSON', undefined],
+      ['1. yakın', 4, 'F-NUMBER-WRONG-CONTACT', { n: 1 }],
+      ['anahtar sahibi komşu', 6, 'F-NUMBER-WRONG-NEIGHBOR', undefined],
+    ])('S-B-042: %s → hesap sahibine haber, olay kapanınca tek P4 geri arama', async (_ad, n, code, vars) => {
+      await anahtarli('pp-1');
       const id = await adimda('SOS', n);
-      const baslangic = (await yayin(h, 'notify.requested', id)).length;
       await k.chain.stepResult(id, n, OP, { result: 'WRONG_NUMBER' });
+      const [b, ...fazla] = await haber(id);
+      expect(fazla).toEqual([]);
+      expect(b).toMatchObject({ code, audience: 'FAMILY', memberRole: 'OWNER' });
+      expect(b!.vars).toEqual(vars);
+      const [kayit] = await h.rows<{ id: string }>('SELECT id FROM profile.contact WHERE phone_e164 = $1', [
+        { 2: '+905550000012', 4: '+905550000023', 6: '+905550000035' }[n],
+      ]);
+      expect(b!.dedupeKey).toBe(`wrong-number:${id}:${kayit!.id}`);
+      expect(JSON.stringify(await h.rows('SELECT envelope FROM event.outbox'))).not.toContain('555000');
+      expect(JSON.stringify(await h.rows('SELECT data FROM audit.log WHERE entity_id = $1', [id]))).not.toContain(
+        '555000',
+      );
       await k.chain.close(id, OP, { outcome: 'FALSE_ALARM', note: 'komşu doğruladı' });
-      const haber = (await yayin(h, 'notify.requested', id)).length - baslangic;
-      const takip = (await k.events.all()).filter((e) => e.id !== id).length + k.timers.pendingIds().length;
-      expect(haber + takip).toBeGreaterThan(0);
-    },
-  );
+      const isler = await kapaninca(id);
+      expect(isler.map((e) => [e.type, e.priority, e.state])).toEqual([['CALLBACK', 4, 'OPERATOR_QUEUE']]);
+      expect((await k.events.get(isler[0]!.id)).transitions[0]!.note).toBe(t('O-NOTE-WRONG-NUMBER'));
+    });
+
+    it('S-B-042: numara doğruysa ve test olayında ne haber ne geri arama', async () => {
+      const id = await adimda('SOS', 3);
+      await k.chain.close(id, OP, { outcome: 'FALSE_ALARM', note: 'x' });
+      expect([await haber(id), await kapaninca(id)]).toEqual([[], []]);
+      const deneme = await kuyrukta(k, 'SOS', 'pp-2');
+      await h.rows('UPDATE event.event SET is_test = true WHERE id = $1', [deneme]);
+      const v = await k.chain.claim(deneme, OP);
+      await k.chain.stepResult(deneme, v.chain!.current!, OP, { result: 'WRONG_NUMBER' });
+      await k.chain.close(deneme, OP, { outcome: 'TEST', note: 'x' });
+      expect(await haber(deneme)).toEqual([]);
+      expect((await kapaninca(deneme)).filter((e) => e.id !== id)).toEqual([]);
+    });
+
+    it('S-B-042: geri arama da yanlış numarayla biterse yeni geri arama açılmaz', async () => {
+      const id = await adimda('SOS', 2);
+      await k.chain.stepResult(id, 2, OP, { result: 'WRONG_NUMBER' });
+      await k.chain.close(id, OP, { outcome: 'FALSE_ALARM', note: 'x' });
+      const [geri] = await kapaninca(id);
+      await k.events.claim(geri!.id, OP);
+      await k.chain.stepResult(geri!.id, 1, OP, { result: 'WRONG_NUMBER' });
+      await k.chain.close(geri!.id, OP, { outcome: 'UNREACHABLE', note: 'x' });
+      expect((await kapaninca(geri!.id)).map((e) => e.id)).toEqual([id]);
+    });
+  });
 });
 
 describe('telefon sonucu önerisi', () => {

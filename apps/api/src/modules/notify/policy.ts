@@ -136,6 +136,9 @@ const DELIVERY: Record<string, Delivery> = {
   'F-FALL-OFF': INFO, //         düşme algılama kapandı
   'F-STORAGE-LOW': INFO, //      telefonda yer yok, sinyal saklanamayabilir
   'F-CONTACT-OPTOUT': INFO, //   yakın rehberden çıkmak istedi
+  'F-NUMBER-WRONG-PERSON': INFO, //   T-113 olayda numara yanlış çıktı (hesap sahibi düzeltir)
+  'F-NUMBER-WRONG-CONTACT': INFO,
+  'F-NUMBER-WRONG-NEIGHBOR': INFO,
   'F-WATCH-LOCK': FEED, //       saat kilidi yok
   'F-TTS-MISSING': FEED, //      telefonda Türkçe ses paketi yok
   'F-DEVICE-REMOVED': FEED, //   cihaz kaldırıldı
@@ -144,7 +147,7 @@ const DELIVERY: Record<string, Delivery> = {
 };
 
 /** Hesap sahibini ilgilendiren kodlar: ödeme ve üyelik bilgisi diğer yakınlara gitmez (aile-9). */
-const OWNER_ONLY = /^(F-SUB-|F-CANCEL-CONFIRM|F-CANCEL-UNDONE$|F-CONTACT-OPTOUT$|F-SETUP-INCOMPLETE$)/;
+const OWNER_ONLY = /^(F-SUB-|F-CANCEL-CONFIRM|F-CANCEL-UNDONE$|F-CONTACT-OPTOUT$|F-NUMBER-WRONG-|F-SETUP-INCOMPLETE$)/;
 
 /** Eski kod adları: metin ve teslim yeni koddan. */
 const ALIAS: Record<string, string> = { 'V-NO-OPERATOR': 'F-NO-OPERATOR' };

@@ -210,6 +210,18 @@ describe('S-B-075 acil teyitli olay 112 adımı olmadan kapanır', () => {
     expect(await dispatchStatus(id)).toBeNull();
   });
 
+  it('S-B-075: EMERGENCY, 112 yok → 24 saat sonra takip; aileye "112 arandı" gitmez', async () => {
+    w.withNotify();
+    const { id } = await w.inState('SOS', 'CONFIRMED_EMERGENCY', await w.familyPerson());
+    expect((await w.closeEvent(id, { outcome: 'EMERGENCY' })).status).toBe(204);
+    expect(followUpDelay(id)).toBe(24 * HOUR);
+    expect((await w.planned(id)).filter((b) => b.startsWith('F-EVT-112'))).toEqual([]);
+    // Karşılaştırma: 112 arandıysa haber gider (yukarıdaki boş liste kurulumdan değil, karardan).
+    const { id: arandi } = await w.inState('SOS', 'CONFIRMED_EMERGENCY', await w.familyPerson());
+    await w.closeEvent(arandi, { outcome: 'EMERGENCY', notified112: true });
+    expect((await w.planned(arandi)).some((b) => b.startsWith('F-EVT-112'))).toBe(true);
+  });
+
   it('S-B-075: EMERGENCY, notified112 true → 112 süreci açılır, uyarı yok', async () => {
     const { id } = await w.inState('SOS', 'CONFIRMED_EMERGENCY');
     expect((await w.closeEvent(id, { outcome: 'EMERGENCY', notified112: true })).status).toBe(204);

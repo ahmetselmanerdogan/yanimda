@@ -698,6 +698,24 @@
     "text": "{contact}, {name} için aranacak kişiler listesinden çıktı. Yeni bir kişi ekleyin.",
     "action": "Aranacak kişiler"
   },
+  "F-NUMBER-WRONG-PERSON": {
+    "channel": "family",
+    "text": "{name} için kayıtlı telefon ya da saat numarası yanlış çıktı. Acil durumda arayabilmemiz için numarayı düzeltin.",
+    "sms": "Yanımda: {name} için kayıtlı numara yanlış çıktı. Uygulamadan düzeltin.",
+    "action": "Aranacak kişiler"
+  },
+  "F-NUMBER-WRONG-CONTACT": {
+    "channel": "family",
+    "text": "{name} için aranacak {n}. yakının numarası yanlış çıktı. Acil durumda arayabilmemiz için numarayı düzeltin.",
+    "sms": "Yanımda: {name} için aranacak {n}. yakının numarası yanlış çıktı. Uygulamadan düzeltin.",
+    "action": "Aranacak kişiler"
+  },
+  "F-NUMBER-WRONG-NEIGHBOR": {
+    "channel": "family",
+    "text": "{name} için aranacak komşunun numarası yanlış çıktı. Acil durumda arayabilmemiz için numarayı düzeltin.",
+    "sms": "Yanımda: {name} için aranacak komşunun numarası yanlış çıktı. Uygulamadan düzeltin.",
+    "action": "Aranacak kişiler"
+  },
   "F-UI-SUB-PENDING": {
     "channel": "family",
     "text": "Ödeme bekleniyor. Koruma {date} gününe kadar sürer.",
@@ -1214,6 +1232,10 @@
   "O-NOTE-INBOUND-LOST": {
     "channel": "console",
     "text": "Kişi aradı, bağlanamadan kapattı."
+  },
+  "O-NOTE-WRONG-NUMBER": {
+    "channel": "console",
+    "text": "Son olayda bir numara yanlış çıktı. Doğru numarayı öğrenip kaydı güncelletin."
   },
   "O-NOTE-CONTACT-LOST": {
     "channel": "console",

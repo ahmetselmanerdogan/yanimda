@@ -737,7 +737,9 @@ paths:
         P1'de ve 112 sonrasında saate bakılmaz). Sistem 112'yi, komşuyu, anahtar sahibini aramaz; P1'i kapatmaz.
         T-105: CONTACT / KEY_HOLDER / NEIGHBOR adımında OK yalnız withPerson = true ise CONFIRMED_OK yapar; değilse
         adım reason O-STEP-OK-NOT-WITH ile kapanır ve zincir sürer (CHAIN_REQUIRE_WITH_PERSON=off iken alanı hiç
-        göndermeyen eski konsolun OK'u sayılır; false yine sayılmaz). triage dört sorunun cevabıdır (112 betiğine girer).
+        göndermeyen eski konsolun OK'u sayılır; false yine sayılmaz).
+        T-113: gerçek olayda WRONG_NUMBER → hesap sahibine F-NUMBER-WRONG-* (olay + rehber kaydı başına bir; numara
+        yazılmaz) ve olay kapanınca kişiye P4 CALLBACK. triage dört sorunun cevabıdır (112 betiğine girer).
       operationId: stepResult
       security: [{ operatorToken: [] }]
       parameters: [{ $ref: '#/components/parameters/EventId' }, { $ref: '#/components/parameters/StepN' }]
