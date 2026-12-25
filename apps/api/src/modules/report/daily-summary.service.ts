@@ -13,6 +13,7 @@ import { fail } from '../../common/catalog-error';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db } from '../../db/client';
 import { dailySummary, protectedPerson } from '../../db/schema';
+import { loadRulePack, RULES, type RulesProvider, staticRules, vitalsEnabled } from '../event/rules.loader';
 import { NotifyService } from '../notify/notify.service';
 import {
   type DailySummary,
@@ -51,6 +52,8 @@ export interface SummaryView {
  *  - 00:30'dan sonra dünün özeti yoksa hesaplanır → `signal.daily_summary` (yeniden hesap aynı satırı yazar)
  *  - 20:00–22:00 arası, bildirim açıksa ve gün "iyi" geçtiyse (acil sonuçlu veya açık olay yok) F-DAILY (gün başına
  *    bir kez; notify tekrarı ayıklar). Değerler bildirim satırında yalnız sayı olarak.
+ * Nabız (T-106): değer kuralları kapalıyken (`vitalsEnabled`) hr_min/avg/max ne yazılır ne gösterilir; önceden
+ * yazılmış değerler de görünümde boştur. Açık rızası ve hukuki dayanağı olmayan sağlık verisi türetilmez.
  * Çok örnekte güvenli: yazımlar upsert, bildirim dedupe anahtarlı.
  */
 @Injectable()
@@ -58,12 +61,16 @@ export class DailySummaryService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('DailySummary');
   private timer?: NodeJS.Timeout;
   private running = false;
+  private readonly rules: RulesProvider;
 
   constructor(
     @Inject(DB) private readonly db: Db,
     @Optional() @Inject(NotifyService) private readonly notify?: Pick<NotifyService, 'plan'>,
     @Optional() @Inject(DAILY_ENV) private readonly env: NodeJS.ProcessEnv = process.env,
-  ) {}
+    @Optional() @Inject(RULES) rules?: RulesProvider,
+  ) {
+    this.rules = rules ?? staticRules(loadRulePack());
+  }
 
   onModuleInit() {
     const every = Number(this.env.DAILY_SWEEP_MS ?? 300_000);
@@ -153,7 +160,7 @@ export class DailySummaryService implements OnModuleInit, OnModuleDestroy {
       ...(x.hr_avg != null ? { hrAvg: x.hr_avg } : {}),
       ...(x.on_wrist != null ? { onWrist: x.on_wrist } : {}),
     }));
-    const s = summarize(points, start, until);
+    const s = this.withoutHeartRate(summarize(points, start, until));
     if (store) {
       const values = { ...s, computedAt: new Date() };
       await this.db
@@ -187,7 +194,13 @@ export class DailySummaryService implements OnModuleInit, OnModuleDestroy {
     return out;
   }
 
-  private view(day: string, s: DailySummary, partial: boolean): SummaryView {
+  /** Değer kuralları kapalıyken nabız alanları boş. */
+  private withoutHeartRate<T extends DailySummary>(s: T): T {
+    return vitalsEnabled(this.rules.current(), this.env) ? s : { ...s, hrMin: null, hrAvg: null, hrMax: null };
+  }
+
+  private view(day: string, row: DailySummary, partial: boolean): SummaryView {
+    const s = this.withoutHeartRate(row);
     return {
       day,
       steps: s.steps,

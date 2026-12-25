@@ -46,7 +46,7 @@ const FORM_ROUTES = [
   /^\/v1\/webhooks\/cpaas\/[^/]+\/?$/i,
   /^\/v1\/webhooks\/cpaas-inbound\/[^/]+\/?$/i,
   /^\/v1\/webhooks\/screening\/[^/]+\/?$/i,
-  /^\/v1\/webhooks\/notify\/sms\/?$/i,
+  /^\/v1\/webhooks\/notify\/(sms|voice|voice-repeat)\/?$/i,
   /^\/v1\/payments\/iyzico\/callback\/?$/i,
 ];
 const JSON_TYPE = 'application/json';

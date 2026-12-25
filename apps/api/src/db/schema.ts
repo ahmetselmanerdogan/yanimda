@@ -560,6 +560,8 @@ export const event = eventSchema.table('event', {
   signalAt: timestamptz('signal_at'),
   /** 0043: operatöre gösterilecek sistem notları (katalog kodu + an; serbest metin yok). */
   notes: jsonb('notes').$type<EventNote[]>().notNull().default([]),
+  /** 0046 (T-106): acil bildirim için hiçbir aile kanalına ulaşılamadığı ilk an. */
+  familyUnreachableAt: timestamptz('family_unreachable_at'),
 });
 
 export const transition = eventSchema.table('transition', {

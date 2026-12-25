@@ -1405,8 +1405,8 @@ paths:
       summary: Test çağrısı — TEST olayı (P4, 112'siz, kurulum metni). C-05, T-063
       description: |
         Aile (kendi kişisi) veya yönetici. `Idempotency-Key` aynı isteği aynı olaya bağlar. Açık olay varsa 409; son
-        10 dakikada test yapıldıysa 429. Aileye yalnız test bildirimleri gider (F-TEST-QUEUED, F-TEST-DONE); test
-        olayı metriklere girmez.
+        10 dakikada test yapıldıysa 429. Aileye yalnız test bildirimleri gider (F-TEST-QUEUED; kapanınca
+        F-TEST-DONE, sonuçsuzsa F-TEST-FAILED); test olayı metriklere girmez.
       operationId: requestTestSos
       security: [{ userToken: [] }, { operatorToken: [] }, { adminToken: [] }]
       parameters:
@@ -1688,8 +1688,8 @@ paths:
     post:
       summary: Bildirim gösterildi (teslim onayı). D-08, T-053
       description: |
-        Push veri alanındaki `notificationId` ile. Bilgi bildirimlerinde 10 sn içinde onay gelmezse ilk yakına SMS
-        gönderilir; onay bunu iptal eder. Başka hesabın bildirimi 404.
+        Push veri alanındaki `notificationId` ile. Bilgi bildirimlerinde 10 sn içinde onay gelmezse ilk yakına (rehber
+        boşsa ya da ödeme / üyelik bildirimiyse hesap sahibine) SMS gönderilir; onay bunu iptal eder. Başka hesabın bildirimi 404.
       operationId: ackNotification
       security: [{ userToken: [] }]
       parameters: [{ name: id, in: path, required: true, schema: { type: string, format: uuid } }]
@@ -1712,6 +1712,57 @@ paths:
                 MessageSid: { type: string }
                 MessageStatus: { enum: [queued, sent, delivered, undelivered, failed] }
                 ErrorCode: { type: string }
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200': { description: TwiML, content: { text/xml: { schema: { type: string } } } }
+        '403': { $ref: '#/components/responses/Problem' }
+  /webhooks/notify/voice:
+    post:
+      summary: Sesli bildirim aramasının durumu (Twilio StatusCallback). T-106
+      description: |
+        İmzalı (X-Twilio-Signature, CPAAS_WEBHOOK_BASE + yol); bozuksa 403. Aile aramasında açılmak teslim sayılmaz
+        (telesekreter de açar): teslim yalnız tuşla (`voice-repeat`). Cevapsız, meşgul, hata, telesekreter
+        (`AnsweredBy: machine_*`) ya da tuşa basılmadan biten aramadan sonra, üstlenilmeyen acil durumda sıradaki yakın
+        hemen aranır. Durum geri gitmez.
+      operationId: notifyVoiceStatusWebhook
+      security: []
+      parameters: [{ name: 'n', in: query, required: true, schema: { type: string, format: uuid } }]
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                CallSid: { type: string }
+                CallStatus: { enum: [in-progress, completed, no-answer, busy, failed, canceled] }
+                AnsweredBy:
+                  type: string
+                  description: Telesekreter algılama sonucu (human, machine_start, fax, unknown); CallStatus'suz gelir
+      responses:
+        '415': { $ref: '#/components/responses/UnsupportedMediaType' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '200': { description: TwiML, content: { text/xml: { schema: { type: string } } } }
+        '403': { $ref: '#/components/responses/Problem' }
+  /webhooks/notify/voice-repeat:
+    post:
+      summary: Sesli bildirimde "Duyduysanız 1'e basın. Tekrar dinlemek için 2'ye basın." cevabı (Twilio Gather). T-106
+      description: |
+        İmzalı (X-Twilio-Signature); bozuksa 403. 1 ve 2 insan onayıdır: bildirim teslim sayılır, başka yakın aranmaz.
+        `Digits=1` teşekkür edip kapatır; 2 metni yeniden okur (en çok 2 kez); başka tuş onay değildir, istem yinelenir.
+      operationId: notifyVoiceRepeatWebhook
+      security: []
+      parameters:
+        - { name: 'n', in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: r, in: query, required: true, schema: { type: integer, minimum: 1, maximum: 2 } }
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                CallSid: { type: string }
+                Digits: { type: string }
       responses:
         '415': { $ref: '#/components/responses/UnsupportedMediaType' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -4444,7 +4495,7 @@ components:
       properties:
         day: { type: string, format: date, description: Kişinin yerel günü }
         steps: { type: [integer, 'null'] }
-        hrMin: { type: [integer, 'null'] }
+        hrMin: { type: [integer, 'null'], description: Nabız alanları değer kuralları kapalıyken hep null (T-106) }
         hrAvg: { type: [integer, 'null'] }
         hrMax: { type: [integer, 'null'] }
         wristMinutes: { type: integer }

@@ -301,7 +301,10 @@ describe("DevicePush (cihaz token'ına göre yönlendirme)", () => {
     });
     expect(tr.calls[0]).toMatchObject({
       body: {
-        aps: { alert: { body: 'Düşme algılandı. İyi misiniz?' }, category: 'yanimda.inactivity' },
+        aps: {
+          alert: { body: 'Düşmüş olabilirsiniz. İyi misiniz? Dokunmazsanız sizi arayacağız.' },
+          category: 'yanimda.inactivity',
+        },
         type: 'PROMPT',
         eventId: 'ev2',
         kind: 'FALL',

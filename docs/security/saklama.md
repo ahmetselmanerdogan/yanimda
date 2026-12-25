@@ -13,9 +13,10 @@ Yeni tablo / veri türü ekleyen görev bu tabloya satır ekler.
 | Veri sınıfı | Tablo / yer | Süre (varsayılan) | Ortam değişkeni (taban) | Mekanizma | Not |
 | --- | --- | --- | --- | --- | --- |
 | Ham sinyal (cihaz, ortak) | `signal.signal` | 400 gün | `SIGNAL_RETENTION_DAYS` (35) | `RetentionService` | Yönetim ölçüleri en çok 365 gün geriye bakar (`admin.controller.ts` `range`); öğrenme 14, şarj öğrenmesi 15 gün |
+| Nabız (ham kayıt, HEARTBEAT içindeki ortalama, günlük özetteki min/ort/maks) | `signal.signal` (`HEART_RATE`, `payload.payload.hrAvg`), `signal.daily_summary.hr_*` | 90 gün (HEARTBEAT ve özet satırı kalır, nabız alanı boşalır) | `HEART_RATE_RETENTION_DAYS` (31) | `RetentionService` | T-106. Değer kuralları kapalıyken günlük özete nabız hiç yazılmaz ve gösterilmez (`daily-summary.service.ts`); açıkken ham kayıt 30 günde silinir (alt satır) |
 | Değer sinyalleri (SPO2, SKIN_TEMP_DEVIATION; bayrak açıkken HEART_RATE) | `signal.signal` | 30 gün | kural paketi `vitals.retention.rawDays` | `VitalsService.purge` | Migration 0037; bayraktan bağımsız çalışır |
 | Sinyaldeki konum | `signal.signal.payload.location` | 30 gün (satır kalır) | `SIGNAL_LOCATION_RETENTION_DAYS` (1) | `RetentionService` | Aile "son konum" 24 saat (`protection.service.ts` `locationOf`); olay konumu olayın kendisinde (`event.event.location`) |
-| Günlük özet (adım, nabız özeti) | `signal.daily_summary` | 400 gün | `DAILY_SUMMARY_RETENTION_DAYS` (31) | `RetentionService` | Aile ekranı en çok 31 gün (`daily-summary.service.ts` `recent`) |
+| Günlük özet (adım, takma süresi, dinlenme) | `signal.daily_summary` | 400 gün | `DAILY_SUMMARY_RETENTION_DAYS` (31) | `RetentionService` | Aile ekranı en çok 31 gün (`daily-summary.service.ts` `recent`) |
 | Değer örnekleri | `health.vital_sample` | 30 gün | kural paketi `vitals.retention` | `VitalsService.purge` | 0037 |
 | Değer günlük özeti, uyarı, çözülmüş inceleme | `health.vital_daily`, `vital_alert`, `vital_review` | 13 ay | kural paketi `vitals.retention.summaryMonths` | `VitalsService.purge` | 0037 |
 | Değer susturma | `health.vital_silence` | bitişinde | — | `VitalsService.purge` | |
@@ -23,7 +24,7 @@ Yeni tablo / veri türü ekleyen görev bu tabloya satır ekler.
 | Outbox (işlenmiş) | `event.outbox`, `event.outbox_side` | 7 gün | `OUTBOX_RETENTION_DAYS` (1) | `RetentionService` | İşlenmemiş satır, `event.outbox_dlq` ve ölü side satırı (`dead_at`) **asla** otomatik silinmez (olay kaybı sıfır; elle inceleme) |
 | Cihaz eşleştirme kodu | `profile.invite` | geçerlilik (15 dk) + 30 gün | `INVITE_RETENTION_DAYS` (1) | `RetentionService` | Yalnız sha256 saklanır |
 | Aile üyesi daveti | `profile.member_invite` | geçerlilik (72 sa) + 30 gün | `INVITE_RETENTION_DAYS` (1) | `RetentionService` | Süre sonrası kod "geçersiz" görünür ("süresi doldu" yerine) |
-| Bildirim kaydı | `notify.notification` | 365 gün | `NOTIFICATION_RETENTION_DAYS` (30) | `RetentionService` | Yalnız son durum (`sent`/`delivered`/`failed`); takılı (`queued`/`sending`) kalmış satır silinmez; yedeği (`fallback_of`) saklanan asıl satır silinmez. Metin ve numara zaten yok |
+| Bildirim kaydı | `notify.notification` | 365 gün | `NOTIFICATION_RETENTION_DAYS` (30) | `RetentionService` | Yalnız son durum (`sent`/`delivered`/`failed`/`skipped`); takılı (`queued`/`sending`) kalmış satır silinmez; yedeği (`fallback_of`) saklanan asıl satır silinmez. Metin ve numara zaten yok |
 | Ortak webhook nonce | `device.partner_delivery` | 7 gün | `PARTNER_NONCE_RETENTION_DAYS` (1) | `RetentionService` | İmza penceresi ±5 dk: daha eski teslim zaman damgasıyla reddedilir |
 | Push token (aile uygulaması) | `notify.push_target` | sağlayıcı geçersiz dedikçe | — | `notify.service.ts` (`invalidTarget` → silme) | Zaman tabanlı silme yok (kayıp bildirim riski) |
 | Personel web push aboneliği | `identity.web_push_subscription` | sağlayıcı hata verdikçe | — | `webpush.service.ts` | |
@@ -46,6 +47,9 @@ Yeni tablo / veri türü ekleyen görev bu tabloya satır ekler.
   ≤ 10 dk sonra; 0 kapatır). BullMQ değil: tur idempotent ve kaçırılırsa bir sonrakinde telafi edilir.
 - Birden çok API örneği: tur tek transaction'da `pg_try_advisory_xact_lock(4200181)` alır; alamayan örnek turu atlar.
 - Parçalı: her ifade ≤ 5000 satır, sınıf başına tur başına ≤ 200 parça (sorgu zaman aşımı 30 sn); kalan sonraki tura.
+- Nabız ayrı yürür (T-106): öteki sınıflar bittikten sonra, günlük dilimlerle ve her parça kendi transaction'ında; tur
+  başına ≤ 250.000 satır. En yeni süresi dolmuş gün önce temizlenir, birikmiş geçmiş turlara yayılır (ilk dağıtımda
+  günler sürebilir). Zaman aşımına düşerse öteki sınıfların silmesi geri alınmaz; kalan iş sonraki turda sürer.
 - İş yapıldıysa `audit.log`'a `SYSTEM` / `privacy.retention_purged` (yalnız sınıf başına sayı ve süreler) yazılır;
   log satırı da yalnız sayılar.
 - Testler: `apps/api/test/retention.spec.ts` (sınır değerleri, DLQ / ölü side / takılı bildirim korunur, FK'li

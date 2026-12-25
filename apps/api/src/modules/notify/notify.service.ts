@@ -10,7 +10,7 @@ import {
 } from '@nestjs/common';
 import { type EventState, type KafkaEnvelope, type NotifyRequest, TOPICS } from '@yanimda/contracts';
 import { catalogs, t } from '@yanimda/messages';
-import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
 import { bus as globalBus, type LocalBus } from '../../common/bus';
@@ -18,6 +18,7 @@ import { fail } from '../../common/catalog-error';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db } from '../../db/client';
 import {
+  auditLog,
   contact,
   device,
   deviceModel,
@@ -26,13 +27,15 @@ import {
   notification,
   protectedPerson,
   pushTarget,
+  voiceScreening,
 } from '../../db/schema';
 import { DevicePush } from '../device/device-push';
 import { PUSH, type PushPort } from '../device/push.port';
-import type { CpaasProvider } from '../telephony/cpaas';
+import { type CpaasProvider, EMPTY_TWIML, sayAndHangupTwiml, type TtsAsk, ttsTwiml } from '../telephony/cpaas';
 import { CPAAS } from '../telephony/telephony.service';
 import { FCM, type FcmClient } from './fcm-client';
-import { deliveryFor, familyNoticeFor } from './policy';
+import { OWNER_CONTACTS, type OwnerContacts } from './owner-contacts';
+import { deliveryFor, familyNoticeFor, notifyCode } from './policy';
 
 export const NOTIFY_ENV = Symbol('NOTIFY_ENV');
 
@@ -40,6 +43,8 @@ type Row = typeof notification.$inferSelect;
 type Channel = 'PUSH' | 'SMS' | 'VOICE' | 'DEVICE';
 type Outcome =
   | { kind: 'sent'; providerId?: string }
+  /** Bu bildirim aynı numaraya zaten gidiyor. */
+  | { kind: 'skipped'; error: string }
   | { kind: 'retry'; error: string }
   | { kind: 'failed'; error: string; invalidTarget?: boolean };
 
@@ -48,13 +53,23 @@ const MAX_ATTEMPTS = 5;
 const LEASE_MS = 30_000;
 const BATCH = 20;
 const PUSH_TTL_SEC = 3600;
+/** Acil bildirim bu sürede (sn) aileden kimseye ulaşmadıysa olay işaretlenir. */
+const UNREACHED_SEC = 60;
+/** Aileye giden acil bildirim satırları. */
+const urgentFamily = and(eq(notification.audience, 'FAMILY'), eq(notification.urgency, 'URGENT'));
+/** Mesaj telefonda tuşla en çok bu kadar kez yeniden okutulur. */
+const MAX_VOICE_REPEATS = 2;
 
 /**
  * T-053 (D-08) bildirim modülü. İki aşama:
  *  1. Planlama (outbox teslimi içinde, hızlı): `notify.requested` ve `event.transitioned` → alıcı × kanal başına
  *     `notify.notification` satırı (tekrar teslimde aynı satır: dedupe). Ağ çağrısı yok; olay akışı beklemez.
  *  2. Dağıtım (arka plan): kira ile satır alınır, kanaldan gönderilir; geçici hata üstel geri çekilmeyle 5 deneme.
- *     INFO push teslim edilmezse (uygulama onayı yok / push başarısız / hedef yok) ilk yakına SMS (yedek).
+ *     INFO push teslim edilmezse (uygulama onayı yok / push başarısız / hedef yok) ilk yakına SMS (yedek);
+ *     üstlenilmeyen acil durumda sesli aramayı bir insan dinlediğini tuşla onaylamazsa sıradaki yakın aranır.
+ *  3. Aileden kimseye ulaşılamadıysa (T-106; 60 sn'de teslim onayı yok) olay işaretlenir ve denetime yazılır: operatör aileye haber
+ *     gittiğini sanmasın.
+ * Hesap sahibinin doğrulanmış telefonu (OWNER satırı) rehberde olmasa da acil SMS alır; numara gönderimde okunur.
  * Metin gönderim anında katalogdan (`t()`); satırda metin ve numara yok. Log'da kişi adı, numara, token yok.
  */
 @Injectable()
@@ -62,8 +77,10 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Notify');
   private unsub: (() => void)[] = [];
   private timer?: NodeJS.Timeout;
-  private draining?: Promise<void>;
-  private again = false;
+  private readonly lanes: Record<LaneName, { running?: Promise<void>; again: boolean }> = {
+    main: { again: false },
+    owner: { again: false },
+  };
 
   constructor(
     @Inject(DB) private readonly db: Db,
@@ -73,9 +90,15 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     @Inject(CPAAS)
     private readonly cpaas: Pick<CpaasProvider, 'sendSms' | 'ttsCall' | 'verify'> | null = null,
     @Optional() @Inject(NOTIFY_ENV) private readonly env: NodeJS.ProcessEnv = process.env,
+    @Optional() @Inject(OWNER_CONTACTS) private readonly owners: OwnerContacts | null = null,
   ) {}
 
   onModuleInit() {
+    if (this.cpaas && !this.webhookBase) {
+      // Arama açıldı mı, SMS ulaştı mı, kimse bilemez: üretimde bu ayarla açılmaz.
+      if (this.env.NODE_ENV === 'production') throw new Error('Üretimde CPAAS_WEBHOOK_BASE gerekli');
+      this.log.warn('CPAAS_WEBHOOK_BASE yok: SMS ve arama sonucu alınamaz, sesli zincirde yalnız 1. yakın aranır');
+    }
     this.subscribe();
     const every = Number(this.env.NOTIFY_SWEEP_MS ?? 2000);
     if (every > 0) {
@@ -116,11 +139,15 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
         isTest: event.isTest,
         confirmedOutcome: event.confirmedOutcome,
         protectedPersonId: event.protectedPersonId,
+        createdAt: event.createdAt,
+        screening: voiceScreening.status, // olay başına en çok bir ön eleme
       })
       .from(event)
+      .leftJoin(voiceScreening, eq(voiceScreening.eventId, event.id))
       .where(eq(event.id, eventId));
     if (!ev) return;
-    const code = familyNoticeFor(ev as Parameters<typeof familyNoticeFor>[0], { from, to });
+    const facts = { ...ev, helpAsked: ev.screening === 'HELP' } as Parameters<typeof familyNoticeFor>[0];
+    const code = familyNoticeFor(facts, { from, to });
     if (!code) return;
     await this.plan({
       code,
@@ -128,15 +155,17 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       protectedPersonId: ev.protectedPersonId,
       eventId: ev.id,
       dedupeKey: `event:${ev.id}:${code}`,
+      ...(code === 'F-WATCH-OFF-4H' ? { vars: { hours: hoursSince(ev.createdAt) } } : {}),
     });
   }
 
   /** Alıcıları çözüp satırları yazar (idempotent). Kaç satır yazıldığını döner. */
   async plan(req: NotifyRequest, now = new Date()): Promise<number> {
-    const d = deliveryFor(req.code);
+    const code = notifyCode(req.code);
+    const d = deliveryFor(code);
     const base = {
       dedupeKey: req.dedupeKey,
-      code: req.code,
+      code,
       audience: req.audience,
       urgency: d.urgency,
       protectedPersonId: req.protectedPersonId,
@@ -154,23 +183,30 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       const elder = await this.elderNumber(req.protectedPersonId);
       if (elder) add('VOICE', 'CONTACT', elder);
     } else if (req.audience === 'ELDER') {
-      for (const r of await this.elderRecipients(req.protectedPersonId, req.code)) add('DEVICE', r.kind, r.id);
-    } else if (d.voiceOnly) {
-      const [first] = await this.familyContacts(req.protectedPersonId);
-      if (first) add('VOICE', 'CONTACT', first); // T-087: yalnız 1. yakına sesli mesaj
+      for (const r of await this.elderRecipients(req.protectedPersonId, code)) add('DEVICE', r.kind, r.id);
     } else {
-      const targets = await this.familyTargets(req.protectedPersonId, req.memberRole);
-      const contacts = await this.familyContacts(req.protectedPersonId);
-      const fallbackAt = d.smsFallbackSec != null ? new Date(now.getTime() + d.smsFallbackSec * 1000) : null;
-      for (const id of targets) add('PUSH', 'PUSH_TARGET', id, fallbackAt ? { fallbackAt } : {});
+      const after = (sec?: number | null) => (sec != null ? { fallbackAt: new Date(now.getTime() + sec * 1000) } : {});
+      const targets = await this.familyTargets(req.protectedPersonId, d.ownerOnly ? 'OWNER' : req.memberRole);
+      for (const id of targets) add('PUSH', 'PUSH_TARGET', id, after(d.smsFallbackSec));
       if (d.parallelSmsVoice) {
+        const contacts = await this.familyContacts(req.protectedPersonId);
+        const owners = await this.ownerSubjects(req.protectedPersonId);
         for (const c of contacts) add('SMS', 'CONTACT', c);
-        if (contacts[0]) add('VOICE', 'CONTACT', contacts[0]);
-      } else if (!targets.length && d.smsFallbackSec != null && contacts[0]) {
-        add('SMS', 'CONTACT', contacts[0]); // push hedefi yok: yedek hemen
+        for (const o of owners) add('SMS', 'OWNER', o); // numarası rehberdeyse gönderimde atlanır
+        // Sonucu öğrenemediğimiz aramada (webhook tabanı yok) zincir kurulmaz: mesajı dinlemiş kişiden sonra
+        // herkes sırayla aranırdı.
+        const chain = after(this.webhookBase ? d.voiceFallbackSec : null);
+        if (contacts[0]) add('VOICE', 'CONTACT', contacts[0], chain);
+        else if (owners[0]) add('VOICE', 'OWNER', owners[0], chain);
+      } else if (!targets.length && d.smsFallbackSec != null) {
+        const r = await this.smsBackup(req.protectedPersonId, d.ownerOnly); // push hedefi yok: yedek hemen
+        if (r) add('SMS', r.kind, r.id);
       }
     }
-    if (!rows.length) return 0;
+    if (!rows.length) {
+      if (d.parallelSmsVoice || d.ownerOnly) await this.reportUnreached({ ...base, id: '' }, now);
+      return 0;
+    }
     const inserted = await this.db
       .insert(notification)
       .values(rows)
@@ -182,45 +218,97 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
 
   // ---- 2. dağıtım ----
 
-  /** Arka planda boşalt (tek uçuş; çalışırken gelen istek bir tur daha ister). */
+  /**
+   * Arka planda boşalt. İki bağımsız hat: hesap sahibi satırları numarayı dış servisten (Keycloak) okur; o servis
+   * yanıt vermezken yakınların SMS'i ve araması beklemesin.
+   */
   kick() {
-    if (this.draining) {
-      this.again = true;
+    this.run('main');
+    this.run('owner');
+  }
+
+  /** Hat başına tek uçuş; çalışırken gelen istek bir tur daha ister. */
+  private run(name: LaneName) {
+    const lane = this.lanes[name];
+    if (lane.running) {
+      lane.again = true;
       return;
     }
-    this.draining = (async () => {
+    lane.running = (async () => {
       do {
-        this.again = false;
-        await this.drain().catch((e) => this.log.warn(`Dağıtım: ${safeError(e)}`));
-      } while (this.again);
-    })().finally(() => (this.draining = undefined));
+        lane.again = false;
+        await this.pass(name, () => new Date()).catch((e) => this.log.warn(`Dağıtım (${name}): ${safeError(e)}`));
+      } while (lane.again);
+    })().finally(() => (lane.running = undefined));
   }
 
-  /** Testler: arka plan turunun bitmesini bekle. */
+  /** Testler: arka plan turlarının bitmesini bekle. */
   async settled() {
-    while (this.draining) await this.draining;
+    const running = () => Object.values(this.lanes).flatMap((l) => l.running ?? []);
+    while (running().length) await Promise.all(running());
   }
 
-  /** Vadesi gelenleri gönder, süresi dolan push'lar için SMS yedeğini planla. Gönderilen satır sayısı. */
+  /** İki hattı da `now`'dan ilerleyen saatle boşaltır (testler). Gönderilen satır sayısı. */
   async drain(now = new Date()): Promise<number> {
+    const skew = now.getTime() - Date.now();
+    const clock = () => new Date(Date.now() + skew);
+    let total = 0;
+    for (;;) {
+      const n = (await this.pass('main', clock)) + (await this.pass('owner', clock));
+      if (!n) return total;
+      total += n;
+    }
+  }
+
+  /**
+   * Bir hattın turu: vadesi gelen satırlar, sonra (ana hatta) süresi dolan yedekler. Saat her adımda yeniden okunur:
+   * uzun turda sonraki partinin kirası geçmişte kalıp başka API örneği aynı SMS'i yeniden göndermesin.
+   */
+  private async pass(lane: LaneName, clock: () => Date): Promise<number> {
     let n = 0;
     for (;;) {
-      const batch = await this.claim(now);
-      if (!batch.length) break;
-      for (const row of batch) await this.finish(row, await this.send(row), now);
+      const batch = await this.claim(clock(), lane);
+      if (lane === 'owner') await Promise.all(batch.map((row) => this.dispatch(row, clock)));
+      else for (const row of batch) await this.dispatch(row, clock);
       n += batch.length;
+      if (batch.length) continue;
+      if (lane === 'main') {
+        if (!(await this.fallbacks(clock()))) {
+          await this.sweepUnreached(clock());
+          break;
+        }
+        this.run('owner'); // yedek sahibe planlanmış olabilir
+      } else {
+        if (n) this.run('main'); // ulaşılamayan sahibin yedeği (sıradaki arama)
+        break;
+      }
     }
-    if (await this.fallbacks(now)) n += await this.drain(now);
     return n;
   }
 
-  private async claim(now: Date): Promise<Row[]> {
+  private async dispatch(row: Row, clock: () => Date) {
+    if (!(await this.renew(row, clock()))) return;
+    await this.finish(row, await this.send(row), clock());
+  }
+
+  /** Sıra bu satıra gelene kadar kira dolduysa ve başka örnek aldıysa (deneme sayısı arttı) gönderilmez. */
+  private async renew(row: Row, now: Date): Promise<boolean> {
+    const [mine] = await this.db
+      .update(notification)
+      .set({ leaseUntil: new Date(now.getTime() + LEASE_MS) })
+      .where(claimed(row))
+      .returning({ id: notification.id });
+    return !!mine;
+  }
+
+  private async claim(now: Date, lane: LaneName): Promise<Row[]> {
     const r = (await this.db.execute(sql`
       UPDATE notify.notification SET status = 'sending', attempts = attempts + 1,
         lease_until = ${new Date(now.getTime() + LEASE_MS)}
       WHERE id IN (
         SELECT id FROM notify.notification
-        WHERE (status = 'queued' AND next_attempt_at <= ${now}) OR (status = 'sending' AND lease_until < ${now})
+        WHERE ((status = 'queued' AND next_attempt_at <= ${now}) OR (status = 'sending' AND lease_until < ${now}))
+          AND (recipient_kind = 'OWNER') = ${lane === 'owner'}
         ORDER BY urgency DESC, created_at
         LIMIT ${BATCH} FOR UPDATE SKIP LOCKED)
       RETURNING id`)) as unknown as { rows: { id: string }[] };
@@ -234,7 +322,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
           r.rows.map((x) => x.id),
         ),
       )
-      .orderBy(asc(notification.createdAt));
+      .orderBy(asc(notification.createdAt), asc(notification.id)); // aynı anda yazılanlar: yakın önceliği sırası
   }
 
   private async finish(row: Row, o: Outcome, now: Date) {
@@ -242,7 +330,16 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       await this.db
         .update(notification)
         .set({ status: 'sent', sentAt: now, providerId: o.providerId ?? null, leaseUntil: null, error: null })
-        .where(eq(notification.id, row.id));
+        // Sağlayıcının teslim raporu bu yazımdan önce geldiyse sonucu ezilmez.
+        .where(claimed(row));
+      return;
+    }
+    if (o.kind === 'skipped') {
+      await this.db
+        .update(notification)
+        .set({ status: 'skipped', error: o.error, leaseUntil: null, fallbackAt: row.fallbackAt ? now : null })
+        .where(claimed(row));
+      if (o.error !== 'taken-over') await this.checkUnreached(row, now);
       return;
     }
     const giveUp = o.kind === 'failed' || row.attempts >= MAX_ATTEMPTS;
@@ -250,7 +347,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       .update(notification)
       .set(
         giveUp
-          ? // Push başarısızsa yedeği bekletme: hemen.
+          ? // Push / arama başarısızsa yedeği bekletme: hemen.
             { status: 'failed', error: o.error, leaseUntil: null, ...(row.fallbackAt ? { fallbackAt: now } : {}) }
           : {
               status: 'queued',
@@ -259,13 +356,16 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
               nextAttemptAt: new Date(now.getTime() + 1000 * 2 ** row.attempts),
             },
       )
-      .where(eq(notification.id, row.id));
+      .where(claimed(row));
     if (o.kind === 'failed' && o.invalidTarget && row.recipientKind === 'PUSH_TARGET')
       await this.db.delete(pushTarget).where(eq(pushTarget.id, row.recipientId));
-    if (giveUp) this.log.warn(`Bildirim gönderilemedi: ${row.code} ${row.channel} (${o.error})`);
+    if (giveUp) {
+      this.log.warn(`Bildirim gönderilemedi: ${row.code} ${row.channel} (${o.error})`);
+      await this.checkUnreached(row, now);
+    }
   }
 
-  /** INFO push yedeği: aynı bildirimin hiçbir push'u teslim edilmediyse ilk yakına SMS. Planlanan sayı. */
+  /** Süresi dolan yedekler: push → SMS, sesli arama → sıradaki yakın. Planlanan satır sayısı. */
   private async fallbacks(now: Date): Promise<number> {
     const due = await this.db
       .select()
@@ -278,6 +378,84 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
         ),
       );
     let planned = 0;
+    for (const row of due) if (row.channel === 'VOICE') planned += await this.voiceFallback(row, now);
+    planned += await this.pushFallbacks(
+      due.filter((r) => r.channel === 'PUSH'),
+      now,
+    );
+    return planned;
+  }
+
+  /**
+   * Sesli arama onaylanmadı (cevapsız, meşgul, hata, telesekreter, tuşa basılmadı ya da süre doldu): henüz aranmamış
+   * sıradaki yakın; liste bitince hesap sahibi. Biri tuşla onayladıysa (delivered) ya da olay üstlenildiyse biter.
+   */
+  private async voiceFallback(row: Row, now: Date): Promise<number> {
+    const next = await this.nextToCall(row);
+    const wait = (deliveryFor(row.code).voiceFallbackSec ?? 60) * 1000;
+    const n = await this.db.transaction(async (tx) => {
+      // Yarış: aynı satırın yedeğini yalnız bir süreç planlar.
+      const [mine] = await tx
+        .update(notification)
+        .set({ fallbackDone: true })
+        .where(and(eq(notification.id, row.id), eq(notification.fallbackDone, false)))
+        .returning({ id: notification.id });
+      if (!mine || !next) return 0;
+      const ins = await tx
+        .insert(notification)
+        .values({
+          ...pick(row),
+          id: uuidv7(),
+          channel: 'VOICE',
+          recipientKind: next.kind,
+          recipientId: next.id,
+          fallbackOf: row.id,
+          fallbackAt: new Date(now.getTime() + wait),
+          createdAt: now,
+          nextAttemptAt: now,
+        })
+        .onConflictDoNothing({ target: [notification.dedupeKey, notification.channel, notification.recipientId] })
+        .returning({ id: notification.id });
+      return ins.length;
+    });
+    if (!n) await this.checkUnreached(row, now);
+    return n;
+  }
+
+  private async nextToCall(row: Row): Promise<Recipient | null> {
+    if (await this.takenOver(row)) return null;
+    const called = await this.db
+      .select({ id: notification.recipientId, status: notification.status })
+      .from(notification)
+      .where(and(eq(notification.dedupeKey, row.dedupeKey), eq(notification.channel, 'VOICE')));
+    if (called.some((c) => c.status === 'delivered')) return null; // biri dinledi (önceki aranan da olabilir)
+    const seen = new Set(called.map((c) => c.id));
+    const contact = (await this.familyContacts(row.protectedPersonId)).find((id) => !seen.has(id));
+    if (contact) return { kind: 'CONTACT', id: contact };
+    const owner = (await this.ownerSubjects(row.protectedPersonId)).find((id) => !seen.has(id));
+    return owner ? { kind: 'OWNER', id: owner } : null;
+  }
+
+  /**
+   * "Henüz görüşemedik" yalnız olay sahipsizken doğrudur: bir operatör üstlendiyse ya da olay kapandıysa bu bildirim
+   * artık gönderilmez. Kabul bekleyen otomatik atama teklifi üstlenme sayılmaz (kabul edilmezse olay kuyruğa döner).
+   * Olayın durumunu döner; olay hâlâ sahipsizse null.
+   */
+  private async takenOver(row: Pick<Row, 'code' | 'eventId'>): Promise<string | null> {
+    if (!row.eventId || !deliveryFor(row.code).voiceFallbackSec) return null;
+    const r = (await this.db.execute(sql`
+      SELECT e.state FROM event.event e
+      WHERE e.id = ${row.eventId} AND e.state NOT IN ('ESCALATED', 'OPERATOR_QUEUE')
+        AND NOT (e.state = 'OPERATOR_ASSIGNED' AND EXISTS (
+          SELECT 1 FROM event.assignment a WHERE a.event_id = e.id AND a.outcome IS NULL))`)) as unknown as {
+      rows: { state: string }[];
+    };
+    return r.rows[0]?.state ?? null;
+  }
+
+  /** INFO push yedeği: aynı bildirimin hiçbir push'u teslim edilmediyse ilk yakına (sahip kodunda sahibe) SMS. */
+  private async pushFallbacks(due: Row[], now: Date): Promise<number> {
+    let planned = 0;
     for (const key of new Set(due.map((r) => r.dedupeKey))) {
       const all = due.filter((r) => r.dedupeKey === key);
       const siblings = await this.db
@@ -289,21 +467,23 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       const pending = siblings.some((s) => s.fallbackAt && s.fallbackAt > now && s.status !== 'failed');
       if (pending && !delivered) continue;
       const first = all[0]!;
-      const [c] = delivered ? [] : await this.familyContacts(first.protectedPersonId);
+      const to = delivered
+        ? null
+        : await this.smsBackup(first.protectedPersonId, deliveryFor(first.code).ownerOnly ?? false);
       await this.db.transaction(async (tx) => {
         await tx
           .update(notification)
           .set({ fallbackDone: true })
           .where(and(eq(notification.dedupeKey, key), eq(notification.channel, 'PUSH')));
-        if (!c) return;
+        if (!to) return;
         const ins = await tx
           .insert(notification)
           .values({
             ...pick(first),
             id: uuidv7(),
             channel: 'SMS',
-            recipientKind: 'CONTACT',
-            recipientId: c,
+            recipientKind: to.kind,
+            recipientId: to.id,
             fallbackOf: first.id,
             createdAt: now,
             nextAttemptAt: now,
@@ -312,12 +492,137 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
           .returning({ id: notification.id });
         planned += ins.length;
       });
+      if (!to && !delivered) await this.checkUnreached(first, now);
     }
     return planned;
   }
 
+  /** Bu bildirimin bütün satırları sonuçsuz kaldıysa beklemeden ulaşılamadı sayılır (yalnız acil ve sahip kodları). */
+  private async checkUnreached(row: Row, now: Date) {
+    const d = deliveryFor(row.code);
+    if (row.audience !== 'FAMILY' || !(d.parallelSmsVoice || d.ownerOnly)) return;
+    const [alive] = await this.db
+      .select({ id: notification.id })
+      .from(notification)
+      .where(
+        and(
+          eq(notification.dedupeKey, row.dedupeKey),
+          or(
+            notInArray(notification.status, ['failed', 'skipped']),
+            and(isNotNull(notification.fallbackAt), eq(notification.fallbackDone, false)),
+            eq(notification.error, 'taken-over'), // denenmedi: olay üstlenildi
+          ),
+        ),
+      )
+      .limit(1);
+    if (alive || (d.parallelSmsVoice && row.eventId && (await this.familyReached(row.eventId)))) return;
+    await this.reportUnreached(row, now);
+  }
+
+  /** Bu olayın acil bildirimlerinden biri aileden birine gerçekten ulaştı mı (uygulama onayı, SMS raporu, tuş). */
+  private async familyReached(eventId: string): Promise<boolean> {
+    const [r] = await this.db
+      .select({ id: notification.id })
+      .from(notification)
+      .where(and(eq(notification.eventId, eventId), urgentFamily, eq(notification.status, 'delivered')))
+      .limit(1);
+    return !!r;
+  }
+
+  /**
+   * "Gönderildi" ulaştı demek değildir: FCM eski telefondaki token'ı da kabul eder, SMS raporu hiç gelmeyebilir. Açık
+   * olayda acil bildirim çıkalı UNREACHED_SEC olduysa ve hiçbiri teslim edilmediyse olay işaretlenir; teslim sonradan
+   * gelirse işaret kalkar (`reached`).
+   */
+  private async sweepUnreached(now: Date) {
+    const due = await this.db
+      .selectDistinctOn([notification.eventId], {
+        id: notification.id,
+        code: notification.code,
+        dedupeKey: notification.dedupeKey,
+        eventId: notification.eventId,
+        protectedPersonId: notification.protectedPersonId,
+      })
+      .from(notification)
+      .innerJoin(event, eq(event.id, notification.eventId))
+      .where(
+        and(
+          ne(event.state, 'CLOSED'),
+          isNull(event.familyUnreachableAt),
+          urgentFamily,
+          ne(notification.status, 'skipped'),
+          sql`${notification.createdAt} <= ${new Date(now.getTime() - UNREACHED_SEC * 1000)}`,
+          sql`NOT EXISTS (SELECT 1 FROM notify.notification d WHERE d.event_id = ${notification.eventId}
+            AND d.audience = 'FAMILY' AND d.urgency = 'URGENT' AND d.status = 'delivered')`,
+        ),
+      )
+      .orderBy(notification.eventId, asc(notification.createdAt));
+    for (const row of due) await this.reportUnreached(row, now);
+  }
+
+  /** Acil bildirim aileden birine ulaştı: olaydaki "ulaşılamadı" işareti kalkar (denetimde iki kayıt da durur). */
+  private async reached(row: Pick<Row, 'code' | 'eventId' | 'audience'>) {
+    if (!row.eventId || row.audience !== 'FAMILY' || !deliveryFor(row.code).parallelSmsVoice) return;
+    const eventId = row.eventId;
+    await this.db.transaction(async (tx) => {
+      const [cleared] = await tx
+        .update(event)
+        .set({ familyUnreachableAt: null })
+        .where(and(eq(event.id, eventId), isNotNull(event.familyUnreachableAt)))
+        .returning({ id: event.id });
+      if (!cleared) return;
+      await tx.insert(auditLog).values({
+        actorKind: 'SYSTEM',
+        actorId: 'notify',
+        action: 'notify.reached_late',
+        entityType: 'event',
+        entityId: eventId,
+        data: { code: row.code },
+      });
+    });
+  }
+
+  /**
+   * Hiçbir alıcıya ulaşılamadı. Acil bildirim: olaya "Aileye bildirim ulaşmadı" (O-NOTE-FAMILY-UNREACHABLE) işareti
+   * konur, işaret başına bir kez denetlenir. Hesap sahibi bildirimi: yalnız denetim. Denetimde numara ve ad yok.
+   */
+  private async reportUnreached(
+    n: Pick<Row, 'code' | 'dedupeKey' | 'eventId' | 'protectedPersonId'> & { id: string },
+    now: Date,
+  ) {
+    const urgent = deliveryFor(n.code).parallelSmsVoice;
+    const written = await this.db.transaction(async (tx) => {
+      if (urgent && n.eventId) {
+        const [first] = await tx
+          .update(event)
+          .set({ familyUnreachableAt: now })
+          .where(and(eq(event.id, n.eventId), isNull(event.familyUnreachableAt)))
+          .returning({ id: event.id });
+        if (!first) return false;
+      } else {
+        const [seen] = await tx
+          .select({ id: auditLog.id })
+          .from(auditLog)
+          .where(and(eq(auditLog.action, 'notify.undeliverable'), sql`${auditLog.data}->>'key' = ${n.dedupeKey}`))
+          .limit(1);
+        if (seen) return false; // yeniden teslim
+      }
+      await tx.insert(auditLog).values({
+        actorKind: 'SYSTEM',
+        actorId: 'notify',
+        action: 'notify.undeliverable',
+        entityType: n.eventId ? 'event' : 'person',
+        entityId: n.eventId ?? n.protectedPersonId,
+        data: { code: n.code, key: n.dedupeKey, ...(urgent ? { note: 'O-NOTE-FAMILY-UNREACHABLE' } : {}) },
+      });
+      return true;
+    });
+    if (written) this.log.warn(`Bildirim hiçbir alıcıya ulaştırılamadı: ${n.code}`);
+  }
+
   private async send(row: Row): Promise<Outcome> {
     try {
+      if (await this.takenOver(row)) return { kind: 'skipped', error: 'taken-over' };
       const text = await this.render(row);
       switch (row.channel as Channel) {
         case 'PUSH':
@@ -389,51 +694,105 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
 
   private async sendPhone(row: Row, text: string): Promise<Outcome> {
     if (!this.cpaas) return { kind: 'failed', error: 'unconfigured' };
-    const [c] = await this.db.select({ phone: contact.phoneE164 }).from(contact).where(eq(contact.id, row.recipientId));
-    if (!c) return { kind: 'failed', error: 'no-contact' };
-    if (row.channel === 'VOICE')
-      return { kind: 'sent', providerId: (await this.cpaas.ttsCall(c.phone, text)).providerCallId };
-    return { kind: 'sent', providerId: (await this.cpaas.sendSms(c.phone, text, this.smsCallback(row.id))).providerId };
+    let phone: string | null | undefined;
+    if (row.recipientKind === 'OWNER') {
+      phone = await this.owners?.phoneOf(row.recipientId);
+      if (!phone) return { kind: 'failed', error: 'no-owner-phone' };
+      if (await this.alreadyTo(row, phone)) return { kind: 'skipped', error: 'duplicate' };
+    } else {
+      const [c] = await this.db
+        .select({ phone: contact.phoneE164 })
+        .from(contact)
+        .where(eq(contact.id, row.recipientId));
+      phone = c?.phone;
+      if (!phone) return { kind: 'failed', error: 'no-contact' };
+    }
+    if (row.channel === 'VOICE') {
+      const statusUrl = this.callback('voice', row.id);
+      const ask = needsKey(row) ? this.askOf(row.id, 1) : undefined;
+      const opts = { ...(statusUrl ? { statusUrl } : {}), ...(ask ? { ask } : {}) };
+      return { kind: 'sent', providerId: (await this.cpaas.ttsCall(phone, text, opts)).providerCallId };
+    }
+    return {
+      kind: 'sent',
+      providerId: (await this.cpaas.sendSms(phone, text, this.callback('sms', row.id))).providerId,
+    };
   }
 
-  /** Katalog metni; {name}, {address} gönderim anında profilden (satırda saklanmaz). */
+  /** Sahip rehberde de kayıtlıysa aynı bildirim aynı numaraya iki kez gitmez. */
+  private async alreadyTo(row: Row, phone: string): Promise<boolean> {
+    const [same] = await this.db
+      .select({ id: notification.id })
+      .from(notification)
+      .innerJoin(contact, sql`${contact.id}::text = ${notification.recipientId}`)
+      .where(
+        and(
+          eq(notification.dedupeKey, row.dedupeKey),
+          eq(notification.channel, row.channel),
+          eq(notification.recipientKind, 'CONTACT'),
+          eq(contact.phoneE164, phone),
+        ),
+      )
+      .limit(1);
+    return !!same;
+  }
+
+  /**
+   * Katalog metni (SMS ve sesli aramada kanala özel metin); {name} gönderim anında profilden (satırda saklanmaz).
+   * Adres hiçbir kanala yazılmaz (docs/security/aktarim-envanteri.md).
+   */
   private async render(row: Row): Promise<string> {
     const vars: Record<string, string | number> = { ...((row.vars as Record<string, string | number>) ?? {}) };
-    const text = t(row.code);
-    if (text.includes('{name}') || text.includes('{address}')) {
+    const opts = row.channel === 'SMS' ? ({ channel: 'sms' } as const) : row.channel === 'VOICE' ? VOICE : {};
+    if (t(row.code, 'tr', {}, opts).includes('{name}')) {
       const p = UUID.test(row.protectedPersonId)
         ? (
             await this.db
-              .select({
-                name: protectedPerson.displayName,
-                line: protectedPerson.addressLine,
-                district: protectedPerson.district,
-                city: protectedPerson.city,
-              })
+              .select({ name: protectedPerson.displayName })
               .from(protectedPerson)
               .where(eq(protectedPerson.id, row.protectedPersonId))
           )[0]
         : undefined;
       vars.name ??= p?.name ?? t('F-NAME-UNKNOWN');
-      if (text.includes('{address}'))
-        vars.address ??= p?.line ? [p.line, p.district, p.city].filter(Boolean).join(', ') : await this.eventPlace(row);
     }
-    return t(row.code, 'tr', vars);
+    return t(row.code, 'tr', vars, opts);
   }
 
-  private async eventPlace(row: Row): Promise<string> {
-    if (!row.eventId) return t('F-ADDRESS-UNKNOWN');
-    const [e] = await this.db.select({ location: event.location }).from(event).where(eq(event.id, row.eventId));
-    const loc = e?.location as { lat: number; lng: number } | null | undefined;
-    return loc ? `${loc.lat.toFixed(5)}, ${loc.lng.toFixed(5)}` : t('F-ADDRESS-UNKNOWN');
+  private callback(kind: 'sms' | 'voice' | 'voice-repeat', id: string) {
+    const base = this.webhookBase;
+    return base ? `${base}/v1/webhooks/notify/${kind}?n=${id}` : undefined;
   }
 
-  private smsCallback(id: string) {
-    const base = this.env.CPAAS_WEBHOOK_BASE?.replace(/\/+$/, '');
-    return base ? `${base}/v1/webhooks/notify/sms?n=${id}` : undefined;
+  private get webhookBase(): string {
+    return (this.env.CPAAS_WEBHOOK_BASE ?? '').replace(/\/+$/, '');
+  }
+
+  /** Kaçıncı tuş istemi; hak bittiyse ya da webhook tabanı yoksa istem okunmaz (tutulamayacak söz verilmez). */
+  private askOf(id: string, round: number): TtsAsk | undefined {
+    const url = this.callback('voice-repeat', id);
+    return url && round <= MAX_VOICE_REPEATS ? { prompt: t('V-NOTICE-KEYS'), url: `${url}&r=${round}` } : undefined;
   }
 
   // ---- alıcılar ----
+
+  /** Hesap sahipleri (Keycloak `sub`). Numara kaynağı bağlı değilse boş: satır planlanmaz. */
+  private async ownerSubjects(personId: string): Promise<string[]> {
+    if (!this.owners || !UUID.test(personId)) return [];
+    const rows = await this.db
+      .select({ subject: familyMember.subject })
+      .from(familyMember)
+      .where(and(eq(familyMember.protectedPersonId, personId), eq(familyMember.role, 'OWNER')))
+      .orderBy(asc(familyMember.createdAt));
+    return rows.map((r) => r.subject);
+  }
+
+  /** Bilgi bildiriminin SMS yedeği: ilk yakın, rehber boşsa sahip; sahip kodlarında yalnız sahip. */
+  private async smsBackup(personId: string, ownerOnly = false): Promise<Recipient | null> {
+    const [c] = ownerOnly ? [] : await this.familyContacts(personId);
+    if (c) return { kind: 'CONTACT', id: c };
+    const [o] = await this.ownerSubjects(personId);
+    return o ? { kind: 'OWNER', id: o } : null;
+  }
 
   private async familyTargets(personId: string, role?: NotifyRequest['memberRole']): Promise<string[]> {
     if (!UUID.test(personId)) return [];
@@ -445,7 +804,6 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     return rows.map((r) => r.id);
   }
 
-  /** Yakınlar (rehber CONTACT, öncelik sırasıyla). */
   /** Yaşlının aranacak numarası: rehberde ELDER (telefon), yoksa WATCH (LTE saat); öncelik sırasıyla ilki. */
   private async elderNumber(personId: string): Promise<string | null> {
     for (const role of ['ELDER', 'WATCH']) {
@@ -460,11 +818,18 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     return null;
   }
 
+  /** Yakınlar (rehber CONTACT, öncelik sırasıyla). Pasif yakın (T-106 `active = false`) bildirim almaz. */
   private async familyContacts(personId: string): Promise<string[]> {
     const rows = await this.db
       .select({ id: contact.id })
       .from(contact)
-      .where(and(eq(contact.protectedPersonId, personId), eq(contact.role, 'CONTACT')))
+      .where(
+        and(
+          eq(contact.protectedPersonId, personId),
+          eq(contact.role, 'CONTACT'),
+          sql`coalesce(to_jsonb(contact)->>'active', 'true') = 'true'`,
+        ),
+      )
       .orderBy(asc(contact.priority));
     return rows.map((r) => r.id);
   }
@@ -537,8 +902,12 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
       UPDATE notify.notification n SET status = 'delivered', delivered_at = ${now}
       FROM notify.push_target p
       WHERE n.id = ${id} AND n.recipient_kind = 'PUSH_TARGET' AND p.id::text = n.recipient_id AND p.subject = ${subject}
-      RETURNING n.id`)) as unknown as { rows: unknown[] };
-    if (!r.rows.length) throw new NotFoundException();
+      RETURNING n.code, n.audience, n.event_id AS "eventId"`)) as unknown as {
+      rows: Pick<Row, 'code' | 'audience' | 'eventId'>[];
+    };
+    const [row] = r.rows;
+    if (!row) throw new NotFoundException();
+    await this.reached(row);
   }
 
   /** CPaaS SMS teslim raporu (imza denetleyicide doğrulanır). Durum geri gitmez. */
@@ -547,7 +916,7 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
     const s = params.MessageStatus ?? params.SmsStatus;
     const status = s === 'delivered' ? 'delivered' : s === 'failed' || s === 'undelivered' ? 'failed' : null;
     if (!status) return;
-    await this.db
+    const [row] = await this.db
       .update(notification)
       .set(
         status === 'delivered'
@@ -560,13 +929,100 @@ export class NotifyService implements OnModuleInit, OnModuleDestroy {
           eq(notification.channel, 'SMS'),
           inArray(notification.status, ['sent', 'sending']),
         ),
-      );
+      )
+      .returning();
+    if (row && status === 'failed') await this.checkUnreached(row, now);
+    else if (row) await this.reached(row);
+  }
+
+  /**
+   * Sesli bildirimin arama durumu. Aile aramasında "açıldı" teslim sayılmaz: telesekreter ve operatör anonsu da açar.
+   * Teslim yalnız tuşla (`voiceKey`). Açılınca dinleme süresi tanınır; cevapsız, meşgul, hata, telesekreter
+   * (`AnsweredBy`) ya da tuşa basılmadan biten arama başarısızdır ve sıradaki yakın hemen aranır.
+   */
+  async voiceStatus(id: string, params: Record<string, string>, now = new Date()) {
+    if (!UUID.test(id)) return;
+    const [row] = await this.db
+      .select()
+      .from(notification)
+      .where(and(eq(notification.id, id), eq(notification.channel, 'VOICE')));
+    if (!row) return;
+    const s = params.CallStatus ?? '';
+    const open = and(eq(notification.id, id), inArray(notification.status, ['sent', 'sending']));
+    let error: string;
+    if (/^(machine|fax)/.test(params.AnsweredBy ?? '')) error = 'machine';
+    else if (['no-answer', 'busy', 'failed', 'canceled'].includes(s)) error = s;
+    else if (s !== 'in-progress' && s !== 'completed') return;
+    else if (!needsKey(row)) {
+      await this.db.update(notification).set({ status: 'delivered', deliveredAt: now }).where(open);
+      return;
+    } else if (s === 'in-progress') {
+      const listen = new Date(now.getTime() + (deliveryFor(row.code).voiceFallbackSec ?? 0) * 1000);
+      await this.db
+        .update(notification)
+        .set({ fallbackAt: listen })
+        .where(and(open, isNotNull(notification.fallbackAt), eq(notification.fallbackDone, false)));
+      return;
+    } else error = 'unconfirmed';
+    const [failed] = await this.db
+      .update(notification)
+      .set({
+        status: 'failed',
+        error,
+        fallbackAt: sql`CASE WHEN ${notification.fallbackAt} IS NULL THEN NULL ELSE ${now}::timestamptz END`,
+      })
+      .where(open)
+      .returning();
+    if (!failed) return;
+    if (failed.fallbackAt && !failed.fallbackDone) this.kick();
+    else await this.checkUnreached(failed, now);
+  }
+
+  /**
+   * "Duyduysanız 1'e basın. Tekrar dinlemek için 2'ye basın." cevabı. 1 ve 2 insan onayıdır: bildirim teslim edildi,
+   * başka yakın aranmaz (telesekreter sanılıp başarısız yazılmış arama da düzelir). 2 metni yeniden okur (en çok 2 kez).
+   * Başka tuş (kulağa değen ekran) onay değildir: istem yeniden okunur.
+   */
+  async voiceKey(id: string, round: number, params: Record<string, string>, now = new Date()): Promise<string> {
+    if (!UUID.test(id) || !(round >= 1 && round <= MAX_VOICE_REPEATS)) return EMPTY_TWIML;
+    const [row] = await this.db
+      .select()
+      .from(notification)
+      .where(and(eq(notification.id, id), eq(notification.channel, 'VOICE')));
+    if (!row) return EMPTY_TWIML;
+    const key = params.Digits;
+    if (key !== '1' && key !== '2') {
+      const ask = this.askOf(id, round + 1);
+      return ask ? ttsTwiml(null, ask) : EMPTY_TWIML;
+    }
+    await this.db
+      .update(notification)
+      .set({ status: 'delivered', deliveredAt: now, error: null })
+      .where(and(eq(notification.id, id), inArray(notification.status, ['sent', 'sending', 'failed'])));
+    await this.reached(row);
+    const taken = await this.takenOver(row);
+    if (key === '2' && !taken) return ttsTwiml(await this.render(row), this.askOf(id, round + 1));
+    return sayAndHangupTwiml(t(taken && taken !== 'CLOSED' ? 'V-NOTICE-TAKEN' : 'V-SCREEN-OK'));
   }
 
   verifyWebhook(url: string, params: Record<string, string>, signature: string | undefined) {
     return !!this.cpaas?.verify(url, params, signature);
   }
 }
+
+type LaneName = 'main' | 'owner';
+/** Satır hâlâ bizim aldığımız denemede: rapor gelmedi, başka örnek yeniden almadı. */
+const claimed = (row: Pick<Row, 'id' | 'attempts'>) =>
+  and(eq(notification.id, row.id), eq(notification.status, 'sending'), eq(notification.attempts, row.attempts));
+
+type Recipient = { kind: Row['recipientKind']; id: string };
+const VOICE = { channel: 'voice' } as const;
+/** Aile araması tuşla onaylanır; yaşlıya giden otomatik arama (V-COVERAGE-NONE) düz okunur. */
+const needsKey = (row: Pick<Row, 'code'>) => !deliveryFor(row.code).elderVoice;
+
+/** Olay açılalı kaç saat oldu (en az 1): F-WATCH-OFF-4H "saat {hours} saattir takılı değil". */
+const hoursSince = (at: Date, now = new Date()) =>
+  Math.max(1, Math.round((now.getTime() - new Date(at).getTime()) / 3_600_000));
 
 function pick(r: Row) {
   return {

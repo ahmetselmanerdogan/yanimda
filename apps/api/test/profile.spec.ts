@@ -422,7 +422,7 @@ describe('davet (C-02)', () => {
     expect(inv.code).toMatch(/^\d{6}$/);
     expect(new Date(inv.expiresAt).getTime() - t0.getTime()).toBe(15 * 60_000);
     expect(inv.smsText).toContain(inv.code);
-    expect(inv.smsText).toMatch(/^Yanımda davet kodunuz/);
+    expect(inv.smsText).toMatch(/^Yanımda kodunuz: \d{6}\./);
     const body = { inviteCode: inv.code, deviceId: '0190a000-0000-7000-8000-000000000001', kind: 'IOS_PHONE' };
     const late = new Date(t0.getTime() + 15 * 60_000 + 1000);
     expect(await status(enrollment.enroll(body, 'ip-1', late))).toBe(400);

@@ -131,6 +131,8 @@ describe('içerik türü denetimi (415)', () => {
     expect(isFormRoute('/v1/webhooks/cpaas/status')).toBe(true);
     expect(isFormRoute('/v1/webhooks/cpaas-inbound/voice')).toBe(true);
     expect(isFormRoute('/v1/webhooks/screening/gather')).toBe(true);
+    for (const k of ['sms', 'voice', 'voice-repeat']) expect(isFormRoute(`/v1/webhooks/notify/${k}`)).toBe(true);
+    expect(isFormRoute('/v1/webhooks/notify/other')).toBe(false);
     expect(isFormRoute('/v1/payments/iyzico/callback')).toBe(true);
     expect(isFormRoute('/v1/webhooks/cpaas/status/extra')).toBe(false);
     expect(isFormRoute('/v1/webhooks/cpaasx/status')).toBe(false);

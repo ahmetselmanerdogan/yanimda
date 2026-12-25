@@ -124,7 +124,7 @@ describe('kural paketi ve bayrak (S6 giriş, S8.4)', () => {
       /kalp krizi/i,
       /ritim bozukluğu/i,
       /oksijen düşüklüğünü/i,
-      /teşhis/i,
+      /teşhis(?! değildir)/i, // "Bu bir teşhis değildir." uyarısı serbest
     ];
     const hits = Object.entries(catalogs.tr as Record<string, { text: string }>)
       .filter(([, m]) => forbidden.some((re) => re.test(m.text)))

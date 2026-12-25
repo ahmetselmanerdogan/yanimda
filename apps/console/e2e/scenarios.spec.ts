@@ -57,7 +57,7 @@ test.describe('senaryolar', () => {
     await expect(page.getByRole('button', { name: /Sabit hattan aradım/ })).toBeVisible();
     await expect(page.locator('.script')).toContainText('Olay: Düşme');
     await page.keyboard.press('1'); // 112 ulaşıldı
-    await expect(page.locator('.state')).toHaveText('112 yönlendirildi');
+    await expect(page.locator('.state')).toHaveText('112 arandı');
     // Uçtan uca bulgu (2026-11-13): DISPATCH'te cihaz paneli her yenilemede çoğalıyordu (aynı React anahtarı).
     await page.waitForTimeout(2500);
     await expect(page.locator('section.devices')).toHaveCount(1);
@@ -119,7 +119,7 @@ test.describe('senaryolar', () => {
     await expect(read).toBeDisabled(); // istek bitmeden "1" basılırsa (busy) yok sayılıyordu: kararsız test
     await page.locator('main').click({ position: { x: 5, y: 5 } });
     await page.keyboard.press('1');
-    await expect(page.locator('.state')).toHaveText('112 yönlendirildi');
+    await expect(page.locator('.state')).toHaveText('112 arandı');
     await page.keyboard.press('c');
     const close = page.getByRole('dialog', { name: 'Olayı kapat' });
     await expect(close.getByRole('checkbox', { name: 'Takip araması planla' })).toBeDisabled();
@@ -249,7 +249,7 @@ test('T-052 112 adımı (eğitim modu): masa sabit hattı uyarısı, MANUEL etik
   await expect(page.locator('.step.current .step-result')).toContainText('Aranıyor');
   await page.locator('main').click({ position: { x: 5, y: 5 } });
   await page.keyboard.press('1'); // sonucu elle gir: ulaşıldı
-  await expect(page.locator('.state')).toHaveText('112 yönlendirildi');
+  await expect(page.locator('.state')).toHaveText('112 arandı');
   await page.waitForTimeout(2500); // DISPATCH'te cihaz paneli çoğalmaz (aynı React anahtarı bulgusu)
   await expect(page.locator('section.devices')).toHaveCount(1);
 });

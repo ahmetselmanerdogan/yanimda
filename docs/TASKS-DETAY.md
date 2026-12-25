@@ -109,7 +109,7 @@ Sağlamlık kuralları her görevde geçerlidir: olay kaybı sıfır (outbox), i
 - **Kabul:** Emülatör + gerçek Galaxy Watch'ta derlenir; test menüsü sahte FALL sinyalini kuyruğa yazar.
 
 ### T-031 Düşme algılama ve soru ekranı (A-02, A-03)
-- **Adımlar:** (1) `PassiveListenerService` ile `HealthEvent.Type.FALL_DETECTED`; izin `BODY_SENSORS`, `ACTIVITY_RECOGNITION`. (2) Olay anında `PromptActivity` tam ekran (ekran kapalıysa uyandır, `setShowWhenLocked`, `setTurnScreenOn`): "Düşme algılandı. İyi misiniz? İyiyseniz dokunun." (katalog W-FALL-1), CountdownRing 60 sn, büyük İYİYİM. (3) Titreşim 5 sn'de bir (3 kısa), TTS her 15 sn (TextToSpeech, maksimum ses, `AudioAttributes.USAGE_ALARM`). (4) Dokunma → CANCEL sinyali (aynı `sourceSignalId` payload'da); süre dolunca FALL sinyali `payload.unconfirmed=true` ile anında gönderilir (not: FALL sinyali olay anında da gönderilir; sunucu 60 sn'yi kendi sayar, CANCEL gelmezse yükseltir — çevrimdışı güvenliği için). (5) Ekran kapanırsa bildirim kanalı `ALARM` ile tekrar açılır.
+- **Adımlar:** (1) `PassiveListenerService` ile `HealthEvent.Type.FALL_DETECTED`; izin `BODY_SENSORS`, `ACTIVITY_RECOGNITION`. (2) Olay anında `PromptActivity` tam ekran (ekran kapalıysa uyandır, `setShowWhenLocked`, `setTurnScreenOn`): "Düşmüş olabilirsiniz. İyiyseniz dokunun. Dokunmazsanız sizi arayacağız." (katalog W-FALL-1), CountdownRing 60 sn, büyük İYİYİM. (3) Titreşim 5 sn'de bir (3 kısa), TTS her 15 sn (TextToSpeech, maksimum ses, `AudioAttributes.USAGE_ALARM`). (4) Dokunma → CANCEL sinyali (aynı `sourceSignalId` payload'da); süre dolunca FALL sinyali `payload.unconfirmed=true` ile anında gönderilir (not: FALL sinyali olay anında da gönderilir; sunucu 60 sn'yi kendi sayar, CANCEL gelmezse yükseltir — çevrimdışı güvenliği için). (5) Ekran kapanırsa bildirim kanalı `ALARM` ile tekrar açılır.
 - **Kabul:** Test modu: sahte düşme → 60 sn → sunucuda ESCALATED; dokununca CANCEL; uygulama kapalıyken `PassiveListenerService` çağrılır (adb ile servis öldür testi).
 
 ### T-032 SOS (A-01)
@@ -211,8 +211,8 @@ Sağlamlık kuralları her görevde geçerlidir: olay kaybı sıfır (outbox), i
 - **Kabul:** 3 iptal → bildirim + CALLBACK olayı; oran metriği doğru.
 
 ### T-072 Otomatik sesli ön eleme (D-12)
-- **Adımlar:** (1) INACTIVITY ve WATCH_OFF için (asla SOS/FALL): CPaaS TTS araması "Yanımda: iyi misiniz? İyiyseniz 'evet' deyin veya 1'e basın." (2) STT (Google Speech, tr-TR) veya DTMF; "evet/iyiyim/1" → OK sinyali, olay CONFIRMED_OK (SYSTEM); anlaşılmaz/cevapsız → operatör kuyruğu. (3) Her sonuç kayıtlı; yanlış pozitif ölçümü için ilk ay operatör örneklemesi.
-- **Kabul:** FakeProvider ile 3 senaryo; gerçek STT'de "evet" tanıma ≥ %95 (10 deneme).
+- **Adımlar:** (1) INACTIVITY ve WATCH_OFF için (asla SOS/FALL): CPaaS TTS araması (V-SCREEN-ASK: "İyiyseniz 1'e basın ya da iyiyim deyin.") (2) STT (Google Speech, tr-TR) veya DTMF; "iyiyim" ya da 1 → OK sinyali ("evet" kabul değildir, T-106), olay CONFIRMED_OK (SYSTEM); anlaşılmaz/cevapsız → operatör kuyruğu. (3) Her sonuç kayıtlı; yanlış pozitif ölçümü için ilk ay operatör örneklemesi.
+- **Kabul:** FakeProvider ile 3 senaryo; gerçek STT'de "iyiyim" tanıma ≥ %95 (10 deneme).
 
 ### T-073 iOS eşlikçi
 - **Adımlar:** (1) `yanimda-ios/Companion` SwiftUI: davet deep link, izin sihirbazı (bildirim, konum Always, hareket), ana ekran 04'e göre. (2) Arka plan: Significant Location Change + Background Fetch + APNs silent push; `CMMotionActivity` koruma modu; HealthKit arka plan teslimi (nabız, adım) → HEARTBEAT. (3) SOS 3 sn; YARDIM → `POST /v1/signals`. (4) Galaxy Watch köprüsü yok (ürün notu); Apple Watch v1.5.

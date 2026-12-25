@@ -129,6 +129,9 @@ cosign verify "$API_IMAGE" --certificate-identity-regexp 'https://github.com/ahm
   `SYNTHETIC_CLIENT_SECRET` (sonda) = `YANIMDA_SYNTHETIC_CLIENT_SECRET` (keycloak); ön kontrol eşliği denetler.
   Dosyalar sır yöneticisinden (Huawei CSMS / Vault) üretilmeli; değerlerde `$` kullanılmaz (compose `env_file`
   değerlerini de çözer).
+- **Telefoni webhook adresi**: `CPAAS_WEBHOOK_BASE` (Helm'de boşsa `https://api.<domain>`) telefoni açıkken zorunludur;
+  boşsa API üretimde açılmaz. SMS teslimi, sesli bildirimin tuş onayı ve "sıradaki yakını ara" zinciri bu adrese gelen
+  imzalı çağrılarla çalışır (T-106).
 - **Keycloak**: aynı RDS'te `keycloak` veritabanı + kullanıcı. Ayrıntı aşağıda "Keycloak (T-081)". Yönetim konsolu
   Caddy'de `KC_ADMIN_ALLOW_CIDRS` dışına 403.
 - **İç TLS** (T-081): `INTERNAL_CA_FILE` (RDS + DCS sunucu CA'ları, PEM) tüm Postgres/Redis istemcilerine bağlanır;
