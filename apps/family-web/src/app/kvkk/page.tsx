@@ -1,8 +1,12 @@
+import type { Metadata } from 'next';
+
 import { LegalPage } from '@/components/LegalText';
 import { KvkkContact } from '@/components/Support';
 import { t } from '@/lib/i18n';
 
 /** KVKK aydınlatma ve açık rıza metinleri. Taslak uyarısı yalnız metin yer tutucuyken görünür. */
+export const metadata: Metadata = { title: t('F-WEB-KVKK-NOTICE') };
+
 export default function Kvkk() {
   return (
     <LegalPage path="/kvkk" bodyCodes={['F-WEB-KVKK-BODY', 'F-WEB-CONSENT-BODY']}>

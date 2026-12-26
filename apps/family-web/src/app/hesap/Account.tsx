@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { CloseAccount } from '@/components/CloseAccount';
+import { useConfirm } from '@/components/Confirm';
 import { Contract, contractConsents, type ContractState, NO_CONTRACT } from '@/components/Contract';
 import { Field } from '@/components/Field';
 import { Icon } from '@/components/Icon';
@@ -12,7 +13,7 @@ import { Notice } from '@/components/Notice';
 import { PhoneVerify } from '@/components/PhoneVerify';
 import { accountError, type Billing, billingPayload, EMPTY_BILLING, subscriptionOrNull } from '@/lib/account';
 import { api, ApiError } from '@/lib/api';
-import { openCheckout } from '@/lib/checkout';
+import { openCheckout, reveal } from '@/lib/checkout';
 import { dataExportError, exportBlob, saveBlob } from '@/lib/data-export';
 import {
   cancellable,
@@ -50,6 +51,7 @@ export function Account() {
   const [ready, setReady] = useState(false);
   const [items, setItems] = useState<Item[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [notice, setNotice] = useState<{ code: string; vars?: Record<string, string> } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   // Fatura bilgisi kişi kartı başına (iki kişinin ödemesi aynı alanları paylaşmaz).
@@ -62,8 +64,16 @@ export function Account() {
   const [billingInvalid, setBillingInvalid] = useState<string | null>(null);
   const [phoneFor, setPhoneFor] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  const { ask, dialog } = useConfirm();
+  // Düğmeler sayfanın altında, sonuç üstte: sonuç görünür ve odaklanır (basılan düğme çoğu zaman kalkar).
+  const message = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Telefon doğrulaması istenince adım kartın içinde açılır, sayfa oradan ayrılmaz.
+    if (notice || (error && error !== 'F-ERR-PHONE-NOT-VERIFIED')) reveal(message.current);
+  }, [error, notice]);
 
   const load = useCallback(async (at: string) => {
+    setLoadFailed(false);
     try {
       const persons = await api.persons(at);
       const first = personParam(window.location.search);
@@ -81,7 +91,10 @@ export function Account() {
       );
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) setToken(null);
-      else setError('F-WEB-ERROR');
+      else {
+        setError('F-WEB-ERROR');
+        setLoadFailed(true);
+      }
     }
   }, []);
 
@@ -104,7 +117,8 @@ export function Account() {
   async function cancel(it: Item) {
     if (!token || !it.sub) return;
     const q = cancelQuestion(it.sub);
-    if (!window.confirm(t(q.code, q.vars))) return;
+    const ok = await ask({ subject: it.name, text: t(q.code, q.vars), confirm: t('F-WEB-CANCEL'), danger: true });
+    if (!ok) return;
     setBusy(it.personId);
     setError(null);
     try {
@@ -209,21 +223,23 @@ export function Account() {
   return (
     <>
       <h1>{t('F-WEB-ACCOUNT-PAGE')}</h1>
-      {error && (
-        <Notice tone="warn" role="alert">
-          <p>{t(error)}</p>
-          {!items && (
-            <button type="button" className="secondary small" onClick={() => void reload(token)}>
-              {action('F-UI-ERROR')}
-            </button>
-          )}
-        </Notice>
-      )}
-      {notice && (
-        <Notice tone="ok" role="status">
-          {t(notice.code, notice.vars)}
-        </Notice>
-      )}
+      <div ref={message} className="message">
+        {error && (
+          <Notice tone="warn" role="alert">
+            <p>{t(error)}</p>
+            {loadFailed && (
+              <button type="button" className="secondary small" onClick={() => void reload(token)}>
+                {action('F-UI-ERROR')}
+              </button>
+            )}
+          </Notice>
+        )}
+        {notice && (
+          <Notice tone="ok" role="status">
+            {t(notice.code, notice.vars)}
+          </Notice>
+        )}
+      </div>
       <div className="split">
         <div aria-busy={!items && !error}>
           {!items && !error && <div className="card placeholder tall" aria-hidden="true" />}
@@ -263,6 +279,7 @@ export function Account() {
           </div>
         </aside>
       </div>
+      {dialog}
     </>
   );
 
@@ -281,7 +298,7 @@ export function Account() {
         {closed && closed.code !== 'F-UI-CONDOLENCE' && <Notice tone="warn">{t(closed.code, closed.vars)}</Notice>}
         {!closed && (
           <div className={`status ${tone}`}>
-            <Icon name={tone === 'ok' ? 'shield' : 'alert'} size={28} />
+            <Icon name={tone === 'info' ? 'check' : 'alert'} size={28} />
             <p>{t(line.code, line.vars)}</p>
           </div>
         )}
@@ -402,6 +419,7 @@ export function Account() {
             <CloseAccount
               token={token}
               personId={it.personId}
+              name={it.name}
               onClosed={() => {
                 setNotice(null);
                 void load(token);

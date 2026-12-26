@@ -11,7 +11,8 @@ import {
   errorText,
 } from '../lib/api';
 import { longDay } from '../lib/card';
-import { t } from '../lib/i18n';
+import { action, t } from '../lib/i18n';
+import { useConfirm } from './Dialogs';
 
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
 const SOURCES: Exclude<DispatchSource, 'SYSTEM'>[] = ['EMS', 'OPERATOR', 'FAMILY'];
@@ -59,6 +60,8 @@ export function DispatchPanel({
   const [form, setForm] = useState({ caseRef: '', etaMin: '', hospital: '', note: '' });
   const [source, setSource] = useState<Exclude<DispatchSource, 'SYSTEM'>>('EMS');
 
+  const { ask, dialog } = useConfirm();
+
   const load = useCallback(async () => {
     try {
       const d = await api.dispatch(eventId);
@@ -80,6 +83,11 @@ export function DispatchPanel({
 
   if (missing || !v) return null;
   const save = async (status?: DispatchStage, followUp = false) => {
+    const final = status === 'CANCELLED' ? 'CANCEL' : status === 'COMPLETED' ? 'COMPLETE' : null;
+    if (final) {
+      const q = `O-UI-DISPATCH-${final}-CONFIRM`;
+      if (!(await ask({ title: t('O-UI-DISPATCH'), text: t(q), confirm: action(q) }))) return;
+    }
     setBusy(true);
     setErr(null);
     const b: DispatchUpdate = followUp ? { source: 'EMS', followUp: true } : { source };
@@ -240,6 +248,7 @@ export function DispatchPanel({
           {err}
         </p>
       )}
+      {dialog}
     </section>
   );
 }

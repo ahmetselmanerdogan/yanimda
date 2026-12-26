@@ -65,9 +65,9 @@ describe('telefon ve durum gösterimi', () => {
     expect(formatPhone('')).toBe('');
   });
 
-  it('durum tonu: koruma sürüyor yeşil; ödeme, iptal ve kapalı koruma dikkat', () => {
+  it('durum tonu: abonelik sürüyor mavi (yeşil yalnız gerçek koruma); ödeme, iptal ve kapalı koruma dikkat', () => {
     const tone = (effectiveStatus: SubscriptionView['effectiveStatus']) => statusTone({ effectiveStatus });
-    expect([tone('TRIAL'), tone('ACTIVE'), tone(null)]).toEqual(['ok', 'ok', 'ok']);
+    expect([tone('TRIAL'), tone('ACTIVE'), tone(null)]).toEqual(['info', 'info', 'info']);
     for (const s of ['CANCELING', 'PAYMENT_PENDING', 'SUSPENDED', 'CANCELED'] as const) expect(tone(s)).toBe('warn');
   });
 

@@ -136,7 +136,7 @@ describe('uyarı listesi', () => {
 
 describe('nöbetçi numarası', () => {
   const tile = (oncall?: { phones: number }) =>
-    renderToStaticMarkup(createElement(OncallTile, { oncall, busy: false, onSave: noop }));
+    renderToStaticMarkup(createElement(OncallTile, { oncall, busy: false, onSave: async () => true }));
   it('eski API’de yok; numara yokken uyarır, varken silinebilir', () => {
     expect(tile()).toBe('');
     expect(tile({ phones: 0 })).toContain(t('O-UI-ONCALL-UNSET'));

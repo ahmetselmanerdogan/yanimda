@@ -79,7 +79,7 @@ test('düzen ve üstlenme akışı', async ({ page }, info) => {
   await expect(devices.getByTestId('device-WATCH')).toContainText('Takılı');
   await expect(devices.getByTestId('device-WATCH')).toContainText('Sesli arama 1');
   await devices.getByRole('button', { name: 'Tümünü çaldır' }).click();
-  await expect(devices.getByRole('status')).toContainText('Saat: gönderildi');
+  await expect(devices.getByTestId('command-lines')).toContainText('Saat: gönderildi');
   expect(await noHorizontalScroll(page)).toBeLessThanOrEqual(0);
   await axe(page);
 });

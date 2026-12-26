@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { CLOSE_REASONS, type CloseReason } from '@/lib/flow';
 import { t } from '@/lib/i18n';
 
+import { useConfirm } from './Confirm';
 import { Icon } from './Icon';
 import { Notice } from './Notice';
 
@@ -14,11 +15,13 @@ import { Notice } from './Notice';
 export function CloseAccount({
   token,
   personId,
+  name,
   onClosed,
   onUnauthorized,
 }: {
   token: string;
   personId: string;
+  name: string;
   onClosed: () => void;
   onUnauthorized: () => void;
 }) {
@@ -26,8 +29,12 @@ export function CloseAccount({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const { ask, dialog } = useConfirm();
+
   async function close() {
-    if (!reason || !window.confirm(t('F-WEB-CLOSE-CONFIRM'))) return;
+    if (!reason) return;
+    const q = { subject: name, text: t('F-WEB-CLOSE-CONFIRM'), confirm: t('F-WEB-CLOSE'), danger: true };
+    if (!(await ask(q))) return;
     setBusy(true);
     setError(null);
     try {
@@ -68,6 +75,7 @@ export function CloseAccount({
           {t('F-WEB-CLOSE')}
         </button>
       </div>
+      {dialog}
     </details>
   );
 }

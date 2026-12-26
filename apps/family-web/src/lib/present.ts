@@ -36,8 +36,8 @@ export function formatPhone(phone: string): string {
 export type Tone = 'ok' | 'warn';
 
 /** Abonelik durumunun rengi: koruma sürüyorsa yeşil; süreli, ödemesi bekleyen ya da kapalı koruma dikkat ister. */
-export const statusTone = (v: Pick<SubscriptionView, 'effectiveStatus'>): Tone =>
-  v.effectiveStatus === null || v.effectiveStatus === 'TRIAL' || v.effectiveStatus === 'ACTIVE' ? 'ok' : 'warn';
+export const statusTone = (v: Pick<SubscriptionView, 'effectiveStatus'>): 'info' | 'warn' =>
+  v.effectiveStatus === null || v.effectiveStatus === 'TRIAL' || v.effectiveStatus === 'ACTIVE' ? 'info' : 'warn';
 
 /** Üye satırı: ad (yoksa rol) başlıkta, kalanı altında. */
 export function memberLines(

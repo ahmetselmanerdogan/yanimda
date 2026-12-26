@@ -39,10 +39,12 @@ describe('Aboneliğim: işlem hataları', () => {
 });
 
 describe('Aboneliğim: kişi başına abonelik okuması', () => {
-  it('401 yutulmaz (yeniden giriş kapısı); 404 / ağ hatası kartı aboneliksiz gösterir', async () => {
+  it('yalnız 404 / 403 aboneliksizdir; 401, sunucu ve ağ hatası yutulmaz', async () => {
     await expect(subscriptionOrNull(Promise.reject(new ApiError(401)))).rejects.toMatchObject({ status: 401 });
     expect(await subscriptionOrNull(Promise.reject(new ApiError(404)))).toBeNull();
-    expect(await subscriptionOrNull(Promise.reject(new TypeError('Failed to fetch')))).toBeNull();
+    expect(await subscriptionOrNull(Promise.reject(new ApiError(403)))).toBeNull();
+    await expect(subscriptionOrNull(Promise.reject(new ApiError(503)))).rejects.toMatchObject({ status: 503 });
+    await expect(subscriptionOrNull(Promise.reject(new TypeError('Failed to fetch')))).rejects.toThrow();
     expect(await subscriptionOrNull(Promise.resolve({ status: 'ACTIVE' }))).toEqual({ status: 'ACTIVE' });
   });
   it('Account.tsx abonelik hatasını sessizce null yapmaz', () => {

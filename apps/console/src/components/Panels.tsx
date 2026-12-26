@@ -25,6 +25,7 @@ import { type LiveAlarm, liveAlarmLabel } from '../lib/queue';
 import { clock } from '../lib/sla';
 import type { DeviceState, PhoneSnapshot } from '../lib/softphone';
 import { LocationRow, MissingCard } from './CardFacts';
+import { Modal } from './Modal';
 
 /**
  * Üst bar: canlı bağlantı, yeni olayda yanıp sönme (E-08), operatörün kendi durumu (Müsait / Molada; gelen SOS
@@ -56,10 +57,14 @@ export function TopBar(p: {
         {p.flash ?? ''}
       </span>
       {!!p.inbound?.queued && (
-        <span className="inbound-waiting" role="status" data-testid="inbound-waiting">
+        <span className="inbound-waiting" data-testid="inbound-waiting">
           {t('O-UI-INBOUND-WAITING', { n: p.inbound.queued, wait: clock(p.inbound.oldestQueuedSec ?? 0) })}
         </span>
       )}
+      {/* Duyuru yalnız sayı değişince: işleyen süre ekran okuyucuyu her yenilemede konuşturmasın. */}
+      <span className="sr-only" role="status">
+        {p.inbound?.queued ? `${t('O-UI-SUP-INBOUND')}: ${p.inbound.queued}` : ''}
+      </span>
       <span className="spacer" />
       {p.onMyStatus && (
         <span className="my-status" role="group" aria-label={t('O-UI-MY-STATUS')} data-testid="my-status">
@@ -269,6 +274,8 @@ export const DEFAULT_FOLLOW_UP_HOURS = 24;
 export function ClosePanel(p: {
   allowed: CloseOutcome[];
   initialNote: string;
+  /** Yazılan not olayın notunda da durur: vazgeçince kaybolmaz. */
+  onNote?(v: string): void;
   busy: boolean;
   /**
    * Bu sonuçlarda "112 zincir dışında arandı" sorulur (aranmadıysa DISPATCH yok, amire uyarı): 112 adımı ulaşılmamış
@@ -353,7 +360,7 @@ export function ClosePanel(p: {
     if (refused) noteRef.current?.focus();
   }, [refused, p.error]);
   return (
-    <div className="dialog-backdrop">
+    <Modal>
       <form
         className="dialog"
         role="dialog"
@@ -409,7 +416,10 @@ export function ClosePanel(p: {
           required={needsReason}
           maxLength={2000}
           rows={3}
-          onChange={(e) => setNote(e.target.value)}
+          onChange={(e) => {
+            setNote(e.target.value);
+            p.onNote?.(e.target.value);
+          }}
         />
         {needsReason && (
           <p id="close-note-why" className="muted small">
@@ -474,7 +484,7 @@ export function ClosePanel(p: {
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }
 
@@ -581,20 +591,24 @@ export function PhoneBar(p: {
           {action('O-UI-INBOUND-EVENT')}
         </button>
       )}
-      <span className="phone-call" role="status" aria-live="polite" data-testid="phone-call">
-        {inboundTalking && !active ? (
-          <span>{t('O-UI-INBOUND-TALKING')}</span>
-        ) : softOnly ? (
-          <span>{t('O-UI-PHONE-CONNECTED')}</span>
-        ) : call && active ? (
+      <span className="phone-call" data-testid="phone-call">
+        <span role="status">
+          {inboundTalking && !active ? (
+            t('O-UI-INBOUND-TALKING')
+          ) : softOnly ? (
+            t('O-UI-PHONE-CONNECTED')
+          ) : call && active ? (
+            t(`O-CALL-${call.status}`)
+          ) : (
+            <span className="muted">{t('O-UI-PHONE-IDLE')}</span>
+          )}
+        </span>
+        {call && active && (
           <>
-            <span>{t(`O-CALL-${call.status}`)}</span>
             {elapsed !== null && <span className="phone-time">{mmss(elapsed)}</span>}
             {call.held && <span className="badge-held">{t('O-UI-PHONE-HELD')}</span>}
             {!!call.parties && <span className="muted">{t('O-UI-PHONE-PARTIES', { n: call.parties })}</span>}
           </>
-        ) : (
-          <span className="muted">{t('O-UI-PHONE-IDLE')}</span>
         )}
       </span>
       {active && p.otherEventId && p.onOpenEvent && (

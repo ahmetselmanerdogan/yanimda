@@ -8,7 +8,7 @@ import { Notice } from '@/components/Notice';
 import { Steps } from '@/components/Steps';
 import { api } from '@/lib/api';
 import { formatDate, type SubscriptionView } from '@/lib/flow';
-import { t } from '@/lib/i18n';
+import { action, t } from '@/lib/i18n';
 import { loadSession } from '@/lib/session';
 
 const APP_STORE = process.env.NEXT_PUBLIC_APP_STORE_URL;
@@ -19,6 +19,9 @@ export function Done() {
   const params = useSearchParams();
   const [view, setView] = useState<SubscriptionView | null>(null);
   const [waiting, setWaiting] = useState(false);
+  /** Yoklama bitti ama ödeme onayı gelmedi ya da durum okunamadı. */
+  const [stopped, setStopped] = useState<'pending' | 'failed' | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     const s = loadSession();
@@ -27,6 +30,7 @@ export function Done() {
     let live = true;
     let tries = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    setStopped(null);
     const poll = async () => {
       try {
         const v = await api.signupStatus(s.subscriptionId, s.token);
@@ -35,9 +39,12 @@ export function Done() {
         // Sağlayıcıya gidildi ama onay henüz gelmedi: 20 sn'ye kadar bekle.
         const pending = v.status === 'TRIAL' && v.provider !== null && !v.paymentMethodOnFile;
         setWaiting(pending && tries < 10);
+        if (pending && tries >= 10) setStopped('pending');
         if (pending && tries++ < 10) timer = setTimeout(poll, 2000);
       } catch {
-        if (live) setWaiting(false);
+        if (!live) return;
+        setWaiting(false);
+        setStopped('failed');
       }
     };
     void poll();
@@ -45,7 +52,7 @@ export function Done() {
       live = false;
       clearTimeout(timer);
     };
-  }, [params]);
+  }, [params, attempt]);
 
   return (
     <>
@@ -57,13 +64,22 @@ export function Done() {
             {t('F-WEB-PAY-WAITING')}
           </Notice>
         )}
+        {stopped && (
+          <Notice tone="warn" role="alert">
+            <p>{t(stopped === 'pending' ? 'F-WEB-PAY-WAITING' : 'F-WEB-ERROR')}</p>
+            <button type="button" className="secondary small" onClick={() => setAttempt((n) => n + 1)}>
+              {action('F-UI-ERROR')}
+            </button>
+          </Notice>
+        )}
+        {/* Yeşil ve kalkan koruma demektir; henüz takılı saat yok, yalnız abonelik açıldı. */}
         {view?.status === 'ACTIVE' && (
-          <Notice tone="ok" role="status" icon="shield">
+          <Notice tone="info" role="status" icon="check">
             {t('F-WEB-DONE-ACTIVE')}
           </Notice>
         )}
         {view?.status === 'TRIAL' && !waiting && (
-          <Notice tone="ok" role="status" icon="shield">
+          <Notice tone="info" role="status" icon="check">
             {t('F-WEB-DONE-TRIAL', { date: formatDate(view.trialEndsAt) })}
           </Notice>
         )}

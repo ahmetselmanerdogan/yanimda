@@ -7801,5 +7801,97 @@
   "W-WATCH-REMOVED": {
     "channel": "watch",
     "text": "Bu saat aileniz tarafından kaldırıldı. Yeniden eklemek için aile uygulamasını kullanın."
+  },
+  "O-UI-DISPATCH-CANCEL-CONFIRM": {
+    "channel": "console",
+    "text": "112 kaydı iptal edilsin mi? Geri alınamaz; aileye kaydın kapatıldığı bildirilir.",
+    "action": "Evet, iptal et"
+  },
+  "O-UI-DISPATCH-COMPLETE-CONFIRM": {
+    "channel": "console",
+    "text": "112 süreci tamamlandı mı? Kayıt kapanır, geri alınamaz.",
+    "action": "Evet, tamamlandı"
+  },
+  "O-UI-SUP-UNCLAIM-CONFIRM": {
+    "channel": "console",
+    "text": "{type} olayı {operator} üzerinden alınsın mı? Olay kuyruğa döner."
+  },
+  "O-UI-SUP-UNCLAIM-ORPHAN": {
+    "channel": "console",
+    "text": "{type} olayı {operator} üzerinden alınsın mı? Bu olay kuyruğa dönmez: biri devralana kadar kimse ilgilenmez."
+  },
+  "O-UI-ONCALL-CLEAR-CONFIRM": {
+    "channel": "console",
+    "text": "Nöbetçi numarası silinsin mi? Kimse müsait değilse aranacak kimse kalmaz."
+  },
+  "O-UI-OFFER-PENDING": {
+    "channel": "console",
+    "text": "Size yeni olay atandı: {type}. Kısa süre içinde kabul etmezseniz başka operatöre geçer.",
+    "action": "Olayı aç"
+  },
+  "O-UI-SOUND-FAILED": {
+    "channel": "console",
+    "text": "Ses çalınamadı. Hoparlörü ve tarayıcının ses iznini denetleyip yeniden çalın."
+  },
+  "O-UI-STALE": {
+    "channel": "console",
+    "text": "Liste yenilenemedi; görünenler eski olabilir."
+  },
+  "O-UI-SUP-COL-BREACH": {
+    "channel": "console",
+    "text": "İhlal"
+  },
+  "O-UI-SUP-COL-WAIT": {
+    "channel": "console",
+    "text": "Bekleme"
+  },
+  "W-FALL-OFF": {
+    "channel": "watch",
+    "text": "Düşme algılama çalışmıyor."
+  },
+  "W-PAIR-OK": {
+    "channel": "watch",
+    "text": "Eşleşme tamam."
+  },
+  "W-TILE-NO-LINK": {
+    "channel": "watch",
+    "text": "Acil durumda 112'yi arayın. Bağlantı yok."
+  },
+  "W-TILE-SUB-OFF": {
+    "channel": "watch",
+    "text": "Acil durumda 112'yi arayın. Koruma durdu."
+  },
+  "F-UI-UNSAVED-CONFIRM": {
+    "channel": "family",
+    "text": "Yazdıklarınız kaydedilmedi. Sayfadan çıkılsın mı?",
+    "action": "Kaydetmeden çık"
+  },
+  "F-UI-CONSENT-BOTH": {
+    "channel": "family",
+    "text": "Devam etmek için iki kutuyu da işaretleyin."
+  },
+  "F-UI-EDIT-NAMED": {
+    "channel": "family",
+    "text": "{name}: düzenle"
+  },
+  "F-UI-DELETE-NAMED": {
+    "channel": "family",
+    "text": "{name}: sil"
+  },
+  "F-UI-SETUP-FINISHED-WAITING": {
+    "channel": "family",
+    "text": "Kurulum tamamlandı. {name} için koruma, saat ya da kolye takılınca başlar. Güncel durumu ana sayfada görebilirsiniz."
+  },
+  "F-UI-BIRTH-YEAR-INVALID": {
+    "channel": "family",
+    "text": "Doğum yılını dört rakamla yazın, örneğin 1948."
+  },
+  "F-UI-SETUP-FINISHED-BASIC": {
+    "channel": "family",
+    "text": "Kurulum tamamlandı. {name} için temel koruma başladı: yardım düğmesi çalışıyor, düşme algılama yok. Güncel durumu ana sayfada görebilirsiniz."
+  },
+  "F-UI-BIRTH-YEAR-RANGE": {
+    "channel": "family",
+    "text": "Doğum yılı {min} ile {max} arasında olmalı."
   }
 }

@@ -263,7 +263,6 @@ test('hesabım: telefon doğrulanmadan ödeme → doğrulama adımı; hesabı ka
         });
     }
   });
-  page.on('dialog', (d) => void d.accept());
   await page.goto(`/hesap?kisi=${id}`);
   const order = page.getByRole('button', { name: t('F-WEB-PAY-CONFIRM') });
   await expect(order).toBeVisible();
@@ -284,6 +283,10 @@ test('hesabım: telefon doğrulanmadan ödeme → doğrulama adımı; hesabı ka
 
   await page.getByRole('radio', { name: t('F-WEB-CLOSE-OTHER') }).check();
   await page.getByRole('button', { name: t('F-WEB-CLOSE'), exact: true }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: t('F-WEB-CLOSE'), exact: true })
+    .click();
   await expect(page.getByText(t('F-WEB-CLOSE-PENDING'))).toBeVisible();
   await axe(page);
   await page.getByRole('button', { name: t('F-WEB-CLOSE-UNDO') }).click();
@@ -292,6 +295,10 @@ test('hesabım: telefon doğrulanmadan ödeme → doğrulama adımı; hesabı ka
 
   await page.getByRole('radio', { name: t('F-WEB-CLOSE-DECEASED') }).check();
   await page.getByRole('button', { name: t('F-WEB-CLOSE'), exact: true }).click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: t('F-WEB-CLOSE'), exact: true })
+    .click();
   await expect(page.getByText(t('F-UI-CONDOLENCE'))).toBeVisible();
   // Vefatta başka iş istenmez: ödeme, üyeler, yeniden başlatma yok.
   await expect(order).toHaveCount(0);

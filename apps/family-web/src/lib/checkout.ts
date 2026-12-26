@@ -1,5 +1,13 @@
 import type { CheckoutSession } from './api';
 
+/** Sonradan beliren bölümü görünür yapar ve odağı ona verir (ekran okuyucu okur, Tab oradan sürer). */
+export function reveal(el: HTMLElement | null) {
+  if (!el) return;
+  el.tabIndex = -1;
+  el.scrollIntoView({ block: 'center' });
+  el.focus({ preventScroll: true });
+}
+
 /**
  * Sağlayıcı sayfasını aç: yönlendirme (Stripe, sahte) veya iyzico Checkout Form içeriği (script) — innerHTML ile
  * eklenen script çalışmadığından script öğeleri yeniden oluşturulur.
@@ -21,4 +29,6 @@ export function openCheckout(s: CheckoutSession, container: HTMLElement | null) 
       document.body.appendChild(sc);
     } else container.appendChild(node.cloneNode(true));
   }
+  // Form kartların altında açılır: görünmezse aile düğmeye yeniden basar.
+  reveal(container);
 }

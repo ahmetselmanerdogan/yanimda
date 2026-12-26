@@ -8,10 +8,24 @@ const ACTIONS: Partial<Record<BannerKind, true>> = {
 };
 
 /** T-108 kalıcı bantlar: üst barın altında, kapatma düğmesi yok; neden düzelince kalkar. */
-export function Banners({ items, onAction }: { items: Banner[]; onAction?(k: BannerKind): void }) {
-  if (!items.length) return null;
+export function Banners({
+  items,
+  error,
+  onAction,
+}: {
+  items: Banner[];
+  /** Son işlemin hatası; telefonda kuyruk ya da kişi bölmesi açıkken olay kartındaki ileti görünmez. */
+  error?: string | null;
+  onAction?(k: BannerKind): void;
+}) {
+  if (!items.length && !error) return null;
   return (
     <div className="banners" data-testid="banners">
+      {error && (
+        <p className="banner danger" role="alert">
+          {error}
+        </p>
+      )}
       {items.map((b) => (
         <p key={b.kind} className={`banner ${b.tone}`} role="alert" data-testid={`banner-${b.kind}`}>
           <span>{t(b.code, { n: b.n })}</span>

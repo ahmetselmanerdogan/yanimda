@@ -13,6 +13,7 @@ import {
   lastPromptByDevice,
   levelCode,
   locationLine,
+  promptAnnouncement,
   promptLine,
   reasonCode,
   ringAllTargets,
@@ -269,12 +270,14 @@ function DeviceRow(p: {
       {p.prompt && (
         <p
           className={`device-prompt small${answer === 'HELP' ? ' warn' : answer === 'OK' ? ' ok' : ''}`}
-          role="status"
           data-testid={`prompt-${d.id}`}
         >
           {promptLine(p.prompt, deviceLabel(d), p.now)}
         </p>
       )}
+      <span className="sr-only" role="status">
+        {p.prompt ? promptAnnouncement(p.prompt, deviceLabel(d), p.now) : ''}
+      </span>
       {p.actions && (
         <div className="row device-actions">
           <button type="button" disabled={p.busy} onClick={() => p.onCommand('RING')}>

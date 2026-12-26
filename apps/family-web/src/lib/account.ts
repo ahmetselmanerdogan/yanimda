@@ -19,15 +19,15 @@ export function accountError(
 }
 
 /**
- * Kişi başına abonelik okuması: aboneliği olmayan / okunamayan kişi kartı null ile gösterilir, ama 401 (oturum düştü)
- * yutulmaz — çağıran (load) yeniden giriş kapısını gösterir.
+ * Kişi başına abonelik okuması: yalnız "yok" (404) ve "görme yetkisi yok" (403) null'dur. Sunucu ya da ağ hatası
+ * yutulmaz: ödeme yapan aileye "abonelik yok" denmesin; çağıran (load) hatayı ve yeniden denemeyi gösterir.
  */
 export async function subscriptionOrNull<T>(p: Promise<T>): Promise<T | null> {
   try {
     return await p;
   } catch (e) {
-    if (e instanceof ApiError && e.status === 401) throw e;
-    return null;
+    if (e instanceof ApiError && (e.status === 404 || e.status === 403)) return null;
+    throw e;
   }
 }
 

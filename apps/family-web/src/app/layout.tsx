@@ -10,7 +10,9 @@ import { t } from '@/lib/i18n';
 
 import { themeCss } from './theme';
 
-export const metadata: Metadata = { title: t('F-WEB-TITLE') };
+export const metadata: Metadata = {
+  title: { default: t('F-WEB-TITLE'), template: `%s · ${t('F-UI-APP-TITLE')}` },
+};
 export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
