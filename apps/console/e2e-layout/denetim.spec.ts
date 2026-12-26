@@ -60,6 +60,34 @@ test('basılı tutulan sonuç tuşu yalnız bir adıma yazılır', async ({ page
   await expect.poll(() => sent).toEqual(['1', '2']);
 });
 
+test('arama isteği sürerken basılan sonuç ve 112 yutulmaz; aynı işlem iki kez gitmez', async ({ page }) => {
+  const sent: string[] = [];
+  const body = () => detail('e1', { chain: chain(1) });
+  await open(page, '/', { ...AVAILABLE, 'GET /v1/events/e1': () => ({ body: body() }) }, [item('e1')]);
+  let release: () => void = () => undefined;
+  const dialing = new Promise<void>((r) => (release = r));
+  for (const name of ['call', 'result', 'escalate-112']) {
+    await page.route(new RegExp(`/v1/events/e1/.*${name}$`), async (r) => {
+      sent.push(name);
+      await dialing;
+      await r.fulfill({ json: body() });
+    });
+  }
+  await passSound(page);
+  await expect(page.locator('.step-actions')).toBeVisible();
+  await page.keyboard.press('a');
+  await expect.poll(() => sent).toEqual(['call']);
+  await page.keyboard.press('2');
+  await page.keyboard.press('2');
+  await expect.poll(() => sent).toEqual(['call', 'result']);
+  await page.keyboard.press('Control+1');
+  const dlg = page.getByRole('dialog', { name: "Doğrudan 112'ye aktar" });
+  await page.keyboard.press('1');
+  await dlg.getByRole('button', { name: /112/ }).click({ timeout: 3000 });
+  await expect.poll(() => sent).toEqual(['call', 'result', 'escalate-112']);
+  release();
+});
+
 test('not yazarken gelen teklif: yazı ve odak kalır, boşluk kabul etmez; yazı bitince teklif açılır', async ({
   page,
 }) => {

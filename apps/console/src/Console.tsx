@@ -574,11 +574,12 @@ export function Console({
   });
 
   // ---- işlemler ----
-  const running = useRef(false);
+  /** Süren işlemler ("result:<olay>"): yalnız aynı işlemin tekrarı durur. Arama sürerken basılan sonuç ya da 112 yutulmaz. */
+  const running = useRef(new Set<string>());
   const run = useCallback(
-    async (fn: () => Promise<EventWithChain | void>) => {
-      if (running.current) return false; // düğmeler gibi kısayollar da süren işlemi bekler
-      running.current = true;
+    async (key: string, fn: () => Promise<EventWithChain | void>) => {
+      if (running.current.has(key)) return false;
+      running.current.add(key);
       setBusy(true);
       setError(null);
       try {
@@ -592,8 +593,8 @@ export function Console({
         } else setError(t('O-UI-ERROR', { detail: errorText(e) }));
         return false;
       } finally {
-        running.current = false;
-        setBusy(false);
+        running.current.delete(key);
+        if (!running.current.size) setBusy(false);
       }
     },
     [load, showResult],
@@ -603,18 +604,18 @@ export function Console({
     selected &&
     item &&
     (item.state === 'OPERATOR_QUEUE' || canTakeOver(item, me, now) || offerFor(item, me, now)) &&
-    void run(() => api.claim(selected));
+    void run(`claim:${selected}`, () => api.claim(selected));
   const call = () =>
     mine &&
     current &&
-    void run(async () => {
+    void run(`call:${selected}`, async () => {
       const d = await api.call(selected!, current.n);
       setCallback(null); // sıradaki bağlantı bu aramanındır
       return d;
     });
   const send = async (body: Omit<StepResultBody, 'note'>) => {
     if (!mine || !current) return;
-    const ok = await run(() =>
+    const ok = await run(`result:${selected}`, () =>
       api.result(selected!, current.n, { ...body, ...(note.trim() ? { note: note.trim() } : {}) }),
     );
     if (ok) {
@@ -686,7 +687,7 @@ export function Console({
   const retryBusy = (n: number) => {
     if (!mine || !selected) return;
     const id = selected;
-    void run(async () => {
+    void run(`call:${id}`, async () => {
       const d = await api.reopenStep(id, n, t('O-UI-RETRY-BUSY-REASON'));
       if (d.chain?.current !== n) return d;
       if (selectedRef.current === id) showResult(d);
@@ -696,17 +697,21 @@ export function Console({
     });
   };
   const chain112 = detail?.chain?.steps.some((s) => s.kind === 'CALL_112' && s.result === 'REACHED');
-  const phoneAction = (fn: (callId: string) => Promise<unknown>) => {
+  const phoneAction = (key: string, fn: (callId: string) => Promise<unknown>) => {
     if (!live) return;
-    void run(async () => {
+    void run(`${key}:${live.call.id}`, async () => {
       await fn(live.call.id);
       const d = await api.event(live.eventId);
       observe(d);
       if (selectedRef.current === live.eventId) return d;
     });
   };
+  /** 112 penceresi yalnız kendi isteğini bekler; süren arama onu kilitlemez. */
+  const [escalating, setEscalating] = useState(false);
   const escalate = async (reason: EscalateReason) => {
-    if (await run(() => api.escalate(selected!, reason))) setMode('normal');
+    setEscalating(true);
+    if (await run(`escalate:${selected}`, () => api.escalate(selected!, reason))) setMode('normal');
+    setEscalating(false);
   };
 
   // ---- T-108 devir ve çıkış ----
@@ -947,10 +952,10 @@ export function Console({
             onHandover={openHandover}
             onSkip={skip}
             onSkipSubmit={skipSubmit}
-            onScriptRead={(n) => void run(() => api.scriptRead(selected!, n))}
+            onScriptRead={(n) => void run(`script:${selected}:${n}`, () => api.scriptRead(selected!, n))}
             onClose={openClose}
             onEscalate={() => setMode('escalate')}
-            onReopen={(n, reason) => void run(() => api.reopenStep(selected!, n, reason))}
+            onReopen={(n, reason) => void run(`reopen:${selected}`, () => api.reopenStep(selected!, n, reason))}
             onRetryBusy={retryBusy}
             onBack={() => setMode('normal')}
           >
@@ -1012,11 +1017,11 @@ export function Console({
         otherEventId={live && live.eventId !== selected ? live.eventId : null}
         now={now}
         busy={busy}
-        onHold={(on) => phoneAction((id) => api.hold(id, on))}
-        onAddFamily={() => phoneAction((id) => api.conference(id))}
+        onHold={(on) => phoneAction('hold', (id) => api.hold(id, on))}
+        onAddFamily={() => phoneAction('conference', (id) => api.conference(id))}
         onHangup={() => {
           phoneRef.current?.hangup();
-          phoneAction((id) => api.hangup(id));
+          phoneAction('hangup', (id) => api.hangup(id));
         }}
         callbackId={callback?.inboundId ?? null}
         missed={missed?.length ?? null}
@@ -1139,7 +1144,7 @@ export function Console({
       )}
       {mode === 'escalate' && mine && (
         <EscalateDialog
-          busy={busy}
+          busy={escalating}
           error={error}
           onSubmit={(r) => void escalate(r)}
           onCancel={() => setMode('normal')}
