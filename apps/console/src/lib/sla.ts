@@ -48,7 +48,7 @@ export function delayedMin(x: { createdAt: string; signalAt?: string | null }, n
 
 /** 75 sn → "1:15"; negatif değer için başta "−". */
 export function clock(totalSec: number): string {
-  const neg = totalSec < 0;
+  const neg = totalSec <= -1; // yeni olayda saat bir an geridedir: "−0:00" yazılmaz
   const v = Math.floor(Math.abs(totalSec));
   const h = Math.floor(v / 3600);
   const m = Math.floor((v % 3600) / 60);

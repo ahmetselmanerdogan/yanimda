@@ -93,7 +93,7 @@ export interface EventCardProps {
 
 /** Operatörün girdiği arama sonuçları (SILENT: otomatik cevap, ses yok — T-087). */
 export type OperatorResult = 'REACHED' | 'NO_ANSWER' | 'BUSY' | 'WRONG_NUMBER' | 'SILENT';
-const stepLabel = (s: StepView) => t(s.label, { n: s.contactIndex });
+export const stepLabel = (s: StepView) => t(s.label, { n: s.contactIndex });
 const KEY_OF: Record<string, string> = { REACHED: '1', NO_ANSWER: '2', BUSY: '3', WRONG_NUMBER: '4', SILENT: '6' };
 
 /** T-050: adımın son CPaaS araması — durum, süre, kayıt, sonuç önerisi (operatör onaylar). */
@@ -395,7 +395,7 @@ function ClaimStage(p: EventCardProps & { mine: boolean; state: string }) {
     if (offered && !isEditing(document.activeElement)) offerRef.current?.focus();
   }, [offered, item.eventId]);
   const stage = (text: string, label: string, offer = false) => (
-    <div className={`claim${offer ? ' offer' : ''}`} {...(offer ? { role: 'alert', 'data-testid': 'offer' } : {})}>
+    <div className={`claim${offer ? ' offer' : ''}`} {...(offer ? { 'data-testid': 'offer' } : {})}>
       <p>{text}</p>
       <button
         type="button"

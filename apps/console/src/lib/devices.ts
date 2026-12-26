@@ -107,6 +107,10 @@ export function promptLine(p: DevicePromptView, label: string, now: number): str
   return t('O-UI-PROMPT-WAITING', { device: label, sec: Math.max(0, Math.ceil((Date.parse(p.until) - now) / 1000)) });
 }
 
+/** Ekran okuyucuya duyurulan hali: bekleme süresi her saniye değişir, duyurulmaz; cevap gelince okunur. */
+export const promptAnnouncement = (p: DevicePromptView, label: string, now: number): string =>
+  p.answer || Date.parse(p.until) <= now ? promptLine(p, label, now) : '';
+
 /** Cihaz başına son soru (şeritte gösterilir). */
 export function lastPromptByDevice(prompts: DevicePromptView[] | undefined): Map<string, DevicePromptView> {
   const m = new Map<string, DevicePromptView>();

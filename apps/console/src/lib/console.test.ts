@@ -203,6 +203,7 @@ describe('SLA sayaçları', () => {
   it('saat biçimi', () => {
     expect(clock(75)).toBe('1:15');
     expect(clock(-3)).toBe('−0:03');
+    expect(clock(-0.4)).toBe('0:00');
     expect(clock(3725)).toBe('1:02:05');
   });
 });

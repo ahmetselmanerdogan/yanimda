@@ -2,6 +2,8 @@ import { useState } from 'react';
 
 import type { OperatorCard, SupervisorAlertView, SupervisorDashboard } from '../lib/api';
 import { has, t } from '../lib/i18n';
+import { useConfirm } from './Dialogs';
+import { Loading } from './Figures';
 
 const hhmm = (iso: string) =>
   new Date(iso).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -73,10 +75,16 @@ export function AlertList({
   onAssign,
   onManual,
   onMissed,
+  failed = false,
+  onRetry,
 }: {
-  alerts: SupervisorAlertView[];
+  /** null: henüz gelmedi; "uyarı yok" denmez. */
+  alerts: SupervisorAlertView[] | null;
   operators: OperatorCard[];
   busy: boolean;
+  /** Son yenileme başarısız. */
+  failed?: boolean;
+  onRetry?(): void;
   onAck(id: string): void;
   onOpen(eventId: string): void;
   onClaim(eventId: string): void;
@@ -86,7 +94,7 @@ export function AlertList({
   /** Cevapsız aramalar listesine git. */
   onMissed(): void;
 }) {
-  const items = openAlerts(alerts);
+  const items = openAlerts(alerts ?? []);
   const free = operators.filter((o) => o.online && o.status === 'AVAILABLE');
   return (
     <section
@@ -96,9 +104,13 @@ export function AlertList({
       aria-live="polite"
     >
       <h2 id="alerts-title">
-        {t('O-UI-ALERTS')} ({items.length})
+        {t('O-UI-ALERTS')}
+        {alerts && ` (${items.length})`}
       </h2>
-      {items.length === 0 ? (
+      {alerts && failed && <p className="warn">{t('O-UI-STALE')}</p>}
+      {!alerts ? (
+        <Loading failed={failed} onRetry={() => onRetry?.()} />
+      ) : items.length === 0 ? (
         <p className="muted">{t('O-UI-ALERTS-NONE')}</p>
       ) : (
         <ul className="alert-list">
@@ -201,11 +213,17 @@ export function OncallTile({
 }: {
   oncall: SupervisorDashboard['oncall'];
   busy: boolean;
-  onSave(phone: string | null): Promise<void> | void;
+  /** Kaydedildiyse true: numara ancak o zaman alandan silinir. */
+  onSave(phone: string | null): Promise<boolean>;
 }) {
   const [phone, setPhone] = useState('');
+  const { ask, dialog } = useConfirm();
   if (!oncall) return null;
   const set = oncall.phones > 0;
+  const clear = async () => {
+    const q = { title: t('O-UI-ONCALL'), text: t('O-UI-ONCALL-CLEAR-CONFIRM'), confirm: t('O-UI-ONCALL-CLEAR') };
+    if (await ask(q)) await onSave(null);
+  };
   return (
     <form
       className={`setting oncall${set ? '' : ' missing'}`}
@@ -213,8 +231,7 @@ export function OncallTile({
       onSubmit={(e) => {
         e.preventDefault();
         if (!phone.trim()) return;
-        void onSave(phone.trim());
-        setPhone('');
+        void onSave(phone.trim()).then((ok) => ok && setPhone(''));
       }}
     >
       <h3>{t('O-UI-ONCALL')}</h3>
@@ -233,11 +250,12 @@ export function OncallTile({
           {t('O-UI-ONCALL-SAVE')}
         </button>
         {set && (
-          <button type="button" disabled={busy} onClick={() => void onSave(null)}>
+          <button type="button" disabled={busy} onClick={() => void clear()}>
             {t('O-UI-ONCALL-CLEAR')}
           </button>
         )}
       </span>
+      {dialog}
     </form>
   );
 }

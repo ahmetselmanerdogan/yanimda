@@ -12,6 +12,8 @@ interface Props {
   now: number;
   /** Kilitlerin değerlendirildiği an: bağlantı kopukken kopma anı (bkz. isOrphan). */
   lockNow?: number;
+  /** Kuyruğun güncel listesi geldi mi; gelmeden "olay yok" denmez. */
+  loaded?: boolean;
   onSelect(id: string): void;
 }
 
@@ -41,7 +43,7 @@ export function revealOption(el: Pick<Element, 'scrollIntoView'> | null | undefi
  * aria-activedescendant ile duyurulur. Ok tuşları ve Enter konsolun genel klavye işleyicisindedir (E-10): odak
  * listede de olsa başka yerde de aynı seçimi taşır.
  */
-export function QueueList({ items, selected, me, now, lockNow = now, onSelect }: Props) {
+export function QueueList({ items, selected, me, now, lockNow = now, loaded = true, onSelect }: Props) {
   const active = selected && items.some((i) => i.eventId === selected) ? optionId(selected) : undefined;
   // Klavyeyle (ok tuşları) seçilen satır görünür alanda kalsın; liste kaydırılmadan seçim gözden kaçmasın.
   useEffect(() => {
@@ -51,7 +53,7 @@ export function QueueList({ items, selected, me, now, lockNow = now, onSelect }:
     <nav className="queue" aria-label={t('O-UI-QUEUE', { n: items.length })}>
       <h2 className="queue-title">{t('O-UI-QUEUE', { n: items.length })}</h2>
       {items.length === 0 ? (
-        <p className="muted pad">{t('O-UI-QUEUE-EMPTY')}</p>
+        <p className="muted pad">{t(loaded ? 'O-UI-QUEUE-EMPTY' : 'O-UI-LOADING')}</p>
       ) : (
         <ul
           role="listbox"

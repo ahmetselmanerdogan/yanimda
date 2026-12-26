@@ -5,9 +5,10 @@ import { Banners } from './components/Banners';
 import { DevicePanel } from './components/Devices';
 import { BreakDialog, EscalateDialog, HandoverDialog, SoundCheckDialog } from './components/Dialogs';
 import { DispatchPanel } from './components/Dispatch';
-import { EventActions, EventCard, NotePanel, type OperatorResult } from './components/EventCard';
+import { EventActions, EventCard, NotePanel, type OperatorResult, stepLabel } from './components/EventCard';
 import { MissedCallsDialog, PersonSearchDialog } from './components/Inbound';
 import { useLogoutGuard } from './components/LogoutGuard';
+import { modalOpen } from './components/Modal';
 import { ClosePanel, PersonPanel, PhoneBar, TopBar } from './components/Panels';
 import { QueueList } from './components/Queue';
 import { VitalsPanel } from './components/Vitals';
@@ -64,6 +65,7 @@ import {
   waitingAlarms,
 } from './lib/queue';
 import { RingScheduler, TALKING_VOLUME } from './lib/ring';
+import { clock } from './lib/sla';
 import { type PhoneSnapshot, startSoftphone } from './lib/softphone';
 import {
   alertSound,
@@ -149,6 +151,10 @@ export function Console({
   const noteRef = useRef<HTMLTextAreaElement>(null);
   const skipRef = useRef<HTMLInputElement>(null);
   const prevItems = useRef(queue.items);
+  /** Yazarken gelen teklif: seçim ve odak yerinde kalır, üstte şerit çıkar; yazı bitince açılır. */
+  const [pendingOffer, setPendingOffer] = useState<string | null>(null);
+  /** Operatör bir şey yazıyor ya da yarım bir karar penceresinde mi (aşağıda her çizimde güncellenir). */
+  const engagedRef = useRef<() => boolean>(() => false);
   /** Arkadayken konsolu öne getirir; öndeyken bir şey yapmaz. */
   const showRef = useRef<() => void>(() => undefined);
   showRef.current = () => hidden && onShow?.();
@@ -260,22 +266,38 @@ export function Console({
     return () => clearTimeout(id);
   }, [flash]);
 
+  const openOffer = useCallback((id: string) => {
+    setWanted(null);
+    setSelected(id);
+    setDialog(null); // teklif beklemez: Enter "Kabul et" olsun
+    setPane('event');
+    setPendingOffer(null);
+    // Odak "Kabul et"e: teklif bandı çizilince kendisi alır (EventCard).
+  }, []);
   useEffect(() => {
     // 0039 otomatik atama: bana yeni atanan olay hemen açılır (sesli uyarı); kabul düğmesi kartta.
     const offered = newOffer(prevItems.current, queue.items, me);
     if (offered) {
-      setWanted(null);
-      setSelected(offered.eventId);
-      setDialog(null); // teklif beklemez: Enter "Kabul et" olsun
-      setPane('event');
-      showRef.current(); // teklifin süresi kısa: pano öndeyse konsol öne gelir
       alertSound(offered.type, offered.priority);
       ringer.heard(offered.eventId, Date.now());
+    }
+    if (offered && !engagedRef.current()) {
+      openOffer(offered.eventId);
+      showRef.current(); // teklifin süresi kısa: pano öndeyse konsol öne gelir
       setFlash(t('O-UI-ASSIGNED', { type: t(`O-TYPE-${offered.type}`) }));
-      // Odak "Kabul et"e: teklif bandı çizilince kendisi alır (EventCard).
-    } else setSelected((s) => keepSelection(prevItems.current, queue.items, s));
+    } else {
+      // Yazarken açılsaydı not / gerekçe kapanır, yazının boşluk ya da Enter'ı "Kabul et"e basardı.
+      if (offered) setPendingOffer(offered.eventId);
+      setSelected((s) => keepSelection(prevItems.current, queue.items, s));
+    }
     prevItems.current = queue.items;
-  }, [queue.items, me, ringer]);
+  }, [queue.items, me, ringer, openOffer]);
+  const waitingOffer = queue.items.find((i) => i.eventId === pendingOffer && offerFor(i, me, now)) ?? null;
+  useEffect(() => {
+    if (!pendingOffer) return;
+    if (!waitingOffer || selected === pendingOffer) setPendingOffer(null);
+    else if (!engagedRef.current()) openOffer(pendingOffer);
+  }, [now, pendingOffer, waitingOffer, selected, openOffer]);
 
   // T-101 / T-108 tekrar çalan alarm (lib/ring.ts). Geliş sesi efektlerinden sonra: aynı olay iki kez çalmasın.
   const waiting = waitingAlarms(queue.items, me, now, offlineAt ?? now);
@@ -552,8 +574,11 @@ export function Console({
   });
 
   // ---- işlemler ----
+  const running = useRef(false);
   const run = useCallback(
     async (fn: () => Promise<EventWithChain | void>) => {
+      if (running.current) return false; // düğmeler gibi kısayollar da süren işlemi bekler
+      running.current = true;
       setBusy(true);
       setError(null);
       try {
@@ -567,6 +592,7 @@ export function Console({
         } else setError(t('O-UI-ERROR', { detail: errorText(e) }));
         return false;
       } finally {
+        running.current = false;
         setBusy(false);
       }
     },
@@ -614,6 +640,7 @@ export function Console({
     // Aranacak kişi kayıtlı değil: gerekçe bellidir, sorulmaz.
     if (isMissingParty(current, detail, mine))
       return void send({ result: 'SKIPPED', reason: t('O-UI-STEP-MISSING-REASON') });
+    setSkipReason(''); // önceki olayda yarım kalan gerekçe bu kayda geçmesin
     setMode('skip');
     setTimeout(() => skipRef.current?.focus(), 0);
   };
@@ -708,10 +735,22 @@ export function Console({
   };
   const guard = useLogoutGuard({ api, me, onLogout, known: held });
 
+  engagedRef.current = () =>
+    !hidden &&
+    (isEditing(document.activeElement) ||
+      guard.open ||
+      dialog === 'handover' ||
+      dialog === 'search' ||
+      mode === 'close' ||
+      mode === 'escalate' ||
+      mode === 'skip');
+
   // ---- klavye (E-10) ----
   const handlers = useRef<(e: KeyboardEvent) => void>(() => undefined);
   handlers.current = (e: KeyboardEvent) => {
     if (hidden) return; // tuşlar öndeki panonun
+    // Basılı kalan tuş bir kez sayılır: yinelenen "2" sıradaki adımlara da "cevap yok" yazardı.
+    if (e.repeat && e.key === 'Enter' && document.activeElement?.tagName === 'BUTTON') return e.preventDefault();
     const cmd = commandFor(
       {
         key: e.key,
@@ -720,9 +759,10 @@ export function Console({
         altKey: e.altKey,
         editing: isEditing(document.activeElement),
       },
-      dialog || guard.open ? 'dialog' : mode,
+      dialog || guard.open || modalOpen() ? 'dialog' : mode,
     );
     if (!cmd) return;
+    if (e.repeat && cmd.kind !== 'up' && cmd.kind !== 'down') return e.preventDefault();
     const idx = rows.findIndex((i) => i.eventId === selected);
     switch (cmd.kind) {
       case 'escape':
@@ -832,6 +872,7 @@ export function Console({
       />
       <Banners
         items={banners}
+        error={viewport === 'phone' && pane !== 'event' ? error : null}
         onAction={(k) =>
           k === 'sound-off'
             ? void unlockSound()
@@ -840,6 +881,10 @@ export function Console({
               : setDialog('sound')
         }
       />
+      {/* Sonuç girilince sıradaki adım ekran okuyucuya da söylenir. */}
+      <p className="sr-only" role="status">
+        {mine && current ? `${t('O-UI-NEXT-STEP')}: ${stepLabel(current)}` : ''}
+      </p>
       <div className="side">
         <QueueList
           items={rows}
@@ -847,6 +892,7 @@ export function Console({
           me={me}
           now={now}
           lockNow={offlineAt ?? now}
+          loaded={synced}
           onSelect={(id) => {
             choose(id);
             setPane('event');
@@ -1077,6 +1123,7 @@ export function Console({
         <ClosePanel
           allowed={allowedOutcomes()}
           initialNote={note}
+          onNote={setNote}
           busy={busy}
           ask112For={ev ? asks112For(ev) : []}
           facts={closeFacts(detail)}
@@ -1111,6 +1158,15 @@ export function Console({
           </p>
           <button type="button" className="primary" onClick={onShow}>
             {action('O-UI-CONSOLE-BEHIND')}
+          </button>
+        </section>
+      )}
+      {!hidden && waitingOffer && (
+        <section className="offer-pending" data-testid="offer-pending">
+          <p role="alert">{t('O-UI-OFFER-PENDING', { type: t(`O-TYPE-${waitingOffer.type}`) })}</p>
+          <span className="offer-left">{clock((Date.parse(waitingOffer.offerUntil!) - now) / 1000)}</span>
+          <button type="button" className="primary" onClick={() => openOffer(waitingOffer.eventId)}>
+            {action('O-UI-OFFER-PENDING')}
           </button>
         </section>
       )}

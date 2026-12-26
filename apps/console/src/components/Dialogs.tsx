@@ -1,19 +1,41 @@
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { BREAK_REASONS, type BreakReason, ESCALATE_REASONS, type EscalateReason } from '../lib/api';
 import type { HandoverTarget } from '../lib/handover';
 import { action, t } from '../lib/i18n';
 import type { ReleasesTo } from '../lib/queue';
+import { Modal } from './Modal';
 
-/** Konsolun küçük pencereleri (T-108): ortak kabuk; Esc konsolun genel klavye işleyicisinde. */
-export function Dialog(p: { title: string; danger?: boolean; onSubmit?(): void; children: ReactNode }) {
+/**
+ * Konsolun küçük pencereleri (T-108): ortak kabuk; Esc konsolun genel klavye işleyicisinde. `onEscape`: pencere panoda da
+ * açılabiliyorsa (çıkış, onay) Esc'i kendisi karşılar.
+ */
+export function Dialog(p: {
+  title: string;
+  danger?: boolean;
+  onSubmit?(): void;
+  onEscape?(): void;
+  children: ReactNode;
+}) {
   const id = useId();
   const ref = useRef<HTMLFormElement>(null);
   useEffect(() => {
     ref.current?.querySelector<HTMLElement>('input, textarea, select, button')?.focus();
   }, []);
+  const escape = useRef(p.onEscape);
+  escape.current = p.onEscape;
+  useEffect(() => {
+    const l = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !escape.current) return;
+      e.stopPropagation();
+      escape.current();
+    };
+    window.addEventListener('keydown', l, true);
+    return () => window.removeEventListener('keydown', l, true);
+  }, []);
   return (
-    <div className="dialog-backdrop">
+    <Modal>
       <form
         ref={ref}
         className={`dialog${p.danger ? ' danger-border' : ''}`}
@@ -22,14 +44,49 @@ export function Dialog(p: { title: string; danger?: boolean; onSubmit?(): void; 
         aria-labelledby={id}
         onSubmit={(e) => {
           e.preventDefault();
+          e.stopPropagation(); // pencere bir formun içinden açılmış olabilir
           p.onSubmit?.();
         }}
       >
         <h2 id={id}>{p.title}</h2>
         {p.children}
       </form>
-    </div>
+    </Modal>
   );
+}
+
+interface Question {
+  title: string;
+  text: ReactNode;
+  /** Onay düğmesi: yapılacak iş ("Evet, iptal et"), yalnız "Evet" değil. */
+  confirm: string;
+}
+
+/** Geri dönüşü olmayan işlemin onayı. İlk odak "Vazgeç"te: Enter yanlışlıkla işi başlatmaz. */
+export function useConfirm() {
+  const [q, setQ] = useState<(Question & { answer(ok: boolean): void }) | null>(null);
+  const ask = useCallback((x: Question) => new Promise<boolean>((answer) => setQ({ ...x, answer })), []);
+  const close = (ok: boolean) => {
+    setQ(null);
+    q?.answer(ok);
+  };
+  const dialog =
+    q &&
+    createPortal(
+      <Dialog title={q.title} danger onEscape={() => close(false)} onSubmit={() => close(true)}>
+        <p>{q.text}</p>
+        <div className="row end">
+          <button type="button" onClick={() => close(false)}>
+            {t('O-UI-CANCEL')}
+          </button>
+          <button type="submit" className="danger">
+            {q.confirm}
+          </button>
+        </div>
+      </Dialog>,
+      document.body,
+    );
+  return { ask, dialog };
 }
 
 /**
@@ -37,7 +94,7 @@ export function Dialog(p: { title: string; danger?: boolean; onSubmit?(): void; 
  * `play`: sesi açıp alarmı çalar; çaldıysa true.
  */
 export function SoundCheckDialog(p: { play(): Promise<boolean>; onConfirm(): void; onLater(): void }) {
-  const [played, setPlayed] = useState(false);
+  const [played, setPlayed] = useState<boolean | null>(null);
   return (
     <Dialog title={t('O-UI-SOUND-CHECK')}>
       <p>{t('O-UI-SOUND-HINT')}</p>
@@ -46,6 +103,11 @@ export function SoundCheckDialog(p: { play(): Promise<boolean>; onConfirm(): voi
           {t('O-UI-SOUND-PLAY')}
         </button>
       </div>
+      {played === false && (
+        <p className="error" role="alert">
+          {t('O-UI-SOUND-FAILED')}
+        </p>
+      )}
       <div className="row end">
         <button type="button" onClick={p.onLater}>
           {t('O-UI-SOUND-LATER')}
@@ -224,7 +286,7 @@ export function LogoutDialog(p: {
   const front = p.events.some((e) => e.returns === 'front');
   const ready = !!note.trim() && !p.busy && (!orphans || accepted);
   return (
-    <Dialog title={t('O-UI-LOGOUT')} onSubmit={() => ready && p.onRelease(note.trim())}>
+    <Dialog title={t('O-UI-LOGOUT')} onEscape={p.onCancel} onSubmit={() => ready && p.onRelease(note.trim())}>
       <p>{t('O-UI-LOGOUT-HELD')}</p>
       <ul>
         {p.events.map((e) => (

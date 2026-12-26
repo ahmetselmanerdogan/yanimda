@@ -138,12 +138,18 @@ interface Load<T> {
 function useLoad<T>(fn: () => Promise<T>, onError: (e: string | null) => void, deps: unknown[]): Load<T> {
   const [v, setV] = useState<T | null>(null);
   const [failed, setFailed] = useState(false);
+  // Yalnız son istek ekrana yazılır: yavaş gelen eski arama yenisini ezmesin.
+  const last = useRef(0);
   const reload = useCallback(async () => {
+    const n = ++last.current;
     setFailed(false);
     try {
-      setV(await fn());
+      const r = await fn();
+      if (n !== last.current) return;
+      setV(r);
       onError(null);
     } catch (e) {
+      if (n !== last.current) return;
       setFailed(true);
       onError(t('O-UI-ERROR', { detail: errorText(e) }));
     }
@@ -541,7 +547,8 @@ function Wellness({ api, days, onError, names }: Part & { names: Names }) {
 
 function Audit({ api, days, onError, names }: Part & { names: Names }) {
   const [action, setAction] = useState('');
-  const load = useLoad<AuditRow[]>(() => api.adminAudit(days, action || undefined), onError, [api, days, action]);
+  const find = action.trim();
+  const load = useLoad<AuditRow[]>(() => api.adminAudit(days, find || undefined), onError, [api, days, find]);
   return (
     <section className="sup-panel wide" aria-labelledby="adm-audit">
       <div className="panel-head">
@@ -552,7 +559,7 @@ function Audit({ api, days, onError, names }: Part & { names: Names }) {
             type="search"
             value={action}
             placeholder={t('O-UI-ADM-AUDIT-ACTION-HINT')}
-            onChange={(e) => setAction(e.target.value.trim())}
+            onChange={(e) => setAction(e.target.value)}
           />
         </label>
       </div>
@@ -582,14 +589,15 @@ type EventRow = Awaited<ReturnType<Api['adminEvents']>>[number];
 
 function Events({ api, days, onError, onOpen }: Part & { onOpen(id: string): void }) {
   const [q, setQ] = useState('');
-  const load = useLoad<EventRow[]>(() => api.adminEvents(days, q || undefined), onError, [api, days, q]);
+  const find = q.trim();
+  const load = useLoad<EventRow[]>(() => api.adminEvents(days, find || undefined), onError, [api, days, find]);
   return (
     <section className="sup-panel wide" aria-labelledby="adm-events">
       <div className="panel-head">
         <h2 id="adm-events">{t('O-UI-ADM-TAB-EVENTS')}</h2>
         <label className="find">
           <span>{t('O-UI-ADM-SEARCH')}</span>
-          <input type="search" value={q} onChange={(e) => setQ(e.target.value.trim())} />
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} />
         </label>
       </div>
       {!load.v ? (

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AlertList, OncallTile } from './components/Alerts';
 import { Banners } from './components/Banners';
 import { CoverageBoardView } from './components/CoverageBoard';
+import { useConfirm } from './components/Dialogs';
 import { DispatchPanel } from './components/Dispatch';
 import { Bars, Columns, Loading, Tile } from './components/Figures';
 import { useLogoutGuard } from './components/LogoutGuard';
@@ -13,6 +14,7 @@ import type { DispatchView, SupervisorAlertView } from './lib/api';
 import {
   ApiError,
   errorText,
+  isUnsupported,
   OPERATOR_STATUSES,
   type OperatorCard,
   type OperatorStatus,
@@ -23,7 +25,7 @@ import type { Backend } from './lib/backend';
 import { action, t } from './lib/i18n';
 import { bannersOf, useOpsStatus } from './lib/ops';
 import { disablePush, enablePush, type PushState, pushState } from './lib/push';
-import { stateLabel } from './lib/queue';
+import { releasesTo, stateLabel } from './lib/queue';
 import { clock } from './lib/sla';
 
 const COVERAGE_LEVELS: CoverageLevel[] = ['FULL', 'BASIC', 'PHONE_ONLY', 'NIGHT', 'NONE'];
@@ -77,8 +79,19 @@ export function SupervisorBoard({
     [api],
   );
   // Kalıcı amir uyarıları (gördüm): 15 sn'de bir ve WS uyarısı gelince.
-  const [alerts, setAlerts] = useState<SupervisorAlertView[]>([]);
-  const loadAlerts = useCallback(() => void api.alerts(true).then(setAlerts, () => undefined), [api]);
+  const [alerts, setAlerts] = useState<SupervisorAlertView[] | null>(null);
+  const [alertsFailed, setAlertsFailed] = useState(false);
+  const loadAlerts = useCallback(
+    () =>
+      void api.alerts(true).then(
+        (xs) => {
+          setAlerts(xs);
+          setAlertsFailed(false);
+        },
+        (e: unknown) => (isUnsupported(e) ? setAlerts([]) : setAlertsFailed(true)),
+      ),
+    [api],
+  );
   useEffect(() => {
     loadAlerts();
     const id = setInterval(loadAlerts, 15_000);
@@ -86,7 +99,7 @@ export function SupervisorBoard({
   }, [loadAlerts]);
   const ackAlert = (id: string) =>
     void api.ackAlert(id).then(
-      () => setAlerts((xs) => xs.filter((x) => x.id !== id)),
+      () => setAlerts((xs) => xs?.filter((x) => x.id !== id) ?? null),
       (e: unknown) => setError(errorText(e)),
     );
   // PWA web push: amir uyarıları bu cihaza.
@@ -95,13 +108,24 @@ export function SupervisorBoard({
   const togglePush = () =>
     void (push === 'on' ? disablePush(api) : enablePush(api)).then(setPush, (e: unknown) => setError(errorText(e)));
   // 112 süreçleri (olay kapansa da sürer): 15 sn'de bir.
-  const [dispatches, setDispatches] = useState<DispatchView[]>([]);
+  const [dispatches, setDispatches] = useState<DispatchView[] | null>(null);
+  const [dispatchesFailed, setDispatchesFailed] = useState(false);
+  const loadDispatches = useCallback(
+    () =>
+      void api.dispatches(true).then(
+        (xs) => {
+          setDispatches(xs);
+          setDispatchesFailed(false);
+        },
+        (e: unknown) => (isUnsupported(e) ? setDispatches([]) : setDispatchesFailed(true)),
+      ),
+    [api],
+  );
   useEffect(() => {
-    const load = () => void api.dispatches(true).then(setDispatches, () => undefined);
-    load();
-    const id = setInterval(load, 15_000);
+    loadDispatches();
+    const id = setInterval(loadDispatches, 15_000);
     return () => clearInterval(id);
-  }, [api]);
+  }, [loadDispatches]);
   // T-089 (S7.2, S4.11) filo kapsaması: seviye başına kişi, akşam planlı şarj (sunucu taraması 30 sn).
   const [coverage, setCoverage] = useState<SupervisorCoverage | null>(null);
   // T-089 (S7.2): uyanıkken YOK, kronik boşluk, çevrimdışı köprüler, ulaşılamama, üstlenilmeyen P1, 112 (60 sn).
@@ -137,6 +161,7 @@ export function SupervisorBoard({
     try {
       await fn();
       await reload();
+      return true;
     } catch (e) {
       setError(
         e instanceof ApiError && e.status === 409
@@ -145,16 +170,25 @@ export function SupervisorBoard({
             : t('O-UI-CONFLICT')
           : t('O-UI-ERROR', { detail: errorText(e) }),
       );
+      return false;
     } finally {
       setBusy(false);
     }
   };
 
+  const { ask, dialog } = useConfirm();
+  /** Olay o anda çalışılan biri olabilir: kimin elinden alındığı ve nereye gideceği yazılıp sorulur. */
+  const unclaim = async (o: OperatorCard, e: OperatorCard['open'][number]) => {
+    const q = releasesTo(e.state) === 'ownerless' ? 'O-UI-SUP-UNCLAIM-ORPHAN' : 'O-UI-SUP-UNCLAIM-CONFIRM';
+    const text = t(q, { type: t(`O-TYPE-${e.type}`), operator: o.name ?? o.subject });
+    if (await ask({ title: t('O-UI-SUP-UNCLAIM'), text, confirm: action('O-UI-SUP-UNCLAIM') }))
+      await act(() => api.unclaim(e.eventId));
+  };
   const guard = useLogoutGuard({ api, me, onLogout }); // amir de olay üstlenebilir
   const banners = bannersOf({ status: useOpsStatus(api), authGrace: backend.authGrace?.() ?? false });
   const waiting = d?.queue.reduce((a, q) => a + q.waiting, 0) ?? 0;
   const oldestWait = Math.max(0, ...(d?.queue.map((q) => q.oldestWaitSec ?? 0) ?? []));
-  const lateDispatches = dispatches.filter((x) => x.arrivalLate && x.arrivalMin === null).length;
+  const lateDispatches = (dispatches ?? []).filter((x) => x.arrivalLate && x.arrivalMin === null).length;
   return (
     <div className="supervisor">
       <header className="topbar">
@@ -185,6 +219,7 @@ export function SupervisorBoard({
       </header>
       <Banners items={banners} />
       {guard.dialog}
+      {dialog}
       {error && (
         <p className="error pad" role="alert">
           {error}
@@ -195,6 +230,8 @@ export function SupervisorBoard({
         <main className="sup-grid">
           <AlertList
             alerts={alerts}
+            failed={alertsFailed}
+            onRetry={loadAlerts}
             operators={d.operators}
             busy={busy}
             onAck={ackAlert}
@@ -244,7 +281,7 @@ export function SupervisorBoard({
             <Tile label={t('O-UI-SUP-IN-PROGRESS')} value={d.inProgress} />
             <Tile
               label={t('O-UI-SUP-112')}
-              value={dispatches.filter((x) => x.open).length}
+              value={dispatches ? dispatches.filter((x) => x.open).length : '–'}
               tone={lateDispatches ? 'danger' : null}
               notes={[lateDispatches > 0 && t('O-UI-SUP-112-LATE', { n: lateDispatches })]}
             />
@@ -271,7 +308,7 @@ export function SupervisorBoard({
                       now={Date.parse(d.at)}
                       busy={busy}
                       onStatus={(s) => void act(() => api.setOperatorStatus(o.subject, s))}
-                      onUnclaim={(id) => void act(() => api.unclaim(id))}
+                      onUnclaim={(e) => void unclaim(o, e)}
                     />
                   ))}
                 </div>
@@ -287,7 +324,10 @@ export function SupervisorBoard({
           <div className="sup-side">
             <section className="sup-panel" data-testid="dispatches">
               <h2>{t('O-UI-DISPATCH-OPEN-LIST')}</h2>
-              {dispatches.length === 0 ? (
+              {dispatches && dispatchesFailed && <p className="warn">{t('O-UI-STALE')}</p>}
+              {!dispatches ? (
+                <Loading failed={dispatchesFailed} onRetry={loadDispatches} />
+              ) : dispatches.length === 0 ? (
                 <p className="muted">{t('O-UI-DISPATCH-NONE')}</p>
               ) : (
                 dispatches.map((x) => <DispatchPanel key={x.eventId} api={api} eventId={x.eventId} initial={x} />)
@@ -450,6 +490,16 @@ function Breaches({
   const name = (sub: string | null) => (sub ? (operators.find((o) => o.subject === sub)?.name ?? sub) : '');
   return (
     <table className="breaches">
+      <thead className="sr-only">
+        <tr>
+          <th scope="col">{t('O-UI-ADM-COL-TIME')}</th>
+          <th scope="col">{t('O-UI-ADM-COL-TYPE')}</th>
+          <th scope="col">{t('O-UI-SUP-COL-BREACH')}</th>
+          <th scope="col">{t('O-UI-SUP-COL-WAIT')}</th>
+          <th scope="col">{t('O-UI-ADM-COL-OPERATOR')}</th>
+          <th scope="col">{t('O-UI-ADM-COL-STATUS')}</th>
+        </tr>
+      </thead>
       <tbody>
         {rows.map((b) => (
           <tr
@@ -486,7 +536,7 @@ function OperatorRow({
   now: number;
   busy: boolean;
   onStatus(s: OperatorStatus): void;
-  onUnclaim(eventId: string): void;
+  onUnclaim(e: OperatorCard['open'][number]): void;
 }) {
   return (
     <article className={`op-row s-${o.status}`} data-testid="operator-card" data-subject={o.subject}>
@@ -520,7 +570,7 @@ function OperatorRow({
             <span>
               {t('O-UI-PRIORITY', { n: e.priority })} {t(`O-TYPE-${e.type}`)} · {t(stateLabel(e, now))}
             </span>
-            <button type="button" disabled={busy} title={t('O-UI-SUP-UNCLAIM')} onClick={() => onUnclaim(e.eventId)}>
+            <button type="button" disabled={busy} title={t('O-UI-SUP-UNCLAIM')} onClick={() => onUnclaim(e)}>
               {action('O-UI-SUP-UNCLAIM')}
             </button>
           </div>
