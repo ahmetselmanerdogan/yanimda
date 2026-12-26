@@ -78,6 +78,7 @@ export function Wizard() {
   const [busy, setBusy] = useState(false);
   const [session, setSession] = useState<SignupSession | null>(null);
   const [code, setCode] = useState('');
+  const [resent, setResent] = useState(false);
   const [devCode, setDevCode] = useState<string | undefined>();
   const [billing, setBilling] = useState({ city: '', address: '' });
   const [contract, setContract] = useState(NO_CONTRACT);
@@ -175,6 +176,8 @@ export function Wizard() {
       };
       saveSession(s);
       setSession(s);
+      // Koda bakmak için SMS'e geçince tarayıcı sekmeyi yeniden yükleyebilir: adres oturumu geri getirir.
+      window.history.replaceState(null, '', `/kayit?sub=${s.subscriptionId}`);
       setDevCode(r.devCode);
       // Fatura adresi çoğunlukla aynı: ön doldurulur, değiştirilebilir.
       setBilling({ city: form.city.trim(), address: `${form.line.trim()} ${form.district.trim()}`.slice(0, 200) });
@@ -209,13 +212,18 @@ export function Wizard() {
   async function resend() {
     if (!session) return;
     setError(null);
+    setResent(false);
+    setBusy(true);
     try {
       setDevCode((await api.resendCode(session.subscriptionId, session.token)).devCode);
       const s = { ...session, phoneLater: false };
       saveSession(s);
       setSession(s);
+      setResent(true);
     } catch (err) {
       setError(codeOf(err, 'other'));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -474,7 +482,12 @@ export function Wizard() {
                   <Notice tone="warn">{t('F-WEB-PHONE-LATER')}</Notice>
                 ) : (
                   <>
-                    <p>{t('F-WEB-PHONE-CODE-SENT', { phone })}</p>
+                    <p role="status">{phone ? t('F-WEB-PHONE-CODE-SENT', { phone }) : t('F-WEB-PHONE-SENT')}</p>
+                    {resent && (
+                      <Notice tone="ok" role="status">
+                        {t('F-WEB-PHONE-SENT')}
+                      </Notice>
+                    )}
                     {devCode && <p className="muted">{t('F-WEB-DEV-CODE', { code: devCode })}</p>}
                     <Field
                       id="code"
@@ -500,7 +513,7 @@ export function Wizard() {
                       {t('F-WEB-PHONE-VERIFY')}
                     </button>
                   )}
-                  <button type="button" className="secondary" onClick={resend}>
+                  <button type="button" className="secondary" disabled={busy} onClick={() => void resend()}>
                     {t('F-WEB-PHONE-RESEND')}
                   </button>
                 </div>

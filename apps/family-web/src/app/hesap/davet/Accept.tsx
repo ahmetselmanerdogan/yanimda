@@ -106,12 +106,18 @@ export function Accept() {
     <div className="card narrow center">
       <h1>{t('F-WEB-MEMBERS-ACCEPT-TITLE')}</h1>
       <form onSubmit={(e) => void submit(e)} noValidate>
+        {/* Koddan kaynaklanmayan hata (bağlantı, çok deneme) koda yazılmaz: aile kodu yeniden istemesin. */}
+        {error && !/^F-MEMBER-CODE/.test(error) && (
+          <Notice tone="warn" role="alert">
+            {t(error)}
+          </Notice>
+        )}
         <Field
           id="member-code"
           className="code-input invite"
           label={t('F-WEB-MEMBERS-ACCEPT-CODE')}
           hint={t('F-WEB-MEMBERS-ACCEPT-HINT')}
-          error={error ?? undefined}
+          error={error && /^F-MEMBER-CODE/.test(error) ? error : undefined}
           type="text"
           autoComplete="one-time-code"
           autoCapitalize="characters"

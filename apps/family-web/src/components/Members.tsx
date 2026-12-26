@@ -18,6 +18,7 @@ import {
 import { login } from '@/lib/oidc';
 import { memberLines, splitLabel } from '@/lib/present';
 
+import { useConfirm } from './Confirm';
 import { Field } from './Field';
 import { Notice } from './Notice';
 
@@ -50,6 +51,7 @@ export function Members({
   const [copied, setCopied] = useState(false);
   const [relation, setRelation] = useState('');
   const [invite, setInvite] = useState<{ code: string; expiresAt: string } | null>(null);
+  const { ask, dialog } = useConfirm();
 
   const fail = useCallback(
     (e: unknown, step: Parameters<typeof memberErrorCode>[1]) => {
@@ -96,7 +98,13 @@ export function Members({
 
   async function remove(m: MemberView) {
     const leaving = m.isMe;
-    if (!window.confirm(t(leaving ? 'F-WEB-MEMBERS-LEAVE-CONFIRM' : 'F-WEB-MEMBERS-REMOVE-CONFIRM'))) return;
+    const ok = await ask({
+      subject: leaving ? undefined : who(m),
+      text: t(leaving ? 'F-WEB-MEMBERS-LEAVE-CONFIRM' : 'F-WEB-MEMBERS-REMOVE-CONFIRM'),
+      confirm: t(leaving ? 'F-WEB-MEMBERS-LEAVE' : 'F-WEB-MEMBERS-REMOVE'),
+      danger: true,
+    });
+    if (!ok) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -116,7 +124,12 @@ export function Members({
   }
 
   async function transfer(m: MemberView) {
-    if (!window.confirm(t('F-WEB-MEMBERS-TRANSFER-CONFIRM'))) return;
+    const ok = await ask({
+      subject: who(m),
+      text: t('F-WEB-MEMBERS-TRANSFER-CONFIRM'),
+      confirm: t('F-WEB-MEMBERS-TRANSFER'),
+    });
+    if (!ok) return;
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -238,6 +251,7 @@ export function Members({
           )}
         </>
       )}
+      {dialog}
     </section>
   );
 }

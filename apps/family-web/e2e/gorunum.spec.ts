@@ -267,3 +267,138 @@ test('telefonda birincil düğme tam genişlikte ve en az 48 px', async ({ page 
   expect(box.width).toBeGreaterThanOrEqual(280);
   expect(box.height).toBeGreaterThanOrEqual(48);
 });
+
+for (const width of [320, 1280])
+  test(`onay penceresi: kimin için olduğu yazar, ilk odak "Vazgeç"te, Esc işi yapmaz (${width} px)`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 640 });
+    await mockApi(page);
+    await login(page);
+    const calls: string[] = [];
+    page.on('request', (r) => {
+      if (r.method() !== 'GET') calls.push(`${r.method()} ${new URL(r.url()).pathname}`);
+    });
+    await page.goto('/hesap');
+    const box = page.getByRole('alertdialog');
+    const cancel = button(page, 'F-WEB-CANCEL');
+
+    await cancel.click();
+    await expect(box).toHaveAccessibleName(/^Fatma /);
+    await expect(box.getByRole('button', { name: t('F-UI-CANCEL') })).toBeFocused();
+    await axe(page);
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    // Telefonda başparmağa yakın (altta), genişte ortada.
+    const at = (await box.boundingBox())!;
+    const below = 640 - at.y - at.height;
+    if (width < 600) expect(Math.abs(below - 16)).toBeLessThanOrEqual(2);
+    else expect(Math.abs(below - at.y)).toBeLessThanOrEqual(2);
+    await page.keyboard.press('Escape');
+    await expect(box).toHaveCount(0);
+    await expect(cancel).toBeFocused();
+
+    const remove = page.getByRole('button', { name: /Mehmet Yılmaz/ }).last();
+    await remove.click();
+    await expect(box).toContainText('Mehmet Yılmaz');
+    await box.getByRole('button', { name: t('F-UI-CANCEL') }).click();
+    expect(calls).toEqual([]);
+
+    await remove.click();
+    await box.getByRole('button', { name: t('F-WEB-MEMBERS-REMOVE'), exact: true }).click();
+    await expect(page.getByText(t('F-WEB-MEMBERS-REMOVED'))).toBeVisible();
+    expect(calls).toEqual([`DELETE /v1/protected-persons/${PERSON}/members/m2`]);
+  });
+
+test('abonelik okunamazsa "abonelik yok" denmez; yeniden denenince gelir', async ({ page }) => {
+  await mockApi(page);
+  let down = true;
+  await page.route('**/subscription', (r) => (down ? r.fulfill({ status: 503, json: {} }) : r.fallback()));
+  await login(page);
+  await page.goto('/hesap');
+  const retry = page.getByRole('button', { name: catalog['F-UI-ERROR']!.action! });
+  await expect(retry).toBeVisible();
+  await expect(page.getByText(t('F-WEB-NO-SUBSCRIPTION'))).toHaveCount(0);
+  down = false;
+  await retry.click();
+  await expect(page.getByText(t('F-WEB-STATUS-ACTIVE'), { exact: true })).toBeVisible();
+});
+
+test('abonelik durumu yeşil değildir; iptalin sonucu görünür ve odaklanır', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  await mockApi(page);
+  const canceled = subscription({ effectiveStatus: 'CANCELING', cancelAt: day(18), cancelUndoable: true });
+  await page.route('**/subscription/cancel', (r) => r.fulfill({ json: canceled }));
+  await login(page);
+  await page.goto('/hesap');
+  await expect(page.locator('.status')).toHaveClass(/info/);
+  await button(page, 'F-WEB-CANCEL').click();
+  await page
+    .getByRole('alertdialog')
+    .getByRole('button', { name: t('F-WEB-CANCEL') })
+    .click();
+  const message = page.locator('.message');
+  await expect(message).toBeInViewport();
+  await expect(message).toBeFocused();
+});
+
+test('kod beklerken sayfa yenilenirse kayıt kaldığı adımdan sürer; kod yeniden gönderilince söylenir', async ({
+  page,
+}) => {
+  await mockApi(page);
+  await createAccount(page);
+  await expect(page.locator('#code')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('#code')).toBeVisible();
+  await expect(page.getByText(/^ numarasına/)).toHaveCount(0);
+  await button(page, 'F-WEB-PHONE-RESEND').click();
+  await expect(page.locator('.notice.ok')).toHaveText(t('F-WEB-PHONE-SENT'));
+});
+
+test('ödeme formu açılınca görünür ve odaklanır', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 640 });
+  await mockApi(page, { sub: subscription({ status: 'TRIAL', effectiveStatus: 'TRIAL', paymentMethodOnFile: false }) });
+  await page.route('**/subscription/checkout', (r) =>
+    r.fulfill({ json: { kind: 'embed', html: '<p style="height:300px">form</p>', checkoutRef: 'r' } }),
+  );
+  await login(page);
+  await page.goto('/hesap');
+  await expect(button(page, 'F-WEB-PAY-CONFIRM')).toBeVisible();
+  for (const cb of await page.getByRole('checkbox').all()) await cb.check();
+  await page.getByLabel(t('F-WEB-BILLING-CITY'), { exact: true }).fill('İstanbul');
+  await page.getByLabel(t('F-WEB-BILLING-ADDRESS'), { exact: true }).fill('Moda Cd. 1');
+  await button(page, 'F-WEB-PAY-CONFIRM').click();
+  await expect(page.locator('#iyzipay-checkout-form')).toBeFocused();
+  await expect(page.locator('#iyzipay-checkout-form')).toBeInViewport();
+});
+
+test('kayıt tamam: durum okunamazsa söylenir ve yeniden denenir; yeşil kalkan yok', async ({ page }) => {
+  await mockApi(page);
+  let down = true;
+  await page.route(`**/v1/signup/${SUB}/subscription`, (r) =>
+    down ? r.fulfill({ status: 503, json: {} }) : r.fulfill({ json: subscription() }),
+  );
+  await page.addInitScript(
+    (s) => sessionStorage.setItem('yanimda.signup', s),
+    JSON.stringify({ subscriptionId: SUB, token: 'tok', country: 'TR', phoneVerified: true }),
+  );
+  await page.goto(`/kayit/tamam?sub=${SUB}`);
+  await expect(page.getByText(t('F-WEB-ERROR'))).toBeVisible();
+  down = false;
+  await page.getByRole('button', { name: catalog['F-UI-ERROR']!.action! }).click();
+  await expect(page.locator('.notice.info')).toHaveText(t('F-WEB-DONE-ACTIVE'));
+  await expect(page.locator('.notice.ok')).toHaveCount(0);
+});
+
+test('davet: bağlantı hatası koda yazılmaz; her sayfanın kendi başlığı var', async ({ page }) => {
+  await mockApi(page);
+  await page.route('**/v1/family-members/**', (r) => r.abort());
+  await page.route('**/accept**', (r) => r.abort());
+  await login(page);
+  await page.goto('/hesap/davet');
+  await expect(page).toHaveTitle(`${t('F-WEB-MEMBERS-ACCEPT-TITLE')} · ${t('F-UI-APP-TITLE')}`);
+  await page.locator('#member-code').fill('7KQ2M-9XD4R');
+  await page.getByRole('checkbox').check();
+  await button(page, 'F-WEB-MEMBERS-ACCEPT').click();
+  await expect(page.locator('.notice.warn')).toHaveText(t('F-WEB-ERROR'));
+  await expect(page.locator('#member-code')).not.toHaveAttribute('aria-invalid', 'true');
+});
