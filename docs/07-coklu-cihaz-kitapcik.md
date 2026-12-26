@@ -345,6 +345,13 @@ Karar: bugün operatör, amir ve yönetim panellerinde hiç cihaz bilgisi yok; h
 
 **S7.5 — Yaşlının telefon uygulaması?** Büyük kapsama satırı ("Kolye koruyor"), büyük "İyiyim" ve SOS düğmeleri, "Saati şarj ediyorum" düğmesi, takma/şarj hatırlatmaları. Arka planda B sınıfı BLE cihazları (nabız, oksimetre, BLE kolye) için köprü servisi; telefonun kendi pili de izlenir.
 
+Durum rengi bütün ekranlarda (telefon, aile, konsol) aynı şeyi söyler; yanında her zaman ikon ve cümle vardır:
+
+- Yeşil: düşme algılama çalışıyor (TAM).
+- Amber: yardım düğmesi çalışıyor, düşme algılama yok (TEMEL: yalnız kolye / düğme; YALNIZ TELEFON).
+- Mavi: gece penceresi (GECE).
+- Koruma yok ya da durum bilinmiyor: hiçbir zaman yeşil ya da mavi değil; metin koruma olmadığını söyler.
+
 **S7.6 — Saat ve kolye uygulaması?** Şarjdayken "Şarj tamam, beni takın" ekranı; sunucudan gelen çaldırma ve soru komutları; "Telefon yanınızda olsun" kutucuğu; aylık test modu; şarj ve takılı durumunun her sinyalde gönderilmesi.
 
 **S7.7 — Aynı evde iki korunan kişi (çift) varsa?** Ortak ev ünitesi veya telefon kullanılabilir. Her sinyal hangi kişinin cihazından geldiğini taşımak zorundadır; bir kişinin düşmesi asla ötekinin olayına eklenmez. Operatör ekranı "aynı adreste ikinci kişi" bilgisini gösterir: eş ilk ulaşılacak kişi olabilir.

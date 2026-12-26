@@ -1243,11 +1243,15 @@ button.suggest {
   border-color: var(--ok);
   color: var(--ok);
 }
+/* Yeşil yalnız düşme algılama varken; yalnız kolye / düğme ya da telefon kehribar, gece mavi (uygulamalarla aynı). */
 .coverage-badge.c-BASIC,
-.coverage-badge.c-PHONE_ONLY,
-.coverage-badge.c-NIGHT {
+.coverage-badge.c-PHONE_ONLY {
   border-color: var(--attention);
   color: var(--attention);
+}
+.coverage-badge.c-NIGHT {
+  border-color: var(--action);
+  color: var(--action);
 }
 .coverage-badge.c-NONE {
   background: var(--alert);

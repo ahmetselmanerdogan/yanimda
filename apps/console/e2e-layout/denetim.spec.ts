@@ -321,3 +321,48 @@ test('telefonda kuyruk açıkken reddedilen mola görünür', async ({ page }) =
       .first(),
   ).toBeVisible();
 });
+
+test('kapsama rozeti: yeşil yalnız tam korumada, kolye ve telefon kehribar, gece mavi', async ({ page }) => {
+  let level = 'FULL';
+  await open(
+    page,
+    '/',
+    {
+      ...AVAILABLE,
+      'GET /v1/events/e1': () => ({ body: detail('e1') }),
+      'GET /v1/protected-persons/p1/coverage': () => ({
+        body: {
+          level,
+          since: null,
+          reasons: [],
+          capabilities: { sos: true, fall: level === 'FULL', voice: true, location: true },
+          devices: [],
+        },
+      }),
+    },
+    [item('e1')],
+  );
+  await passSound(page);
+  const token = (name: string) =>
+    page.evaluate((n) => {
+      const probe = document.createElement('i');
+      probe.style.color = `var(${n})`;
+      document.body.append(probe);
+      const rgb = getComputedStyle(probe).color;
+      probe.remove();
+      return rgb;
+    }, name);
+  const badge = page.getByTestId('coverage-level');
+  for (const [next, text, ink] of [
+    ['FULL', 'Tam', '--ok'],
+    ['BASIC', 'Temel', '--attention'],
+    ['PHONE_ONLY', 'Yalnız telefon', '--attention'],
+    ['NIGHT', 'Gece', '--action'],
+  ] as const) {
+    level = next;
+    await page.reload();
+    await expect(badge).toHaveText(`Kapsama: ${text}`);
+    await expect(badge).toHaveCSS('color', await token(ink));
+    await expect(badge).toHaveCSS('border-top-color', await token(ink));
+  }
+});
