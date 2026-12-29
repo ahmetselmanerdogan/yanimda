@@ -152,7 +152,7 @@ API durumsuz Bearer token kullanır (çerez yok); konsol `oidc-client-ts` PKCE.
 | 3.3.3 | Parola değişince diğer oturumları kapatma | ✅ | Keycloak "diğer cihazlardan çık". |
 | 3.3.4 | Etkin oturumları görme/kapatma | ⚠️ | Keycloak hesap konsolunda; aile uygulamasında yok. |
 | 3.4.x | Çerez öznitelikleri | N/A | API çerez kullanmaz. |
-| 3.5.1 | OAuth izni/token iptal edilebilir | ✅ | consumers `revokeRefreshToken: true`, `refreshTokenMaxReuse: 0` (`realm-consumers.json`); cihaz token iptali anında. Rotasyon yalnız consumers realm'inde açık; operations realm'inde bilinçli kapalı (çok sekmeli konsolda acil olay ortasında oturum kaybını önlemek için; 12 sa SSO + OTP + 5 dk erişim token'ı), risk kabulü R-4 (`risk-kabulleri.md`). |
+| 3.5.1 | OAuth izni/token iptal edilebilir | ✅ | consumers `revokeRefreshToken: true`, `refreshTokenMaxReuse: 1` (`realm-consumers.json`; kaybolan cevap için tek tekrar, R-2); cihaz token iptali anında. Rotasyon yalnız consumers realm'inde açık; operations realm'inde bilinçli kapalı (çok sekmeli konsolda acil olay ortasında oturum kaybını önlemek için; 12 sa SSO + OTP + 5 dk erişim token'ı), risk kabulü R-4 (`risk-kabulleri.md`). |
 | 3.5.2 | Statik API sırrı yerine oturum token'ı | ✅ | Statik `ADMIN_TOKEN` üretimde yok (1.2.4); yönetici uçları OIDC oturum token'ı. |
 | 3.5.3 | Durumsuz token imzalı ve doğrulanır | ✅ | Yalnız RS256/ES256, `alg: none`/HS reddi, `iss`/`aud`/`exp`/`nbf`/`typ` (`oidc-verifier.ts:100-148`); cihaz: sabit başlık + `timingSafeEqual` (`device-token.ts:56-74`); `test/identity.spec.ts`, `test/device-enrollment.spec.ts`. |
 | 3.7.1 | Hassas işlemde yeniden doğrulama | ⚠️ | Step-up yok; 112 yükseltme gerekçe ister (`chain.controller.ts:77`). |

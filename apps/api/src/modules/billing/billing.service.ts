@@ -59,7 +59,7 @@ import {
   type SubscriptionStatus,
   type Transition,
   TRIAL_DAYS,
-  TRIAL_ENDING_TYPES,
+  TRIAL_HOLDING_TYPES,
 } from './lifecycle';
 import { daytime, publishNotice } from './notice';
 import {
@@ -246,7 +246,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     if (this.timer) clearInterval(this.timer);
   }
 
-  /** Operatöre ulaşan ilk gerçek SOS / düşme kapanınca deneme sonu belirlenir. Testler için ayrı bus. */
+  /** Son günlerde kapanan gerçek SOS / düşme deneme sonunu ileri alabilir. Testler için ayrı bus. */
   subscribe(bus: LocalBus = globalBus) {
     this.unsub?.();
     this.unsub = bus.subscribe<{ eventId: string; to: EventState }>(
@@ -1048,8 +1048,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   // ---- deneme ve zaman ----
 
   /**
-   * Operatör kuyruğuna ulaşmış, kişinin "İyiyim" ile iptal etmediği gerçek SOS / düşme kapandı → deneme sonu =
-   * kapanış + 24 sa (acil durumda 72 sa). Olay sürerken aileye ödeme bildirimi gitmez.
+   * Operatör kuyruğuna ulaşmış, kişinin "İyiyim" ile iptal etmediği gerçek SOS / düşme kapandı → deneme en az
+   * kapanış + 24 sa (acil durumda 72 sa) sürer; hiç kısalmaz. Olay sürerken aileye ödeme bildirimi gitmez.
    */
   async onEventClosed(eventId: string, now = new Date()): Promise<boolean> {
     if (!UUID.test(eventId)) return false;
@@ -1061,28 +1061,28 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         .from(subscription)
         .where(and(eq(subscription.protectedPersonId, ev.personId), eq(subscription.status, 'TRIAL')))
         .for('update');
-      return !!sub && this.endTrialAfter(tx, sub, ev, now);
+      return !!sub && this.holdTrialAfter(tx, sub, ev, now);
     });
   }
 
-  private async endTrialAfter(tx: Tx, sub: Row, ev: ClosedAlarm, now: Date): Promise<boolean> {
+  private async holdTrialAfter(tx: Tx, sub: Row, ev: ClosedAlarm, now: Date): Promise<boolean> {
     if (ev.closedAt < sub.startedAt) return false;
     const patch = onAlarmClosed(factsOf(sub), ev.closedAt, ev.outcome);
-    if (!patch || patch.trialEndsAt!.getTime() === sub.trialEndsAt?.getTime()) return false;
+    if (!patch) return false;
     await this.write(
       tx,
       sub,
       { patch, outcome: 'applied' },
       now,
       { kind: 'SYSTEM' },
-      'subscription.trial_ended_by_event',
+      'subscription.trial_extended_by_event',
     );
     return true;
   }
 
   private async trialAlarms(tx: Tx, where: ReturnType<typeof sql>): Promise<ClosedAlarm[]> {
     const types = sql.join(
-      TRIAL_ENDING_TYPES.map((x) => sql`${x}`),
+      TRIAL_HOLDING_TYPES.map((x) => sql`${x}`),
       sql`, `,
     );
     const r = (await tx.execute(sql`
@@ -1132,7 +1132,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
           // Kapanış bildirimi bu taramadan sonra gelebilir: az önce kapanan alarmın 24 / 72 saati burada da sayılır.
           const [ev] = await this.trialAlarms(tx, sql`e.protected_person_id = ${sub.protectedPersonId}`);
           if (ev && (onAlarmClosed(factsOf(sub), ev.closedAt, ev.outcome)?.trialEndsAt ?? now) > now) {
-            await this.endTrialAfter(tx, sub, ev, now);
+            await this.holdTrialAfter(tx, sub, ev, now);
             return false;
           }
         }

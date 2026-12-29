@@ -56,7 +56,7 @@ gerekçelendirilir.
 14 / 30 gün), `offline_access` isteğe bağlı kapsam (yalnız mobil aile uygulaması). Erişim token'ı 5 dk. `family-web`
 istemcisi 30 dk boşta / 12 sa mutlak ve `offline_access` isteyemez; aile web bu süre içinde sessizce yenilenir, token
 `sessionStorage`'da kalır (`apps/family-web/src/lib/oidc.ts`; R-3). Yenileme token'ı rotasyonu **yalnız consumers realm'inde açık**:
-`revokeRefreshToken: true`, `refreshTokenMaxReuse: 0` (ASVS 3.5.1 ✅; operations realm'i için R-4).
+`revokeRefreshToken: true`, `refreshTokenMaxReuse: 1` (ASVS 3.5.1 ✅; operations realm'i için R-4).
 `infra/keycloak/keycloak.test.mjs` bu sınırları denetler.
 
 **Gerekçe:** Aile uygulaması acil durumda açılır (bildirimden olay ayrıntısı, "yoldayım", 112 süreci). Kullanıcı
@@ -73,6 +73,12 @@ olayda görür; sahiplik devri son 10 dakikada giriş ister (T-107).
 Koşullar:
 
 1. `revokeRefreshToken: true` (her yenilemede dönüşüm; çalınan eski token kullanılınca oturum düşer) — **uygulandı**.
+   Aynı token bir kez daha geçer (`refreshTokenMaxReuse: 1`, sahip kararı 2026-12-29): zayıf ağda yenileme cevabı
+   kaybolursa uygulama aynı token'la yeniden dener. Keycloak 26.0.8'de denendi (geçici realm): 0 iken tek kayıp
+   `invalid_grant` ile oturumu düşürüyor, 1 iken art arda 4 kayıp atlatılıyor. Asıl telefon yeni token'la ilerledikten
+   sonra eski token yine reddediliyor (`Stale token`) ve oturum düşüyor. Kabul edilen fark: çalınan token, telefon bir
+   sonraki yenilemesini yapana dek bir kez kullanılabilir. Ayar realm düzeyindedir, `family-web` için de geçerlidir.
+   Canlıdan önce deneme sunucusunda gerçek telefonla (ağ kesilerek) doğrulanmalı.
 2. Uygulamada etkin oturumları görme / kapatma (ASVS 3.3.4) ve yeni cihazdan girişte e-posta bildirimi (Keycloak
    `email` dinleyicisi zaten açık).
 3. Yenileme token'ı yalnız güvenli depoda (iOS Keychain `ThisDeviceOnly`, Android Keystore) ve uygulama kilidinde

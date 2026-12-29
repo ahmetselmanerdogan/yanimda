@@ -23,6 +23,7 @@ export const REALM_SETTINGS = {
   consumers: [
     'offlineSessionIdleTimeout',
     'offlineSessionMaxLifespanEnabled',
+    'refreshTokenMaxReuse',
     'resetPasswordAllowed',
     'actionTokenGeneratedByUserLifespan',
   ],

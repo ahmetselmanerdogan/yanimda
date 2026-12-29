@@ -63,6 +63,8 @@ export function AdminBoard({
   const [caseId, setCaseId] = useState<string | null>(null);
   // Analiz genel bakışın verisidir; operatör adları ötekilerde de buradan okunur.
   const analytics = useLoad<AdminAnalytics>(() => api.adminAnalytics(days), setError, [api, days]);
+  // Dondurulmuş modülün sekmesi yok (sunucu bayrağı WELLNESS_ENABLED); analiz gelene dek de gösterilmez.
+  const tabs = TABS.filter((x) => x !== 'wellness' || analytics.v?.wellness.enabled);
   const names = new Map(
     (analytics.v?.operators ?? []).flatMap((o) => (o.operatorName ? [[o.operatorId, o.operatorName]] : [])),
   );
@@ -94,7 +96,7 @@ export function AdminBoard({
       </header>
       {guard.dialog}
       <nav className="admin-tabs" aria-label={t('O-UI-ADM-TITLE')}>
-        {TABS.map((x) => (
+        {tabs.map((x) => (
           <button
             key={x}
             type="button"
@@ -275,12 +277,14 @@ function Overview({ api, onError, analytics }: Omit<Part, 'days'> & { analytics:
           tone={a.inbound.abandoned > 0 ? 'warn' : null}
           notes={[t('O-UI-ADM-INBOUND-NOTE', { answered: a.inbound.answered, abandoned: a.inbound.abandoned })]}
         />
-        <Tile
-          label={t('O-UI-ADM-WELLNESS')}
-          value={a.wellness.planned ? pct(kept / a.wellness.planned) : '–'}
-          tone={a.wellness.missed > 0 ? 'warn' : null}
-          notes={[t('O-UI-ADM-WELLNESS-MISSED', { n: a.wellness.missed })]}
-        />
+        {a.wellness.enabled && (
+          <Tile
+            label={t('O-UI-ADM-WELLNESS')}
+            value={a.wellness.planned ? pct(kept / a.wellness.planned) : '–'}
+            tone={a.wellness.missed > 0 ? 'warn' : null}
+            notes={[t('O-UI-ADM-WELLNESS-MISSED', { n: a.wellness.missed })]}
+          />
+        )}
         <Tile label={t('O-UI-ADM-FALSE-ALARM')} value={pct(a.falseAlarmRatio)} />
       </section>
 
@@ -321,8 +325,12 @@ function Overview({ api, onError, analytics }: Omit<Part, 'days'> & { analytics:
             <dd className={h.dispatch.late > 0 ? 'late' : ''}>
               {h.dispatch.open} · {t('O-UI-DISPATCH-LATE')}: {h.dispatch.late}
             </dd>
-            <dt>{t('O-UI-ADM-WELLNESS-MISSED-24H')}</dt>
-            <dd className={h.wellness.missed24h > 0 ? 'late' : ''}>{h.wellness.missed24h}</dd>
+            {h.wellness.enabled && (
+              <>
+                <dt>{t('O-UI-ADM-WELLNESS-MISSED-24H')}</dt>
+                <dd className={h.wellness.missed24h > 0 ? 'late' : ''}>{h.wellness.missed24h}</dd>
+              </>
+            )}
             <dt>{t('O-UI-ADM-HEALTH-OUTBOX')}</dt>
             <dd>{t('O-UI-ADM-HEALTH-OUTBOX-VALUE', { core: h.outbox.core, side: h.outbox.side })}</dd>
             <dt>{t('O-UI-ADM-HEALTH-STUCK')}</dt>

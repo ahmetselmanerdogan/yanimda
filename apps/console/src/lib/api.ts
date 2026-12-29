@@ -453,7 +453,8 @@ export interface AdminAnalytics {
     late: number;
     cancelled: number;
   };
-  wellness: { planned: number; done: number; help: number; notified: number; missed: number };
+  /** enabled false: düzenli arama dondurulmuş, bölümü gösterilmez. */
+  wellness: { enabled: boolean; planned: number; done: number; help: number; notified: number; missed: number };
   falseAlarmRatio: number;
   operators: {
     operatorId: string;
@@ -479,7 +480,7 @@ export interface AdminHealth {
   };
   queue: { waiting: number; oldestSec: number | null };
   dispatch: { open: number; late: number };
-  wellness: { missed24h: number };
+  wellness: { enabled: boolean; missed24h: number };
   staffOnline: number;
 }
 export interface AuditRow {

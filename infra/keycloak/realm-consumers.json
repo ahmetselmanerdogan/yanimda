@@ -17,7 +17,7 @@
   "offlineSessionIdleTimeout": 15552000,
   "offlineSessionMaxLifespanEnabled": false,
   "revokeRefreshToken": true,
-  "refreshTokenMaxReuse": 0,
+  "refreshTokenMaxReuse": 1,
   "passwordPolicy": "length(12) and maxLength(128) and notUsername and notEmail and passwordHistory(3) and passwordBlacklist(yanimda-blacklist.txt)",
   "internationalizationEnabled": true,
   "supportedLocales": ["tr"],

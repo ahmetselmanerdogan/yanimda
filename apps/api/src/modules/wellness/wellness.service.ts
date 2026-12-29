@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Inject,
   Injectable,
   Logger,
@@ -13,6 +14,7 @@ import { v7 as uuidv7 } from 'uuid';
 
 import { bus as globalBus, type LocalBus } from '../../common/bus';
 import { fail } from '../../common/catalog-error';
+import { wellnessEnabled } from '../../common/frozen';
 import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db, type Tx } from '../../db/client';
@@ -27,7 +29,8 @@ import { ProfileService } from '../profile/profile.service';
 import { type Frequency, nextDue } from './schedule';
 
 /**
- * Düzenli "yanınızdayız" aramaları ve bildirimleri.
+ * Düzenli "yanınızdayız" aramaları ve bildirimleri. DONDURULDU (common/frozen.ts): WELLNESS_ENABLED `true` değilse
+ * tarama başlamaz, plan açılamaz (409 A-ERR-WELLNESS-OFF; kapatmak serbest) ve plan sıradaki zaman göstermez.
  *  - Plan (kişi başına): sıklık (günlük / haftalık / iki haftalık), gün, yerel saat, kanal (arama / bildirim / ikisi),
  *    tamamlanma penceresi. Aile sahibi (OWNER) veya operasyon (amir/yönetici) ayarlar.
  *  - Tarama (`WELLNESS_SWEEP_MS`, 60 sn): her plan için sıradaki dönem satırı; zamanı gelende kişiye P-WELLNESS
@@ -134,11 +137,25 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit() {
     this.subscribe();
+    if (!wellnessEnabled()) {
+      void this.warnFrozenPlans().catch((e) => this.log.warn(`Plan sayımı: ${safeError(e)}`));
+      return;
+    }
     const every = Number(process.env.WELLNESS_SWEEP_MS ?? 60_000);
     if (every > 0) {
       this.timer = setInterval(() => void this.sweep().catch((e) => this.log.warn(`Tarama: ${safeError(e)}`)), every);
       this.timer.unref();
     }
+  }
+
+  /** Dondurulmuşken açık plan varsa aileye söz verilmiş ama aranmıyor demektir: sessiz kalmasın. */
+  async warnFrozenPlans(): Promise<number> {
+    const rows = await this.db
+      .select({ id: checkPlan.protectedPersonId })
+      .from(checkPlan)
+      .where(eq(checkPlan.enabled, true));
+    if (rows.length) this.log.warn(`WELLNESS_ENABLED kapalı ama ${rows.length} açık arama planı var: aranmayacaklar`);
+    return rows.length;
   }
 
   onModuleDestroy() {
@@ -167,6 +184,7 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
   async setPlan(actor: Actor, personId: string, body: unknown, now = new Date()): Promise<PlanView> {
     await this.authorize(actor, personId, true);
     const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+    if (!wellnessEnabled() && b.enabled !== false) throw fail(ConflictException, 'A-ERR-WELLNESS-OFF');
     const set: Partial<typeof checkPlan.$inferInsert> = {};
     if (b.enabled !== undefined) {
       if (typeof b.enabled !== 'boolean') throw fail(BadRequestException, 'A-ERR-FIELD-BOOLEAN', { field: 'enabled' });
@@ -667,12 +685,13 @@ export class WellnessService implements OnModuleInit, OnModuleDestroy {
       localTime: p.localTime,
       channel: p.channel as Channel,
       windowMin: p.windowMin,
-      nextDueAt: p.enabled
-        ? nextDue(
-            { frequency: p.frequency as Frequency, weekday: p.weekday, localTime: p.localTime, timezone: tz },
-            now,
-          ).toISOString()
-        : null,
+      nextDueAt:
+        p.enabled && wellnessEnabled()
+          ? nextDue(
+              { frequency: p.frequency as Frequency, weekday: p.weekday, localTime: p.localTime, timezone: tz },
+              now,
+            ).toISOString()
+          : null,
     };
   }
 

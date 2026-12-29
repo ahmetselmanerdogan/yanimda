@@ -25,7 +25,7 @@ call112DeadlineSec: { SOS: 180, FALL: 300, INACTIVITY: 1200 }
 #  unclaimedSupervisorSec: kuyrukta üstlenilmeyen P1 → amir çağrılır (O-P1-UNCLAIMED), 60 sn'de bir yinelenir
 #  unclaimedP2Sec (T-113): üstlenilmeyen P2 (hareketsizlik, yerinde kontrol) → amire O-P2-UNCLAIMED, aynı aralıkla yinelenir
 #  unclaimedVoiceContact: üstlenilmeyen ve kişiye ulaşılmamış P1'de aileye F-NO-OPERATOR (S5.3). İlk sahip kararı
-#  kapalıydı; T-104 kurulu açtı: operatör yokken ailenin haberi olmaması, gereksiz bir aramadan kötüdür. phrase: eski
+#  kapalıydı; T-104 kurulu açtı, sahip 2026-12-29'da onayladı: operatör yokken ailenin haberi olmaması, gereksiz bir aramadan kötüdür. phrase: eski
 #  yalnız-ses metni (geriye uyum)
 #  maxOpenPerOperator: bir operatörde bundan çok açık P1/P2 → amire O-OPERATOR-OVERLOAD (üstlenme reddedilmez)
 #  awayFromHomeM: kişi evden bu kadar uzaktaysa komşu ve anahtar sahibi adımları atlanır (S5.5)

@@ -108,35 +108,55 @@ const closeRow = (id: string) =>
     id,
   ]);
 
-describe('denemeyi bitiren olaylar', () => {
+describe('deneme süresi ve olaylar', () => {
+  it.each(['EMERGENCY', 'OK', 'FALSE_ALARM'])(
+    'S-C-039: denemenin başında SOS → %s: bitiş takvimde kalır, ödeme mesajı yok',
+    async (outcome) => {
+      const r = await signup(w);
+      const before = (await row(w, r)).trial_ends_at;
+      const closed = await finish((await toQueue(r.protectedPersonId, 'SOS')).id, outcome);
+      expect((await row(w, r)).trial_ends_at).toEqual(before);
+      expect(await w.billing.sweep(ahead(4 * DAY, closed))).toBe(0);
+      expect(await subCodes(w)).toEqual([]);
+      expect(await w.billing.view(r.subscriptionId, ahead(4 * DAY, closed))).toMatchObject({
+        status: 'TRIAL',
+        protectionActive: true,
+      });
+    },
+  );
+
   it.each([
     { type: 'SOS', outcome: 'OK', hours: 24 },
     { type: 'SOS', outcome: 'EMERGENCY', hours: 72 },
     { type: 'FALL', outcome: 'OK', hours: 24 },
     { type: 'FALL', outcome: 'EMERGENCY', hours: 72 },
-  ])('S-C-039: $type $outcome → deneme kapanıştan $hours sa sonra biter, bildirim 1 kez', async (c) => {
-    const r = await signup(w);
-    const before = (await row(w, r)).trial_ends_at;
-    const ev = await toQueue(r.protectedPersonId, c.type);
-    await w.billing.sweep(ahead(MIN));
-    expect((await row(w, r)).trial_ends_at).toEqual(before); // olay sürerken deneme sonu yazılmaz
-    expect(await subCodes(w)).toEqual([]);
-    const closed = await finish(ev.id, c.outcome);
-    const end = ahead(c.hours * HOUR, closed);
-    expect((await w.billing.view(r.subscriptionId)).trialEndsAt).toBe(end.toISOString());
-    expect(await w.billing.sweep(ago(1000, end))).toBe(0);
-    expect(await subCodes(w)).toEqual([]);
-    expect(await w.billing.sweep(end)).toBe(1);
-    await w.billing.sweep(ahead(HOUR, end));
-    expect(await subCodes(w)).toEqual(['F-SUB-TRIAL-ENDED']);
-    expect(await w.billing.view(r.subscriptionId, end)).toMatchObject({
-      status: 'PAST_DUE',
-      protectionActive: true,
-      until: ahead(7 * DAY, end).toISOString(),
-    });
-  });
+  ])(
+    'S-C-039: bitişe 2 saat kala $type $outcome → deneme kapanıştan $hours sa sonra biter, bildirim 1 kez',
+    async (c) => {
+      const r = await signup(w);
+      await setSub(w, r, { started_at: ago(30 * DAY - 2 * HOUR), trial_ends_at: ahead(2 * HOUR) });
+      const before = (await row(w, r)).trial_ends_at;
+      const ev = await toQueue(r.protectedPersonId, c.type);
+      await w.billing.sweep(ahead(MIN));
+      expect((await row(w, r)).trial_ends_at).toEqual(before); // olay sürerken deneme sonu yazılmaz
+      expect(await subCodes(w)).toEqual([]);
+      const closed = await finish(ev.id, c.outcome);
+      const end = ahead(c.hours * HOUR, closed);
+      expect((await w.billing.view(r.subscriptionId)).trialEndsAt).toBe(end.toISOString());
+      expect(await w.billing.sweep(ago(1000, end))).toBe(0);
+      expect(await subCodes(w)).toEqual([]);
+      expect(await w.billing.sweep(end)).toBe(1);
+      await w.billing.sweep(ahead(HOUR, end));
+      expect(await subCodes(w)).toEqual(['F-SUB-TRIAL-ENDED']);
+      expect(await w.billing.view(r.subscriptionId, end)).toMatchObject({
+        status: 'PAST_DUE',
+        protectionActive: true,
+        until: ahead(7 * DAY, end).toISOString(),
+      });
+    },
+  );
 
-  it('S-C-039: hareketsizlik denemeyi bitirmez (kurul kararı)', async () => {
+  it('S-C-039: hareketsizlik deneme sonunu değiştirmez (kurul kararı)', async () => {
     const r = await signup(w);
     const before = (await row(w, r)).trial_ends_at;
     await finish((await toQueue(r.protectedPersonId, 'INACTIVITY')).id, 'OK');
@@ -145,7 +165,7 @@ describe('denemeyi bitiren olaylar', () => {
 
   it('S-C-039: ikinci alarm: denemede bitiş yeni kapanışa göre ilerler; ödenmiş abonelikte dokunmaz', async () => {
     const r = await signup(w);
-    await setSub(w, r, { trial_ends_at: ahead(10 * HOUR) }); // ilk alarm 14 saat önce kapandı
+    await setSub(w, r, { started_at: ago(30 * DAY), trial_ends_at: ahead(10 * HOUR) }); // ilk alarm 14 saat önce kapandı
     const closed = await finish((await toQueue(r.protectedPersonId, 'SOS')).id, 'OK');
     expect((await row(w, r)).trial_ends_at).toEqual(ahead(24 * HOUR, closed));
     await pay(w, r);
@@ -169,7 +189,7 @@ describe('denemeyi bitiren olaylar', () => {
   });
 
   it.each(['BATTERY_LOW', 'WATCH_OFF', 'CONNECTION_LOST', 'COVERAGE_GAP', 'CALLBACK', 'FOLLOW_UP', 'WELFARE_CHECK'])(
-    'S-C-040: %s olayı kuyruktan geçip kapansa da denemeyi bitirmez',
+    'S-C-040: %s olayı kuyruktan geçip kapansa da deneme sonunu değiştirmez',
     async (type) => {
       const r = await signup(w);
       const before = (await row(w, r)).trial_ends_at;
