@@ -218,13 +218,16 @@ describe('Sahte ortak adaptörü (S2.5 sözleşmesi)', () => {
   });
 
   it('webhook sırrı ortamdan; sahte ortak üretimde yalnız açıkça açılırsa', () => {
-    const env = { PARTNER_FAKE_PENDANT_WEBHOOK_SECRET: 'x' };
+    const env = { PARTNER_FAKE_PENDANT_WEBHOOK_SECRET: 'x', PARTNER_ENABLED: 'true' };
     expect(partnerSecretsFromEnv(env)('FAKE_PENDANT')).toBe('x');
     expect(partnerSecretsFromEnv({ ...env, NODE_ENV: 'production' })('FAKE_PENDANT')).toBeNull();
     expect(
       partnerSecretsFromEnv({ ...env, NODE_ENV: 'production', PARTNER_FAKE_ENABLED: 'true' })('FAKE_PENDANT'),
     ).toBe('x');
-    expect(partnerSecretsFromEnv({})('FAKE_PENDANT')).toBeNull();
+    expect(partnerSecretsFromEnv({ PARTNER_ENABLED: 'true' })('FAKE_PENDANT')).toBeNull();
+    // Dondurulmuş modül: sır tanımlı olsa da kapalı.
+    for (const off of [undefined, '', 'false', '1'])
+      expect(partnerSecretsFromEnv({ ...env, PARTNER_ENABLED: off })('FAKE_PENDANT')).toBeNull();
     expect(partnerSecretsFromEnv(env)('fake_pendant')).toBeNull();
   });
 });

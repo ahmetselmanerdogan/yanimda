@@ -3,10 +3,11 @@ import { type KafkaEnvelope, type PartnerHealth, type SupervisorAlert, TOPICS } 
 import { and, asc, eq, gt, lt } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 
+import { partnerEnabled } from '../../common/frozen';
 import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db } from '../../db/client';
-import { auditLog, partnerDelivery, partnerLatency, partnerStatus } from '../../db/schema';
+import { auditLog, partnerDelivery, partnerLatency, partnerStatus, vendorLink } from '../../db/schema';
 import { DeviceService } from '../device/device.service';
 import { loadRulePack, partnerOf, RULES, type RulesProvider, staticRules } from '../event/rules.loader';
 import { PARTNER_CLOCK } from './partner-webhook.service';
@@ -48,6 +49,10 @@ export class PartnerHealthService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit() {
+    if (!partnerEnabled()) {
+      void this.warnFrozenLinks().catch((e) => this.log.warn(`Bağlantı sayımı: ${safeError(e)}`));
+      return;
+    }
     const every = Number(process.env.PARTNER_SWEEP_MS ?? 60_000);
     if (every > 0) {
       this.timer = setInterval(() => void this.sweep().catch((e) => this.log.warn(`Tarama: ${safeError(e)}`)), every);
@@ -56,6 +61,14 @@ export class PartnerHealthService implements OnModuleInit, OnModuleDestroy {
   }
   onModuleDestroy() {
     if (this.timer) clearInterval(this.timer);
+  }
+
+  /** Dondurulmuşken bağlı ortak cihazı varsa olayları (SOS dahil) alınmıyor demektir: sessiz kalmasın. */
+  async warnFrozenLinks(): Promise<number> {
+    const rows = await this.db.select({ id: vendorLink.id }).from(vendorLink).where(eq(vendorLink.status, 'ACTIVE'));
+    if (rows.length)
+      this.log.error(`PARTNER_ENABLED kapalı ama ${rows.length} bağlı ortak cihazı var: olayları alınmıyor`);
+    return rows.length;
   }
 
   async sweep(now = this.clock()): Promise<PartnerHealth[]> {
@@ -133,6 +146,7 @@ export class PartnerHealthService implements OnModuleInit, OnModuleDestroy {
 
   /** GET /supervisor/partners — son taramanın sonucu (taranmamış ortak boş satır). */
   async list(): Promise<PartnerHealth[]> {
+    if (!partnerEnabled()) return [];
     const rows = new Map((await this.db.select().from(partnerStatus)).map((r) => [r.partner, r]));
     return this.devices.partners().map(({ partner }) => {
       const r = rows.get(partner);

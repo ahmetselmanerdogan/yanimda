@@ -14,6 +14,7 @@ import type { PartnerRejectReason, PartnerWebhookResult, Signal } from '@yanimda
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import { fail } from '../../common/catalog-error';
+import { partnerEnabled } from '../../common/frozen';
 import { validateBody } from '../../common/openapi-body';
 import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
@@ -44,11 +45,11 @@ const NONCE = /^[A-Za-z0-9._:-]{8,128}$/;
 
 /**
  * Sırlar ortamdan: `PARTNER_<KOD>_WEBHOOK_SECRET` (kodda sır yok; .env.example). Sahte ortaklar (FAKE_*) üretimde
- * yalnız `PARTNER_FAKE_ENABLED=true` ile açılır.
+ * yalnız `PARTNER_FAKE_ENABLED=true` ile açılır. Modül dondurulmuşken (`PARTNER_ENABLED` true değil) hepsi kapalıdır.
  */
 export function partnerSecretsFromEnv(env: NodeJS.ProcessEnv = process.env): PartnerSecrets {
   return (partner) => {
-    if (!PARTNER.test(partner)) return null;
+    if (!partnerEnabled(env) || !PARTNER.test(partner)) return null;
     const v = env[`PARTNER_${partner}_WEBHOOK_SECRET`];
     if (!v) return null;
     if (partner.startsWith('FAKE_') && env.NODE_ENV === 'production' && env.PARTNER_FAKE_ENABLED !== 'true')

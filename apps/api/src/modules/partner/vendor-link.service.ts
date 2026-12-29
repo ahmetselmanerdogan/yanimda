@@ -5,6 +5,7 @@ import { v7 as uuidv7 } from 'uuid';
 
 import { fail } from '../../common/catalog-error';
 import type { FieldCipher } from '../../common/field-cipher';
+import { partnerEnabled } from '../../common/frozen';
 import { OutboxBus } from '../../common/outbox';
 import { safeError } from '../../common/safe-error';
 import { DB, type Db } from '../../db/client';
@@ -61,7 +62,7 @@ export class VendorLinkService {
       typeof b.protectedPersonId === 'string' && UUID.test(b.protectedPersonId) ? b.protectedPersonId : '';
     if (!personId) throw fail(BadRequestException, 'A-ERR-FIELD-UUID', { field: 'protectedPersonId' });
     const partner = typeof b.partner === 'string' ? b.partner : '';
-    const adapter = this.devices.partnerAdapter(partner);
+    const adapter = partnerEnabled() ? this.devices.partnerAdapter(partner) : null;
     if (!adapter) throw fail(NotFoundException, 'O-ERR-PARTNER-NOT-FOUND');
     const profile = adapter.profile(typeof b.model === 'string' ? b.model : null);
     if (!profile) throw fail(BadRequestException, 'O-ERR-VENDOR-MODEL');

@@ -5,6 +5,8 @@ export default defineConfig({
   // dekoratörleri (experimentalDecorators + emitDecoratorMetadata) burada açıkça istenir.
   oxc: { decorator: { legacy: true, emitDecoratorMetadata: true } },
   test: {
+    // Dondurulmuş modüller (src/common/frozen.ts) testte açık: kod çürümesin. Kapalı hâli test/frozen.spec.ts.
+    env: { WELLNESS_ENABLED: 'true', PARTNER_ENABLED: 'true' },
     include: ['src/**/*.spec.ts', 'test/**/*.spec.ts'],
     globalSetup: ['test/support/redis.global-setup.ts'],
     // PGlite + Redis + uygulama açılışı (beforeAll) yük altındaki makinede 10 sn'yi aşabiliyor; CI'da ~2 sn.

@@ -3,6 +3,7 @@ import type { AdminCoverageMetrics } from '@yanimda/contracts';
 import { sql } from 'drizzle-orm';
 
 import { fail } from '../../common/catalog-error';
+import { wellnessEnabled } from '../../common/frozen';
 import { redactPii } from '../../common/pii';
 import { DB, type Db } from '../../db/client';
 import { auditLog } from '../../db/schema';
@@ -64,7 +65,8 @@ export interface Analytics {
     late: number;
     cancelled: number;
   };
-  wellness: { planned: number; done: number; help: number; notified: number; missed: number };
+  /** enabled: modül açık mı (common/frozen.ts); kapalıysa konsol bölümü göstermez. */
+  wellness: { enabled: boolean; planned: number; done: number; help: number; notified: number; missed: number };
   falseAlarmRatio: number;
   operators: {
     operatorId: string;
@@ -332,7 +334,7 @@ export class AdminService {
         late: disp?.late ?? 0,
         cancelled: disp?.cancelled ?? 0,
       },
-      wellness: well ?? { planned: 0, done: 0, help: 0, notified: 0, missed: 0 },
+      wellness: { enabled: wellnessEnabled(), ...(well ?? { planned: 0, done: 0, help: 0, notified: 0, missed: 0 }) },
       falseAlarmRatio: closedReal ? (outcome.FALSE_ALARM ?? 0) / closedReal : 0,
       operators: ops.map((o) => ({
         operatorId: o.op,
@@ -652,7 +654,7 @@ export class AdminService {
       },
       queue: { waiting: o!.queue, oldestSec: sec(o!.queue_age) },
       dispatch: { open: o!.dispatch_open, late: o!.dispatch_late },
-      wellness: { missed24h: o!.wellness_missed_24h },
+      wellness: { enabled: wellnessEnabled(), missed24h: o!.wellness_missed_24h },
       staffOnline: o!.staff_online,
     };
   }

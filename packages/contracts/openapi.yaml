@@ -148,6 +148,7 @@ paths:
     put:
       summary: Planı kur/değiştir (aile yalnız OWNER; MEMBER 403). Bekleyen dönem yeniden hesaplanır
       description: |
+        DONDURULDU: sunucuda `WELLNESS_ENABLED=true` değilse 409 `A-ERR-WELLNESS-OFF` (yalnız `enabled: false` kabul edilir).
         Sıklık DAILY / WEEKLY / BIWEEKLY (ISO hafta çift), gün 1–7, kişinin saat diliminde yerel saat, kanal
         CALL / NOTIFY / BOTH, tamamlanma penceresi 15–1440 dk. Zamanı gelince kişiye P-WELLNESS bildirimi ve/veya
         operatör kuyruğunda P4 geri arama (kaynak `wellness:<id>`); olay kapanınca DONE_OK / DONE_HELP. Ulaşılamadıysa
@@ -174,6 +175,7 @@ paths:
         '200': { description: Plan ve sıradaki zaman (nextDueAt) }
         '400': { $ref: '#/components/responses/Problem' }
         '403': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /protected-persons/{id}/checks:
     get:
       summary: Aile — düzenli arama dönemleri (son 60 gün + önümüzdeki 14 gün); operatör / olay kimliği yok
@@ -303,7 +305,8 @@ paths:
       operationId: adminHealth
       security: [{ operatorToken: [] }]
       responses:
-        '200': { description: Sağlık }
+        '200':
+          { description: 'Sağlık; `wellness.enabled` false ise düzenli arama dondurulmuş, konsol bölümü göstermez' }
   /push/web/config:
     get:
       summary: Personel web push (PWA) — açık mı, VAPID açık anahtarı
@@ -2458,7 +2461,7 @@ paths:
       summary: OEM ortak webhook'u (imzalı, tekrar korumalı, idempotent). T-085 (docs/07 S2.5, S2.6)
       description: |
         Ortak merkezi (ör. hücresel / radyo kolye) olaylarını gönderir; sinyaller cihaz sinyalleriyle aynı hattan
-        (signal.signal + outbox, tek transaction) yazılır. Sır ortamdan `PARTNER_<KOD>_WEBHOOK_SECRET` (tanımsızsa 404);
+        (signal.signal + outbox, tek transaction) yazılır. DONDURULDU: `PARTNER_ENABLED=true` değilse 404. Sır ortamdan `PARTNER_<KOD>_WEBHOOK_SECRET` (tanımsızsa 404);
         sahte ortak FAKE_PENDANT üretimde yalnız `PARTNER_FAKE_ENABLED=true` ile açılır.
         İmza: `X-Partner-Timestamp` (unix sn, ±300 sn), `X-Partner-Nonce` (teslim başına tek, 8–128 karakter),
         `X-Partner-Signature: v1=<hex>` = HMAC-SHA256(sır, "<ts>.<nonce>.<ham gövde>"). Geçersiz / pencere dışı 401
@@ -2499,7 +2502,7 @@ paths:
     post:
       summary: Ortak cihazını kişiye bağla (cihaz kaydı + üretici bağlantısı). T-085 (S2.5, S8.1, S9.3)
       description: |
-        Kurulum ekibi (SUPERVISOR, ADMIN). Cihaz satırı ortağın modeliyle açılır (tür = ortak kodu, katalog modeli,
+        Kurulum ekibi (SUPERVISOR, ADMIN). DONDURULDU: `PARTNER_ENABLED=true` değilse 404. Cihaz satırı ortağın modeliyle açılır (tür = ortak kodu, katalog modeli,
         sınıf, bağlantı yolu, vücut konumu varsayılan kolyede NECK, ev ünitesinde HOME). Üretici cihaz kimliği eşleme için
         saklanır; `vendorAccountId` yalnız alan düzeyinde şifreli (dönmez); bulut belirteci yalnız şifreli tutulur.
         Ortağın veri bölgesi TR dışıysa `consent` (EXPLICIT_CONSENT / SCC_NOTIFIED / ADEQUACY ve geçmiş bir an) zorunlu
@@ -2559,7 +2562,7 @@ paths:
     get:
       summary: Ortak gecikmesi (son 1 saat p95 / p99) ve bozulma. T-085 (S2.7, S7.2)
       description: |
-        Tarama (PARTNER_SWEEP_MS, 60 sn) ortak başına son `partner.latencyWindowMin` dakikanın gecikmesini hesaplar.
+        `PARTNER_ENABLED=true` değilse boş liste. Tarama (PARTNER_SWEEP_MS, 60 sn) ortak başına son `partner.latencyWindowMin` dakikanın gecikmesini hesaplar.
         En az `partner.minSamples` örnekle p99 > `partner.latencyP99Sec` (60 sn) → `degradedSince` dolar, amire
         O-OEM-LATENCY (bozulma başına bir; supervisor.alert, eventId `partner:<kod>`, eventType PARTNER) ve o ortağın
         cihazları kapsamada "zayıf" (neden PARTNER_LATENCY, seviye değişmez). p99 eşiğin altına inince kalkar.
@@ -3552,7 +3555,7 @@ paths:
       summary: Hesap aç (adım 2) — Keycloak consumers hesabı + korunan kişi + TRIAL abonelik. T-060
       description: |
         Parola bu uçtan geçmez: Keycloak hesabı VERIFY_EMAIL + UPDATE_PASSWORD gerekli eylemleriyle açılır ve kullanıcıya
-        e-posta bağlantısı gider. Telefona 6 haneli kod SMS'lenir (10 dk). Deneme 30 gün; operatöre ulaşan ilk gerçek SOS ya da düşme kapandıktan 24 saat (acil durumda 72 saat) sonra biter (saatten "İyiyim" ile iptal edilen sayılmaz); ödeme bekleme ve askı geçişleri kişinin süren olayı varken ertelenir.
+        e-posta bağlantısı gider. Telefona 6 haneli kod SMS'lenir (10 dk). Deneme 30 gün; hiçbir olay kısaltmaz. Son günlerde kapanan gerçek SOS ya da düşme bitişi kapanıştan 24 saat (acil durumda 72 saat) sonrasına alır; ödeme bekleme ve askı geçişleri kişinin süren olayı varken ertelenir.
         KVKK aydınlatma sürümü güncel olmalı ve açık rıza `true` olmalı (metinler hukuk onayı bekliyor).
         IP başına saatte 10 kayıt. Aynı e-posta 409 (yarım kişi kalmaz).
         T-107: üretimde yasal metin ya da fiyat taslaksa 503 F-ERR-SIGNUP-OFF; `SIGNUP_COUNTRIES` dışı ülke 400;
