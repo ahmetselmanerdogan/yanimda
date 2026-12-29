@@ -95,6 +95,8 @@ Kulaklıklar yalnız B sınıfıdır (bağlıyken nabız) ve pil ömrü \~6 saat
 - [ ] %99,9 erişilebilirlik, 1 saat içinde olay bildirimi, 7/24 irtibat
 - [ ] Yazılım güncellemesi 14 gün önceden; her büyük sürümde yeniden sertifika
 
+**Durum (2026-12-29):** üretici ortaklığı, gerçek ortak bulunana dek dondurulmuştur; yalnız `PARTNER_ENABLED=true` açar.
+
 **Ortak devreye alma notu (T-085).** Listenin otomatikleşebilen kısmı sahte ortağa (FAKE_PENDANT) karşı API test paketidir (`apps/api/test/oem-partner.spec.ts`); gerçek ortak aynı paketi kendi test ortamında geçmelidir:
 
 - İmzalı webhook `POST /v1/webhooks/partners/{ortak}`: `X-Partner-Timestamp` (±5 dk), `X-Partner-Nonce` (teslim başına tek), `X-Partner-Signature: v1=<HMAC-SHA256(sır, "ts.nonce.gövde")>`. Sır ortamdan (`PARTNER_<KOD>_WEBHOOK_SECRET`), kodda yok.
@@ -229,7 +231,7 @@ Kişiye yönelik denemeler en fazla \~75 sn sürer; ardından yakınlar ve anaht
 
 "Aile yolda" demek 112'yi durdurmaz; aile kişiye bizzat ulaştıysa durur. Yakının, komşunun ya da anahtar sahibinin "iyidir" demesi de ancak kişinin yanındaysa teyittir; uzaktan söylenirse zincir sürer (T-105). "İyi" teyidinden sonra durum kötüleşirse operatör yine doğrudan 112'ye geçebilir (gerekçe zorunlu). 112'ye anahtar sahibinin varma süresi ve kapı notu okunur; kapıyı kırma kararı 112'nindir. Mevcut kural sürer: 112 aranmadan "ulaşılamadı" kapanış amire uyarı üretir.
 
-**S5.3 — Operatör olayı hiç üstlenmezse?** 90 sn'de amir çağrılır. 180 sn'de hâlâ üstlenilmemişse (öneri, kararı sizde) sistem 1. yakını sesli mesajla arar: "Acil durum; lütfen 112'yi arayın." Üstlenilmemiş bir P1 hizmet hatasıdır ve sessizlik bu mesajdan kötüdür. _Uygulama (T-104):_ ilk sahip kararı kapalıydı, kurul açtı (`ladder.unclaimedVoiceContact.enabled: true`). Amir uyarısı üstlenilene kadar 60 sn'de bir yinelenir, nöbetçi telefonu aranır; 180 sn'de aileye `F-NO-OPERATOR` gider (kişiye bu arada ulaşıldıysa gitmez). _T-113:_ üstlenilmeyen P2'de 300 sn'de bir amire `O-P2-UNCLAIMED` (`ladder.unclaimedP2Sec`); nöbetçi telefonu aranmaz.
+**S5.3 — Operatör olayı hiç üstlenmezse?** 90 sn'de amir çağrılır. 180 sn'de hâlâ üstlenilmemişse (öneri, kararı sizde) sistem 1. yakını sesli mesajla arar: "Acil durum; lütfen 112'yi arayın." Üstlenilmemiş bir P1 hizmet hatasıdır ve sessizlik bu mesajdan kötüdür. _Uygulama (T-104):_ ilk sahip kararı kapalıydı, kurul açtı, sahip 2026-12-29'da açık kalmasını onayladı (`ladder.unclaimedVoiceContact.enabled: true`). Amir uyarısı üstlenilene kadar 60 sn'de bir yinelenir, nöbetçi telefonu aranır; 180 sn'de aileye `F-NO-OPERATOR` gider (kişiye bu arada ulaşıldıysa gitmez). _T-113:_ üstlenilmeyen P2'de 300 sn'de bir amire `O-P2-UNCLAIMED` (`ladder.unclaimedP2Sec`); nöbetçi telefonu aranmaz.
 
 **S5.4 — Olay türüne göre merdiven nasıl değişir?**
 
@@ -242,7 +244,7 @@ Kişiye yönelik denemeler en fazla \~75 sn sürer; ardından yakınlar ve anaht
 | Sesli ön elemede yardım istendi (her tür) | Olay P1 olur, kuyruğun başına geçer (T-102); türün kendi merdiveni + 112 adımı | SOS gibi: kuyruğa düşüşten 3 dk sonra |
 | Yanınızdayız araması (P4) | İlk denemeden 30 dk ve 2 sa sonra yeniden, yalnız planın penceresi içinde → aileye F-WELLNESS-MISSED. Hiç aranamadan pencere dolarsa F-WELLNESS-NOT-CALLED | Hayır; 24 sa hiçbir cihaz hareketi de yoksa YERİNDE KONTROL (P2). Kişi hiç aranamadıysa (pencere doldu) yalnız eşli etkin cihazı varsa açılır, tarama turunda (60 sn) en çok 5; kalanlar sonraki turda |
 
-Yanınızdayız aramasında pencere (`windowMin`, varsayılan 120 dk) uzamaz: aile sonucu en geç pencere sonunda öğrenir. Arama saati pencerenin ilk yarısına yayıldığı için 2 sa sonraki deneme ancak pencere 4 saatten uzunsa her zaman sığar; sığmayan deneme yapılmaz, aileye hemen haber gider.
+Yanınızdayız aramaları 2026-12-29'da dondurulmuştur (`WELLNESS_ENABLED=true` açar). Aramada pencere (`windowMin`, varsayılan 120 dk) uzamaz: aile sonucu en geç pencere sonunda öğrenir. Arama saati pencerenin ilk yarısına yayıldığı için 2 sa sonraki deneme ancak pencere 4 saatten uzunsa her zaman sığar; sığmayan deneme yapılmaz, aileye hemen haber gider.
 
 **S5.5 — Kişi evden uzaktaysa?** Evden 200 m'den uzaktaysa komşu ve anahtar sahibi adımları atlanır; 112'ye canlı GPS konumu ve son konum komutunun sonucu okunur. "Evden uzakta" demek için konum en çok 10 dk'lık ve en çok 100 m isabetli olmalı, uzaklık isabet payı düşüldükten sonra da 200 m'yi geçmelidir (T-105). Değilse durum "bilinmiyor"dur: adımlar atlanmaz. 112'ye okunan yerin sırası ayrı karardır: evden uzaktaysa önce konum, sonra "Kayıtlı ev adresi" okunur; konum isabetli ve uzak ama 10 dk'dan eskiyse de sıra aynıdır, yalnız "bilinen son konumu" denir ve kaç dakika önce olduğu söylenir (cihaz sustu diye ekip boş eve gitmesin). Konum kabaysa ya da eve yakınsa önce ev adresi, ardından bilinen son konum okunur. Adres konumdan tahmin edilmez. 112 kaydına, betiğin operatöre gösterdiği yer yazılır.
 
@@ -456,7 +458,7 @@ Karar: ilk aşama yeni donanım beklemez; kapsama modeli, şarj ve operatör cih
 
 - [ ] Değer kuralları için yazılı mevzuat görüşü alınsın mı? Cevap "IIa" ise yalnız sosyal alarm olarak kalmayı kabul ediyor musunuz, yoksa onaylanmış kuruluş dosyası için bütçe mi ayırıyorsunuz?
 - [ ] 112 son sınırları (SOS 180 sn, düşme 300 sn, hareketsizlik 20 dk) uygun mu? 112 koordinasyon merkeziyle hareketsizlikte "yerinde kontrol" talebinin kabul edilip edilmediği teyit edilmeli.
-- [ ] Üstlenilmeyen P1'de sistemin 180 sn'de 1. yakını sesli mesajla aramasına izin veriyor musunuz?
+- [x] Üstlenilmeyen P1'de sistemin 180 sn'de aileye haber vermesine izin veriyor musunuz? Evet (2026-12-29); açık.
 - [ ] Kişi başına 6 cihaz / 3 alarm cihazı sınırı bir fiyat paketine mi bağlanacak?
 - [ ] Varsayılan şarj penceresi akşam (önerimiz) mı, sabah mı? Tek saatin gece şarjına uyarıyla izin mi, tamamen yasak mı?
 - [ ] İlk kolye ortağı: hücresel (önerimiz) mi, ev üniteli radyo mu? Hangi üretici?
