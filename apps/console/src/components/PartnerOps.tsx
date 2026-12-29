@@ -20,7 +20,8 @@ export const workOrderReasonCode = (r: WorkOrder['reason']) =>
 
 /**
  * T-085 OEM amir görünümü (docs/07 S2.7, S4.9, S7.2): ortak gecikmesi (son 1 saat p95 / p99, "zayıf" rozeti) ve açık
- * kolye pili iş emirleri ("Değiştirildi"). Sunum; veri `PartnerOpsPanel`'den.
+ * kolye pili iş emirleri ("Değiştirildi"). Ortaklık dondurulmuşsa ortak listesi yoktur; iş emri de yoksa bölüm hiç
+ * görünmez (Bluetooth kolyenin pili de iş emri açar). Sunum; veri `PartnerOpsPanel`'den.
  */
 export function PartnerOpsView({
   partners,
@@ -33,21 +34,28 @@ export function PartnerOpsView({
   busy?: boolean;
   onDone(id: string): void;
 }) {
+  if (!partners.length && !orders.length) return null;
   return (
-    <section className="sup-panel wide two-lists" data-testid="sup-partner-ops" aria-labelledby="sup-partners-title">
+    <section
+      className={`sup-panel wide${partners.length ? ' two-lists' : ''}`}
+      data-testid="sup-partner-ops"
+      aria-labelledby={partners.length ? 'sup-partners-title' : 'sup-orders-title'}
+    >
+      {partners.length > 0 && (
+        <div>
+          <h2 id="sup-partners-title">{t('O-UI-SUP-PARTNERS')}</h2>
+          <ul className="plain-list">
+            {partners.map((p) => (
+              <li key={p.partner}>
+                <span>{partnerLine(p)}</span>
+                {p.degradedSince && <span className="flag-warn">{t('O-UI-SUP-PARTNER-DEGRADED')}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div>
-        <h2 id="sup-partners-title">{t('O-UI-SUP-PARTNERS')}</h2>
-        <ul className="plain-list">
-          {partners.map((p) => (
-            <li key={p.partner}>
-              <span>{partnerLine(p)}</span>
-              {p.degradedSince && <span className="flag-warn">{t('O-UI-SUP-PARTNER-DEGRADED')}</span>}
-            </li>
-          ))}
-        </ul>
-      </div>
-      <div>
-        <h2>
+        <h2 id="sup-orders-title">
           {t('O-UI-SUP-WORK-ORDERS')} ({orders.length})
         </h2>
         {orders.length === 0 ? (

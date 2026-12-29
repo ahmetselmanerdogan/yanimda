@@ -130,3 +130,39 @@ test('veri gelmezse ne olduğu yazar; "Yeniden dene" ile gelir', async ({ page }
   await expect(page.getByRole('button', { name: 'Vaka dosyası' }).first()).toBeVisible();
   await expect(page.locator('.load-state')).toHaveCount(0);
 });
+
+test('dondurulmuş modüller: düzenli arama sekmesi ve kutusu, ortak listesi görünmez', async ({ page }) => {
+  const off: Record<string, Handler> = { ...SHIFT };
+  for (const [path, extra] of [
+    ['GET /v1/admin/analytics', { planned: 0, done: 0, help: 0, notified: 0, missed: 0 }],
+    ['GET /v1/admin/health', { missed24h: 0 }],
+  ] as const) {
+    const on = SHIFT[path]!;
+    off[path] = (r) => {
+      const res = on(r) as { body: object };
+      return { ...res, body: { ...res.body, wellness: { enabled: false, ...extra } } };
+    };
+  }
+  off['GET /v1/supervisor/partners'] = () => ({ body: [] });
+  off['GET /v1/supervisor/work-orders'] = () => ({ body: [] });
+
+  const { errors } = await open(page, '/yonetim', off, []);
+  await expect(page.getByText('Yanlış alarm').first()).toBeVisible();
+  await expect(page.getByText(/yanınızdayız/i)).toHaveCount(0);
+  await expect(page.locator('.admin-tabs button')).toHaveCount(6);
+  // Kutu kalkınca yerinde boş kare kalmaz: son kutu satırın sonuna dek uzanır.
+  const gap = await page.locator('.sup-tiles.kpis').evaluate((el) => {
+    const last = el.lastElementChild!.getBoundingClientRect();
+    return Math.round(el.getBoundingClientRect().right - last.right);
+  });
+  expect(gap).toBeLessThanOrEqual(1);
+  await fits(page);
+  await accessible(page);
+  await shot(page, 'yonetim-dondurulmus');
+
+  await open(page, '/supervisor', off, []);
+  await expect(page.getByTestId('operator-card')).toHaveCount(4);
+  await expect(page.getByTestId('sup-partner-ops')).toHaveCount(0);
+  await fits(page);
+  expect(errors).toEqual([]);
+});

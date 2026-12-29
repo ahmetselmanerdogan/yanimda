@@ -67,6 +67,17 @@ describe('Ortak gecikmesi ve kolye iş emirleri (amir)', () => {
     expect(none).not.toContain(t('O-UI-SUP-PARTNER-DEGRADED'));
   });
 
+  it('ortaklık dondurulmuşsa bölüm yok; Bluetooth kolye iş emri varsa yalnız iş emirleri', () => {
+    const view = (orders: WorkOrder[]) =>
+      renderToStaticMarkup(createElement(PartnerOpsView, { partners: [], orders, onDone: () => undefined }));
+    expect(view([])).toBe('');
+    const html = view([order()]);
+    expect(html).toContain(t('O-UI-SUP-WORK-ORDERS'));
+    expect(html).toContain('aria-labelledby="sup-orders-title"');
+    expect(html).not.toContain(t('O-UI-SUP-PARTNERS'));
+    expect(html).not.toContain('two-lists');
+  });
+
   it('dinamik kodlar katalogda: yeni kapsama nedenleri, boşluk nedeni NOT_WORN, iş emri nedenleri, ortak uyarısı', () => {
     const reasons: CoverageReason[] = ['PARTNER_LATENCY', 'HOME_UNIT_POWER_LOSS', 'LINE_LOSS'];
     const codes = [

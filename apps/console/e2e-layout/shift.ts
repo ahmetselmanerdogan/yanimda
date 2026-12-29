@@ -317,7 +317,7 @@ export const SHIFT: Record<string, Handler> = {
       calls: { total: 641, answered: 430, answerRate: 0.67, avgTalkSec: 82, byParty: {} },
       inbound: { total: 19, answered: 17, abandoned: 2, avgWaitSec: 9 },
       dispatch: { total: 24, arrived: 22, arrivalP50Min: 11, arrivalP90Min: 19, late: 2, cancelled: 1 },
-      wellness: { planned: 140, done: 121, help: 2, notified: 9, missed: 8 },
+      wellness: { enabled: true, planned: 140, done: 121, help: 2, notified: 9, missed: 8 },
       falseAlarmRatio: 0.22,
       operators: operators.map((o, i) => ({
         operatorId: o.subject,
@@ -338,7 +338,7 @@ export const SHIFT: Record<string, Handler> = {
       outbox: { core: 0, coreOldestSec: null, side: 3, sideOldestSec: 2, dlq: 1, sideDead: 0 },
       queue: { waiting: 3, oldestSec: 71 },
       dispatch: { open: 1, late: 1 },
-      wellness: { missed24h: 2 },
+      wellness: { enabled: true, missed24h: 2 },
       staffOnline: 4,
     },
   }),
