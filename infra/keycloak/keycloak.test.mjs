@@ -43,7 +43,9 @@ test('consumers: oturum süreleri risk kabulündeki sınırlar içinde (R-2), ye
   assert.equal(r.offlineSessionIdleTimeout, 180 * DAY);
   assert.equal(r.offlineSessionMaxLifespanEnabled, false);
   assert.equal(r.revokeRefreshToken, true);
-  assert.equal(r.refreshTokenMaxReuse, 0);
+  // Zayıf ağda yenileme cevabı kaybolursa aynı token bir kez daha geçer; 0 iken tek kayıp oturumu düşürüyordu (R-2).
+  assert.equal(r.refreshTokenMaxReuse, 1);
+  assert.equal(realms.operations.refreshTokenMaxReuse, undefined);
   assert.ok(r.accessTokenLifespan <= 300);
   const web = r.clients.find((c) => c.clientId === 'family-web');
   assert.ok(Number(web.attributes['client.session.idle.timeout']) <= 1800);
@@ -145,6 +147,7 @@ test('sync-realms ayarları: yalnız farklı olan ve yalnız consumers; ikinci �
   const old = {
     offlineSessionIdleTimeout: 14 * DAY,
     offlineSessionMaxLifespanEnabled: true,
+    refreshTokenMaxReuse: 0,
     resetPasswordAllowed: false,
     actionTokenGeneratedByUserLifespan: 900,
     passwordPolicy: 'elle değiştirilmiş',
@@ -153,6 +156,7 @@ test('sync-realms ayarları: yalnız farklı olan ve yalnız consumers; ikinci �
   assert.deepEqual(patch, {
     offlineSessionIdleTimeout: 180 * DAY,
     offlineSessionMaxLifespanEnabled: false,
+    refreshTokenMaxReuse: 1,
     resetPasswordAllowed: true,
   });
   assert.deepEqual(settingsPatch('consumers', { ...old, ...patch }, {}), {});

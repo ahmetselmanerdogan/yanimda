@@ -252,7 +252,7 @@ Argo CD'de buna gerek yoktur (dalga sırası Secret'ı Job'dan önce hazırlar).
   (`secretKeyRef`, koşulsuz) her zaman verir — `keycloak.test.mjs` denetler. API ve sonda aynı değeri kendi
   dosyalarındaki `KEYCLOAK_SIGNUP_CLIENT_SECRET` / `SYNTHETIC_CLIENT_SECRET`'tan okur.
 - **İçe aktarma yalnız realm yoksa** çalışır (`--import-realm`, var olan realm atlanır). Var olan ortamda consumers
-  çevrimdışı oturum süresi ve "Parolamı unuttum" (T-107) şöyle uygulanır; önce `--dry-run` farkı gösterir, üretimde
+  çevrimdışı oturum süresi, "Parolamı unuttum" (T-107) ve `refreshTokenMaxReuse` (T-114) şöyle uygulanır; önce `--dry-run` farkı gösterir, üretimde
   `--settings-only` zorunludur (istemci içe aktarması geliştirme varsayılanlarını yazardı):
   `KEYCLOAK_URL=… KEYCLOAK_ADMIN_USER=… KEYCLOAK_ADMIN_PASSWORD=… node infra/keycloak/sync-realms.mjs --settings-only`.
   Diğer politika değişiklikleri (kara liste, SSO süreleri, `revokeRefreshToken`) yönetici API'siyle veya
