@@ -2,10 +2,9 @@
  * T-060 / T-107 (C-01) abonelik yaşam döngüsü — saf fonksiyonlar, tablo testiyle sabitlenir.
  *
  * Durumlar (profile.subscription.status, 0009): TRIAL · ACTIVE · PAST_DUE · CANCELED.
- *  - Deneme (TRIAL): kayıtta başlar, hesap sahibi başına bir kez. 30 günde ya da operatör kuyruğuna ulaşan ilk gerçek
- *    SOS / düşmede biter. Kişinin saatten "İyiyim" dediği olay, hareketsizlik ve sistem olayları bitirmez. Olayla
- *    biten deneme olay KAPANDIKTAN 24 saat (acil durumda 72 saat) sonra sona erer: aileye olayın içinde ödeme
- *    bildirimi gitmez, 7 günlük bekleme de o andan başlar.
+ *  - Deneme (TRIAL): kayıtta başlar, hesap sahibi başına bir kez, 30 günde biter. Hiçbir olay denemeyi kısaltmaz
+ *    (sahip kararı 2026-12-29): aile, deneme bitecek diye yardım düğmesinden çekinmesin. Son günlerde kapanan gerçek
+ *    SOS / düşme bitişi yalnız ileri alır (kapanış + 24 saat, acil durumda 72 saat): hastane günlerinde ödeme istenmez.
  *  - Ödeme bekliyor (PAST_DUE): 7 gün koruma sürer (grace_until). Bildirim nedene göre: deneme bitti F-SUB-TRIAL-ENDED,
  *    kart gerçekten reddedildi F-SUB-PAY, ödeme kuruluşu aboneliği kapattı F-SUB-PROVIDER-ENDED. Süre dolunca askıda
  *    (SUSPENDED, türetilmiş): koruma kapalı, F-SUB-SUSPENDED (bir kez).
@@ -18,9 +17,9 @@
  */
 export const TRIAL_DAYS = 30;
 export const GRACE_DAYS = 7;
-/** Olayla biten denemede olay kapanışı ile deneme sonu arası (saat). */
-export const TRIAL_END_AFTER_EVENT_H = 24;
-export const TRIAL_END_AFTER_EMERGENCY_H = 72;
+/** Gerçek alarm kapandıktan sonra deneme en az bu kadar daha sürer (saat). */
+export const TRIAL_HOLD_AFTER_EVENT_H = 24;
+export const TRIAL_HOLD_AFTER_EMERGENCY_H = 72;
 /** İptal edilmiş korumanın bitişinden bu kadar önce hatırlatılır (gün). */
 export const CANCEL_NOTICE_DAYS = 7;
 /** Yenileme tarihi bu kadar geçmiş ve sağlayıcıdan haber yoksa sorulur. */
@@ -252,21 +251,20 @@ export function onPaymentEvent(
   }
 }
 
-/** Denemeyi bitiren olay türleri: kişinin operatörden gerçekten yararlandığı alarmlar. */
-export const TRIAL_ENDING_TYPES: readonly string[] = ['SOS', 'FALL'];
-export const endsTrial = (type: string | undefined) => !!type && TRIAL_ENDING_TYPES.includes(type);
+/** Son günlerde kapanınca deneme sonunu ileri alan olay türleri. */
+export const TRIAL_HOLDING_TYPES: readonly string[] = ['SOS', 'FALL'];
 
 /**
- * Operatör kuyruğuna ulaşmış, kişinin iptal etmediği SOS / düşme kapandı (denetim çağıranda). Deneme sonu = kapanış +
- * 24 sa (EMERGENCY'de 72 sa). Deneme zaten daha önce bitecekse aynı ana uzar: hastane günlerinde ödeme istenmez.
+ * Operatör kuyruğuna ulaşmış, kişinin iptal etmediği SOS / düşme kapandı (denetim çağıranda). Deneme en az kapanış +
+ * 24 sa (EMERGENCY'de 72 sa) sürer; takvimdeki bitiş daha ilerideyse hiçbir şey değişmez (null).
  */
 export function onAlarmClosed(f: SubscriptionFacts, closedAt: Date, outcome: string | null): Patch | null {
   if (f.status !== 'TRIAL' || f.cancelAt) return null;
-  const h = outcome === 'EMERGENCY' ? TRIAL_END_AFTER_EMERGENCY_H : TRIAL_END_AFTER_EVENT_H;
+  const h = outcome === 'EMERGENCY' ? TRIAL_HOLD_AFTER_EMERGENCY_H : TRIAL_HOLD_AFTER_EVENT_H;
   // Sık alarm denemeyi sınırsız uzatmasın: en çok 30 gün + 72 saat.
-  const cap = f.startedAt.getTime() + TRIAL_DAYS * DAY + TRIAL_END_AFTER_EMERGENCY_H * HOUR;
-  const end = new Date(Math.min(closedAt.getTime() + h * HOUR, Math.max(cap, trialEndOf(f).getTime())));
-  return end > closedAt ? { trialEndsAt: end, trialEndNoticeAt: end } : null;
+  const cap = f.startedAt.getTime() + TRIAL_DAYS * DAY + TRIAL_HOLD_AFTER_EMERGENCY_H * HOUR;
+  const end = new Date(Math.min(closedAt.getTime() + h * HOUR, cap));
+  return end > trialEndOf(f) ? { trialEndsAt: end, trialEndNoticeAt: end } : null;
 }
 
 /** Zaman taraması: deneme bitti → PAST_DUE; bekleme bitti → askıda; iptal tarihi geldi → CANCELED (bir kez). */

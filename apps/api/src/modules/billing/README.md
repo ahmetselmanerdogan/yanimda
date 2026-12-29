@@ -6,8 +6,8 @@ Web abonelik: kayıt, ödeme sağlayıcısı, webhook, deneme / ödeme bekleme /
   P-CONSENT-BODY dahil) "[YER TUTUCU]" ya da taslak fiyat varken kayıt, davetli kaydı, uygulamadan kişi ekleme ve ödeme
   503 F-ERR-SIGNUP-OFF; başka uç etkilenmez.
 - `legal-texts.ts` — yasal metinlerin sürümü ve sha256'sı; onaylar `profile.consent`'e bunlarla yazılır.
-- `lifecycle.ts` — saf durum kuralları (tablo testli). TRIAL 30 gün; erken yalnız operatöre ulaşan gerçek SOS / düşme
-  bitirir, olay kapandıktan 24 saat (acil durumda 72 saat) sonra ("iyiyim" ile kapanan bitirmez). Ödeme yoksa PAST_DUE
+- `lifecycle.ts` — saf durum kuralları (tablo testli). TRIAL 30 gün; hiçbir olay kısaltmaz. Son günlerde
+  kapanan gerçek SOS / düşme bitişi kapanış + 24 saate (acil durumda 72 saat) ileri alır. Ödeme yoksa PAST_DUE
   (7 gün koruma) → askıda (türetilmiş; koruma kapalı). Ödeme → ACTIVE. İptal: ödenmiş dönemde CANCELING (koruma dönem
   sonuna kadar), diğerlerinde hemen CANCELED. Süren olayda koruma hiçbir yoldan kapanmaz. Hesap sahibi başına bir
   deneme.

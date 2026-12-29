@@ -3657,7 +3657,7 @@
   },
   "F-WEB-TRIAL": {
     "channel": "family",
-    "text": "İlk {days} gün ücretsiz deneme. Operatörümüze gerçek bir yardım çağrısı ya da düşme ulaşırsa deneme daha erken biter, bitince size haber veririz. Koruma kesilmez; ödeme için 7 gün süreniz olur."
+    "text": "İlk {days} gün ücretsiz deneme. Yardım istemek denemeyi kısaltmaz. Bitmeden 7 gün ve 1 gün önce size haber veririz. Ödeme için ayrıca 7 gün süreniz olur; koruma bu sürede de devam eder."
   },
   "F-WEB-PRICE-PLACEHOLDER": {
     "channel": "family",
@@ -7893,5 +7893,9 @@
   "F-UI-BIRTH-YEAR-RANGE": {
     "channel": "family",
     "text": "Doğum yılı {min} ile {max} arasında olmalı."
+  },
+  "A-ERR-WELLNESS-OFF": {
+    "channel": "api",
+    "text": "Düzenli arama hizmeti şu anda kapalı"
   }
 }

@@ -10,7 +10,6 @@ import { legalTexts } from '../src/modules/billing/legal-texts';
 import {
   dueReminder,
   effective,
-  endsTrial,
   GRACE_DAYS,
   onAlarmClosed,
   onPaymentEvent,
@@ -18,7 +17,7 @@ import {
   type PaymentEvent,
   type SubscriptionFacts,
   TRIAL_DAYS,
-  TRIAL_ENDING_TYPES,
+  TRIAL_HOLDING_TYPES,
 } from '../src/modules/billing/lifecycle';
 import { FakePaymentProvider } from '../src/modules/billing/providers/fake';
 import { iyzicoAuth, IyzicoProvider, iyzicoWebhookSignature } from '../src/modules/billing/providers/iyzico';
@@ -82,20 +81,22 @@ describe('yaşam döngüsü (saf)', () => {
     expect(effective(null, T0)).toMatchObject({ status: null, protectionActive: true });
   });
 
-  it('denemeyi yalnız gerçek alarm bitirir', () => {
-    expect(['SOS', 'FALL'].every(endsTrial)).toBe(true);
-    expect(
-      ['INACTIVITY', 'BATTERY_LOW', 'CONNECTION_LOST', 'WATCH_OFF', 'CALLBACK', 'FOLLOW_UP', 'TEST', undefined].some(
-        endsTrial,
-      ),
-    ).toBe(false);
+  it('hiçbir alarm denemeyi kısaltmaz: ilk gün de, son günlerin öncesinde de bitiş aynı', () => {
+    for (const day of [0.1, 3, 15, 27])
+      for (const outcome of ['EMERGENCY', 'FALSE_ALARM', 'OK', null])
+        expect(onAlarmClosed(facts(), plus(day), outcome)).toBeNull();
+    expect(onAlarmClosed(facts({ trialEndsAt: null }), plus(3), 'EMERGENCY')).toBeNull();
   });
 
-  it('deneme sonu olay kapanışından 24 saat (acil durumda 72 saat) sonra; yalnız denemede', () => {
-    expect(onAlarmClosed(facts(), plus(3), 'FALSE_ALARM')).toEqual({ trialEndsAt: plus(4), trialEndNoticeAt: plus(4) });
-    expect(onAlarmClosed(facts(), plus(3), 'EMERGENCY')?.trialEndsAt).toEqual(plus(6));
-    expect(onAlarmClosed(facts({ status: 'ACTIVE' }), plus(5), null)).toBeNull();
-    expect(onAlarmClosed(facts({ cancelAt: plus(5) }), plus(4), null)).toBeNull();
+  it('son günlerde kapanan alarm bitişi ileri alır: 24 saat (acil durumda 72 saat); yalnız denemede', () => {
+    expect(onAlarmClosed(facts(), plus(29.5), 'FALSE_ALARM')).toEqual({
+      trialEndsAt: plus(30.5),
+      trialEndNoticeAt: plus(30.5),
+    });
+    expect(onAlarmClosed(facts(), plus(29), 'FALSE_ALARM')).toBeNull(); // tam aynı an: değişiklik yok
+    expect(onAlarmClosed(facts(), plus(28), 'EMERGENCY')?.trialEndsAt).toEqual(plus(31));
+    expect(onAlarmClosed(facts({ status: 'ACTIVE' }), plus(29.5), null)).toBeNull();
+    expect(onAlarmClosed(facts({ cancelAt: plus(29.9) }), plus(29.5), null)).toBeNull();
     // Her hafta düğmeye basmak denemeyi sonsuza uzatmaz.
     expect(onAlarmClosed(facts({ trialEndsAt: plus(32) }), plus(32.5), 'EMERGENCY')?.trialEndsAt).toEqual(plus(33));
     expect(onAlarmClosed(facts({ trialEndsAt: plus(33) }), plus(33), 'EMERGENCY')).toBeNull();
@@ -764,11 +765,13 @@ describe('ödeme ve webhook', () => {
     expect(legal.explicitConsent).toEqual({ version: kvkkNoticeVersion, hash: sha('F-WEB-CONSENT-BODY') });
   });
 
-  it('F-WEB-TRIAL denemeyi yalnız kodun bitirdiği olayları sayar (SOS ve düşme)', () => {
-    expect(TRIAL_ENDING_TYPES).toEqual(['SOS', 'FALL']);
+  it('F-WEB-TRIAL koddaki kuralı anlatır: yardım istemek denemeyi kısaltmaz, 7 ve 1 gün önce haber, 7 gün ek süre', () => {
+    expect(TRIAL_HOLDING_TYPES).toEqual(['SOS', 'FALL']);
     const text = t('F-WEB-TRIAL', 'tr', { days: TRIAL_DAYS });
-    expect(text).toContain('yardım çağrısı ya da düşme');
-    expect(text).not.toMatch(/hareketsizlik/i);
+    expect(text).toContain('Yardım istemek denemeyi kısaltmaz');
+    expect(text).toContain('7 gün ve 1 gün önce');
+    expect(text).toContain(`${GRACE_DAYS} gün süreniz`);
+    expect(text).not.toMatch(/erken biter/i);
   });
 
   it('giriş yapmış sahip telefonunu sonradan doğrular ve ödemeye geçer; üye doğrulayamaz', async () => {
@@ -931,30 +934,48 @@ describe('deneme, bekleme, askı', () => {
       outcome,
     ]);
 
-  it('operatöre ulaşan ilk alarm kapandıktan 72 saat sonra deneme biter → 7 gün bekleme → askı, cihazda koruma kapalı', async () => {
+  it('ilk haftadaki gerçek acil durum denemeyi kısaltmaz; son günlerdeki 72 saat ileri alır', async () => {
     const r = await billing.signup(signupBody(), 'i', T0);
     const pp = r.protectedPersonId;
-    const id = await alarm(pp, { closedAt: plus(3), outcome: 'EMERGENCY' });
-    expect(await billing.onEventClosed(id, plus(3))).toBe(true);
-    expect(await billing.onEventClosed(id, plus(3))).toBe(false); // tekrar teslim
-    expect((await billing.view(r.subscriptionId, plus(5))).trialEndsAt).toBe(plus(6).toISOString());
-    expect(await billing.sweep(plus(5))).toBe(0);
-    expect(await outboxCodes()).toEqual([]); // hastane günlerinde ödeme mesajı yok
+    const first = await alarm(pp, { closedAt: plus(3), outcome: 'EMERGENCY' });
+    expect(await billing.onEventClosed(first, plus(3))).toBe(false);
+    expect(await billing.sweep(plus(6))).toBe(0);
+    expect(await billing.view(r.subscriptionId, plus(6))).toMatchObject({
+      status: 'TRIAL',
+      protectionActive: true,
+      trialEndsAt: plus(30).toISOString(),
+    });
+    expect(await outboxCodes()).toEqual([]);
 
-    expect(await billing.sweep(plus(6))).toBe(1);
+    const last = await alarm(pp, { closedAt: plus(29), at: plus(28.9), outcome: 'EMERGENCY' });
+    expect(await billing.onEventClosed(last, plus(29))).toBe(true);
+    expect(await billing.onEventClosed(last, plus(29))).toBe(false); // tekrar teslim
+    expect((await billing.view(r.subscriptionId, plus(29))).trialEndsAt).toBe(plus(32).toISOString());
+    expect(await billing.sweep(plus(31))).toBe(0);
+    expect(await outboxCodes()).toEqual([]); // hastane günlerinde ödeme mesajı yok
+    expect(await billing.sweep(plus(32))).toBe(1);
     expect(await outboxCodes()).toEqual(['F-SUB-TRIAL-ENDED']);
-    const pending = await deviceConfig(pp, 'ANDROID_PHONE', plus(7));
+  });
+
+  it('deneme 30. günde biter → 7 gün bekleme → askı, cihazda koruma kapalı', async () => {
+    const r = await billing.signup(signupBody(), 'i', T0);
+    const pp = r.protectedPersonId;
+    expect(await billing.sweep(plus(22))).toBe(0);
+    expect(await outboxCodes()).toEqual([]);
+    expect(await billing.sweep(plus(30))).toBe(1);
+    expect(await outboxCodes()).toEqual(['F-SUB-TRIAL-ENDED']);
+    const pending = await deviceConfig(pp, 'ANDROID_PHONE', plus(31));
     expect(pending.subscription).toMatchObject({
       status: 'PAYMENT_PENDING',
       protectionActive: true,
       messageCode: 'P-SUB-PAY',
     });
     expect(pending.messages['P-SUB-PAY']).toBeDefined();
-    expect(await billing.sweep(plus(12))).toBe(0);
-    expect(await billing.sweep(plus(13))).toBe(1);
-    expect(await billing.sweep(plus(14))).toBe(0);
+    expect(await billing.sweep(plus(36))).toBe(0);
+    expect(await billing.sweep(plus(37))).toBe(1);
+    expect(await billing.sweep(plus(38))).toBe(0);
     expect(await outboxCodes()).toEqual(['F-SUB-TRIAL-ENDED', 'F-SUB-SUSPENDED']);
-    expect(await billing.view(r.subscriptionId, plus(14))).toMatchObject({
+    expect(await billing.view(r.subscriptionId, plus(38))).toMatchObject({
       status: 'PAST_DUE',
       effectiveStatus: 'SUSPENDED',
       protectionActive: false,
@@ -962,16 +983,16 @@ describe('deneme, bekleme, askı', () => {
 
     // Ödeme gelince askı kalkar.
     await billing.apply(
-      pev('PAYMENT_SUCCEEDED', plus(15), { subscriptionId: r.subscriptionId, eventId: 'late-pay' }),
-      plus(15),
+      pev('PAYMENT_SUCCEEDED', plus(39), { subscriptionId: r.subscriptionId, eventId: 'late-pay' }),
+      plus(39),
     );
-    expect(await billing.view(r.subscriptionId, plus(15))).toMatchObject({ status: 'ACTIVE', protectionActive: true });
+    expect(await billing.view(r.subscriptionId, plus(39))).toMatchObject({ status: 'ACTIVE', protectionActive: true });
   });
 
-  it('denemeyi bitirmeyenler: test, "İyiyim" ile iptal, kuyruğa ulaşmayan, hareketsizlik, sistem olayları', async () => {
+  it('son günde bitişi ileri almayanlar: test, "İyiyim" ile iptal, kuyruğa ulaşmayan, hareketsizlik, sistem olayları', async () => {
     const r = await billing.signup(signupBody(), 'i', T0);
     const pp = r.protectedPersonId;
-    const closedAt = plus(2);
+    const closedAt = plus(29.5);
     const none = [
       await alarm(pp, { closedAt, test: true }),
       await alarm(pp, { type: 'FALL', closedAt, path: ['DEVICE_PROMPT', 'CANCELLED_BY_USER', 'CLOSED'] }),
@@ -983,7 +1004,7 @@ describe('deneme, bekleme, askı', () => {
     for (const id of none) expect(await billing.onEventClosed(id, closedAt)).toBe(false);
     expect(await billing.onEventClosed(await alarm(pp, {}), closedAt)).toBe(false); // hâlâ açık
     expect(await billing.onEventClosed('kötü-kimlik')).toBe(false);
-    expect((await billing.view(r.subscriptionId, plus(3))).trialEndsAt).toBe(plus(30).toISOString());
+    expect((await billing.view(r.subscriptionId, plus(29.6))).trialEndsAt).toBe(plus(30).toISOString());
   });
 
   it('deneme biterken az önce kapanan alarm: kapanış bildirimi gecikse de 24 / 72 saat beklenir', async () => {
