@@ -11,6 +11,7 @@ Güncel durum: **%92,6 (187/202), hedef (%90) repodaki kanıtla karşılandı; d
 | [sirlar.md](sirlar.md) | Sır envanteri, KMS/Vault, "`.env` üretimde yok", `FIELD_ENC_KEYS` / `DEVICE_TOKEN_SECRET` rotasyonu, sızıntı müdahalesi, `health` şeması DB rol tasarımı |
 | [tehdit-modeli.md](tehdit-modeli.md) | STRIDE tehdit modeli, güven sınırı diyagramı (1.1.4), bileşen güvenlik analizi (1.1.5), izleme |
 | [sdlc.md](sdlc.md) | Uygulanan güvenli SDLC: aşama başına etkinlik ve kanıt dosyası, CI kapıları, inceleme, bağımlılık, sürüm imzası (1.1.1) |
+| [imaj-guncelleme.md](imaj-guncelleme.md) | Üçüncü taraf imajlar: güncellenen sürümler, taramada açık kalanlar ve öneriler, Keycloak / TimescaleDB yükseltme ve geri alma adımları |
 | [saklama.md](saklama.md) | Veri sınıfı başına saklama süresi ve mekanizma, temizlik işi, kişisel veri dışa aktarma kararı, KVKK başvuru süreci (8.3.2, 8.3.8) |
 | [veri-envanteri.md](veri-envanteri.md) | Kişisel veri envanteri (taslak): tablo başına veri, amaç, işleme sebebi, alıcı, saklama; hukuk onayı bekliyor |
 | [aktarim-envanteri.md](aktarim-envanteri.md) | Hangi alan hangi dış servise gider (FCM, APNs, Twilio, Google, iyzico, Stripe), aktarım kuralları, açık hukuk kararları |

@@ -24,7 +24,7 @@ if [ "${LOAD_TIMESCALE:-}" = 1 ]; then
   docker rm -f "$PG_CONTAINER" >/dev/null 2>&1 || true
   docker run -d --name "$PG_CONTAINER" -p "127.0.0.1:${PG_PORT}:5432" \
     -e POSTGRES_USER=yanimda -e "POSTGRES_PASSWORD=${PG_PASSWORD}" -e POSTGRES_DB=yanimda \
-    timescale/timescaledb:2.17.2-pg16 >/dev/null
+    timescale/timescaledb:2.32.3-pg16 >/dev/null
   # resmi imaj initdb'den sonra sunucuyu bir kez yeniden başlatır: "init process complete" sonrası hazır olmayı bekle
   for _ in $(seq 1 120); do
     docker logs "$PG_CONTAINER" 2>&1 | grep -q 'PostgreSQL init process complete' && break

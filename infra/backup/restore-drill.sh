@@ -8,6 +8,7 @@
 #   BACKUP_S3_BUCKET, BACKUP_S3_PREFIX, BACKUP_S3_ENDPOINT, AWS_*  (pg-backup.sh ile aynı)
 #   DRILL_DUMP_FILE      yerel .dump (S3 atlanır); DRILL_MANIFEST_FILE isteğe bağlı .manifest
 #   DRILL_IMAGE          üretimdeki Timescale/PG sürümüyle AYNI olmalı (varsayılan dev compose ile aynı)
+#                        eski eklenti sürümüyle alınmış döküm yeni imaja yüklenmez (infra/README.md "TimescaleDB")
 #   DRILL_MAX_SEC        süre sınırı (3600)
 #   DRILL_JOBS           pg_restore paralelliği (1; Timescale hiper tablolarında paralel geri yükleme önerilmez)
 #   PUSHGATEWAY_URL      isteğe bağlı; restore_drill_* metrikleri
@@ -20,7 +21,7 @@
 # CI: ci.yml `image` işi gerçek TimescaleDB dökümüyle DRILL_DUMP_FILE + DRILL_MAX_SEC=600.
 set -euo pipefail
 
-DRILL_IMAGE="${DRILL_IMAGE:-timescale/timescaledb:2.17.2-pg16}"
+DRILL_IMAGE="${DRILL_IMAGE:-timescale/timescaledb:2.32.3-pg16}"
 DRILL_MAX_SEC="${DRILL_MAX_SEC:-3600}"
 DRILL_JOBS="${DRILL_JOBS:-1}"
 PREFIX="${BACKUP_S3_PREFIX:-pg}"

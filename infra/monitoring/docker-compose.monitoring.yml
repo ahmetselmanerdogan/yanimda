@@ -52,7 +52,7 @@ services:
     logging: *logging
 
   alertmanager:
-    image: prom/alertmanager:v0.27.0
+    image: prom/alertmanager:v0.35.1
     restart: unless-stopped
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
@@ -71,7 +71,7 @@ services:
 
   # Sentetik sonda, yedek ve geri yükleme tatbikatı metrikleri buraya itilir (diskte kalıcı).
   pushgateway:
-    image: prom/pushgateway:v1.10.0
+    image: prom/pushgateway:v1.11.5
     restart: unless-stopped
     command: ['--persistence.file=/data/pushgateway.db', '--persistence.interval=1m']
     volumes: ['pushgateway_data:/data']
@@ -107,14 +107,15 @@ services:
     logging: *logging
 
   loki:
-    image: grafana/loki:3.2.1
+    image: grafana/loki:3.7.11
     restart: unless-stopped
     command: ['-config.file=/etc/loki/loki-config.yml']
     volumes:
       - ./loki-config.yml:/etc/loki/loki-config.yml:ro
       - loki_data:/loki
     healthcheck:
-      test: ['CMD', 'wget', '-qO', '/dev/null', 'http://127.0.0.1:3100/ready']
+      # Loki ≥ 3.6 imajında kabuk ve wget yok (distroless): ikilinin kendi sağlık komutu.
+      test: ['CMD', '/usr/bin/loki', '-health', '-health.url=http://127.0.0.1:3100/ready']
       interval: 30s
       timeout: 5s
       retries: 5
@@ -131,7 +132,7 @@ services:
     logging: *logging
 
   node-exporter:
-    image: prom/node-exporter:v1.8.2
+    image: prom/node-exporter:v1.13.1
     restart: unless-stopped
     command:
       - --path.rootfs=/host
@@ -143,11 +144,13 @@ services:
   # Yönetilen Postgres: bağlantı + iş metrikleri (outbox birikimi, kuyruk bekleme, CPaaS/bildirim hata oranı).
   # T-081: DSN sslmode=verify-full&sslrootcert=/etc/yanimda/tls/ca.pem (.env.prod.monitoring.example); iç CA infra/tls/.
   postgres-exporter:
-    image: quay.io/prometheuscommunity/postgres-exporter:v0.16.0
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
     restart: unless-stopped
+    # Bayrak: PG_EXPORTER_EXTEND_QUERY_PATH ortam değişkeni 0.22'de kalkıyor. Özel sorgu dosyası da "deprecated"
+    # (kaldırılma sürümü duyurulmadı); yükseltmeden önce yanimda_* metriklerinin geldiğini denetleyin.
+    command: ['--extend.query-path=/etc/postgres-exporter/queries.yml']
     environment:
       DATA_SOURCE_NAME: ${PG_EXPORTER_DSN:?PG_EXPORTER_DSN gerekli}
-      PG_EXPORTER_EXTEND_QUERY_PATH: /etc/postgres-exporter/queries.yml
     volumes:
       - ./postgres-exporter-queries.yml:/etc/postgres-exporter/queries.yml:ro
       - ${INTERNAL_CA_FILE:-../tls/ca.pem}:/etc/yanimda/tls/ca.pem:ro
@@ -155,7 +158,7 @@ services:
 
   # T-081: DCS salt okunur ACL hesabı + TLS (rediss://, iç CA ile doğrulama).
   redis-exporter:
-    image: oliver006/redis_exporter:v1.66.0
+    image: oliver006/redis_exporter:v1.100.0
     restart: unless-stopped
     environment:
       REDIS_ADDR: ${REDIS_EXPORTER_ADDR:?REDIS_EXPORTER_ADDR gerekli}
@@ -166,7 +169,7 @@ services:
     logging: *logging
 
   blackbox-exporter:
-    image: prom/blackbox-exporter:v0.25.0
+    image: prom/blackbox-exporter:v0.30.0
     restart: unless-stopped
     command: ['--config.file=/etc/blackbox/blackbox.yml']
     volumes: ['./blackbox.yml:/etc/blackbox/blackbox.yml:ro']
