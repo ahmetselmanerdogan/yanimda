@@ -329,7 +329,7 @@ gerekmez. CPaaS webhook'ları: imza zorunlu, `timingSafeEqual` (`cpaas.ts:70-80`
 | 14.2.1 | Bileşenler güncel | ✅ | Trivy (`ci.yml` `image`), `apk upgrade` (`Dockerfile:22`); Dependabot CI güvenlik işlerine ekleniyor. |
 | 14.2.2 | Gereksiz özellikler kaldırılmış | ✅ | npm/corepack/yarn imajdan silinmiş (`Dockerfile:20-24`); üretimde sahte CPaaS yasak (`telephony.module.ts:28`), simülatör kapalı. |
 | 14.2.3 | Harici varlıklarda SRI | N/A | Konsol varlıkları paketlenmiş. |
-| 14.2.4 | Bileşenler güvenilir kaynaktan | ✅ | Kilit dosyası; sürümü sabit imajlar (`trivy:0.56.2`, `timescaledb:2.17.2-pg16`). |
+| 14.2.4 | Bileşenler güvenilir kaynaktan | ✅ | Kilit dosyası; sürümü sabit imajlar (`trivy:0.56.2`, `timescaledb:2.32.3-pg16`). |
 | 14.2.5 | Bileşen envanteri (SBOM) | ✅ | SPDX SBOM, cosign attest (`release-image.yml`); BuildKit `sbom: true`. |
 | 14.2.6 | Saldırı yüzeyi daraltma (sandbox) | ✅ | non-root; `read_only: true`, `cap_drop: [ALL]` (`infra/docker-compose.prod.yml`), Helm `securityContext`. |
 | 14.3.2 | Üretimde debug kapalı | ✅ | `NODE_ENV=production` (`Dockerfile:19`), log düzeyi `log/warn/error` (`api/main.ts:10`), MFA kapatma yasak (`oidc-verifier.ts:53`). |

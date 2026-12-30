@@ -172,7 +172,7 @@ keycloak:
   replicas: 1
   image:
     repository: quay.io/keycloak/keycloak
-    tag: '26.0'
+    tag: '26.8.4'
     pullPolicy: IfNotPresent
   # Secret anahtarları: KC_DB_PASSWORD, KC_BOOTSTRAP_ADMIN_PASSWORD (isteğe bağlı KC_SMTP_PASSWORD). Realm içe
   # aktarımındaki hizmet hesabı istemci sırları api.existingSecret KEYCLOAK_SIGNUP_CLIENT_SECRET ve
@@ -212,7 +212,7 @@ keycloak:
   passwordBlacklist:
     existingConfigMap: ''
   # Kök dosya sistemi salt okunur: Quarkus derleme çıktısı (lib/quarkus) initContainer ile emptyDir'e kopyalanır,
-  # data ve /tmp emptyDir (docker --read-only ile Keycloak 26.0 `start` doğrulandı).
+  # data ve /tmp emptyDir (docker --read-only ile Keycloak 26.8.4 `start` doğrulandı).
   readOnlyRootFilesystem: true
   resources:
     requests: { cpu: 250m, memory: 768Mi }
@@ -223,7 +223,7 @@ timescaledb:
   enabled: true
   image:
     repository: timescale/timescaledb
-    tag: 2.17.2-pg16
+    tag: 2.32.3-pg16
     pullPolicy: IfNotPresent
   # Secret anahtarı: POSTGRES_PASSWORD (süper kullanıcı "yanimda")
   existingSecret: yanimda-timescaledb
@@ -240,7 +240,7 @@ redis:
   enabled: true
   image:
     repository: redis
-    tag: 7.4-alpine
+    tag: 7.4-bookworm
     pullPolicy: IfNotPresent
   # Secret anahtarı: REDIS_PASSWORD. Varsayılan kullanıcı kapalı; API REDIS_URL'i redis://<aclUsername>:<parola>@…
   existingSecret: yanimda-redis

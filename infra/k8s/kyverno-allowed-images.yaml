@@ -3,7 +3,7 @@
 # chart'ın kullandığı üçüncü taraf imajlar (infra/helm/yanimda/values.yaml): Keycloak, TimescaleDB, Redis, MinIO
 # (küme içi veri depoları yalnız geliştirme/staging; production'da templates/validate.yaml kapatır), sentetik sonda
 # (node). Başka imaj (yazım hatası, typosquat, elle `kubectl run`) kabulde reddedilir. image_normalize kayıt defteri
-# önekini ekler ("timescale/timescaledb:2.17" → "docker.io/timescale/timescaledb:2.17"). Chart'a yeni üçüncü taraf imaj
+# önekini ekler ("timescale/timescaledb:2.32" → "docker.io/timescale/timescaledb:2.32"). Chart'a yeni üçüncü taraf imaj
 # eklenince bu liste aynı PR'da güncellenir. Test (kümesiz): kyverno test infra/k8s/tests (CI "infra" işi).
 #   kubectl apply -f infra/k8s/kyverno-allowed-images.yaml
 ---

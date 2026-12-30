@@ -40,8 +40,8 @@ için yalnız modül yeniden yazılır).
 
 **Apply öncesi doğrulanacaklar** (hesap olmadan doğrulanamadı):
 
-1. **TimescaleDB**: RDS PG 16'da `timescaledb` eklentisinin bu bölgede desteklendiği ve sürümünün (dev: 2.17.2) uyumlu
-   olduğu. Değilse `enable_timescaledb=false` + Timescale'i ayrı ECS/EVS üzerinde (`timescale/timescaledb:2.17.2-pg16`,
+1. **TimescaleDB**: RDS PG 16'da `timescaledb` eklentisinin bu bölgede desteklendiği ve sürümünün (dev: 2.32.3) uyumlu
+   olduğu. Değilse `enable_timescaledb=false` + Timescale'i ayrı ECS/EVS üzerinde (`timescale/timescaledb:2.32.3-pg16`,
    WAL-G ile S3'e sürekli arşiv) çalıştırın.
 2. **OBS WORM**: `huaweicloud_obs_bucket` (sağlayıcı 1.100) nesne kilidi argümanı sunmuyor. API her kaydı
    `x-amz-object-lock-mode=COMPLIANCE` ile yazar; kovada kilit yoksa yazım başarısız olur. Kayıt kovasını önce S3 API ile
@@ -244,7 +244,7 @@ Argo CD'de buna gerek yoktur (dalga sırası Secret'ı Job'dan önce hazırlar).
 - **Realm yer tutucuları**: `realm-*.json` içindeki `${YANIMDA_*:varsayılan}` değerleri Keycloak içe aktarmada ortam
   değişkeninden çözülür. Varsayılanlar geliştirme adresleridir (localhost); prod compose ve Helm bunları
   `https://console.<domain>`, `https://aile.<domain>`, uygulama şeması ve `sslRequired=all` ile verir — üretim
-  realm'inde geliştirme adresi kalmaz (`keycloak.test.mjs` denetler; Keycloak 26.0.8'de doğrulandı).
+  realm'inde geliştirme adresi kalmaz (`keycloak.test.mjs` denetler; Keycloak 26.8.4'te doğrulandı).
 - **Hizmet hesabı sırları**: `yanimda-signup` (API web kaydı) ve `yanimda-synthetic` (sentetik sonda) gizli
   istemcilerinin sırları `${YANIMDA_SIGNUP_CLIENT_SECRET:…}` / `${YANIMDA_SYNTHETIC_CLIENT_SECRET:…}` yer
   tutucularıyla ortamdan gelir (tıklamasız kurulum). Varsayılan `dev-only-*` yalnız geliştirmedir; prod compose
@@ -337,7 +337,7 @@ olayı açılabilir; bu olay gizlenmez, operatör kapatır.
   - `.manifest` (sha256, boyut, döküm öncesi/sonrası satır sayımları). `backup_last_success_timestamp_seconds` →
     Pushgateway (`BackupStale` > 26 saat). Kullanıcı: `CREATE ROLE yanimda_backup LOGIN PASSWORD '…'; GRANT pg_read_all_data TO yanimda_backup;`
 - `restore-drill.sh` (VPS'te haftalık, ör. systemd timer `OnCalendar=Sun 04:00`): en yeni dökümü indirir, ağsız geçici
-  `timescale/timescaledb:2.17.2-pg16` kabına `timescaledb_pre_restore()`/`post_restore()` ile geri yükler,
+  `timescale/timescaledb:2.32.3-pg16` kabına `timescaledb_pre_restore()`/`post_restore()` ile geri yükler,
   `schema_migrations` + `event.event`/`signal.signal`/`event.transition` sayımlarını manifest aralığıyla karşılaştırır,
   süreyi yazar; **> 3600 sn veya uyuşmazlıkta çıkış 1** ve `restore_drill_*` metrikleri. Betik içindeki beklenmeyen
   her hata (indirme, `docker cp`, `pg_restore -l` …) EXIT tuzağıyla `restore_drill_success 0` iter; betik dışındaki
@@ -345,6 +345,38 @@ olayı açılabilir; bu olay gizlenmez, operatör kapatır.
   journald'a `err` yazar (`terraform/modules/yanimda-env/user_data.sh.tftpl`). Pushgateway da düşmüşse
   `RestoreDrillStale` (8 gün) ve `PushgatewayDown` yakalar.
 - PITR tatbikatı (RDS'te yeni örneğe zamana geri dönüş) çeyrekte bir elle; RTO hedefi < 1 saat.
+
+## TimescaleDB yükseltme ve geri alma
+
+Yalnız kendi çalıştırdığımız kap için (geliştirme, staging, `enable_timescaledb=false` ise ayrı ECS). Yönetilen RDS'te
+eklenti sürümünü sağlayıcı belirler. 2.17.2 → 2.32.3 (PG 16.6 → 16.16) yerelde bu adımlarla denendi: 60 bin sinyal, 7
+parça, satır özeti önce ve sonra aynı.
+
+Yeni imaj eski eklenti sürümünün kitaplığını da taşır; bu yüzden imaj ve eklenti **iki ayrı adımda** yükseltilir:
+
+1. Yazan servisleri durdurun (`api`, `worker`), eski imajla döküm alın ve sürümü not edin:
+   `psql -XAtc "SELECT extversion FROM pg_extension WHERE extname='timescaledb'"`.
+2. İmaj etiketini değiştirip kabı yeniden başlatın. Eklenti hâlâ eski sürümdedir ve çalışır; `signal.signal` sayımını ve
+   bir yazmayı denetleyin. **Buraya kadar geri dönüş yalnız eski etikete dönmektir.**
+3. Eklentiyi kurulu olduğu her veritabanında güncelleyin; komut oturumdaki ilk komut olmalı (`-X`). İmaj eklentiyi
+   `template1` ve `postgres`'e de kurar:
+   ```sh
+   for d in template1 postgres yanimda; do
+     docker compose -f infra/docker-compose.yml exec -T postgres \
+       psql -X -v ON_ERROR_STOP=1 -U yanimda -d "$d" -c 'ALTER EXTENSION timescaledb UPDATE'
+   done
+   ```
+   `job history configuration modified` uyarısı beklenir. 2. adımdaki denetimi yineleyin, servisleri açın, yeni döküm alın.
+
+**3. adımdan sonra geri alma**: eski imaj artık açamaz (`could not access file "$libdir/timescaledb-2.32.3"`), eklenti
+sürümü düşürülemez. Tek yol 1. adımdaki dökümü **eski imajla açılmış boş** veritabanına yüklemek
+(`timescaledb_pre_restore()` → `pg_restore` → `timescaledb_post_restore()`; `restore-drill.sh` ile aynı sıra). Aradaki
+yazımlar kaybolur; bu yüzden servisler 3. adımın denetimi bitene kadar kapalı kalır.
+
+**Eski dökümler**: döküm yalnız alındığı eklenti sürümüne yüklenir (2.17.2 dökümü 2.32.3'te
+`column "schema_name" … does not exist` ile kalır). Yükseltmeden önceki dökümler için:
+`DRILL_IMAGE=timescale/timescaledb:2.17.2-pg16 infra/backup/restore-drill.sh`. Üretimde `DRILL_IMAGE` her zaman RDS'teki
+eklenti sürümüne eşitlenir.
 
 ## VPS kaybı: ikinci makinede açılış (T-104)
 
@@ -494,8 +526,8 @@ node infra/keycloak/generate.mjs --check && node --test infra/keycloak/keycloak.
 docker run --rm -v "$R/infra/monitoring":/m -v "$R/infra/monitoring/alerts.yml":/etc/prometheus/alerts.yml \
   --entrypoint promtool prom/prometheus:v2.55.1 check config /m/prometheus.yml
 docker run --rm -v "$R/infra/monitoring":/m --entrypoint promtool prom/prometheus:v2.55.1 check rules /m/alerts.yml
-docker run --rm -v "$R/infra/monitoring":/m --entrypoint amtool prom/alertmanager:v0.27.0 check-config /m/alertmanager.yml
-docker run --rm -v "$R/infra/monitoring":/m grafana/loki:3.2.1 -config.file=/m/loki-config.yml -verify-config
+docker run --rm -v "$R/infra/monitoring":/m --entrypoint amtool prom/alertmanager:v0.35.1 check-config /m/alertmanager.yml
+docker run --rm -v "$R/infra/monitoring":/m grafana/loki:3.7.11 -config.file=/m/loki-config.yml -verify-config
 docker run --rm -v "$R/infra/k8s":/k8s:ro ghcr.io/kyverno/kyverno-cli:v1.12.5 test /k8s/tests
 scripts/test-prod-preflight.sh     # ön kontrol: şablonlar reddedilir, üretilmiş geçerli set geçer + compose config
 scripts/test-console-runtime.sh    # konsol kabı: geçersiz yapılandırma reddi, CSP/başlıklar, /config.json
