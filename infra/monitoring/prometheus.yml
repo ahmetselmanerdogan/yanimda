@@ -62,10 +62,10 @@ scrape_configs:
     static_configs:
       - targets: ['loki:3100']
 
-  # Log kaynaklı sayaçlar (promtail_custom_backend_tls_errors_total; T-081 ASVS 9.2.5)
-  - job_name: promtail
+  # Log kaynaklı sayaçlar (yanimda_log_backend_tls_errors_total; T-081 ASVS 9.2.5)
+  - job_name: alloy
     static_configs:
-      - targets: ['promtail:9080']
+      - targets: ['alloy:12345']
 
   # Dış uçlar (TLS dahil, genel DNS üzerinden). Hedefler depoda: targets/blackbox-*.yml.tmpl → açılışta DOMAIN ile
   # /prometheus/file_sd/ altına üretilir (docker-compose.monitoring.yml); ek elle hedefler targets/blackbox-*.yml.

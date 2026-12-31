@@ -26,7 +26,7 @@ toplamı; amd64, yalnız yedek ve TimescaleDB imajları yerelde arm64).
 | `prom/prometheus` | v2.55.1 (değişmedi) | 125 | – | karar (C) |
 | `grafana/grafana` | 11.3.0 (değişmedi) | 167 | – | karar (C) |
 | `louislam/uptime-kuma` | 1.23.15 → 2.5.13-slim-rootless (2026-12-30) | 221 | 158 | yayın bekliyor (F) |
-| `grafana/promtail` | 3.2.1 (değişmedi) | 125 | – | karar (D) |
+| `grafana/promtail` → `grafana/alloy` | 3.2.1 → v1.23.0 (2027-01-01) | 125 | 3 | yayın bekliyor (D) |
 | `bitnamilegacy/minio` | 2024.10.13 (değişmedi) | 361 | – | karar (E) |
 
 ## Açık kalanlar
@@ -55,10 +55,20 @@ geçiyor. Öneri: sondayı, taranmış ve imzalı API imajıyla çalıştırmak 
 
 Henüz canlı veri olmadığı için ikisinin de en ucuz zamanı ilk aboneden öncedir.
 
-**D. Promtail.** Ömrü 2026-03-02'de doldu; son sürüm 3.6.11'de 1'i CRITICAL 63 bulgu var, düzeltme gelmeyecek. Docker
-soketine eriştiği için bekletilmemeli. Öneri: Grafana Alloy. `alloy convert --source-format=promtail` yapılandırmayı
-çevirir; metrik adları değiştiği için `promtail_custom_backend_tls_errors_total` kullanan `BackendTlsErrors` uyarısı
-(ASVS 9.2.5) birlikte taşınmalı.
+**D. Promtail → Grafana Alloy v1.23.0** (2027-01-01). Promtail'in ömrü 2026-03-02'de dolmuştu. Alloy'da kalan 3 HIGH
+bulgunun ikisi Ubuntu'nun `login`/`passwd` paketinde (kapta oturum açılmaz), biri `golang.org/x/net`'te; ikisi de sonraki
+imajla kapanır, Dependabot PR'ı gelince birleştirilir. Geçişte bulunan ve düzeltilen kusurlar:
+
+- **Promtail hiçbir kabı toplamıyordu.** Docker aynı anahtarlı iki etiket süzgecini VE ile birleştirir; yapılandırma iki
+  proje adını birden istiyordu. Loki boş, `BackendTlsErrors` kördü. Artık proje seçimi Alloy'da, `scripts/test-log-collector.sh`
+  bunu CI'da denetler, `LogCollectionStalled` canlıda uyarır.
+- Loki 8 dakikadan uzun kapalı kalırsa satırlar atılırdı; artık okuma bekler (hızlandırılmış denemede 400 satırın 400'ü
+  geldi, eski sınırla 262'si).
+- Okuma konumu kabın içindeydi; her yenilemede günlük baştan okunur, TLS sayacı eski hataları yeniden sayardı. Artık
+  `alloy_data` biriminde.
+- Tek bir TLS hatası uyarıyı tetiklemiyordu (`increase()` yeni doğan seriyi görmez); `alerts.test.yml`.
+
+Geçiş: `up -d --remove-orphans` eski `promtail` kabını kaldırır; taşınacak veri yok. Geri alma önerilmez.
 
 **E. MinIO.** `minio/minio` deposu arşivlendi, `bitnamilegacy` güncellenmeyen bir arşiv. Yalnız geliştirme, CI ve
 staging'de çalışır; `validate.yaml` üretimde kümeye MinIO kurulmasını reddeder. Dependabot'un önerdiği 2024.12.18 ve
@@ -119,6 +129,7 @@ kontrol olmadığı için kırmızı kaldığı görülmedi. Pazartesi taraması
 gün ele alınmalı; Keycloak ve TimescaleDB PR'ları bu belgedeki adımlarla birleştirilir.
 
 Kaynaklar: [Promtail ömrü](https://grafana.com/docs/loki/latest/send-data/promtail/),
+[Promtail'den Alloy'a geçiş](https://grafana.com/docs/alloy/latest/set-up/migrate/from-promtail/),
 [Grafana destek takvimi](https://grafana.com/docs/grafana/latest/upgrade-guide/when-to-upgrade/),
 [Prometheus 3 geçişi](https://prometheus.io/docs/prometheus/latest/migration/),
 [Uptime Kuma 2 geçişi](https://github.com/louislam/uptime-kuma/wiki/Migration-From-v1-To-v2),
