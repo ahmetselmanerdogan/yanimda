@@ -5,8 +5,8 @@
 #     -f infra/monitoring/docker-compose.monitoring.yml up -d
 #
 # Sırlar (.env.prod.monitoring) yalnız değişken çözümünde kullanılır; her değer yalnız onu adıyla anan kaba gider
-# (env_file yok). Hiçbir arayüz genel ağa açılmaz: Grafana/Prometheus/Alertmanager yalnız 127.0.0.1 (SSH tüneli).
-# Uptime Kuma durum sayfası Caddy üzerinden status.<DOMAIN>. Alertmanager sırları ./secrets/ altında dosya.
+# (env_file yok). Hiçbir arayüz genel ağa açılmaz: Grafana/Prometheus/Alertmanager/Uptime Kuma yalnız 127.0.0.1
+# (SSH tüneli); Uptime Kuma'nın yalnız durum sayfası Caddy üzerinden status.<DOMAIN>. Alertmanager sırları ./secrets/ altında dosya.
 name: yanimda-monitoring
 
 x-logging: &logging
@@ -175,10 +175,16 @@ services:
     volumes: ['./blackbox.yml:/etc/blackbox/blackbox.yml:ro']
     logging: *logging
 
-  # Durum sayfası (T-083 §6). İlk kurulumda yönetici hesabı arayüzden; izleyiciler README'de.
+  # Durum sayfası (T-083 §6). Yönetim yalnız SSH tüneliyle (127.0.0.1:3002); Caddy yalnız durum sayfasını yayınlar.
+  # slim: gömülü Chromium/MariaDB yok (kullanılmıyor). rootless: UID 1000. Kurulum ve 1.x'ten geçiş: README.
   uptime-kuma:
-    image: louislam/uptime-kuma:1.23.15
+    image: louislam/uptime-kuma:2.5.13-slim-rootless
     restart: unless-stopped
+    environment:
+      UPTIME_KUMA_DB_TYPE: sqlite # verilmezse 2.x ilk açılışta "veritabanı seç" ekranında bekler
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    ports: ['127.0.0.1:3002:3001']
     volumes: ['uptime_kuma_data:/app/data']
     logging: *logging
 

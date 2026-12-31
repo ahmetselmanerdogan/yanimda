@@ -467,10 +467,48 @@ INSERT INTO event.outbox (topic, envelope) SELECT topic, envelope FROM m;
 UPDATE event.outbox_side SET dead_at = NULL, attempts = 0, next_attempt_at = now() WHERE id = $1;
 ```
 
-Grafana `127.0.0.1:3001` (SSH tüneli), `infra/grafana/konsol.json` otomatik yüklenir. Uptime Kuma
-(`status.<domain>`): HTTP izleyiciler (konsol, auth
-well-known, API `/v1/ready` 200) + sentetik için _Push_ izleyici (URL'i `UPTIME_KUMA_PUSH_URL`), herkese açık
-durum sayfası.
+Grafana `127.0.0.1:3001` (SSH tüneli), `infra/grafana/konsol.json` otomatik yüklenir.
+
+### Durum sayfası (Uptime Kuma)
+
+`https://status.<domain>` **yalnız durum sayfasını** ve sentetik sondanın push ucunu yayınlar; yönetim arayüzü, ilk
+kurulum, `/metrics`, rozetler ve Socket.IO dışarıdan 404'tür (`caddy/Caddyfile`, test: `scripts/test-status-page.sh`).
+Yönetim SSH tüneliyle: `ssh -L 3002:127.0.0.1:3002 <vps>` → `http://127.0.0.1:3002`.
+
+**İlk kurulum** (tünelden): yönetici hesabı ve 2FA → HTTP izleyiciler (konsol, auth well-known, API `/v1/ready` 200) +
+sentetik için _Push_ izleyici (`UPTIME_KUMA_PUSH_URL`; sonda aynı ağdaysa `http://uptime-kuma:3001/api/push/<token>`) →
+durum sayfası → Ayarlar / Genel'de giriş sayfası olarak bu sayfa seçilir (seçilmezse `https://status.<domain>/` 404
+verir) ve ters vekil başlıklarına güven açılır.
+
+**Yedek**: tek desteklenen yol veri biriminin kopyasıdır (2.x'te JSON dışa aktarma yok); kap durmuşken alınır.
+
+**1.23'ten 2.5'e geçiş** (yerelde denendi: 5 izleyici, 30 gün, 216 bin kayıt, 74 sn; hesap, izleyiciler, durum sayfası,
+duyuru, push adresi ve 30 günlük oranlar korundu). İmaj `rootless` olduğu için dosya sahipliği de değişir:
+
+```sh
+C="docker compose --env-file infra/.env.prod --env-file infra/.env.prod.monitoring -f infra/monitoring/docker-compose.monitoring.yml"
+V=yanimda-monitoring_uptime_kuma_data; I=louislam/uptime-kuma:2.5.13-slim-rootless
+$C stop uptime-kuma                                     # etiketi değiştirmeden önce
+docker run --rm -u 0 -v "$V":/d:ro --entrypoint tar $I -czf - -C /d . > uptime-kuma-oncesi.tgz
+tar -tzf uptime-kuma-oncesi.tgz | grep kuma.db          # yedek okunuyor mu
+docker run --rm -u 0 -v "$V":/d --entrypoint chown $I -R 1000:1000 /d
+$C up -d uptime-kuma && $C logs -f uptime-kuma          # "Aggregate Table Migration Completed" beklenir
+```
+
+Geçiş sürerken kabı **durdurmayın**; yarıda kalırsa yedekten yeniden başlanır. Yedekte parola özeti ve push token'ı var:
+sır gibi saklanır.
+
+**Geri alma** yalnız yedektendir. 1.23 geçirilmiş veriyi hatasız açar ve sağlıklı görünür ama eski kayıtlar özetlenip
+silindiği için geçmişi yanlış gösterir (denemede %99,86 yerine %99,93). Yedek **yeni bir birime** açılır, geçirilmiş birim silinmeden kalır:
+
+```sh
+$C stop uptime-kuma; G=yanimda-monitoring_uptime_kuma_geri
+docker volume create "$G"
+docker run --rm -i -u 0 -v "$G":/d --entrypoint tar $I -xzf - -C /d < uptime-kuma-oncesi.tgz
+# compose'da imajı 1.23.15'e, birimi uptime_kuma_geri'ye çevirin (volumes: altına da ekleyin), sonra: $C up -d uptime-kuma
+```
+
+Geçişten sonraki kayıtlar kaybolur.
 
 ## Helm (Faz 3)
 
@@ -531,6 +569,7 @@ docker run --rm -v "$R/infra/monitoring":/m grafana/loki:3.7.11 -config.file=/m/
 docker run --rm -v "$R/infra/k8s":/k8s:ro ghcr.io/kyverno/kyverno-cli:v1.12.5 test /k8s/tests
 scripts/test-prod-preflight.sh     # ön kontrol: şablonlar reddedilir, üretilmiş geçerli set geçer + compose config
 scripts/test-console-runtime.sh    # konsol kabı: geçersiz yapılandırma reddi, CSP/başlıklar, /config.json
+scripts/test-status-page.sh        # Caddy: status.<domain> yalnız durum sayfasını yayınlar
 docker run --rm -v "$R/infra":/mnt koalaman/shellcheck:v0.10.0 backup/pg-backup.sh backup/restore-drill.sh backup/schedule.sh console/entrypoint.sh
 node --check infra/synthetic/probe.mjs
 ```

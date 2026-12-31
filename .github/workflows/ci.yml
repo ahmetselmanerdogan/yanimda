@@ -236,13 +236,15 @@ jobs:
           docker run --rm -e DOMAIN=ci.example.test -e ACME_EMAIL=ci@example.test -v "$PWD/infra/caddy/Caddyfile":/etc/caddy/Caddyfile:ro "$CADDY_IMAGE" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - name: Konsol kabı (entrypoint doğrulaması, CSP / güvenlik başlıkları, /config.json)
         run: scripts/test-console-runtime.sh
+      - name: Durum sayfası yayını (yönetim, kurulum ve Socket.IO dışarıya kapalı)
+        run: scripts/test-status-page.sh
       - name: Üretim ortam dosyaları ön kontrolü (şablonlar reddedilir, üretilmiş geçerli set geçer) + compose config
         run: scripts/test-prod-preflight.sh
       - name: Shellcheck, sentetik sonda, Dockerfile denetimleri
         run: |
           docker run --rm -v "$PWD/infra":/mnt:ro koalaman/shellcheck:v0.10.0 backup/pg-backup.sh backup/restore-drill.sh backup/schedule.sh console/entrypoint.sh
           docker run --rm -v "$PWD/scripts":/mnt:ro koalaman/shellcheck:v0.10.0 load-v1.sh dev-up.sh security/spki-pin.sh \
-            prod-preflight.sh test-prod-preflight.sh test-console-runtime.sh
+            prod-preflight.sh test-prod-preflight.sh test-console-runtime.sh test-status-page.sh
           # Geri yükleme tatbikatı: beklenmeyen hata (set -e) da başarısızlık olarak raporlanır (EXIT tuzağı)
           if DRILL_DUMP_FILE=/nonexistent/ci.dump infra/backup/restore-drill.sh 2>drill.err; then
             echo "::error::restore-drill.sh olmayan dökümle başarılı döndü"; exit 1

@@ -97,8 +97,17 @@ auth.{$DOMAIN} {
 	reverse_proxy keycloak:8080
 }
 
-# Durum sayfası (Uptime Kuma, izleme compose'unda; aynı "yanimda" ağı).
+# Durum sayfası (Uptime Kuma, izleme compose'unda; aynı "yanimda" ağı). Genel ağa YALNIZ durum sayfası ve sentetik
+# sondanın push ucu açıktır. Yönetim arayüzü, ilk kurulum ekranı ve Socket.IO kapalı: yönetim SSH tüneliyle
+# 127.0.0.1:3002 (README "Durum sayfası"). Sayfa Socket.IO kullanmaz; engine.io'nun girişsiz DoS açıkları da böyle kapanır.
 status.{$DOMAIN} {
 	import security_headers
-	reverse_proxy uptime-kuma:3001
+	@public {
+		method GET HEAD
+		path / /status /status/* /api/entry-page /api/status-page/* /api/push/* /assets/* /upload/* /icon.svg /icon.png /icon-192x192.png /icon-512x512.png /apple-touch-icon.png /favicon.ico /manifest.json /serviceWorker.js
+	}
+	handle @public {
+		reverse_proxy uptime-kuma:3001
+	}
+	respond 404
 }
