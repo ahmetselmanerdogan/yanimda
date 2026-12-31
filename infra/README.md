@@ -10,7 +10,7 @@ hesabında **çalıştırılmadı**; yalnız statik doğrulama yapıldı (aşağ
  ┌──────────────── VPS 4 vCPU / 8 GB (ECS, tr-west-1) ─────────────────────────────────────────┐
  │ caddy (ACME TLS) ─┬─ api ×2 (outbox yedeği) ─────┐        izleme (ayrı compose, aynı ağ):  │
  │                   ├─ console (statik)            │        prometheus · alertmanager ·      │
- │                   ├─ family-web (profil, kapalı) │        grafana · loki/promtail ·        │
+ │                   ├─ family-web (profil, kapalı) │        grafana · loki/alloy ·           │
  │                   ├─ keycloak                    │        pushgateway · uptime-kuma ·      │
  │                   └─ uptime-kuma (status.)       │        node/pg/redis/blackbox exporter  │
  │ worker (OUTBOX_WORKER=on, kira) ─────────────────┤                                          │
@@ -26,7 +26,7 @@ hesabında **çalıştırılmadı**; yalnız statik doğrulama yapıldı (aşağ
 | `terraform/envs/staging`                                  | Staging kökü (S3/OBS uzak durum, `terraform.tfvars.example`, `backend.hcl.example`)                                                                                                                                                       |
 | `docker-compose.prod.yml`, `caddy/`, `.env.prod*.example` | Uygulama süreçleri, tek seferlik `migrate`, TLS (dış Caddy imajı), sağlık kontrolleri; servis başına ortam dosyası şablonları (ön kontrol: `scripts/prod-preflight.sh`)                                                                   |
 | `console/`                                                | Konsol imajı (Vite statik → Caddy, root değil, :8080; `entrypoint.sh` yapılandırma doğrulaması + CSP)                                                                                                                                     |
-| `monitoring/`                                             | İzleme compose'u, Prometheus kuralları, Alertmanager, Loki/Promtail, Grafana provizyonu, postgres_exporter iş sorguları                                                                                                                   |
+| `monitoring/`                                             | İzleme compose'u, Prometheus kuralları, Alertmanager, Loki/Alloy, Grafana provizyonu, postgres_exporter iş sorguları                                                                                                                      |
 | `backup/`                                                 | `pg-backup.sh`, `restore-drill.sh`, yedek kabı                                                                                                                                                                                            |
 | `synthetic/probe.mjs`                                     | Sentetik sonda (bağımlılıksız Node 20)                                                                                                                                                                                                    |
 | `helm/yanimda`                                            | Faz 3 chart'ı (API, worker, konsol, aile web, Keycloak, Timescale, Redis, MinIO, CronJob, Ingress, NetworkPolicy, PDB, ServiceMonitor)                                                                                                    |
@@ -438,6 +438,12 @@ sırlar `monitoring/secrets/` dosyaları).
   `monitoring/targets/*.yml.tmpl` şablonlarından Prometheus açılışında `.env.prod` `DOMAIN`/`ENVIRONMENT` ile
   üretilir (elle kopyalanan örnek dosya yok). Ek hedef: `targets/blackbox-http-<ad>.yml`.
 
+- **Kap günlükleri** (Grafana Alloy → Loki, 14 gün): `yanimda` ve `yanimda-monitoring` compose kapları, etiketler
+  `project`, `service`, `container`, `level`. Grafana → Explore → Loki, ör. `{service="api", level="ERROR"}`. Loki kapalıyken
+  satır atılmaz: okuma bekler, dönünce sürer (sınır Docker'ın kap başına 3 × 20 MB'ı). Loki, veri diski %90 dolunca yazmayı
+  durdurur; `DiskSpaceLow` ondan önce çalar. **`LogCollectionStalled`** (warning): 30 dk hiç satır okunmadı ya da Alloy yok.
+  Denetim: `alloy` kabının günlüğü; `yanimda` ağından `http://alloy:12345` (bileşen durumu, dışa kapalı).
+
 Uygulamada outbox/CPaaS metriği olmadığı için bunlar `postgres_exporter` özel sorgularından gelir
 (`monitoring/postgres-exporter-queries.yml`, yalnız sayım). İzleme kullanıcısı:
 
@@ -564,12 +570,14 @@ node infra/keycloak/generate.mjs --check && node --test infra/keycloak/keycloak.
 docker run --rm -v "$R/infra/monitoring":/m -v "$R/infra/monitoring/alerts.yml":/etc/prometheus/alerts.yml \
   --entrypoint promtool prom/prometheus:v2.55.1 check config /m/prometheus.yml
 docker run --rm -v "$R/infra/monitoring":/m --entrypoint promtool prom/prometheus:v2.55.1 check rules /m/alerts.yml
+docker run --rm -v "$R/infra/monitoring":/m --entrypoint promtool prom/prometheus:v2.55.1 test rules /m/alerts.test.yml
 docker run --rm -v "$R/infra/monitoring":/m --entrypoint amtool prom/alertmanager:v0.35.1 check-config /m/alertmanager.yml
 docker run --rm -v "$R/infra/monitoring":/m grafana/loki:3.7.11 -config.file=/m/loki-config.yml -verify-config
 docker run --rm -v "$R/infra/k8s":/k8s:ro ghcr.io/kyverno/kyverno-cli:v1.12.5 test /k8s/tests
 scripts/test-prod-preflight.sh     # ön kontrol: şablonlar reddedilir, üretilmiş geçerli set geçer + compose config
 scripts/test-console-runtime.sh    # konsol kabı: geçersiz yapılandırma reddi, CSP/başlıklar, /config.json
 scripts/test-status-page.sh        # Caddy: status.<domain> yalnız durum sayfasını yayınlar
+scripts/test-log-collector.sh      # Alloy → Loki: satırlar eksiksiz ve bir kez, yalnız yanimda kapları
 docker run --rm -v "$R/infra":/mnt koalaman/shellcheck:v0.10.0 backup/pg-backup.sh backup/restore-drill.sh backup/schedule.sh console/entrypoint.sh
 node --check infra/synthetic/probe.mjs
 ```

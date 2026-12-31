@@ -73,7 +73,7 @@ Bölüm bazında:
 | 1.6.3 | Anahtar ve parolalar değiştirilebilir | ✅ | `FIELD_ENC_KEYS` çoklu `kid` + yeniden şifreleme işi (`field-reencrypt.ts`); `DEVICE_TOKEN_SECRETS` çoklu `kid`, başlıkta `kid` (`device-token.ts`); testler `field-reencrypt.spec.ts`, `device-enrollment.spec.ts`. |
 | 1.6.4 | İstemcideki sırlar güvensiz sayılır | ✅ | Konsol public PKCE istemcisi (`infra/keycloak/realm-operations.json`); istemcide paylaşılan sır yok. |
 | 1.7.1 | Ortak log biçimi | ✅ | Nest `Logger` + `safeError`. |
-| 1.7.2 | Log'lar güvenli şekilde merkeze | ✅ | Promtail → Loki, dışa kapalı (`infra/monitoring/docker-compose.monitoring.yml`, `promtail-config.yml`). Kubernetes log toplayıcısı küme eklentisi. Kanıt: `altyapi-kanit.md`. |
+| 1.7.2 | Log'lar güvenli şekilde merkeze | ✅ | Grafana Alloy → Loki, dışa kapalı (`infra/monitoring/docker-compose.monitoring.yml`, `config.alloy`). Kubernetes log toplayıcısı küme eklentisi. Kanıt: `altyapi-kanit.md`. |
 | 1.8.1 | Hassas veri sınıflandırılmış | ✅ | `CLAUDE.md`, `api/modules/health/README.md`, ayrı `health` şeması. |
 | 1.8.2 | Koruma düzeyleri uygulanmış | ⚠️ | Sağlık ve kapı notu şifreli; ad, telefon, adres düz metin (G-10). |
 | 1.9.1 | Bileşenler arası şifreli iletişim | ⚠️ | DB/Redis TLS kanıtı yok; metrik ucu düz HTTP (G-11). |
@@ -265,7 +265,7 @@ API durumsuz Bearer token kullanır (çerez yok); konsol `oidc-client-ts` PKCE.
 | 9.2.2 | İç bağlantılar (DB, Redis, izleme) şifreli | ⚠️ | Kanıt yok (G-11). |
 | 9.2.3 | Dış sistem bağlantıları kimlik doğrulamalı | ✅ | Redis ACL + parola, Postgres SCRAM, SMTP kimlikli. Kanıt: `altyapi-kanit.md`. |
 | 9.2.4 | Sertifika iptal denetimi | ⚠️ | Altyapı. |
-| 9.2.5 | Arka uç TLS hataları loglanır | ✅ | Hata kodu loglanır (`safe-error.ts`), Promtail `backend_tls_errors` sayacı ve `BackendTlsErrors` uyarısı. |
+| 9.2.5 | Arka uç TLS hataları loglanır | ✅ | Hata kodu loglanır (`safe-error.ts`), Alloy `yanimda_log_backend_tls_errors_total` sayacı ve `BackendTlsErrors` uyarısı. |
 
 ## V10 Kötü amaçlı kod
 

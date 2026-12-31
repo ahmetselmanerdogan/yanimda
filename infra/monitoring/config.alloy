@@ -1,0 +1,99 @@
+// T-083 Grafana Alloy: yalnız yanimda ve yanimda-monitoring compose projelerinin kap günlükleri → Loki.
+// Uçtan uca denetim: scripts/test-log-collector.sh (CI "altyapı" işi).
+logging {
+	level  = "warn"
+	format = "logfmt"
+}
+
+// Docker aynı anahtarlı birden çok etiket süzgecini VE ile birleştirir: iki proje adı burada yazılırsa hiçbir kap
+// eşleşmez. Bu yüzden süzgeç yalnız "compose kabı", proje seçimi aşağıdaki "keep" kuralında.
+discovery.docker "compose" {
+	host             = "unix:///var/run/docker.sock"
+	refresh_interval = "15s"
+
+	filter {
+		name   = "label"
+		values = ["com.docker.compose.project"]
+	}
+}
+
+discovery.relabel "yanimda" {
+	targets = discovery.docker.compose.targets
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+		regex         = "yanimda|yanimda-monitoring"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+		target_label  = "project"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		target_label  = "service"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "container"
+	}
+
+	// Okuma konumu bu etiketlerle anahtarlanır. Kabın IP'si ve ağı da kalsaydı her yeniden başlatmada konum kaybolur,
+	// günlük baştan okunur, TLS sayacı da eski hataları yeniden sayardı.
+	rule {
+		regex  = "__meta_docker_container_id|project|service|container"
+		action = "labelkeep"
+	}
+}
+
+loki.source.docker "yanimda" {
+	host             = "unix:///var/run/docker.sock"
+	targets          = discovery.relabel.yanimda.output
+	refresh_interval = "15s"
+	forward_to       = [loki.process.yanimda.receiver]
+}
+
+loki.process "yanimda" {
+	forward_to = [loki.write.loki.receiver]
+
+	// Nest log satırları: seviye etiketi (LOG/WARN/ERROR) çıkarılır; içerik olduğu gibi (PII yazılmaz kuralı).
+	stage.regex {
+		expression = `\s(?P<level>LOG|WARN|ERROR|DEBUG|VERBOSE)\s`
+	}
+
+	stage.labels {
+		values = {level = ""}
+	}
+
+	// T-081 (ASVS 9.2.5): arka uç TLS hataları → yanimda_log_backend_tls_errors_total (Prometheus "alloy" işi,
+	// BackendTlsErrors uyarısı). Node kodları safeError ile loglanır (ör. Error(SELF_SIGNED_CERT_IN_CHAIN)); ioredis
+	// mesajı, Keycloak JDBC (PKIX / SSL error). Yalnız eşleşen ifade sayılır, içerik etiket olmaz.
+	stage.regex {
+		expression = `(?P<tls_error>(?i:CERT_[A-Z_]+|UNABLE_TO_VERIFY_[A-Z_]+|SELF_SIGNED_CERT[A-Z_]*|ERR_TLS_[A-Z_]+|ERR_SSL_[A-Z_]+|self[- ]signed certificate|certificate has expired|PKIX path|SSLHandshakeException|SSL error))`
+	}
+
+	stage.metrics {
+		metric.counter {
+			name              = "backend_tls_errors_total"
+			prefix            = "yanimda_log_"
+			description       = "Arka uç TLS doğrulama/el sıkışma hatası içeren log satırları"
+			source            = "tls_error"
+			action            = "inc"
+			max_idle_duration = "24h"
+		}
+	}
+}
+
+loki.write "loki" {
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+
+		// 0 = vazgeçme. Varsayılan 10 denemeden (yaklaşık 8 dk) sonra satırlar atılır; burada okuma durur, kap günlükleri
+		// diskte bekler (json-file, kap başına 3 × 20 MB) ve Loki dönünce kalınan yerden sürer.
+		max_backoff_retries = 0
+	}
+}

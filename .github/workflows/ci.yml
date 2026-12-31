@@ -222,14 +222,14 @@ jobs:
         run: |
           docker run --rm -v "$PWD":/w:ro -w /w node:26-alpine node infra/keycloak/generate.mjs --check
           docker run --rm -v "$PWD":/w:ro -w /w node:26-alpine node --test infra/keycloak/keycloak.test.mjs
-      - name: Prometheus / Alertmanager / Loki / Promtail / Blackbox / Caddy
+      - name: Prometheus / Alertmanager / Loki / Alloy / Blackbox / Caddy
         run: |
           M="$PWD/infra/monitoring"
           docker run --rm -v "$M":/m:ro -v "$M/alerts.yml":/etc/prometheus/alerts.yml:ro --entrypoint promtool prom/prometheus:v2.55.1 check config /m/prometheus.yml
           docker run --rm -v "$M":/m:ro --entrypoint promtool prom/prometheus:v2.55.1 check rules /m/alerts.yml
+          docker run --rm -v "$M":/m:ro --entrypoint promtool prom/prometheus:v2.55.1 test rules /m/alerts.test.yml
           docker run --rm -v "$M":/m:ro --entrypoint amtool prom/alertmanager:v0.35.1 check-config /m/alertmanager.yml
           docker run --rm -v "$M":/m:ro grafana/loki:3.7.11 -config.file=/m/loki-config.yml -verify-config
-          docker run --rm -v "$M":/m:ro grafana/promtail:3.2.1 -config.file=/m/promtail-config.yml -check-syntax
           docker run --rm -v "$M":/m:ro prom/blackbox-exporter:v0.30.0 --config.file=/m/blackbox.yml --config.check
           # Dış Caddy: infra/caddy/Dockerfile ile aynı sürüm (doğrulama için resmi imaj yeterli; fark: bağımlılık yamaları)
           CADDY_IMAGE=$(sed -nE 's/^FROM (caddy:[^ ]+-alpine)$/\1/p' infra/caddy/Dockerfile)
@@ -238,13 +238,15 @@ jobs:
         run: scripts/test-console-runtime.sh
       - name: Durum sayfası yayını (yönetim, kurulum ve Socket.IO dışarıya kapalı)
         run: scripts/test-status-page.sh
+      - name: Log toplama (Alloy → Loki; eksiksiz, bir kez, yalnız yanimda kapları)
+        run: scripts/test-log-collector.sh
       - name: Üretim ortam dosyaları ön kontrolü (şablonlar reddedilir, üretilmiş geçerli set geçer) + compose config
         run: scripts/test-prod-preflight.sh
       - name: Shellcheck, sentetik sonda, Dockerfile denetimleri
         run: |
           docker run --rm -v "$PWD/infra":/mnt:ro koalaman/shellcheck:v0.10.0 backup/pg-backup.sh backup/restore-drill.sh backup/schedule.sh console/entrypoint.sh
           docker run --rm -v "$PWD/scripts":/mnt:ro koalaman/shellcheck:v0.10.0 load-v1.sh dev-up.sh security/spki-pin.sh \
-            prod-preflight.sh test-prod-preflight.sh test-console-runtime.sh test-status-page.sh
+            prod-preflight.sh test-prod-preflight.sh test-console-runtime.sh test-status-page.sh test-log-collector.sh
           # Geri yükleme tatbikatı: beklenmeyen hata (set -e) da başarısızlık olarak raporlanır (EXIT tuzağı)
           if DRILL_DUMP_FILE=/nonexistent/ci.dump infra/backup/restore-drill.sh 2>drill.err; then
             echo "::error::restore-drill.sh olmayan dökümle başarılı döndü"; exit 1

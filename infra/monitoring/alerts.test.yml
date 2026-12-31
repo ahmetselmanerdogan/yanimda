@@ -1,0 +1,41 @@
+---
+# promtool test rules (CI "altyapı" işi): günlükten beslenen uyarılar.
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+
+tests:
+  # Tek hata: seri 1 değeriyle doğar ve artmaz; uyarı yine de çalmalı, 10 dk sonra susmalı
+  - interval: 1m
+    input_series:
+      - series: 'yanimda_log_backend_tls_errors_total{service="api"}'
+        values: '_x5 1x30'
+    alert_rule_test:
+      - { eval_time: 4m, alertname: BackendTlsErrors }
+      - eval_time: 6m
+        alertname: BackendTlsErrors
+        exp_alerts:
+          - exp_labels: { severity: warning, service: api }
+            exp_annotations:
+              summary: api arka uç TLS hatası logladı (sertifika doğrulanamadı / el sıkışma)
+      - { eval_time: 25m, alertname: BackendTlsErrors }
+
+  # Alloy ayakta ama hiçbir kabı okumuyor (Promtail süzgecindeki kusur)
+  - interval: 1m
+    input_series:
+      - { series: 'up{job="alloy"}', values: '1x60' }
+      - { series: 'loki_source_docker_target_entries_total', values: '0x60' }
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: LogCollectionStalled
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: Kap günlükleri toplanmıyor (Alloy / Loki); BackendTlsErrors de bu sürede kör
+
+  # Normal akış: uyarı yok
+  - interval: 1m
+    input_series:
+      - { series: 'up{job="alloy"}', values: '1x60' }
+      - { series: 'loki_source_docker_target_entries_total', values: '0+1x60' }
+    alert_rule_test:
+      - { eval_time: 45m, alertname: LogCollectionStalled }

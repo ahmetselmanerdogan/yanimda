@@ -230,12 +230,25 @@ groups:
         annotations:
           summary: '{{ $labels.instance }} saat sapması 50 ms üstünde'
       # T-081 (ASVS 9.2.5): arka uç TLS doğrulama/el sıkışma hataları (Postgres verify-full, rediss, JDBC) log'dan
-      # sayılır (promtail-config.yml metrics aşaması); sertifika değişimi/MITM belirtisi.
+      # sayılır (config.alloy stage.metrics); sertifika değişimi/MITM belirtisi. İkinci satır ilk hatayı yakalar: seri 1
+      # değeriyle doğar, increase() bunu artış saymaz.
       - alert: BackendTlsErrors
-        expr: sum by (service) (increase(promtail_custom_backend_tls_errors_total[10m])) > 0
+        expr: >-
+          sum by (service) (increase(yanimda_log_backend_tls_errors_total[10m])) > 0
+          or sum by (service) (yanimda_log_backend_tls_errors_total unless yanimda_log_backend_tls_errors_total offset 10m) > 0
         labels: { severity: warning }
         annotations:
           summary: '{{ $labels.service }} arka uç TLS hatası logladı (sertifika doğrulanamadı / el sıkışma)'
+      # Sentetik sonda 5 dk'da bir satır yazar; 30 dk hiç satır okunmadıysa toplama durmuştur (süzgeç hiçbir kabı
+      # seçmiyor, Docker soketi okunamıyor ya da Loki yazmayı reddediyor). Kubernetes'te seri yoktur, kural susar.
+      - alert: LogCollectionStalled
+        expr: >-
+          up{job="alloy"} == 0
+          or sum(increase(loki_source_docker_target_entries_total[30m])) == 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: Kap günlükleri toplanmıyor (Alloy / Loki); BackendTlsErrors de bu sürede kör
 
   - name: yanimda-synthetic
     rules:

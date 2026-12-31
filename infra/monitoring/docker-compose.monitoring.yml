@@ -1,4 +1,4 @@
-# T-083 izleme (tek compose): Prometheus + Alertmanager + Grafana + Loki/Promtail + dışa aktarıcılar + Pushgateway
+# T-083 izleme (tek compose): Prometheus + Alertmanager + Grafana + Loki/Alloy + dışa aktarıcılar + Pushgateway
 # + Uptime Kuma (durum sayfası). Uygulama compose'unun "yanimda" ağına katılır (önce o ayağa kalkmalı).
 #
 #   scripts/prod-preflight.sh && docker compose --env-file infra/.env.prod --env-file infra/.env.prod.monitoring \
@@ -121,14 +121,37 @@ services:
       retries: 5
     logging: *logging
 
-  # Kap günlükleri → Loki. Uygulama log'larında PII yok (CLAUDE.md); yine de yalnız yanimda projesi toplanır.
-  promtail:
-    image: grafana/promtail:3.2.1
+  # Kap günlükleri → Loki (Promtail'in yerine; ömrü 2026-03'te doldu). Uygulama log'larında PII yok (CLAUDE.md); yine
+  # de yalnız yanimda projeleri toplanır. Okuma konumları alloy_data biriminde: kap yenilenince satırlar yeniden okunmaz.
+  # Docker soketi ":ro" ile de tam yetkidir; bu yüzden yetkisiz, salt okunur kap ve dışa kapalı port.
+  alloy:
+    image: grafana/alloy:v1.23.0
     restart: unless-stopped
-    command: ['-config.file=/etc/promtail/promtail-config.yml']
+    command:
+      - run
+      - --storage.path=/data
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --server.http.enable-pprof=false
+      - --server.http.disable-support-bundle
+      - --disable-reporting # Grafana'ya kullanım bildirimi gitmez
+      - /etc/alloy/config.alloy
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
     volumes:
-      - ./promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+      - ./config.alloy:/etc/alloy/config.alloy:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy_data:/data
+    healthcheck:
+      # İmajda wget/curl yok; bash ile HTTP isteği.
+      test:
+        - CMD
+        - bash
+        - -c
+        - 'exec 3<>/dev/tcp/127.0.0.1/12345 && printf "GET /-/ready HTTP/1.0\r\n\r\n" >&3 && head -n1 <&3 | grep -q " 200 "'
+      interval: 30s
+      timeout: 5s
+      retries: 3
     logging: *logging
 
   node-exporter:
@@ -199,4 +222,5 @@ volumes:
   pushgateway_data: {}
   grafana_data: {}
   loki_data: {}
+  alloy_data: {}
   uptime_kuma_data: {}
