@@ -25,7 +25,7 @@ toplamı; amd64, yalnız yedek ve TimescaleDB imajları yerelde arm64).
 | `node` | 26-alpine (değişmedi) | 25 | 25 | karar (B) |
 | `prom/prometheus` | v2.55.1 (değişmedi) | 125 | – | karar (C) |
 | `grafana/grafana` | 11.3.0 (değişmedi) | 167 | – | karar (C) |
-| `louislam/uptime-kuma` | 1.23.15 (değişmedi) | 221 | – | karar (C) |
+| `louislam/uptime-kuma` | 1.23.15 → 2.5.13-slim-rootless (2026-12-30) | 221 | 158 | yayın bekliyor (F) |
 | `grafana/promtail` | 3.2.1 (değişmedi) | 125 | – | karar (D) |
 | `bitnamilegacy/minio` | 2024.10.13 (değişmedi) | 361 | – | karar (E) |
 
@@ -52,9 +52,8 @@ geçiyor. Öneri: sondayı, taranmış ve imzalı API imajıyla çalıştırmak 
 | --- | --- | --- | --- |
 | Prometheus 2.55.1 | 2.x'in son minör sürümü | 3.13.x (uzun destek, 2027-07-31'e kadar) | v3 verisini yalnız 2.55+ okur; 2.55.1'den geçiş ve geri dönüş açık. PromQL ve scrape protokolü değişiklikleri için `alerts.yml` denenmeli |
 | Grafana 11.3.0 | 11.6'nın desteği 2026-06-25'te bitti; son sürümü 11.6.16'da 3'ü CRITICAL 115 bulgu var | 13.x | Panel (`konsol.json`) ve veri kaynağı provizyonu denenmeli; `grafana_data` önce yedeklenir |
-| Uptime Kuma 1.23.15 | 1.x'in son sürümü 1.23.17'de (2025-10) 14'ü CRITICAL 209 bulgu var | 2.5.x | Veritabanı taşınır, v1 onu açamaz: önce `uptime_kuma_data` yedeği. Durum sayfası Caddy üzerinden **genel ağa açık**, bu yüzden bu grupta önce bu yapılmalı |
 
-Henüz canlı veri olmadığı için üçünün de en ucuz zamanı ilk aboneden öncedir.
+Henüz canlı veri olmadığı için ikisinin de en ucuz zamanı ilk aboneden öncedir.
 
 **D. Promtail.** Ömrü 2026-03-02'de doldu; son sürüm 3.6.11'de 1'i CRITICAL 63 bulgu var, düzeltme gelmeyecek. Docker
 soketine eriştiği için bekletilmemeli. Öneri: Grafana Alloy. `alloy convert --source-format=promtail` yapılandırmayı
@@ -66,6 +65,19 @@ staging'de çalışır; `validate.yaml` üretimde kümeye MinIO kurulmasını re
 2025.x etiketleri de aynı arşivdendir, sorunu çözmez. Öneri: staging'i de yönetilen kovaya (OBS) almak ve
 `minio.enabled=false` yapmak; geliştirme/CI için bakımı süren, `COMPLIANCE` nesne kilidini destekleyen bir S3 sunucusu
 ayrı görevde denenmeli (kayıtlar bu kilitle yazılır, desteklemeyen sunucu testleri bozar).
+
+**F. Uptime Kuma 2.5.13** en yeni kararlı sürümdür (3.0 beta). Yükseltme taramayı **geçirmez**: 158 bulgu, 9 CRITICAL
+(1.23.15: 221; 1.23.17: 209, 14 CRITICAL). Dağılım: uygulama bağımlılıkları 62 (6 CRITICAL), çalıştırılmayan npm 36
+(1), yalnız kap içinde çalışan sağlık denetimi ikilisi 35 (2), Debian paketleri 25. Bu yüzden asıl önlem maruziyettir:
+
+- `status.<domain>` yalnız durum sayfasını ve push ucunu yayınlar. engine.io'nun giriş istemeyen iki DoS açığı
+  (CVE-2026-137200, CVE-2026-144306) Socket.IO dışarıya kapalı olduğu için genel ağdan erişilemez; yönetici oturumu
+  isteyen yollar (2026'daki RCE düzeltmeleri, JSONata ve MongoDB izleyicileri) da yalnız SSH tünelindedir.
+- `slim`: gömülü Chromium ve MariaDB yok. `rootless`, `cap_drop: ALL`, `no-new-privileges`.
+- `UPTIME_KUMA_DB_TYPE=sqlite`: verilmezse 2.x boş kurulumda "veritabanı seç" ekranında bekler.
+
+Kalan bulgular sonraki 2.5.x sürümleriyle kapanır (ayda birkaç kez çıkıyor); Dependabot PR'ı gelince birleştirilir.
+Geçiş, yedek ve geri alma: `infra/README.md` "Durum sayfası".
 
 ## Sürüm değişikliğinin gerektirdiği ayarlar
 
